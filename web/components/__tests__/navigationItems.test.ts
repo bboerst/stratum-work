@@ -1,18 +1,24 @@
 import { describe, expect, test } from 'vitest';
-import { navItems } from '../navigationItems';
+import { pinnedItems } from '../navigationItems';
+import { catalog } from '@/visuals/catalog';
 
-describe('navItems', () => {
-  test('does not list the Infra page or the Pool clocks visual (both still served by URL)', () => {
-    expect(navItems.some(item => item.href === '/infra')).toBe(false);
-    expect(navItems.some(item => item.href === '/v/pool-clocks')).toBe(false);
-    expect(navItems.some(item => item.href === '/servers' || item.label === 'Servers')).toBe(false);
-    expect(navItems.some(item => item.href === '/latency' || item.label === 'Latency')).toBe(false);
+describe('navigation', () => {
+  test('pins Table, Timing, Sankey and Forks in the top bar', () => {
+    expect(pinnedItems.map(i => [i.title, i.href])).toEqual([
+      ['Table', '/'], ['Timing', '/timing'], ['Sankey', '/sankey'], ['Forks', '/forks'],
+    ]);
   });
 
-  test('lists the Forks page (formerly Unknown parents)', () => {
-    expect(navItems).toEqual(expect.arrayContaining([
-      expect.objectContaining({ href: '/forks', label: 'Forks' }),
+  test('lists every visual in the menu, lab ones too (Pool clocks)', () => {
+    expect(catalog).toEqual(expect.arrayContaining([
+      expect.objectContaining({ href: '/v/pool-clocks', title: 'Pool clocks', status: 'lab' }),
     ]));
-    expect(navItems.some(item => item.href === '/unknown-parents')).toBe(false);
+  });
+
+  test('does not list the Infra page, or pages that were removed or renamed (all still served or redirected)', () => {
+    for (const href of ['/infra', '/servers', '/latency', '/unknown-parents']) {
+      expect(catalog.some(e => e.href === href)).toBe(false);
+    }
+    expect(catalog.some(e => e.title === 'Servers' || e.title === 'Latency')).toBe(false);
   });
 });

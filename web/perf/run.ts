@@ -38,7 +38,7 @@ interface Options {
 function parseArgs(argv: string[]): Options {
   const o: Options = {
     baseUrl: process.env.PERF_BASE_URL ?? "http://127.0.0.1:3000",
-    pages: ["/", "/timing", "/sankey", "/v/pool-clocks", "/forks"],
+    pages: ["/", "/timing", "/sankey", "/v/pool-clocks", "/forks", "/v"],
     runs: 3,
     settleSeconds: 5,
     streamSeconds: 30,

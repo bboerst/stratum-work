@@ -1,37 +1,10 @@
-import { Layers, ScatterChart, Table, Workflow } from "lucide-react";
-import { listedVisuals } from "@/visuals/registry";
+import { catalog, type CatalogEntry } from "@/visuals/catalog";
 
-export const navItems = [
-  {
-    href: "/",
-    label: "Table",
-    icon: Table,
-    description: "Main view with table and timing chart",
-  },
-  {
-    href: "/timing",
-    label: "Timing",
-    icon: ScatterChart,
-    description: "Full screen pool timing visualization",
-  },
-  {
-    href: "/sankey",
-    label: "Sankey",
-    icon: Workflow,
-    description: "Sankey diagram visualization",
-  },
-  {
-    href: "/forks",
-    label: "Forks",
-    icon: Layers,
-    description: "Templates built on a block other than our best one, as episodes, with what each parent is",
-  },
-  // Visuals from the registry (web/visuals/, #157): each is served at /v/<id>. The Infra page (/infra) is served but
-  // not listed.
-  ...listedVisuals().map((v) => ({
-    href: `/v/${v.id}`,
-    label: v.title,
-    icon: v.icon,
-    description: v.description,
-  })),
-];
+// The top bar pins a short, hand-picked list; every other visual is in the Visuals menu (#338).
+const PINNED_IDS = ["table", "timing", "sankey", "forks"];
+
+export const pinnedItems: CatalogEntry[] = PINNED_IDS.map((id) => catalog.find((e) => e.id === id)!);
+
+export function isPinned(entry: CatalogEntry): boolean {
+  return PINNED_IDS.includes(entry.id);
+}

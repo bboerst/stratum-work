@@ -1,14 +1,19 @@
 #!/usr/bin/env node
-// npm run new-visual <id> ["Title"]: scaffolds web/visuals/<id>/ (definition, settings, component, selectors, test)
-// and registers it in web/visuals/registry.ts with status "lab" (shown in development only). See web/visuals/AGENTS.md.
+// npm run new-visual <id> ["Title"] [category]: scaffolds web/visuals/<id>/ (meta, definition, settings, component,
+// selectors, test) and registers it in web/visuals/registry.ts (meta + loader) with status "lab": listed with a "lab"
+// badge. See web/visuals/AGENTS.md.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "visuals");
-const [id, titleArg] = process.argv.slice(2);
-if (!id || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id)) {
-  console.error("usage: npm run new-visual <id> [\"Title\"]   (id: lower-case words joined by '-', e.g. fee-bands)");
+const [id, titleArg, categoryArg] = process.argv.slice(2);
+// The closed category list lives in framework/categories.ts; read its ids so this script can't drift from it.
+const categories = [...readFileSync(join(root, "framework", "categories.ts"), "utf8").matchAll(/\{ id: "([a-z0-9-]+)"/g)].map((m) => m[1]);
+const category = categoryArg || categories[0];
+if (!id || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(id) || !categories.includes(category)) {
+  console.error(`usage: npm run new-visual <id> ["Title"] [category]   (id: lower-case words joined by '-', e.g. fee-bands;
+       category: one of ${categories.join(", ")}; default ${categories[0]})`);
   process.exit(1);
 }
 const dir = join(root, id);
@@ -87,17 +92,25 @@ export default function ${Pascal}({ settings, instanceKey }: VisualProps<typeof 
   );
 }
 `,
-  "index.ts": `import { Sparkles } from "lucide-react";
-import { defineVisual } from "../framework/types";
-import ${Pascal} from "./${Pascal}";
-import { ${camel}Settings } from "./settings";
+  "meta.ts": `import { Sparkles } from "lucide-react";
+import { defineVisualMeta } from "../framework/types";
 
-export default defineVisual({
+export default defineVisualMeta({
   id: "${id}",
   title: "${title.replace(/"/g, '\\"')}",
   description: "TODO: one sentence on what this shows.",
   icon: Sparkles,
   status: "lab",
+  category: "${category}",
+});
+`,
+  "index.ts": `import { defineVisual } from "../framework/types";
+import meta from "./meta";
+import ${Pascal} from "./${Pascal}";
+import { ${camel}Settings } from "./settings";
+
+export default defineVisual({
+  ...meta,
   settings: ${camel}Settings,
   component: ${Pascal},
   about: ["TODO: how to read it, and its caveats."],
@@ -122,10 +135,12 @@ for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name),
 
 const registry = join(root, "registry.ts");
 let reg = readFileSync(registry, "utf8");
-const lastImport = [...reg.matchAll(/^import .* from "\.\/[^"]+";$/gm)].pop();
-reg = reg.slice(0, lastImport.index + lastImport[0].length) + `\nimport ${camel} from "./${id}";` + reg.slice(lastImport.index + lastImport[0].length);
-reg = reg.replace(/export const visuals: VisualDefinition<any>\[\] = \[([^\]]*)\];/, (_, list) => `export const visuals: VisualDefinition<any>[] = [${list.trim() ? list.trim() + ", " : ""}${camel}];`);
+const lastImport = [...reg.matchAll(/^import .* from "\.\/[^"]+\/meta";$/gm)].pop();
+const at = lastImport.index + lastImport[0].length;
+reg = reg.slice(0, at) + `\nimport ${camel} from "./${id}/meta";` + reg.slice(at);
+reg = reg.replace(/export const visuals: VisualMeta\[\] = \[([^\]]*)\];/, (_, list) => `export const visuals: VisualMeta[] = [${list.trim() ? list.trim() + ", " : ""}${camel}];`);
+reg = reg.replace(/(export const visualLoaders: Record<string, Loader> = \{\n(?:.*\n)*?)\};/, (_, body) => `${body}  "${id}": () => import("./${id}"),\n};`);
 writeFileSync(registry, reg);
 
-console.log(`Created web/visuals/${id}/ and registered it (status "lab": listed in development only).
-Next: read web/visuals/AGENTS.md, edit selectors.ts + ${Pascal}.tsx, run npm test, open /v/${id}.`);
+console.log(`Created web/visuals/${id}/ and registered it (status "lab": listed with a "lab" badge; category "${category}").
+Next: read web/visuals/AGENTS.md, edit meta.ts, selectors.ts + ${Pascal}.tsx, run npm test, open /v/${id}.`);

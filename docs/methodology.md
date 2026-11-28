@@ -156,7 +156,9 @@ block the pool went on to mine. So the height page shows every connection's temp
 are one row, wherever they arrived: a template on the second and third connection but not the first is one row too.
 Each row lists the connections that received it, by letter (`a`, `b`, …: the pool's connections ordered by site and
 replica, as everywhere on the site), the first to receive it first, and is shown at that first copy's time with that
-connection's latency estimate. `/api/mining-notify?height=H&connections=all` returns the same; without the parameter
+connection's latency estimate. The copies agree on the transaction set and header fields, not necessarily on the
+coinbase: many pools put per-connection data there (counters, timestamps, a server marker), and the row shows the
+first copy's. `/api/mining-notify?height=H&connections=all` returns the same; without the parameter
 it is one stream per pool, as before.
 
 "Had nothing" means no template from that connection in the previous 90 seconds. Some pools go longer than 90

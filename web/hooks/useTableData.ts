@@ -438,11 +438,14 @@ export function useTableData(
       return a.timestamp.localeCompare(b.timestamp);
     });
 
-    // Merge-mining changes, per pool, in time order
+    // Merge-mining changes, per pool and connection, in time order: the rows come from all of a pool's connections
+    // (#321), each shown at the copy that arrived first, so a change is against that connection's previous row, not
+    // another connection's
     const mmStates = new Map<string, MergeMiningState>();
     for (const item of sortedData) {
-      const state = nextMergeMiningState(mmStates.get(item.pool_name), item.coinbaseRaw, mergeMiningSummaryOf(item));
-      mmStates.set(item.pool_name, state);
+      const key = `${item.pool_name}|${item.source_id ?? ''}`;
+      const state = nextMergeMiningState(mmStates.get(key), item.coinbaseRaw, mergeMiningSummaryOf(item));
+      mmStates.set(key, state);
       Object.assign(item, mergeMiningFields(state));
     }
 

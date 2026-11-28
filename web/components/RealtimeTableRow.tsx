@@ -13,6 +13,11 @@ interface RealtimeTableRowProps {
   row: SortedRow;
   /** This pool recently sent templates faster than the live display shows them (#105). */
   burst?: PoolBurst;
+  /**
+   * The connection's letter (#321): on another connection's extra row (`row.connection`), and on a pool's own row while
+   * one is below it.
+   */
+  connectionLetter?: string;
   columnsVisible: { [key: string]: boolean };
   columnWidths: { [key: string]: number };
   handleTemplateSelect: (row: SortedRow) => void;
@@ -21,25 +26,37 @@ interface RealtimeTableRowProps {
 function RealtimeTableRowComponent({
   row,
   burst,
+  connectionLetter,
   columnsVisible,
   columnWidths,
   handleTemplateSelect
 }: RealtimeTableRowProps) {
+  const extra = row.connection !== undefined;
   return (
     <TableRow
       // relative z-0: each row is its own stacking context, so the browser repaints only the rows that changed instead
       // of the whole table on every update (no visual change).
-      className="relative z-0 hover:bg-[hsl(var(--muted))] cursor-pointer"
+      className={`relative z-0 hover:bg-[hsl(var(--muted))] ${extra ? "" : "cursor-pointer"}`}
+      data-connection={row.connection}
       onClick={() => handleTemplateSelect(row)}
     >
       {columnsVisible.pool_name && (
         <TableCell
           style={{ width: columnWidths.pool_name }}
           className="p-1 truncate"
-          title={row.pool_name}
+          title={extra
+            ? `${row.pool_name}, connection ${row.connection}: its latest work matches no other connection's`
+            : connectionLetter ? `${row.pool_name}, connection ${connectionLetter}` : row.pool_name}
         >
           <div className="flex items-center justify-between">
-            <span className="truncate">{row.pool_name}</span>
+            <span className={`truncate ${extra ? "pl-3 text-muted-foreground" : ""}`}>
+              {row.pool_name}
+              {connectionLetter && (
+                <span className="ml-1 rounded-sm bg-foreground/10 px-1 align-[1px] text-[10px] leading-[14px] text-foreground/75">
+                  {connectionLetter}
+                </span>
+              )}
+            </span>
             {burst && (
               <span
                 className="ml-1 shrink-0 text-amber-600 dark:text-amber-400"

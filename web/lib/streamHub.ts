@@ -24,7 +24,7 @@ import type { Channel, ConsumeMessage } from 'amqplib';
 import { maskStreamMessage } from './connectionMask';
 import { isPoolBlacklisted } from './poolBlacklist';
 import { StreamTemplateDedup } from './streamDedup';
-import { StreamConnections } from './streamConnections';
+import { judgeArrival, StreamConnections } from './streamConnections';
 import { ConnectionRanks } from './connectionRanks';
 import { createRabbitmqChannel, RABBITMQ_EXCHANGES, type RabbitMQConnection } from './rabbitmq';
 
@@ -231,16 +231,10 @@ export class StreamHub {
     }
     if (m === null) return;
     // Only templates (published without a `type`); blocks and other events pass as before.
-    // A template the dedup drops as an exact copy of one already forwarded is shown work: never another connection's.
-    const copiesBefore = this.dedup.dropped;
-    if (m.parsed && typeof m.parsed.pool_name === 'string' && m.parsed.type === undefined && !this.dedup.accept(m.parsed)) {
-      m.skip = true;
-    }
-    const copyOfShown = this.dedup.dropped > copiesBefore;
     if (m.parsed && typeof m.parsed.pool_name === 'string' && m.parsed.type === undefined) {
-      if (!m.skip) this.remember(m.parsed.pool_name, m);
       const now = Date.now();
-      this.connections.observe(m.parsed, m.data, !m.skip, now, copyOfShown);
+      if (judgeArrival(this.dedup, this.connections, m.parsed, m.data, now)) m.skip = true;
+      if (!m.skip) this.remember(m.parsed.pool_name, m);
       if (now - this.judgedAt >= CONNECTIONS_TICK_MS) this.judgeConnections(now);
     }
     for (const v of this.viewers) {

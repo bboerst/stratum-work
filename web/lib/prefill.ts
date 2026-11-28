@@ -6,6 +6,7 @@
 import { fetchWithRetry } from './fetchRetry';
 import { timestampMicros } from './templateBuffer';
 import type { StratumV1Data } from './types';
+import type { PrefillConnections } from './connectionRows';
 
 /** The widest window the timing chart offers (its time-window control stops at 300 s). */
 export const PREFILL_WINDOW_MS = 300_000;
@@ -88,17 +89,21 @@ export interface PrefillTarget {
  */
 export async function prefillTemplateBuffer(
   buffer: PrefillTarget,
-  { historicalDataEnabled, fetchFn = (input, init) => fetchWithRetry(String(input), init) }: {
+  { historicalDataEnabled, fetchFn = (input, init) => fetchWithRetry(String(input), init), onConnections }: {
     historicalDataEnabled: boolean;
     fetchFn?: typeof fetch;
+    /** Asks for the per-connection state too (`?connections=all`, #321) and gets it here; the buffer never does. */
+    onConnections?: (body: PrefillConnections) => void;
   },
 ): Promise<PrefillResult> {
   if (!historicalDataEnabled) return { status: 'disabled', count: 0 };
 
-  const response = await fetchFn(PREFILL_ENDPOINT, { cache: 'no-store' });
+  const response = await fetchFn(onConnections ? `${PREFILL_ENDPOINT}?connections=all` : PREFILL_ENDPOINT, { cache: 'no-store' });
   if (!response.ok) throw new Error(`Pre-fill request failed: ${response.status}`);
-  const body = await response.json() as { enabled?: boolean; tip?: { height: number } | null; templates?: StratumV1Data[] };
+  const body = await response.json() as { enabled?: boolean; tip?: { height: number } | null; templates?: StratumV1Data[] }
+    & PrefillConnections;
   if (body.enabled === false) return { status: 'disabled', count: 0 };
+  onConnections?.({ connections: body.connections, letters: body.letters });
 
   buffer.setTip(body.tip?.height);
   const count = buffer.add(Array.isArray(body.templates) ? body.templates : []);

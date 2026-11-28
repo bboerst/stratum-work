@@ -80,6 +80,13 @@ describe('distinctConnections (the pre-fill replay)', () => {
     expect(at([a(start + 1_000, '0'), a(NOW - 5_000, '1'), b(NOW - 4_000, '2')])).toEqual([]);
   });
 
+  it('ignores rows written after its moment (they would hide the last real judgement)', () => {
+    const rows = [row(start + 1_000, 'a'), row(NOW - 60_000, 'a', { ntime: '2' }), row(NOW - 59_000, 'b', { ntime: '3' }),
+      row(NOW - 5_000, 'b', { ntime: '6' }),   // not judged yet at NOW
+      row(NOW + 6_000, 'a', { ntime: '4' })];  // written while the read ran
+    expect(distinctConnections(rows, NOW, { windowStartMs: start }).map(d => d.row.ntime)).toEqual(['3']);
+  });
+
   it('agrees with what the live stream sent for the recorded multi-source sequence', () => {
     const fx = JSON.parse(readFileSync(join(__dirname, 'fixtures', 'stream-multi-source.json'), 'utf8')) as
       { t0: number; blacklist: string; events: { at: number; kind: string; body?: Record<string, unknown> }[] };

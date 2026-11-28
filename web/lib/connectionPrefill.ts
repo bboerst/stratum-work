@@ -47,7 +47,10 @@ export function distinctConnections(rows: ConnectionKeyRow[], nowMs: number, opt
   const dedup = new StreamTemplateDedup({ silenceMs });
   const connections = new StreamConnections({ holdMs });
   connections.reset(opts.windowStartMs);
+  // Rows after `now` (written while the read ran) aren't part of this moment: judged against it, their events would be
+  // in the future and hide the connection's last real one.
   const ordered = rows.map((row, i) => ({ row, i, at: Number(BigInt(row.received_us) / BigInt(1000)) }))
+    .filter(r => r.at <= nowMs)
     .sort((a, b) => a.at - b.at || a.i - b.i);
   const last = new Map<string, { kind: 'template' | 'copy'; index: number; at: number }>();
   const keep = (events: ReturnType<StreamConnections['tick']>) => {

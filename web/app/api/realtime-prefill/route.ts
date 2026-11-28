@@ -52,8 +52,10 @@ async function buildPrefill(nowMs: number, allConnections: boolean): Promise<Pre
   const body: PrefillResponse = { enabled: true, tip, heights, templates: maskTemplates(templates) };
   if (!allConnections) return body;
 
-  const keyRows = await getConnectionKeyRows(Math.min(...heights), Math.max(...heights), nowMs - REPLAY_MS);
-  const distinct = distinctConnections(keyRows, nowMs, { windowStartMs: nowMs - REPLAY_MS });
+  // Its own moment: the read above can take a while.
+  const at = Date.now();
+  const keyRows = await getConnectionKeyRows(Math.min(...heights), Math.max(...heights), at - REPLAY_MS);
+  const distinct = distinctConnections(keyRows, at, { windowStartMs: at - REPLAY_MS });
   const full = await getConnectionTemplates(distinct.map(d => d.row));
   const letters = new Map<string, { pool_name: string; site: string; replica: string; connection: string }>();
   for (const r of keyRows) {

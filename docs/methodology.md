@@ -165,6 +165,18 @@ hidden, and a pool's "first seen" time is the earliest arrival over all its exac
 connections got it, not when the pool sent it. Since 21 November 2026 our connections are at two sites, so first seen
 can come from either; `site_first_seen` keeps each site's own. The rules are in `db/migrations/20261116200001_one_stream_per_pool.sql`.
 
+The realtime table also shows a pool's other connections while they are on work of their own. Below the pool's row, a
+row with the connection's letter appears for each connection whose latest template matches, exactly, no template any
+other connection of the pool received within 10 seconds of it (`template_stream_lead()`). It goes away when that
+connection receives an exact copy again, when it becomes the connection the pool's row shows, or after 90 seconds
+without news (`template_stream_silence()`). The 10 seconds are a wait, not a tolerance: one template reaches a pool's
+connections in no fixed order, seconds apart in the tails, so a template can only be called distinct once the others
+had the same moment to receive it. Without the wait, rows would appear and vanish as copies arrived. The decision is
+made once on the server, as templates arrive at it (`/api/stream?connections=all`). The table starts from the same
+decision replayed over the last few minutes of stored templates (`/api/realtime-prefill?connections=all`). Exact copies
+are never shown twice. A template that matches another hidden connection's, but not the shown one's, gets no row of
+its own. That case was about 2% of hidden templates in a measurement over six heights.
+
 ## What changed between templates
 
 The timing chart labels each template with what changed since the pool's previous template. It is a judgement made

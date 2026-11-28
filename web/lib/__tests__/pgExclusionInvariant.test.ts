@@ -185,7 +185,7 @@ function cases(): Record<string, Case[]> {
       { qs: `height=${H + 1}`, aboveTip: (b: { lanes: { pool: string }[] }) => b.lanes.filter(l => l.pool === EXCLUDED) },
     ],
     // the height page's template table: full templates, so the excluded pool is left out at every height (#301)
-    'mining-notify': [{ qs: `height=${H}` }, { qs: `height=${H + 1}` }],
+    'mining-notify': [{ qs: `height=${H}` }, { qs: `height=${H + 1}` }, { qs: `height=${H}&connections=all` }],
     'pools': [{ allow: [{ path: '$[*].name', why: REFERENCE }, { path: '$[*].tag', why: REFERENCE }] }],
     'realtime-prefill': [
       {},

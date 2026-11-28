@@ -67,6 +67,9 @@ describe.skipIf(!enabled)('Postgres template reads with collector replicas', () 
     await insert('ci/b', 32.0, h, 'b4', 'ff', 150, 'b4', 70, 'app');
     await insert('ci/b', 5.0, h, 'b8', 'bb', 105, 'b2');      // its own job, ci/a active: hidden (secondary stream)
     await insert('ci/b', 200.0, h, 'b9', 'cc', 300, 'b3');    // ci/a silent for 170 s: shown (gap fill)
+    // a job on ci/b and ci2/a but never on ci/a (ci/a active): hidden from R1; one row in R1c
+    await insert('ci/b', 40.0, h, 'b5', '99', 160, 'b5');
+    await insert('ci2/a', 40.2, h, 'c5', '99', 160, 'c5');
     // one collector: a re-send with a new ntime and an exact repeat are all kept
     await insert('single', 1.0, h + 1, 's1', 'aa', 100, 'e1');
     await insert('single', 2.0, h + 1, 's2', 'aa', 101, 'e2');
@@ -84,7 +87,7 @@ describe.skipIf(!enabled)('Postgres template reads with collector replicas', () 
   });
 
   // id = <source_id>-<own µs>-<keyed hash of the job id>: the job id is found back among the ones inserted
-  const JOBS = ['a1', 'a2', 'a3', 'a4', 'b4', 'b7', 'b8', 'b9', 'c3', 'c4', 's1', 's2', 's3', 'oa', 'ob'];
+  const JOBS = ['a1', 'a2', 'a3', 'a4', 'b4', 'b5', 'b7', 'b8', 'b9', 'c3', 'c4', 'c5', 's1', 's2', 's3', 'oa', 'ob'];
   const jobId = (t: { id: string }) => {
     const [s, u, x] = t.id.split('-');
     return JOBS.find(j => templateIdSuffix(s, u, j) === x);
@@ -107,6 +110,25 @@ describe.skipIf(!enabled)('Postgres template reads with collector replicas', () 
     expect(got[0].id).toBe(idOf(sid['ci/a'], us(0.020), 'a1'));   // own receive time in the id
     // each row names its connection as the live stream does (change detection tells connections apart by it)
     expect(got.map(t => `${t.site}/${t.replica}`)).toEqual(['ci/a', 'ci/a', 'ci/a', 'ci/a', `ci/b`]);
+  });
+
+  it('R1c: every connection, exact copies once across all of them, at the earliest copy, with its connections', async () => {
+    const got = await pg.templatesAtHeightAllConnections(h);
+    // connections ranked by (site, replica): ci/a = a, ci/b = b, ci2/a = c
+    expect(got.map(t => [jobId(t), t.conns, t.timestamp, t.lat_ms, t.lat_m])).toEqual([
+      ['b7', ['b', 'a'], hexNs(0.010), 10, 'app'],      // a1's earlier copy on b: shown, with its own estimate
+      ['c3', ['c'], hexNs(0.015), 15, 'tcp'],          // the same job with another ntime: its own row (no tolerance)
+      ['b8', ['b'], hexNs(5.0), 5000, 'tcp'],          // b's own job, hidden from R1 (secondary stream)
+      ['a2', ['a'], hexNs(30.0), 30000, 'tcp'],        // a re-send with a new ntime: its own row
+      ['c4', ['c', 'a'], hexNs(30.5), null, null],     // first on c, which has no estimate: none
+      ['a4', ['a', 'b'], hexNs(32.0), 7, 'tcp'],       // the same µs on a and b: the lower-ranked connection first
+      ['b5', ['b', 'c'], hexNs(40.0), 40000, 'tcp'],   // on b and c, never on a: one row
+      ['b9', ['b'], hexNs(200.0), 200000, 'tcp'],      // gap fill
+    ]);
+    // nothing but exact copies is left out: every row in the window is in exactly one group
+    expect(got.reduce((n, t) => n + (t.conns?.length ?? 0), 0)).toBe(12);
+    // the default read is unchanged, and has no conns
+    expect((await pg.templatesAtHeight(h)).every(t => t.conns === undefined)).toBe(true);
   });
 
   it('R1: one collector per pool returns the raw rows', async () => {

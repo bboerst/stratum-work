@@ -12,6 +12,7 @@
  */
 import { stripJobIds, templateIdSuffix } from '../connectionMask';
 import { formatMiningPool, type MiningPool } from './mining-pool';
+import { connectionLabel } from '../parentKind';
 
 /** A template as the API returns it: stratum's hex strings, `timestamp` = receive time as hex nanoseconds. */
 export interface MiningNotify {
@@ -38,6 +39,8 @@ export interface MiningNotify {
   extranonce2_length: number;
   lat_ms: number | null;
   lat_m: string | null;
+  /** Every-connection reads (#321): the connections that received an exact copy, earliest first (`a`, `b`, …). */
+  conns?: string[];
 }
 
 // node-postgres returns bytea as Buffer, bigint as a string, real as a number.
@@ -64,6 +67,7 @@ export interface TemplateRow {
   latency_method?: string | null;
   first_seen_latency_ms?: number | null;    // templates_dedup: the estimate of the copy that set first_seen
   first_seen_latency_method?: string | null;
+  conns?: number[] | null;        // templatesAtHeightAllConnections: the copies' connection ranks, earliest first
 }
 
 export interface BlockRow {
@@ -159,6 +163,7 @@ export function templateRowToMiningNotify(row: TemplateRow): MiningNotify {
     extranonce2_length: row.extranonce2_length,
     lat_ms: (firstSeen ? row.first_seen_latency_ms : row.latency_ms) ?? null,
     lat_m: (firstSeen ? row.first_seen_latency_method : row.latency_method) ?? null,
+    ...(Array.isArray(row.conns) ? { conns: row.conns.map(connectionLabel) } : {}),
   };
 }
 

@@ -52,6 +52,16 @@ describe('POOL_BLACKLIST is live-only', () => {
     for (const h of [TIP - 500, TIP, TIP + 1]) expect(pools((await get(`?height=${h}`)).body)).toEqual(['P']);
   });
 
+  // Every connection's templates (#321): the same rule, and the parameter reaches the read
+  it('/api/mining-notify?connections=all: leaves the pool out at every height, asks for every connection', async () => {
+    const get = await load('mining-notify', TIP);
+    for (const h of [TIP - 500, TIP, TIP + 1]) expect(pools((await get(`?height=${h}&connections=all`)).body)).toEqual(['P']);
+    const { getMiningNotifyByHeight } = await import('../db/mining-notify');
+    expect(vi.mocked(getMiningNotifyByHeight)).toHaveBeenLastCalledWith(TIP + 1, 'all');
+    await get(`?height=${TIP}&connections=bogus`);
+    expect(vi.mocked(getMiningNotifyByHeight)).toHaveBeenLastCalledWith(TIP, 'one');
+  });
+
   it('/api/pools: every pool definition (reference data, not live work)', async () => {
     const get = await load('pools', TIP);
     expect(pools((await get()).body)).toEqual(['P', 'Hidden']);

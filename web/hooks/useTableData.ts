@@ -346,7 +346,8 @@ export function useTableData(
       setIsFiltering(true);
       setIsLoading(true);
 
-      fetch(`/api/mining-notify?height=${filterBlockHeight}`)
+      // Every connection's templates (#321): a pool's other connections can carry work the first one doesn't.
+      fetch(`/api/mining-notify?height=${filterBlockHeight}&connections=all`)
         .then(res => res.json())
         .then(data => {
           if (Array.isArray(data)) {
@@ -383,6 +384,7 @@ export function useTableData(
         replica: item.replica,
         lat_ms: item.lat_ms,
         lat_m: item.lat_m,
+        conns: item.conns,
       };
       try {
         const firstTx = computeFirstTransaction(item.merkle_branches);

@@ -35,6 +35,7 @@ export default function RealtimeTableSettings({
     { key: "clean_jobs", label: "Clean Jobs" },
     { key: "first_transaction", label: "First Tx" },
     { key: "fee_rate", label: "Fee Rate" },
+    { key: "conns", label: "Conns (block heights)" },
     { key: "version", label: "Version" },
     { key: "nbits", label: "Nbits" },
     { key: "coinbaseRaw", label: "Coinbase RAW" },

@@ -148,8 +148,16 @@ page still shows every row at a height, whenever it was received.
 
 Each pool can be collected over more than one connection, from separate machines, so a dropped connection or a
 restart doesn't leave a gap. Some pools send every connection its own job stream, so showing all of them would double
-that pool's templates. The views show one connection's stream per pool, and another connection's templates only while
-that one had nothing, for example during a reconnect.
+that pool's templates. The live views show one connection's stream per pool, and another connection's templates only
+while that one had nothing, for example during a reconnect.
+
+A pool's other connections often carry work the shown one doesn't: other transaction sets, and sometimes the set of a
+block the pool went on to mine. So the height page shows every connection's templates. Exact copies (the rule below)
+are one row, wherever they arrived: a template on the second and third connection but not the first is one row too.
+Each row lists the connections that received it, by letter (`a`, `b`, …: the pool's connections ordered by site and
+replica, as everywhere on the site), the first to receive it first, and is shown at that first copy's time with that
+connection's latency estimate. `/api/mining-notify?height=H&connections=all` returns the same; without the parameter
+it is one stream per pool, as before.
 
 "Had nothing" means no template from that connection in the previous 90 seconds. Some pools go longer than 90
 seconds between templates, and one template often reaches our connections at different times: for many pools by more

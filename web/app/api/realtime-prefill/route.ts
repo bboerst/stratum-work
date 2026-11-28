@@ -52,6 +52,17 @@ async function buildPrefill(nowMs: number, allConnections: boolean): Promise<Pre
   const body: PrefillResponse = { enabled: true, tip, heights, templates: maskTemplates(templates) };
   if (!allConnections) return body;
 
+  try {
+    return { ...body, ...await connectionState(heights) };
+  } catch (err) {
+    // The extra rows are an addition: without them the realtime views still start as before. Absent (not empty), so
+    // the browser keeps the rows it has instead of reading "none".
+    console.error("Error building the pre-fill's connection state:", err instanceof Error ? err.message : err);
+    return body;
+  }
+}
+
+async function connectionState(heights: number[]): Promise<Pick<PrefillResponse, 'connections' | 'letters'>> {
   // Its own moment: the read above can take a while.
   const at = Date.now();
   const keyRows = await getConnectionKeyRows(Math.min(...heights), Math.max(...heights), at - REPLAY_MS);
@@ -72,7 +83,7 @@ async function buildPrefill(nowMs: number, allConnections: boolean): Promise<Pre
     if (!t) continue;
     connections.push({ connection: connectionLabel(d.row.conn), age_ms: Math.round(d.ageMs), template: t });
   }
-  return { ...body, connections: maskTemplates(connections.map(c => c.template)).map((template, i) =>
+  return { connections: maskTemplates(connections.map(c => c.template)).map((template, i) =>
     ({ ...connections[i], template })), letters: [...letters.values()] };
 }
 

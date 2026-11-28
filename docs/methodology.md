@@ -175,7 +175,7 @@ had the same moment to receive it. Without the wait, rows would appear and vanis
 made once on the server, as templates arrive at it (`/api/stream?connections=all`). The table starts from the same
 decision replayed over the last few minutes of stored templates (`/api/realtime-prefill?connections=all`). Exact copies
 are never shown twice. A template that matches another hidden connection's, but not the shown one's, gets no row of
-its own. That case was about 2% of hidden templates in a measurement over six heights.
+its own.
 
 ## What changed between templates
 

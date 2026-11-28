@@ -51,6 +51,19 @@ describe('ConnectionRows', () => {
     expect([...r.byPool().keys()].sort()).toEqual(['P', 'Q']);
   });
 
+  it('after a gap, a pre-fill drops rows it no longer lists (their notice was missed)', () => {
+    const r = new ConnectionRows();
+    r.applyStream({ type: 'connection_template', connection: 'b', data: tpl('P', 'b') }, 0);
+    r.applyStream({ type: 'connection_template', connection: 'c', data: tpl('P', 'c') }, 0);
+    r.applyPrefill({ connections: [] }, 1_000);   // same live run: the stream's rows stay
+    expect(r.byPool().get('P')!.length).toBe(2);
+    r.gap();
+    r.applyPrefill({ connections: [{ connection: 'c', age_ms: 0, template: tpl('P', 'c', '02') }] }, 2_000);
+    expect(r.byPool().get('P')!.map(x => [x.connection, x.data.ntime])).toEqual([['c', '02']]);
+    r.applyPrefill({}, 3_000);                    // a response without the state changes nothing
+    expect(r.byPool().get('P')!.length).toBe(1);
+  });
+
   it('orders letters as connectionLabel does', () => {
     expect(['c27', 'b', 'z', 'a'].sort(compareLetters)).toEqual(['a', 'b', 'z', 'c27']);
   });

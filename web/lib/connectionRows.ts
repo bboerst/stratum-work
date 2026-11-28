@@ -67,15 +67,26 @@ export class ConnectionRows {
       if (typeof l.pool_name === 'string' && typeof l.site === 'string' && typeof l.replica === 'string'
         && typeof l.connection === 'string') this.learn(l.pool_name, l.site, l.replica, l.connection);
     }
-    for (const c of body.connections ?? []) {
+    if (!Array.isArray(body.connections)) return;   // no per-connection state in this response: keep the rows
+    const listed = new Set<string>();
+    for (const c of body.connections) {
       const data = c.template as StratumV1Data | undefined;
       if (typeof c.connection !== 'string' || !data || typeof data.pool_name !== 'string') continue;
       const age = typeof c.age_ms === 'number' && Number.isFinite(c.age_ms) ? Math.max(0, c.age_ms) : 0;
       if (age > this.silenceMs) continue;
       const k = key(data.pool_name, c.connection);
+      listed.add(k);
       if (this.spoken.has(k)) continue;
       this.rows.set(k, { pool_name: data.pool_name, connection: c.connection, data, seenAt: now - age });
       this.version += 1;
+    }
+    // A row the pre-fill doesn't list, and the stream hasn't spoken about since the last gap, has ended (its notice
+    // was missed during the gap).
+    for (const [k] of this.rows) {
+      if (!listed.has(k) && !this.spoken.has(k)) {
+        this.rows.delete(k);
+        this.version += 1;
+      }
     }
   }
 

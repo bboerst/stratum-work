@@ -139,6 +139,9 @@ export function useTableData(
     const extraKeys = new Set(stratumV1Data.filter(d => d.connection).map(realtimeRowKey));
     for (const k of latestPoolDataRef.current.keys()) {
       if (k.includes('\0') && !extraKeys.has(k)) {
+        // Forgotten as processed too, so the same row is folded in again if it comes back (a pool shown again)
+        const gone = latestPoolDataRef.current.get(k);
+        if (gone) processedTemplates.current.delete(gone);
         latestPoolDataRef.current.delete(k);
         poolCoinbaseMap.current.delete(k);
         mergeMiningByPool.current.delete(k);

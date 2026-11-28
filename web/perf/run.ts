@@ -81,16 +81,27 @@ function parseArgs(argv: string[]): Options {
  * It also answers what history holds, as a database fed by the same collectors would: the fixture's templates up to
  * the moment the stream connected, plus every template the stream has sent, a second after sending it. (History that
  * never contains what the stream sent would keep every gap between the two open, and the page re-reading it.)
+ *
+ * With `?connections=all` (#321) it also sends another connection's work: every third pool has a second connection,
+ * `b`, which follows each of its pool's templates with a template of its own (other branches), and every fourth time
+ * an exact copy notice instead, about the extra messages the real stream adds. History then holds each such
+ * connection's last word too, so a re-read agrees with what the stream said.
  */
 function startReplay(fixture: Fixture, rate: number, blockAfterS: number) {
   const clients = new Set<http.ServerResponse>();
   // One page is measured at a time: the open connection's start and what it has sent.
   let connectedAt: number | null = null;
   let sentLog: { at: number; t: ReturnType<Fixture["template"]> }[] = [];
-  const history = (nowS: number) => {
+  // Each second connection's last word: its own template (and when), or null after a copy notice.
+  let connectionLog = new Map<string, { at: number; t: ReturnType<Fixture["template"]> | null }>();
+  const history = (nowS: number, connections: boolean) => {
     const base = fixture.prefill(Math.min(nowS, connectedAt ?? nowS));
     const sent = sentLog.filter((e) => e.at <= nowS - 1).map((e) => e.t);
-    return { ...base, templates: [...base.templates, ...sent] };
+    const body = { ...base, templates: [...base.templates, ...sent] };
+    if (!connections) return body;
+    const rows = [...connectionLog.values()].filter((e) => e.t && e.at <= nowS - 1 && nowS - e.at <= 90);
+    return { ...body, connections: rows.map((e) => ({ connection: "b", age_ms: Math.round((nowS - e.at) * 1000), template: e.t })),
+      letters: rows.map((e) => ({ pool_name: e.t!.pool_name, site: "s1", replica: "b", connection: "b" })) };
   };
   const server = http.createServer((req, res) => {
     res.writeHead(200, {
@@ -103,9 +114,23 @@ function startReplay(fixture: Fixture, rate: number, blockAfterS: number) {
     const started = Date.now() / 1000;
     connectedAt = started;
     sentLog = [];
-    const send = (t: ReturnType<Fixture["template"]>) => {
-      sentLog.push({ at: Date.now() / 1000, t });
+    connectionLog = new Map();
+    const connections = new URL(req.url ?? "/", "http://x").searchParams.get("connections") === "all";
+    let extra = 0;
+    const send = (t: ReturnType<Fixture["template"]>, poolIndex: number) => {
+      const at = Date.now() / 1000;
+      sentLog.push({ at, t });
       res.write(`data: ${JSON.stringify(t)}\n\n`);
+      if (!connections || poolIndex % 3 !== 0) return;
+      if (++extra % 4 === 0) {
+        connectionLog.set(t.pool_name, { at, t: null });
+        res.write(`data: ${JSON.stringify({ type: "connection_copy", pool_name: t.pool_name, connection: "b", height: t.height })}\n\n`);
+      } else {
+        const own = { ...t, merkle_branches: [t.merkle_branches[0].split("").reverse().join(""), ...t.merkle_branches.slice(1)],
+          site: "s1", replica: "b" };
+        connectionLog.set(t.pool_name, { at, t: own });
+        res.write(`data: ${JSON.stringify({ type: "connection_template", connection: "b", data: own })}\n\n`);
+      }
     };
     let sent = 0;
     let blockDone = false;
@@ -115,10 +140,10 @@ function startReplay(fixture: Fixture, rate: number, blockAfterS: number) {
       const height = fixture.tipAt(now) + 1 + (elapsed >= blockAfterS ? 1 : 0);
       if (elapsed >= blockAfterS && !blockDone) {
         blockDone = true;
-        for (let i = 0; i < fixture.opts.pools; i++) send({ ...fixture.template(i, height, now), clean_jobs: true });
+        for (let i = 0; i < fixture.opts.pools; i++) send({ ...fixture.template(i, height, now), clean_jobs: true }, i);
       }
       const due = Math.floor(elapsed * rate);
-      for (; sent < due; sent++) send(fixture.template(sent % fixture.opts.pools, height, now));
+      for (; sent < due; sent++) send(fixture.template(sent % fixture.opts.pools, height, now), sent % fixture.opts.pools);
     }, 50);
     clients.add(res);
     req.on("close", () => {
@@ -127,7 +152,7 @@ function startReplay(fixture: Fixture, rate: number, blockAfterS: number) {
       connectedAt = null;
     });
   });
-  return new Promise<{ url: string; close: () => void; history: (nowS: number) => ReturnType<typeof history> }>((resolve) =>
+  return new Promise<{ url: string; close: () => void; history: (nowS: number, connections: boolean) => ReturnType<typeof history> }>((resolve) =>
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address() as AddressInfo;
       resolve({
@@ -180,7 +205,7 @@ interface Target {
 
 async function measure(
   browser: Browser, o: Options, t: Target, fixture: Fixture,
-  { url: streamUrl, history }: { url: string; history: (nowS: number) => ReturnType<Fixture["prefill"]> }, path: string,
+  { url: streamUrl, history }: { url: string; history: (nowS: number, connections: boolean) => ReturnType<Fixture["prefill"]> }, path: string,
 ): Promise<PageMetrics> {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page: Page = await ctx.newPage();
@@ -198,7 +223,7 @@ async function measure(
         t.lookups.tx++;
         return json({ enabled: true, supported: true, txs: syntheticTxs(url.searchParams.get("txids") ?? "") });
       case "/api/realtime-prefill":
-        return json(history(nowS));
+        return json(history(nowS, url.searchParams.get("connections") === "all"));
       case "/api/blocks":
         return json(fixture.blocks(nowS, Math.min(Number(url.searchParams.get("n") ?? 20), 50)));
       case "/api/analysis-data":

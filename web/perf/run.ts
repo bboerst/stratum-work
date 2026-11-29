@@ -31,6 +31,8 @@ interface Options {
   compareOut: string;
   /** Write CPU profiles of each page's load and stream phases to <dir>/<page>-{load,stream}.cpuprofile (Chrome DevTools). */
   profile?: string;
+  /** Turn the realtime table's "Connections: All" setting on (#321) before each page loads. */
+  connectionsAll: boolean;
 }
 
 function parseArgs(argv: string[]): Options {
@@ -42,6 +44,7 @@ function parseArgs(argv: string[]): Options {
     streamSeconds: 30,
     rate: 10,
     cpu: 4,
+    connectionsAll: false,
     out: "perf-results.json",
     compareOut: "perf-compare.json",
   };
@@ -58,6 +61,7 @@ function parseArgs(argv: string[]): Options {
     else if (k === "--stream") o.streamSeconds = Number(take());
     else if (k === "--rate") o.rate = Number(take());
     else if (k === "--cpu") o.cpu = Number(take());
+    else if (k === "--connections-all") o.connectionsAll = true;
     else if (k === "--out") o.out = take();
     else if (k === "--markdown") o.markdown = take();
     else if (k === "--compare") o.compare = take();
@@ -210,6 +214,7 @@ async function measure(
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page: Page = await ctx.newPage();
   await page.addInitScript(INIT);
+  if (o.connectionsAll) await page.addInitScript(() => { try { localStorage.setItem("connectionsAll", "true"); } catch {} });
   await page.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
     if (url.hostname === "mempool.space") t.lookups.mempoolSpace++;

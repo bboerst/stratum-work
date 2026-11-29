@@ -90,6 +90,13 @@ export class ConnectionRows {
     }
   }
 
+  /** Forget every row (the view stopped asking for them). Letters are kept. */
+  clear(): void {
+    if (this.rows.size) this.version += 1;
+    this.rows.clear();
+    this.spoken.clear();
+  }
+
   /** Messages were missed: the next pre-fill is trusted again for every connection. */
   gap(): void {
     this.spoken.clear();

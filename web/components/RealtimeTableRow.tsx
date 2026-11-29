@@ -18,6 +18,11 @@ interface RealtimeTableRowProps {
    * one is below it.
    */
   connectionLetter?: string;
+  /**
+   * On another connection's extra row: its pool's row. Cells equal to the pool row's are left blank, so the row shows
+   * only what this connection's work changes.
+   */
+  base?: SortedRow;
   columnsVisible: { [key: string]: boolean };
   columnWidths: { [key: string]: number };
   handleTemplateSelect: (row: SortedRow) => void;
@@ -27,11 +32,17 @@ function RealtimeTableRowComponent({
   row,
   burst,
   connectionLetter,
+  base,
   columnsVisible,
   columnWidths,
   handleTemplateSelect
 }: RealtimeTableRowProps) {
   const extra = row.connection !== undefined;
+  // Extra rows show only cells that differ from the pool row (Time Received always: it's this connection's).
+  const valueOf = (k: string) => JSON.stringify(k === 'fee_rate' ? row.feeRateComputed : (row as unknown as Record<string, unknown>)[k]);
+  const baseOf = (k: string) => JSON.stringify(k === 'fee_rate' ? base?.feeRateComputed : (base as unknown as Record<string, unknown> | undefined)?.[k]);
+  const show = (k: string) => !base || k === 'timestamp' || valueOf(k) !== baseOf(k);
+  const blank = (k: string) => <TableCell style={{ width: columnWidths[k] }} className="p-1" />;
   return (
     <TableRow
       // relative z-0: each row is its own stacking context, so the browser repaints only the rows that changed instead
@@ -71,7 +82,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
-      {columnsVisible.height && (
+      {columnsVisible.height && (!show('height') ? blank('height') :
         <TableCell
           style={{ width: columnWidths.height }}
           className="p-1 truncate"
@@ -80,7 +91,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
-      {columnsVisible.prev_hash && (
+      {columnsVisible.prev_hash && (!show('prev_hash') ? blank('prev_hash') :
         <TableCell
           style={{ width: columnWidths.prev_hash }}
           className="p-1"
@@ -92,7 +103,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
-      {columnsVisible.coinbaseScriptASCII && (
+      {columnsVisible.coinbaseScriptASCII && (!show('coinbaseScriptASCII') ? blank('coinbaseScriptASCII') :
         <TableCell
           style={{ width: columnWidths.coinbaseScriptASCII }}
           className="p-1 truncate"
@@ -102,7 +113,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
-      {columnsVisible.clean_jobs && (
+      {columnsVisible.clean_jobs && (!show('clean_jobs') ? blank('clean_jobs') :
         <TableCell
           style={{ width: columnWidths.clean_jobs }}
           className="p-1 truncate"
@@ -111,7 +122,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
-      {columnsVisible.first_transaction && (
+      {columnsVisible.first_transaction && (!show('first_transaction') ? blank('first_transaction') :
         <TableCell
           style={{ width: columnWidths.first_transaction }}
           className="p-1 truncate"
@@ -137,7 +148,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
-      {columnsVisible.fee_rate && (
+      {columnsVisible.fee_rate && (!show('fee_rate') ? blank('fee_rate') :
         <TableCell
           style={{ width: columnWidths.fee_rate }}
           className="p-1 truncate"
@@ -154,7 +165,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
-      {columnsVisible.version && (
+      {columnsVisible.version && (!show('version') ? blank('version') :
         <TableCell
           style={{ width: columnWidths.version }}
           className="p-1 truncate"
@@ -163,7 +174,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
 
-      {columnsVisible.nbits && (
+      {columnsVisible.nbits && (!show('nbits') ? blank('nbits') :
         <TableCell
           style={{ width: columnWidths.nbits }}
           className="p-1 truncate"
@@ -172,7 +183,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
-      {columnsVisible.coinbaseRaw && (
+      {columnsVisible.coinbaseRaw && (!show('coinbaseRaw') ? blank('coinbaseRaw') :
         <TableCell
           style={{ width: columnWidths.coinbaseRaw }}
           className="p-1 truncate"
@@ -181,7 +192,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
-      {columnsVisible.timestamp && (
+      {columnsVisible.timestamp && (!show('timestamp') ? blank('timestamp') :
         <TableCell
           style={{ width: columnWidths.timestamp }}
           className="p-1 truncate"
@@ -191,7 +202,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
-      {columnsVisible.ntime && (
+      {columnsVisible.ntime && (!show('ntime') ? blank('ntime') :
         <TableCell
           style={{ 
             width: columnWidths.ntime,
@@ -215,6 +226,7 @@ function RealtimeTableRowComponent({
         const branchValue = row.merkle_branches
           ? row.merkle_branches[i] || ""
           : "";
+        if (base && branchValue === (base.merkle_branches?.[i] ?? "")) return <TableCell key={i} className="p-1" />;
         return (
           <TableCell
             key={i}
@@ -227,7 +239,7 @@ function RealtimeTableRowComponent({
         );
       })}
       
-      {columnsVisible.coinbase_outputs && (
+      {columnsVisible.coinbase_outputs && (!show('coinbase_outputs') ? blank('coinbase_outputs') :
         <TableCell
           className="p-1 truncate text-black"
           style={{
@@ -275,7 +287,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
-      {columnsVisible.coinbaseOutputValue && (
+      {columnsVisible.coinbaseOutputValue && (!show('coinbaseOutputValue') ? blank('coinbaseOutputValue') :
         <TableCell
           style={{ width: columnWidths.coinbaseOutputValue }}
           className="p-1 truncate"
@@ -286,7 +298,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
 
-      {columnsVisible.mergeMining && (
+      {columnsVisible.mergeMining && (!show('mergeMining') ? blank('mergeMining') :
         <TableCell
           style={{ width: columnWidths.mergeMining }}
           className="p-1 truncate"
@@ -296,7 +308,7 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
 
-      {columnsVisible.mergeMiningChange && (
+      {columnsVisible.mergeMiningChange && (!show('mergeMiningChange') ? blank('mergeMiningChange') :
         <TableCell
           style={{ width: columnWidths.mergeMiningChange }}
           className={`p-1 truncate ${row.mergeMiningSetChanged ? "text-amber-600 dark:text-amber-400 font-semibold" : ""}`}

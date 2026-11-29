@@ -188,6 +188,12 @@ export default function RealtimeTable({
     }
     return out;
   }, [isFiltering, visibleRows, rows, sortData, isPoolVisible]);
+  // Each extra row's pool row, for showing only the cells that differ.
+  const baseRows = useMemo(() => {
+    const out = new Map<string, SortedRow>();
+    for (const r of displayedRows) if (!r.connection) out.set(r.pool_name, r);
+    return out;
+  }, [displayedRows]);
   // The letter on a pool's own row, shown only while it has another connection's row below it.
   const poolLetters = useMemo(() => {
     const out = new Map<string, string>();
@@ -302,6 +308,7 @@ export default function RealtimeTable({
         columnsVisible={columnsVisible}
         toggleColumn={toggleColumn}
         latencySettingKey={effectiveLatencySettingKey}
+        connectionsSetting={!filterBlockHeight}
       />
 
       {/* The Table */}
@@ -323,6 +330,7 @@ export default function RealtimeTable({
               row={row}
               burst={row.connection ? undefined : burstsByPool?.[row.pool_name]}
               connectionLetter={row.connection ?? (isFiltering ? undefined : poolLetters.get(row.pool_name))}
+              base={row.connection ? baseRows.get(row.pool_name) : undefined}
               columnsVisible={columnsVisible}
               columnWidths={columnWidths}
               handleTemplateSelect={handleTemplateSelect}

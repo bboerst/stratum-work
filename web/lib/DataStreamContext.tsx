@@ -36,7 +36,14 @@ const DataStreamContext = createContext<DataStreamContextType | undefined>(undef
 export type StreamStatusContextType = Pick<
   DataStreamContextType,
   "isConnected" | "paused" | "setPaused" | "setDataTypes" | "activeDataTypes" | "burstsByPool"
->;
+> & {
+  /** The realtime table's "Connections: All" setting (#321): off by default, kept in this browser. */
+  allConnections: boolean;
+  setAllConnections: (on: boolean) => void;
+};
+
+/** localStorage key of the "Connections: All" setting. */
+const ALL_CONNECTIONS_KEY = "connectionsAll";
 
 const StreamStatusContext = createContext<StreamStatusContextType | undefined>(undefined);
 
@@ -126,7 +133,25 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
     }
   }, [buffer]);
 
-  // Other connections' distinct work (?connections=all): its own store, published on a timer.
+  // Other connections' distinct work (?connections=all, only while the setting is on): its own store, published on a
+  // timer.
+  // Read once on the client (nothing rendered depends on it before the stream and pre-fill have data).
+  const [allConnections, setAllConnectionsState] = useState(() => {
+    try {
+      return typeof window !== "undefined" && localStorage.getItem(ALL_CONNECTIONS_KEY) === "true";
+    } catch {
+      return false;   // storage unavailable: off
+    }
+  });
+  const allConnectionsRef = useRef(false);
+  const setAllConnections = useCallback((on: boolean) => {
+    setAllConnectionsState(on);
+    try {
+      localStorage.setItem(ALL_CONNECTIONS_KEY, on ? "true" : "false");
+    } catch {
+      // storage unavailable: this page only
+    }
+  }, []);
   const [connectionRows] = useState(() => new ConnectionRows());
   const letterOf = useCallback(
     (pool: string, site?: string, replica?: string) => connectionRows.letterOf(pool, site, replica), [connectionRows]);
@@ -158,7 +183,9 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const backfill = new GapBackfill({
       read: async () => {
-        await prefillTemplateBuffer(buffer, { historicalDataEnabled: true, onConnections: onPrefillConnections });
+        await prefillTemplateBuffer(buffer, {
+          historicalDataEnabled: true, onConnections: allConnectionsRef.current ? onPrefillConnections : undefined,
+        });
         publishBuffer();
       },
       pending: () => buffer.pendingGaps(PREFILL_WINDOW_MS),
@@ -216,7 +243,7 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false;
     historicalRef.current = true;
-    prefillTemplateBuffer(buffer, { historicalDataEnabled, onConnections: onPrefillConnections })
+    prefillTemplateBuffer(buffer, { historicalDataEnabled })
       .then(result => {
         if (cancelled) return;
         publishBuffer();
@@ -231,7 +258,27 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [historicalDataEnabled, buffer, publishBuffer, scheduleBackfill, onPrefillConnections]);
+  }, [historicalDataEnabled, buffer, publishBuffer, scheduleBackfill]);
+
+  // The setting turned on: read the connections' state once (the stream reconnects with ?connections=all, below);
+  // turned off: drop the rows.
+  useEffect(() => {
+    allConnectionsRef.current = allConnections;
+    if (!allConnections) {
+      connectionRows.clear();
+      return;
+    }
+    if (!historicalDataEnabled) return;
+    let cancelled = false;
+    prefillTemplateBuffer(buffer, {
+      historicalDataEnabled, onConnections: body => { if (!cancelled) onPrefillConnections(body); },
+    })
+      .then(() => { if (!cancelled) publishBuffer(); })
+      .catch(error => console.error("Error pre-filling the connections' state", error));
+    return () => {
+      cancelled = true;
+    };
+  }, [allConnections, historicalDataEnabled, buffer, connectionRows, onPrefillConnections, publishBuffer]);
 
   // Auto-resume (unpause) on page navigation
   useEffect(() => {
@@ -254,7 +301,7 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
     coalesceMs: BUFFER_NOTIFY_MS,
     onFlush: handleStreamFlush,
     onGap: handleStreamGap,
-    onConnectionMessage: handleConnectionMessage,
+    onConnectionMessage: allConnections ? handleConnectionMessage : undefined,
   });
   const { data, isConnected, clearData, filterByType, latestMessagesByPool, burstsByPool } = dataStream;
 
@@ -279,7 +326,9 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
     setDataTypes,
     activeDataTypes: dataTypes,
     burstsByPool,
-  }), [isConnected, paused, dataTypes, burstsByPool]);
+    allConnections,
+    setAllConnections,
+  }), [isConnected, paused, dataTypes, burstsByPool, allConnections, setAllConnections]);
 
   const templateBufferValue = React.useMemo<TemplateBufferSnapshot>(
     () => ({ ...bufferSnapshot, prefill }),

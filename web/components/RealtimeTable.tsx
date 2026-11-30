@@ -31,7 +31,7 @@ export default function RealtimeTable({
   
   // Pools that recently sent templates faster than the live display shows them (#105); expired by the stream hook.
   // Read from the status context, which doesn't change on every stream flush.
-  const { burstsByPool } = useStreamStatus();
+  const { burstsByPool, allConnections } = useStreamStatus();
 
   // Shared template buffer: pre-filled from history, then fed by the stream; survives switching views (#130)
   const { entries: bufferedTemplates } = useTemplateBuffer();
@@ -122,6 +122,12 @@ export default function RealtimeTable({
     setSortConfig,
     sortData
   } = useSorting(isFiltering);
+  // The Conns column (#321) has data only for a block height's templates read with "Connections: All" (every
+  // connection's, exact copies once): left out in the realtime view and with the setting off.
+  const shownColumns = useMemo(
+    () => (isFiltering && allConnections ? columnsVisible : { ...columnsVisible, conns: false }),
+    [isFiltering, allConnections, columnsVisible],
+  );
   
   // Initialize pagination
   const {
@@ -308,13 +314,13 @@ export default function RealtimeTable({
         columnsVisible={columnsVisible}
         toggleColumn={toggleColumn}
         latencySettingKey={effectiveLatencySettingKey}
-        connectionsSetting={!filterBlockHeight}
+        connectionsSetting
       />
 
       {/* The Table */}
       <Table className="w-full table-fixed">
         <RealtimeTableHeader 
-          columnsVisible={columnsVisible}
+          columnsVisible={shownColumns}
           columnWidths={columnWidths}
           handleMouseDown={handleMouseDown}
           handleSort={handleSort}
@@ -331,7 +337,7 @@ export default function RealtimeTable({
               burst={row.connection ? undefined : burstsByPool?.[row.pool_name]}
               connectionLetter={row.connection ?? (isFiltering ? undefined : poolLetters.get(row.pool_name))}
               base={row.connection ? baseRows.get(row.pool_name) : undefined}
-              columnsVisible={columnsVisible}
+              columnsVisible={shownColumns}
               columnWidths={columnWidths}
               handleTemplateSelect={handleTemplateSelect}
             />
@@ -340,7 +346,7 @@ export default function RealtimeTable({
           {/* Add a loading indicator at the bottom for infinite scrolling */}
           {isFiltering && hasMore && (
             <tr>
-              <td colSpan={Object.keys(columnsVisible).filter(key => columnsVisible[key as keyof typeof columnsVisible]).length}>
+              <td colSpan={Object.keys(shownColumns).filter(key => shownColumns[key as keyof typeof shownColumns]).length}>
                 <div ref={loadMoreRef} className="flex justify-center p-4">
                   {isLoading ? (
                     <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-gray-900 dark:border-gray-100"></div>

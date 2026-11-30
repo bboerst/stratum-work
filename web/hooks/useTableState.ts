@@ -14,6 +14,7 @@ export function useColumnVisibility() {
     clean_jobs: false,
     first_transaction: true,
     fee_rate: true,
+    conns: true,            // history only (#321)
     version: false,
     nbits: false,
     coinbaseRaw: false,
@@ -66,6 +67,7 @@ export function useColumnResizing() {
     clean_jobs: 60,
     first_transaction: 90,
     fee_rate: 50,
+    conns: 56,
     version: 60,
     nbits: 60,
     timestamp: 85,

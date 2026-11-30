@@ -35,6 +35,7 @@ export default function RealtimeTableSettings({
     { key: "clean_jobs", label: "Clean Jobs" },
     { key: "first_transaction", label: "First Tx" },
     { key: "fee_rate", label: "Fee Rate" },
+    { key: "conns", label: "Conns (block heights)" },
     { key: "version", label: "Version" },
     { key: "nbits", label: "Nbits" },
     { key: "coinbaseRaw", label: "Coinbase RAW" },
@@ -95,7 +96,7 @@ export default function RealtimeTableSettings({
         <div className="flex items-center justify-between px-2 py-1 border-b border-gray-200 dark:border-gray-700 mb-1">
           <span
             className="text-sm font-medium"
-            title="Below a pool's row, a row for each of its other connections while that connection's latest work matches no other connection's (only the cells that differ)"
+            title="All: live, a row below a pool's row for each of its other connections while that connection's latest work matches no other connection's (only the cells that differ); at a block height, every connection's templates, with the connections that received each (Conns)"
           >
             Connections
           </span>

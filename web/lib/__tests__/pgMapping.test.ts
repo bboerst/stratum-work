@@ -56,6 +56,11 @@ describe('hex encodings', () => {
 });
 
 describe('templateRowToMiningNotify', () => {
+  it('labels the connections of an every-connection read (#321), and adds none otherwise', () => {
+    expect(templateRowToMiningNotify(templateRow({ conns: [2, 1, 3] })).conns).toEqual(['b', 'a', 'c']);
+    expect('conns' in templateRowToMiningNotify(templateRow())).toBe(false);
+  });
+
   it('rebuilds the template shape', () => {
     const doc = templateRowToMiningNotify(templateRow());
     expect(doc).toEqual({

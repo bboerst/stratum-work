@@ -34,9 +34,11 @@ export async function isHeightFinal(height: number): Promise<boolean> {
 /**
  * Get mining notifications for a specific block height
  * @param height Block height
+ * @param connections 'one' (default): one stream per pool (R1); 'all': every connection's templates, exact copies
+ *   once, each with its connections (#321)
  * @returns Array of mining notifications
  */
-export async function getMiningNotifyByHeight(height: number): Promise<MiningNotify[]> {
+export async function getMiningNotifyByHeight(height: number, connections: 'one' | 'all' = 'one'): Promise<MiningNotify[]> {
   // Check the flag first
   if (!enableHistoricalData) {
     console.log('Historical data is disabled. Skipping fetch for mining notifications.');
@@ -44,7 +46,7 @@ export async function getMiningNotifyByHeight(height: number): Promise<MiningNot
   }
 
   try {
-    const cacheKey = `block_${height}`;
+    const cacheKey = connections === 'all' ? `block_all_${height}` : `block_${height}`;
     const cachedRecords = blockCache.get(cacheKey) as MiningNotify[] | undefined; // Added type assertion
 
     if (cachedRecords) {
@@ -54,7 +56,8 @@ export async function getMiningNotifyByHeight(height: number): Promise<MiningNot
     // If not in cache, fetch from database. Finality is checked first: a height that becomes final between the two
     // reads is then only cached briefly, never the other way round.
     const final = await isHeightFinal(height);
-    const records = await fetchMiningNotifyByHeight(height);
+    const records = connections === 'all' ? await pg.templatesAtHeightAllConnections(height)
+      : await fetchMiningNotifyByHeight(height);
 
     // Store in cache: for good if final, briefly otherwise
     blockCache.set(cacheKey, records, final ? undefined : { ttl: UNFINISHED_TTL_MS });

@@ -165,6 +165,21 @@ function RealtimeTableRowComponent({
         </TableCell>
       )}
       
+      {columnsVisible.conns && (
+        <TableCell
+          style={{ width: columnWidths.conns }}
+          className="p-1 truncate"
+          title={row.conns?.length ? `received on connection${row.conns.length > 1 ? "s" : ""} ${row.conns.join(", ")} (first one first)` : undefined}
+        >
+          {row.conns?.length ? (
+            <>
+              <span>{row.conns[0]}</span>
+              {row.conns.length > 1 && <span className="text-foreground/40"> {row.conns.slice(1).join(" ")}</span>}
+            </>
+          ) : null}
+        </TableCell>
+      )}
+
       {columnsVisible.version && (!show('version') ? blank('version') :
         <TableCell
           style={{ width: columnWidths.version }}

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useStreamStatus } from '@/lib/DataStreamContext';
 import { StratumV1Data, StreamDataType } from '@/lib/types';
 import { SortedRow, SortConfig, SortDirection } from '@/types/tableTypes';
 import { formatCoinbaseRaw } from '@/utils/formatters';
@@ -67,6 +68,7 @@ export function useTableData(
   latencySettingKey: TimingVisualKey = 'table'
 ) {
   const [latencyAdjusted] = useLatencyAdjusted(latencySettingKey);
+  const { allConnections } = useStreamStatus();
 
   // State for the table rows
   const [rows, setRows] = useState<StratumV1Data[]>([]);
@@ -346,7 +348,9 @@ export function useTableData(
       setIsFiltering(true);
       setIsLoading(true);
 
-      fetch(`/api/mining-notify?height=${filterBlockHeight}`)
+      // With the table's "Connections: All" setting, every connection's templates (#321): a pool's other connections
+      // can carry work the first one doesn't. Otherwise one stream per pool, as before.
+      fetch(`/api/mining-notify?height=${filterBlockHeight}${allConnections ? '&connections=all' : ''}`)
         .then(res => res.json())
         .then(data => {
           if (Array.isArray(data)) {
@@ -364,7 +368,7 @@ export function useTableData(
       // Reset to realtime data if no filterBlockHeight
       setIsFiltering(false);
     }
-  }, [filterBlockHeight]);
+  }, [filterBlockHeight, allConnections]);
 
   // Derive SortedRows from the fetched historical records. Re-runs when the
   // records arrive or the latency-adjusted toggle flips — no network involved.
@@ -383,6 +387,7 @@ export function useTableData(
         replica: item.replica,
         lat_ms: item.lat_ms,
         lat_m: item.lat_m,
+        conns: item.conns,
       };
       try {
         const firstTx = computeFirstTransaction(item.merkle_branches);
@@ -436,11 +441,14 @@ export function useTableData(
       return a.timestamp.localeCompare(b.timestamp);
     });
 
-    // Merge-mining changes, per pool, in time order
+    // Merge-mining changes, per pool and connection, in time order: the rows come from all of a pool's connections
+    // (#321), each shown at the copy that arrived first, so a change is against that connection's previous row, not
+    // another connection's
     const mmStates = new Map<string, MergeMiningState>();
     for (const item of sortedData) {
-      const state = nextMergeMiningState(mmStates.get(item.pool_name), item.coinbaseRaw, mergeMiningSummaryOf(item));
-      mmStates.set(item.pool_name, state);
+      const key = `${item.pool_name}|${item.source_id ?? ''}`;
+      const state = nextMergeMiningState(mmStates.get(key), item.coinbaseRaw, mergeMiningSummaryOf(item));
+      mmStates.set(key, state);
       Object.assign(item, mergeMiningFields(state));
     }
 

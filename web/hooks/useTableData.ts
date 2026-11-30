@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useStreamStatus } from '@/lib/DataStreamContext';
 import { StratumV1Data, StreamDataType } from '@/lib/types';
 import { SortedRow, SortConfig, SortDirection } from '@/types/tableTypes';
 import { formatCoinbaseRaw } from '@/utils/formatters';
@@ -67,6 +68,7 @@ export function useTableData(
   latencySettingKey: TimingVisualKey = 'table'
 ) {
   const [latencyAdjusted] = useLatencyAdjusted(latencySettingKey);
+  const { allConnections } = useStreamStatus();
 
   // State for the table rows
   const [rows, setRows] = useState<StratumV1Data[]>([]);
@@ -346,8 +348,9 @@ export function useTableData(
       setIsFiltering(true);
       setIsLoading(true);
 
-      // Every connection's templates (#321): a pool's other connections can carry work the first one doesn't.
-      fetch(`/api/mining-notify?height=${filterBlockHeight}&connections=all`)
+      // With the table's "Connections: All" setting, every connection's templates (#321): a pool's other connections
+      // can carry work the first one doesn't. Otherwise one stream per pool, as before.
+      fetch(`/api/mining-notify?height=${filterBlockHeight}${allConnections ? '&connections=all' : ''}`)
         .then(res => res.json())
         .then(data => {
           if (Array.isArray(data)) {
@@ -365,7 +368,7 @@ export function useTableData(
       // Reset to realtime data if no filterBlockHeight
       setIsFiltering(false);
     }
-  }, [filterBlockHeight]);
+  }, [filterBlockHeight, allConnections]);
 
   // Derive SortedRows from the fetched historical records. Re-runs when the
   // records arrive or the latency-adjusted toggle flips — no network involved.

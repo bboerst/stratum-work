@@ -152,7 +152,8 @@ that pool's templates. The live views show one connection's stream per pool, and
 while that one had nothing, for example during a reconnect.
 
 A pool's other connections often carry work the shown one doesn't: other transaction sets, and sometimes the set of a
-block the pool went on to mine. So the height page shows every connection's templates. Exact copies (the rule below)
+block the pool went on to mine. So, with the table's Connections setting on (it is off by default), the height page
+shows every connection's templates. Exact copies (the rule below)
 are one row, wherever they arrived: a template on the second and third connection but not the first is one row too.
 Each row lists the connections that received it, by letter (`a`, `b`, …: the pool's connections ordered by site and
 replica, as everywhere on the site), the first to receive it first, and is shown at that first copy's time with that

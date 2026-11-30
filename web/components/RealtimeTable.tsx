@@ -31,7 +31,7 @@ export default function RealtimeTable({
   
   // Pools that recently sent templates faster than the live display shows them (#105); expired by the stream hook.
   // Read from the status context, which doesn't change on every stream flush.
-  const { burstsByPool } = useStreamStatus();
+  const { burstsByPool, allConnections } = useStreamStatus();
 
   // Shared template buffer: pre-filled from history, then fed by the stream; survives switching views (#130)
   const { entries: bufferedTemplates } = useTemplateBuffer();
@@ -122,11 +122,11 @@ export default function RealtimeTable({
     setSortConfig,
     sortData
   } = useSorting(isFiltering);
-  // The Conns column (#321) has data only for a block height's templates (every connection's, exact copies once): the
-  // realtime view shows one row per pool, so it's left out there.
+  // The Conns column (#321) has data only for a block height's templates read with "Connections: All" (every
+  // connection's, exact copies once): left out in the realtime view and with the setting off.
   const shownColumns = useMemo(
-    () => (isFiltering ? columnsVisible : { ...columnsVisible, conns: false }),
-    [isFiltering, columnsVisible],
+    () => (isFiltering && allConnections ? columnsVisible : { ...columnsVisible, conns: false }),
+    [isFiltering, allConnections, columnsVisible],
   );
   
   // Initialize pagination
@@ -314,7 +314,7 @@ export default function RealtimeTable({
         columnsVisible={columnsVisible}
         toggleColumn={toggleColumn}
         latencySettingKey={effectiveLatencySettingKey}
-        connectionsSetting={!filterBlockHeight}
+        connectionsSetting
       />
 
       {/* The Table */}

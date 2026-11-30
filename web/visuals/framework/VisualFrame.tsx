@@ -4,6 +4,7 @@ import React, { useId, useRef, useState } from "react";
 import { Maximize2, Minimize2, Settings2 } from "lucide-react";
 import type { SettingsSchema, VisualDefinition } from "./types";
 import { SettingsPanel } from "./SettingsPanel";
+import { StatusBadge } from "./StatusBadge";
 import { useVisualSettings } from "./useVisualSettings";
 
 // Everything around a visual: title, description, status badge, settings, fullscreen, the "about" text. The same
@@ -46,11 +47,7 @@ export function VisualFrame<S extends SettingsSchema>({ visual, standalone = tru
           <h2 id={`${instanceKey}-title`} className={`${standalone ? "text-xl" : "text-base"} font-bold flex items-center gap-2`}>
             <Icon className="h-5 w-5" aria-hidden="true" />
             {visual.title}
-            {visual.status !== "stable" && (
-              <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-amber-950 dark:bg-amber-800 dark:text-amber-50">
-                {visual.status}
-              </span>
-            )}
+            <StatusBadge status={visual.status} />
           </h2>
           <p className="text-sm text-muted-foreground">{visual.description}</p>
         </div>

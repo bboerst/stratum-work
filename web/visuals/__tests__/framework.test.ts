@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { defaults, parseValue, queryKey, resolve, toQuery } from "../framework/settings";
 import type { SettingsSchema } from "../framework/types";
-import { visuals, findVisual, listedVisuals } from "../registry";
+import { visuals, findVisual, visualLoaders } from "../registry";
+import { catalog, entryForPath, groupByCategory, searchCatalog } from "../catalog";
+import { CATEGORIES } from "../framework/categories";
 
 const schema = {
   mode: { type: "enum", label: "Mode", default: "a", options: [{ value: "a", label: "A" }, { value: "b", label: "B" }] },
@@ -40,21 +42,51 @@ describe("settings", () => {
 });
 
 describe("registry", () => {
-  it("has unique, URL-safe ids and valid setting defaults", () => {
+  it("has unique, URL-safe ids, a loader per visual and valid setting defaults", async () => {
     const ids = visuals.map((v) => v.id);
     expect(new Set(ids).size).toBe(ids.length);
+    expect(Object.keys(visualLoaders).sort()).toEqual([...ids].sort());
     for (const v of visuals) {
       expect(v.id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
       expect(v.title.length).toBeGreaterThan(0);
+      const { default: def } = await visualLoaders[v.id]();
+      // the loaded definition is the same visual as its meta: id, title, icon, status, category
+      expect({ ...def, settings: undefined, component: undefined, about: undefined }).toMatchObject(v);
       // every default must survive its own validation
-      expect(resolve(v.settings, defaults(v.settings))).toEqual(defaults(v.settings));
+      expect(resolve(def.settings, defaults(def.settings))).toEqual(defaults(def.settings));
     }
     expect(findVisual("pool-clocks")?.title).toBe("Pool clocks");
     expect(findVisual("nope")).toBeUndefined();
   });
+});
 
-  it("lists lab visuals only in development", () => {
-    expect(listedVisuals(false).every((v) => v.status !== "lab")).toBe(true);
-    expect(listedVisuals(true).length).toBe(visuals.length);
+describe("catalog", () => {
+  it("has unique ids and hrefs, each in a known category", () => {
+    expect(new Set(catalog.map((e) => e.id)).size).toBe(catalog.length);
+    expect(new Set(catalog.map((e) => e.href)).size).toBe(catalog.length);
+    const cats: string[] = CATEGORIES.map((c) => c.id);
+    for (const e of catalog) expect(cats).toContain(e.category);
+  });
+
+  it("finds the entry for a path and its sub-paths, without matching everything under /", () => {
+    expect(entryForPath("/")?.id).toBe("table");
+    expect(entryForPath("/forks/123")?.id).toBe("forks");
+    expect(entryForPath("/v/pool-clocks")?.id).toBe("pool-clocks");
+    expect(entryForPath("/infra")).toBeUndefined();
+    expect(entryForPath("/v")).toBeUndefined();
+  });
+
+  it("searches title, description and category label; every word must match", () => {
+    expect(searchCatalog("").length).toBe(catalog.length);
+    expect(searchCatalog("  POOL clocks ").map((e) => e.id)).toEqual(["pool-clocks"]);
+    expect(searchCatalog("chain").map((e) => e.id)).toContain("forks"); // category label "Chain & forks"
+    expect(searchCatalog("clocks merkle")).toEqual([]);
+  });
+
+  it("groups in category order and leaves empty categories out", () => {
+    const groups = groupByCategory(catalog);
+    const order = CATEGORIES.map((c) => c.id);
+    expect(groups.map((g) => order.indexOf(g.id))).toEqual([...groups.map((g) => order.indexOf(g.id))].sort((a, b) => a - b));
+    expect(groupByCategory(searchCatalog("pool clocks")).map((g) => g.id)).toEqual(["pools"]);
   });
 });

@@ -1,11 +1,13 @@
 import type { ComponentType } from "react";
 import type { LucideIcon } from "lucide-react";
+import type { VisualCategory } from "./categories";
 
 // The visual contract (#157). A visual is a self-contained folder in web/visuals/<id>/ that exports one
 // defineVisual({...}); the app provides the route, navigation, frame, settings panel and data hooks around it.
 // See web/visuals/AGENTS.md.
 
-/** lab: only in development (or with ?lab=1); beta: listed with a badge; stable: listed. */
+/** Every visual is listed. lab: early, not yet verified ("lab" badge); beta: verified, still changing ("beta" badge);
+ *  stable: no badge. */
 export type VisualStatus = "lab" | "beta" | "stable";
 
 interface SettingBase {
@@ -58,18 +60,31 @@ export interface VisualProps<S extends SettingsSchema> {
   standalone: boolean;
 }
 
-export interface VisualDefinition<S extends SettingsSchema = SettingsSchema> {
+/**
+ * What the navigation needs to list a visual: no settings, no component. It lives in the visual's meta.ts, so the
+ * menu on every page imports titles and icons only and each visual's code loads when it's opened.
+ */
+export interface VisualMeta {
   /** URL-safe, unique: the route is /v/<id>. */
   id: string;
   title: string;
-  /** One or two sentences: shown under the title. */
+  /** One sentence: shown under the title and in the navigation. */
   description: string;
   icon: LucideIcon;
   status: VisualStatus;
+  /** Groups it in the menu and on /v (framework/categories.ts). Never part of the URL. */
+  category: VisualCategory;
+}
+
+export interface VisualDefinition<S extends SettingsSchema = SettingsSchema> extends VisualMeta {
   settings: S;
   component: ComponentType<VisualProps<S>>;
   /** Longer explanation (how to read it, caveats), shown collapsed below the visual. Plain text paragraphs. */
   about?: string[];
+}
+
+export function defineVisualMeta(meta: VisualMeta): VisualMeta {
+  return meta;
 }
 
 export function defineVisual<S extends SettingsSchema>(def: VisualDefinition<S>): VisualDefinition<S> {

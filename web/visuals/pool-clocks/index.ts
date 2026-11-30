@@ -1,14 +1,10 @@
-import { Clock } from "lucide-react";
 import { defineVisual } from "../framework/types";
+import meta from "./meta";
 import PoolClocks from "./PoolClocks";
 import { poolClocksSettings } from "./settings";
 
 export default defineVisual({
-  id: "pool-clocks",
-  title: "Pool clocks",
-  description: "The time some pools write into their coinbase, compared with the block header's ntime or our receive time.",
-  icon: Clock,
-  status: "lab",                 // not listed outside development; still served at /v/pool-clocks
+  ...meta,
   settings: poolClocksSettings,
   component: PoolClocks,
   about: [

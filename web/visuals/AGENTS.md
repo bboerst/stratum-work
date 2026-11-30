@@ -1,18 +1,19 @@
 # Visuals: how to add one
 
 Guide for agents and humans adding a visualization to stratum.work (#157). A visual is **one folder** in
-`web/visuals/<id>/`. The app provides everything around it: the route (`/v/<id>`), the navigation entry, the frame
+`web/visuals/<id>/`. The app provides everything around it: the route (`/v/<id>`), its entry in the Visuals menu and on `/v`, the frame
 (title, description, settings, full screen, "about"), the settings panel and the data. You write the data shaping and
 the drawing.
 
 ## Quick start
 ```bash
 cd web
-npm run new-visual fee-bands "Fee bands"   # scaffolds web/visuals/fee-bands/ and registers it (status "lab")
+npm run new-visual fee-bands "Fee bands" pools   # scaffolds web/visuals/fee-bands/ and registers it (status "lab")
 npm test                                    # the scaffold's test passes out of the box
 npm run dev                                 # open http://localhost:3000/v/fee-bands
 ```
-Then edit `selectors.ts` (data) and `<Name>.tsx` (drawing), and set `status` when it's ready.
+Then edit `meta.ts` (title, description, icon), `selectors.ts` (data) and `<Name>.tsx` (drawing), and set `status`
+when it's ready.
 
 ## Design principle
 Simple, in the spirit of mempool.space: a visual should be clear enough from its data that it needs no explanation.
@@ -24,19 +25,27 @@ Simple, in the spirit of mempool.space: a visual should be clear enough from its
 - Calm, dark-first styling with the app's theme tokens and generous spacing.
 
 ## The contract
-`index.ts` exports `defineVisual({...})` (`framework/types.ts`):
+A visual has two files the app reads:
+- `meta.ts` exports `defineVisualMeta({...})`: what the navigation lists. Keep it to these fields and an icon import:
+  the menu on every page imports every visual's meta, so anything heavier here slows every page.
+- `index.ts` exports `defineVisual({ ...meta, settings, component, about })` (`framework/types.ts`). Its code loads
+  only when the visual's page opens.
 
-| Field | What |
-|---|---|
-| `id` | URL-safe, unique. The route is `/v/<id>`. |
-| `title`, `description` | Shown in the frame and the navigation. One sentence for the description. |
-| `icon` | A `lucide-react` icon. |
-| `status` | `lab` (development only), `beta` (listed with a badge), `stable`. |
-| `settings` | A schema (`settings.ts`), see below. |
-| `component` | Receives `{ settings, instanceKey, standalone }`. |
-| `about` | Optional paragraphs: how to read it, caveats. Shown collapsed under the visual. |
+| Field | File | What |
+|---|---|---|
+| `id` | meta | URL-safe, unique. The route is `/v/<id>`. |
+| `title`, `description` | meta | Shown in the frame and the navigation. One sentence for the description. |
+| `icon` | meta | A `lucide-react` icon. |
+| `status` | meta | Every visual is listed. `lab`: early, not yet verified (a "lab" badge, dashed card on `/v`). `beta`: verified, still changing (a "beta" badge). `stable`: no badge. |
+| `category` | meta | Groups it in the Visuals menu and on `/v`: one of the closed list in `framework/categories.ts` (labels and order live there). Never in the URL. A new category is a change to that file, not a free string. |
+| `settings` | index | A schema (`settings.ts`), see below. |
+| `component` | index | Receives `{ settings, instanceKey, standalone }`. |
+| `about` | index | Optional paragraphs: how to read it, caveats. Shown collapsed under the visual. |
 
-Register it with one line in `registry.ts` (the scaffold does this). Nothing else in the app changes.
+Register it in `registry.ts`: the meta import and its line in `visualLoaders` (the scaffold does both). Nothing else
+in the app changes. The top bar pins a hand-picked few (`components/navigationItems.ts`); everything else is in the
+Visuals menu (`/` opens it) and on `/v`. The pages that predate the framework (Table, Timing, Sankey, Forks) are
+entries in `catalog.ts` with their own `href`.
 
 ## Settings
 Declare them; never build settings UI. Types: `boolean`, `number` (`min`, `max`, `step`, `unit`), `enum`

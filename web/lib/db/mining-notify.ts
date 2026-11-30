@@ -8,9 +8,18 @@ export type { MiningNotify } from './pg-mapping';
 // Default to true if the variable is not set
 const enableHistoricalData = (process.env.ENABLE_HISTORICAL_DATA ?? 'true').toLowerCase() === 'true';
 
-// Initialize LRU cache with a max size of 500MB
+/**
+ * The cache's budget, in characters of the cached templates' JSON. A cached height stays on the V8 heap, which holds
+ * about 1.2x its JSON size (measured: ~4.6 MB of heap for a height of ~2,200 templates, ~16 MB for one of ~7,400), so
+ * the budget has to sit well below the process's heap limit, or the cache never evicts and the process runs out of heap
+ * instead: at 500 MB it could exceed the heap limit of a memory-constrained process, and every past height viewed
+ * stayed until the process died. 64 MB keeps a dozen or so recent heights (a few of the largest); a height above the budget is not
+ * cached at all (lru-cache skips it).
+ */
+export const CACHE_MAX_JSON_CHARS = 64 * 1024 * 1024;
+
 const blockCache = new LRUCache({
-  maxSize: 500 * 1024 * 1024,
+  maxSize: CACHE_MAX_JSON_CHARS,
   sizeCalculation: (value: MiningNotify[]) => {
     return JSON.stringify(value).length;
   },

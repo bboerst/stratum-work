@@ -46,3 +46,38 @@ describe('getMiningNotifyByHeight cache', () => {
     expect(set.mock.calls[0][2]).toEqual({ ttl: mod.UNFINISHED_TTL_MS });
   });
 });
+
+describe('getMiningNotifyByHeight cache budget', () => {
+  // Templates whose JSON is about `chars` characters.
+  async function loadSized(chars: number) {
+    vi.resetModules();
+    const fetchHeight = vi.fn(async (h: number) => [{ id: `${h}`, height: h, coinbase1: 'a'.repeat(chars) }]);
+    vi.doMock('../db/postgres', () => ({ isHeightFinal: vi.fn(async () => true), templatesAtHeight: fetchHeight }));
+    const mod = await import('../db/mining-notify');
+    return { mod, fetchHeight };
+  }
+
+  it('evicts the least recently used heights once their JSON passes CACHE_MAX_JSON_CHARS', async () => {
+    const { mod, fetchHeight } = await loadSized(1024 * 1024);
+    // Every height final (cached for good), each about 1 MB: twice the budget's worth of heights.
+    const n = Math.ceil((2 * mod.CACHE_MAX_JSON_CHARS) / (1024 * 1024));
+    for (let h = 1; h <= n; h++) await mod.getMiningNotifyByHeight(h);
+    expect(fetchHeight).toHaveBeenCalledTimes(n);
+    await mod.getMiningNotifyByHeight(n);          // the newest: still cached
+    expect(fetchHeight).toHaveBeenCalledTimes(n);
+    await mod.getMiningNotifyByHeight(1);          // the oldest: evicted, read again
+    expect(fetchHeight).toHaveBeenCalledTimes(n + 1);
+  });
+
+  it("keeps the budget far below a memory-constrained process's heap (it was 500 MB)", async () => {
+    const { mod } = await loadSized(1);
+    expect(mod.CACHE_MAX_JSON_CHARS).toBeLessThanOrEqual(64 * 1024 * 1024);
+  });
+
+  it('still caches one of the largest heights (~7,400 templates, ~13 MB of JSON)', async () => {
+    const { mod, fetchHeight } = await loadSized(13 * 1024 * 1024);
+    await mod.getMiningNotifyByHeight(5);
+    await mod.getMiningNotifyByHeight(5);
+    expect(fetchHeight).toHaveBeenCalledTimes(1);
+  });
+});

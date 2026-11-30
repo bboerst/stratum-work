@@ -10,7 +10,8 @@
  *
  * The client is CF-Connecting-IP (behind Cloudflare), else the first X-Forwarded-For entry, else X-Real-IP; IPv6
  * addresses count per /64 (one connection's prefix). These headers are only trustworthy when every request reaches
- * the app through the proxy that sets them. State is in memory, per process: N replicas allow N times the limit.
+ * the app through the proxy that sets them. A request with none of them isn't limited (logged once per process): a
+ * missing header would otherwise put every visitor in one bucket. A client's first refusal of a lockout is logged. State is in memory, per process: N replicas allow N times the limit.
  * Clients are held in an LRU (CLIENTS), so memory stays bounded.
  */
 import { LRUCache } from "lru-cache";
@@ -42,7 +43,7 @@ export const CLIENTS = 20_000;
 /** Recent heights remembered per client, free to ask again. */
 export const RECENT_HEIGHTS = 32;
 
-interface Bucket { tokens: number; at: number; recent: number[] }
+interface Bucket { tokens: number; at: number; recent: number[]; refused: boolean }
 
 export class HeightLimiter {
   private clients = new LRUCache<string, Bucket>({ max: CLIENTS });
@@ -50,20 +51,25 @@ export class HeightLimiter {
 
   /**
    * Charge `client` for `height` (tip: our best block's height, null if unknown). Synchronous: concurrent requests for
-   * the same new height can't both pay. Returns 0 if allowed, else the seconds until a token is back.
+   * the same new height can't both pay. Returns 0 if allowed, else the seconds until a token is back. `onLockout` is
+   * called on a client's first refusal since it was last allowed a new height.
    */
-  take(client: string, height: number, tip: number | null, now: number): number {
+  take(client: string, height: number, tip: number | null, now: number, onLockout?: () => void): number {
     if (tip !== null && height >= tip && height <= tip + LIVE_ABOVE_TIP) return 0;
     const { rate, burst } = this.config;
     let b = this.clients.get(client);
     if (!b) {
-      b = { tokens: burst, at: now, recent: [] };
+      b = { tokens: burst, at: now, recent: [], refused: false };
       this.clients.set(client, b);
     }
     if (b.recent.includes(height)) return 0;
     b.tokens = Math.min(burst, b.tokens + ((now - b.at) / 1000) * rate);
     b.at = now;
-    if (b.tokens < 1) return Math.max(1, Math.ceil((1 - b.tokens) / rate));
+    if (b.tokens < 1) {
+      if (!b.refused) { b.refused = true; onLockout?.(); }
+      return Math.max(1, Math.ceil((1 - b.tokens) / rate));
+    }
+    b.refused = false;
     b.tokens -= 1;
     b.recent.push(height);
     if (b.recent.length > RECENT_HEIGHTS) b.recent.shift();
@@ -87,15 +93,19 @@ export function clientKey(ip: string): string {
   return groups.slice(0, 4).map(g => (g.replace(/^0+/, "") || "0")).join(":") + "::/64";
 }
 
-/** The client a request comes from (see the header order above); "unknown" when none is set. */
-export function clientOf(request: Request): string {
+/** The client a request comes from (see the header order above); null when none is set. */
+export function clientOf(request: Request): string | null {
   const h = request.headers;
   const ip = h.get("cf-connecting-ip") || h.get("x-forwarded-for")?.split(",")[0] || h.get("x-real-ip") || "";
-  return ip.trim() ? clientKey(ip) : "unknown";
+  return ip.trim() ? clientKey(ip) : null;
 }
 
 const TIP_MS = 10_000;
-const store = globalThis as { __heightLimiter?: { key: string; limiter: HeightLimiter }; __heightLimitTip?: { at: number; promise: Promise<number | null> } };
+const store = globalThis as {
+  __heightLimiter?: { key: string; limiter: HeightLimiter };
+  __heightLimitTip?: { at: number; promise: Promise<number | null> };
+  __heightLimitNoClientLogged?: boolean;
+};
 
 function limiterFor(config: HeightLimitConfig): HeightLimiter {
   const key = `${config.rate}/${config.burst}`;
@@ -107,6 +117,7 @@ function limiterFor(config: HeightLimitConfig): HeightLimiter {
 export function resetHeightLimitForTests(): void {
   delete store.__heightLimiter;
   delete store.__heightLimitTip;
+  delete store.__heightLimitNoClientLogged;
 }
 
 /** The tip, read at most once per TIP_MS; null if it can't be read (then no height is free, and the limit still applies). */
@@ -127,8 +138,17 @@ export async function limitPastHeight(
 ): Promise<NextResponse | null> {
   const config = heightLimitConfig();
   if (!config) return null;
+  const client = clientOf(request);
+  if (client === null) {
+    if (!store.__heightLimitNoClientLogged) {
+      store.__heightLimitNoClientLogged = true;
+      console.warn("[height-limit] a request without CF-Connecting-IP, X-Forwarded-For or X-Real-IP: not limited");
+    }
+    return null;
+  }
   const tip = await cachedTip(readTip, Date.now());
-  const wait = limiterFor(config).take(clientOf(request), height, tip, Date.now());
+  const wait = limiterFor(config).take(client, height, tip, Date.now(),
+    () => console.warn(`[height-limit] client ${client} refused at height ${height} (tip ${tip ?? "unknown"})`));
   if (wait === 0) return null;
   return NextResponse.json(
     { error: `Too many past heights from this client; try again in ${wait} s.`, retry_after_s: wait },

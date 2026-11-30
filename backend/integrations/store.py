@@ -575,7 +575,7 @@ class PostgresStore:
         par AS MATERIALIZED (SELECT DISTINCT height + 1 AS height, prev_hash, block_hash FROM bitcoin_parents
                               WHERE height BETWEEN %(h_from)s - 1 AND %(h_to)s - 1)
         SELECT t.height, t.prev_hash, par.block_hash, substring(t.merkle_branches FROM 1 FOR 128),
-               least(length(t.merkle_branches) / 32, 5), min(t.received_at), count(*)
+               length(t.merkle_branches) / 32, min(t.received_at), count(*)
           FROM templates t
           JOIN w ON w.height = t.height
           JOIN par ON par.height = t.height AND par.prev_hash = t.prev_hash
@@ -585,7 +585,7 @@ class PostgresStore:
 
     def resolver_sets(self, h_from: int, h_to: int) -> List[tuple]:
         """The transaction sets of heights [h_from, h_to] (resolver.py): (height, prev_hash, parent block hash in
-        internal byte order, first four branches, branch count capped at 5, earliest received_at, templates), over
+        internal byte order, first four branches, branch count, earliest received_at, templates), over
         their non-empty templates on a Bitcoin block at h - 1 we know, received in the height's window."""
         def run(c):
             t_from, t_to = c.execute("SELECT t_from::text, t_to::text FROM height_window(%s, %s)", (h_from, h_to),

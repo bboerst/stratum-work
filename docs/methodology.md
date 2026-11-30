@@ -645,8 +645,8 @@ that mined it, a moment after the pools did. Right after a block, its transactio
 record, though no template building on that block can include them. Both those mined in it and those conflicting
 with it are left out, including as inserted ancestors.
 
-**Shared work.** Templates of one height on one parent with the same first four branches (and the same branch count,
-up to 5) have the same positions 1-15. Each such set is read once, against the mempool at the earliest time any
+**Shared work.** Templates of one height on one parent with the same first four branches and the same branch count
+have the same positions 1-15. Each such set is read once, against the mempool at the earliest time any
 template carrying it arrived, and every template joins its set (the join is in the migration
 `20261201000001_template_decodes.sql`). A height is read once its receive window has closed, over its non-empty
 templates in that window on a Bitcoin block at h − 1 we know ([Which templates belong to a

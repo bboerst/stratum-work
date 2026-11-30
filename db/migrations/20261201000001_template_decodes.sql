@@ -10,14 +10,15 @@
 -- differently from the candidate order (backend/resolver.py says which order).
 --
 -- The unit is a transaction SET: templates of one height on one parent with the same first four merkle branches and
--- branch count (capped at 5, the count above which positions 1-15 are read the same way) carry the same positions
--- 1-15, so each set is read once, against the mempool at the earliest receive time of any template carrying it. Sets
+-- the same branch count carry the same positions 1-15, so each set is read once, against the mempool at the earliest
+-- receive time of any template carrying it. (Templates differing only in branch count above 5 have the same positions
+-- 1-15 too, but are read apart, each at its own first arrival, as the analyses this was validated against did.) Sets
 -- of height h come from the non-empty templates of h received in h's window (template_height_windows) on a Bitcoin
 -- block at h - 1 we know (bitcoin_parents), read once that window has closed. A template finds its set with
 --
 --   JOIN template_decodes d ON d.height = t.height AND d.prev_hash = t.prev_hash
 --    AND d.branches = substring(t.merkle_branches FROM 1 FOR 128)
---    AND d.branch_count = least(length(t.merkle_branches) / 32, 5)
+--    AND d.branch_count = length(t.merkle_branches) / 32
 --
 -- Rows are recomputed whole per height (delete + insert): idempotent.
 
@@ -33,7 +34,7 @@ CREATE TABLE template_decodes (
     height       integer     NOT NULL,
     prev_hash    bytea       NOT NULL,   -- templates.prev_hash (stratum word order) of the set's parent
     branches     bytea       NOT NULL,   -- the first min(n, 4) merkle branches: substring(merkle_branches FROM 1 FOR 128)
-    branch_count smallint    NOT NULL CHECK (branch_count BETWEEN 1 AND 5),   -- least(n, 5), n = all branches
+    branch_count smallint    NOT NULL CHECK (branch_count >= 1),   -- all the template's merkle branches
     received_at  timestamptz NOT NULL,   -- the earliest receive time of a template carrying the set: the mempool read
     templates    integer     NOT NULL CHECK (templates > 0),   -- templates carrying it (all feeds and connections)
     candidates   smallint    NOT NULL CHECK (candidates >= 0), -- mempool candidates listed at received_at (at most

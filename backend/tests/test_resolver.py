@@ -375,7 +375,7 @@ class PostgresTests(unittest.TestCase):
         with self.psycopg.connect(self.admin) as c:
             n = c.execute("SELECT count(*) FROM templates t JOIN template_decodes d ON d.height = t.height"
                           " AND d.prev_hash = t.prev_hash AND d.branches = substring(t.merkle_branches FROM 1 FOR 128)"
-                          " AND d.branch_count = least(length(t.merkle_branches) / 32, 5)"
+                          " AND d.branch_count = length(t.merkle_branches) / 32"
                           " WHERE t.source_id = ANY(%s)", (self.sid,)).fetchone()[0]
         self.assertEqual(n, 5)
 

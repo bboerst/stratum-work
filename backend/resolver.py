@@ -23,9 +23,10 @@ Searched per level, given the levels before it:
 A level is tried only when the template has a full subtree there (at least level + 2 branches), so no duplicated
 leaves. The levels are read in order and stop at the first that doesn't match: positions 1, 1-3, 1-7 or 1-15.
 
-Work is shared: templates with the same parent, height, first four branches and branch count (capped at 5) carry the
-same positions 1-15, so each such SET is read once, against the mempool at the earliest receive time of any template
-carrying it (about 12 template runs share a set; roughly 80 sets per height). Reading the mempool at a time scans
+Work is shared: templates with the same parent, height, first four branches and branch count carry the same positions
+1-15, so each such SET is read once, against the mempool at the earliest receive time of any template carrying it.
+(Templates differing only in a branch count above 5 have the same positions 1-15 too, but are read apart, each at its
+own first arrival, as the research decoder this reproduces does: the read time changes which candidates are tried) (about 12 template runs share a set; roughly 80 sets per height). Reading the mempool at a time scans
 every chunk a row alive then can be in, whatever the time range, so one read (the best-scored rows alive at some time
 in the range, more if they run out) serves a batch of consecutive heights.
 

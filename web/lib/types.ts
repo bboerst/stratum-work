@@ -17,6 +17,8 @@ export interface StratumV1Data {
   source_id?: number;
   site?: string;
   replica?: string;
+  /** Realtime table (#321): set on another connection's extra row, its letter. */
+  connection?: string;
   job_id?: string;  // never served (lib/connectionMask.ts stripJobIds)
   height: number;
   prev_hash: string;    // raw previous block hash (hex)

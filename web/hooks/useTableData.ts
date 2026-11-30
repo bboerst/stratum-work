@@ -55,6 +55,11 @@ function mergeMiningFields(state: MergeMiningState | undefined) {
 const ITEMS_PER_PAGE = 50;
 
 // Hook for managing the table data
+/** A realtime row's key: the pool, or the pool and connection for another connection's extra row (#321). */
+export function realtimeRowKey(row: { pool_name: string; connection?: string }): string {
+  return row.connection ? `${row.pool_name}\0${row.connection}` : row.pool_name;
+}
+
 export function useTableData(
   stratumV1Data: StratumV1Data[],
   paused: boolean,
@@ -130,6 +135,19 @@ export function useTableData(
     // template is unchanged (RealtimeTable), and processing one again changes nothing: skip those, and keep the
     // rows as they are when no template is new.
     let changed = false;
+    // Extra connection rows (#321) are shown only while they're in the input: drop the ones that left.
+    const extraKeys = new Set(stratumV1Data.filter(d => d.connection).map(realtimeRowKey));
+    for (const k of latestPoolDataRef.current.keys()) {
+      if (k.includes('\0') && !extraKeys.has(k)) {
+        // Forgotten as processed too, so the same row is folded in again if it comes back (a pool shown again)
+        const gone = latestPoolDataRef.current.get(k);
+        if (gone) processedTemplates.current.delete(gone);
+        latestPoolDataRef.current.delete(k);
+        poolCoinbaseMap.current.delete(k);
+        mergeMiningByPool.current.delete(k);
+        changed = true;
+      }
+    }
     stratumV1Data.forEach(data => {
       if (processedTemplates.current.has(data)) return;
       processedTemplates.current.add(data);
@@ -142,20 +160,21 @@ export function useTableData(
         data.coinbase2
       );
   
-      // Check if this pool had a coinbaseRaw stored:
-      const oldCoinbaseRaw = poolCoinbaseMap.current.get(data.pool_name);
+      // Check if this row (pool, or pool + connection) had a coinbaseRaw stored:
+      const rowKey = realtimeRowKey(data);
+      const oldCoinbaseRaw = poolCoinbaseMap.current.get(rowKey);
       if (oldCoinbaseRaw && oldCoinbaseRaw !== newCoinbaseRaw) {
         // Remove the old coinbase from caches
         clearCoinbaseFromCaches(oldCoinbaseRaw);
       }
   
       // Store the new coinbaseRaw for this pool
-      poolCoinbaseMap.current.set(data.pool_name, newCoinbaseRaw);
+      poolCoinbaseMap.current.set(rowKey, newCoinbaseRaw);
 
-      const mmPrev = mergeMiningByPool.current.get(data.pool_name);
+      const mmPrev = mergeMiningByPool.current.get(rowKey);
       if (!mmPrev || mmPrev.raw !== newCoinbaseRaw) {
         mergeMiningByPool.current.set(
-          data.pool_name,
+          rowKey,
           nextMergeMiningState(mmPrev, newCoinbaseRaw, mergeMiningSummaryOf(data))
         );
       }
@@ -163,14 +182,17 @@ export function useTableData(
       // Store this data as the latest for this pool
       // If this is data for the current height, update the pool's data
       // If this is data for a new height (higher than current), update the current height
-      if (currentHeightRef.current === null || data.height >= currentHeightRef.current) {
+      if (data.connection) {
+        // Another connection's row: never moves the table's height (its pool's row does)
+        latestPoolDataRef.current.set(rowKey, data);
+      } else if (currentHeightRef.current === null || data.height >= currentHeightRef.current) {
         if (data.height > (currentHeightRef.current || 0)) {
           // New block height detected, update the current height
           currentHeightRef.current = data.height;
         }
         
         // Always store the latest data for this pool at its height
-        latestPoolDataRef.current.set(data.pool_name, data);
+        latestPoolDataRef.current.set(rowKey, data);
       }
     });
 
@@ -184,7 +206,7 @@ export function useTableData(
       // A pool's row only changes when its template (an immutable buffered object), the latency mode or its
       // merge-mining state does: reuse the previous row object otherwise, so memoized rows skip re-rendering and the
       // coinbase isn't decoded again on every update (perf harness, #157).
-      const mmState = mergeMiningByPool.current.get(row.pool_name);
+      const mmState = mergeMiningByPool.current.get(realtimeRowKey(row));
       const cached = baseRowCache.current.get(row);
       if (cached && cached.latencyAdjusted === latencyAdjusted && cached.mm === mmState) return cached.row;
       const built = buildBaseRow(row);
@@ -221,7 +243,7 @@ export function useTableData(
         );
         const coinbaseOutputValue = computeCoinbaseOutputValue(coinbaseRaw);
         const computedFirstTx = computeFirstTransaction(row.merkle_branches);
-        const mm = mergeMiningByPool.current.get(row.pool_name);
+        const mm = mergeMiningByPool.current.get(realtimeRowKey(row));
 
         return {
           ...row,

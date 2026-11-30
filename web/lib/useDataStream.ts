@@ -26,6 +26,11 @@ interface UseDataStreamOptions {
    * received, so change detection mustn't compare them.
    */
   onGap?: (poolName?: string) => void;
+  /**
+   * Ask the stream for every connection's distinct work (`?connections=all`, #321) and receive those messages here,
+   * parsed. They never enter the data, the per-pool latest or onMessage.
+   */
+  onConnectionMessage?: (message: Record<string, unknown>) => void;
 }
 
 /** The latest burst seen for a pool: the stream route showed only some of its templates live (#105). */
@@ -121,6 +126,7 @@ export function useDataStream({
   coalesceMs = 0,
   onFlush,
   onGap,
+  onConnectionMessage,
 }: UseDataStreamOptions = {}): UseDataStreamResult {
   const [data, setData] = useState<StreamData[]>([]);
   const [isConnected, setIsConnected] = useState(false);
@@ -144,6 +150,9 @@ export function useDataStream({
   const onMessageRef = useRef(onMessage);
   const onFlushRef = useRef(onFlush);
   const onGapRef = useRef(onGap);
+  const onConnectionMessageRef = useRef(onConnectionMessage);
+  // Whether the stream asks for connection messages: fixed per connection (a change reconnects).
+  const wantsConnections = onConnectionMessage !== undefined;
   const coalesceMsRef = useRef(coalesceMs);
   // Messages received since the last flush, and the pending flush
   const batchRef = useRef(new StreamBatch());
@@ -161,6 +170,10 @@ export function useDataStream({
   useEffect(() => {
     onGapRef.current = onGap;
   }, [onGap]);
+
+  useEffect(() => {
+    onConnectionMessageRef.current = onConnectionMessage;
+  }, [onConnectionMessage]);
   
   useEffect(() => {
     dataTypesRef.current = dataTypes;
@@ -223,6 +236,7 @@ export function useDataStream({
       let stratumData: StratumV1Data | null = null;
 
       if (isConnectionMessage(parsedData)) {
+        onConnectionMessageRef.current?.(parsedData);
         return;
       } else if ('type' in parsedData && parsedData.type === 'replay') {
         // Templates the server's consumer received just before this connection (app/api/stream): for the template
@@ -297,6 +311,7 @@ export function useDataStream({
           url.searchParams.append('types', type);
         });
       }
+      if (wantsConnections) url.searchParams.set('connections', 'all');
 
       // Connect to the SSE endpoint. A new connection is a new live run (the template buffer's onGap), whatever led to
       // it; its replay (app/api/stream) belongs to it.
@@ -356,7 +371,7 @@ export function useDataStream({
         reconnectTimeoutRef.current = null;
       }
     };
-  }, [enabled, endpoint, initialReconnectFrequency, maxReconnectFrequency, processMessage]);
+  }, [enabled, endpoint, initialReconnectFrequency, maxReconnectFrequency, processMessage, wantsConnections]);
 
   return { data, isConnected, clearData, filterByType, latestMessagesByPool, burstsByPool };
 }

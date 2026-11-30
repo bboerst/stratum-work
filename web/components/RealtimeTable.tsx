@@ -5,7 +5,8 @@ import React, { useEffect, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { Table, TableBody } from "@/components/ui/table";
 import { StratumV1Data } from "@/lib/types";
-import { useStreamStatus, useTemplateBuffer } from "@/lib/DataStreamContext";
+import { useConnectionRows, useStreamStatus, useTemplateBuffer } from "@/lib/DataStreamContext";
+import { compareLetters, type ConnectionRow } from "@/lib/connectionRows";
 import { latestPerPool } from "@/lib/templateBuffer";
 import { useHistoricalData } from "@/lib/HistoricalDataContext";
 import { useSelectedTemplate } from "@/lib/SelectedTemplateContext";
@@ -53,10 +54,24 @@ export default function RealtimeTable({
   // The latest template per pool, respecting pool visibility. useTableData keeps the rows at the current height.
   // The buffered template objects themselves (the same object per template across buffer updates), so only pools
   // with a new template get a new row.
-  const stratumV1Data = useMemo(
-    () => latestPerPool(bufferedTemplates, { isPoolVisible }).map((entry) => entry.data),
-    [bufferedTemplates, isPoolVisible]
-  );
+  // Plus, realtime only, an extra row for each other connection whose latest work matches no other connection's
+  // (#321, ?connections=all). Its template object is kept per row, so the row caches below work as for pools.
+  const connectionRows = useConnectionRows();
+  const [extraData] = React.useState(() => new WeakMap<ConnectionRow, StratumV1Data>());
+  const stratumV1Data = useMemo(() => {
+    const main = latestPerPool(bufferedTemplates, { isPoolVisible }).map((entry) => entry.data);
+    if (filterBlockHeight && filterBlockHeight > 0) return main;
+    const extra: StratumV1Data[] = [];
+    for (const [pool, list] of connectionRows.byPool) {
+      if (!isPoolVisible(pool)) continue;
+      for (const r of list) {
+        let d = extraData.get(r);
+        if (!d) extraData.set(r, (d = { ...r.data, connection: r.connection }));
+        extra.push(d);
+      }
+    }
+    return extra.length ? [...main, ...extra] : main;
+  }, [bufferedTemplates, isPoolVisible, connectionRows, filterBlockHeight, extraData]);
   
   // Use hooks for table state management
   const { columnsVisible, toggleColumn } = useColumnVisibility();
@@ -150,19 +165,54 @@ export default function RealtimeTable({
   }, [sortConfig, setSortConfig, tableDataHandleSort]);
   
   // Get the rows to display based on filtering and sorting, then apply pool visibility
+  // Another connection's row (#321) follows its pool's row under any sort, in letter order, and only while it is at
+  // least at the pool row's height (an older one is about to be replaced or removed).
   const displayedRows = useMemo(() => {
-    const base = isFiltering
+    const base = (isFiltering
       ? visibleRows
-      : sortData(rows);
-    return base.filter(row => isPoolVisible(row.pool_name));
+      : sortData(rows)).filter(row => isPoolVisible(row.pool_name));
+    if (isFiltering || !base.some(r => r.connection)) return base;
+    const subs = new Map<string, SortedRow[]>();
+    for (const r of base) {
+      if (!r.connection) continue;
+      let list = subs.get(r.pool_name);
+      if (!list) subs.set(r.pool_name, (list = []));
+      list.push(r);
+    }
+    const out: SortedRow[] = [];
+    for (const r of base) {
+      if (r.connection) continue;
+      out.push(r);
+      const list = subs.get(r.pool_name)?.filter(s => s.height >= r.height);
+      if (list?.length) out.push(...list.sort((a, b) => compareLetters(a.connection!, b.connection!)));
+    }
+    return out;
   }, [isFiltering, visibleRows, rows, sortData, isPoolVisible]);
+  // Each extra row's pool row, for showing only the cells that differ.
+  const baseRows = useMemo(() => {
+    const out = new Map<string, SortedRow>();
+    for (const r of displayedRows) if (!r.connection) out.set(r.pool_name, r);
+    return out;
+  }, [displayedRows]);
+  // The letter on a pool's own row, shown only while it has another connection's row below it.
+  const poolLetters = useMemo(() => {
+    const out = new Map<string, string>();
+    for (let i = 0; i + 1 < displayedRows.length; i++) {
+      const r = displayedRows[i];
+      if (r.connection || !displayedRows[i + 1].connection) continue;
+      const l = connectionRows.letterOf(r.pool_name, r.site, r.replica);
+      if (l) out.set(r.pool_name, l);
+    }
+    return out;
+  }, [displayedRows, connectionRows]);
   // Stable keys (a duplicate gets a suffix), so a re-sort moves rows instead of re-rendering them all. Realtime shows
   // one row per pool, keyed by pool: a pool's new template updates its row in place instead of unmounting it and
   // mounting a new one. A historical block lists many templates per pool, keyed by template.
   const rowKeys = useMemo(() => {
     const seen = new Map<string, number>();
     return displayedRows.map((r) => {
-      const k = isFiltering ? `${r.pool_name}|${r.height}|${r.ntime}|${r.raw_timestamp ?? r.timestamp}` : r.pool_name;
+      const k = isFiltering ? `${r.pool_name}|${r.height}|${r.ntime}|${r.raw_timestamp ?? r.timestamp}`
+        : r.connection ? `${r.pool_name}\0${r.connection}` : r.pool_name;
       const n = seen.get(k) ?? 0;
       seen.set(k, n + 1);
       return n ? `${k}#${n}` : k;
@@ -174,6 +224,8 @@ export default function RealtimeTable({
   const handleTemplateSelect = useCallback((row: SortedRow) => {
     // If we're viewing realtime data (not filtering by block height), navigate to template page
     if (!isFiltering) {
+      // Another connection's row: the template page shows the pool's own stream, so it has nowhere to go
+      if (row.connection) return;
       // Navigate to the template page for realtime data
       router.push(`/template/${encodeURIComponent(row.pool_name)}`);
       return;
@@ -256,6 +308,7 @@ export default function RealtimeTable({
         columnsVisible={columnsVisible}
         toggleColumn={toggleColumn}
         latencySettingKey={effectiveLatencySettingKey}
+        connectionsSetting={!filterBlockHeight}
       />
 
       {/* The Table */}
@@ -275,7 +328,9 @@ export default function RealtimeTable({
               // Keyed by pool (realtime) or template (historical), not position: see rowKeys.
               key={rowKeys[idx]}
               row={row}
-              burst={burstsByPool?.[row.pool_name]}
+              burst={row.connection ? undefined : burstsByPool?.[row.pool_name]}
+              connectionLetter={row.connection ?? (isFiltering ? undefined : poolLetters.get(row.pool_name))}
+              base={row.connection ? baseRows.get(row.pool_name) : undefined}
               columnsVisible={columnsVisible}
               columnWidths={columnWidths}
               handleTemplateSelect={handleTemplateSelect}

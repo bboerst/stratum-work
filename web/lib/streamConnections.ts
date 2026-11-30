@@ -29,7 +29,7 @@
  * connection states; at most `maxPools` pools (least recently seen dropped). Forgetting a received template can only
  * call a copy distinct; dropping a pending one only skips its event.
  */
-import { templateKey, type StreamTemplateFields } from './streamDedup';
+import { templateKey, type StreamTemplateDedup, type StreamTemplateFields } from './streamDedup';
 
 /** The pool's connections receive the same template within this of each other (template_stream_lead()). */
 export const STREAM_LEAD_MS = 10_000;
@@ -224,4 +224,17 @@ function compact(pool: PoolState): void {
     pool.pending = pool.pending.slice(pool.pendingHead);
     pool.pendingHead = 0;
   }
+}
+
+/**
+ * One template as it arrives, through both decisions: the one-stream-per-pool rule (true: hidden from the default
+ * stream) and the connections' record. A template the dedup drops as an exact copy of one it already forwarded is shown
+ * work, never another connection's. Shared by the live stream's hub and the realtime pre-fill, so they can't drift.
+ */
+export function judgeArrival(dedup: StreamTemplateDedup, connections: StreamConnections, t: StreamTemplateFields,
+  data: string, now: number): boolean {
+  const copiesBefore = dedup.dropped;
+  const skip = !dedup.accept(t, now);
+  connections.observe(t, data, !skip, now, dedup.dropped > copiesBefore);
+  return skip;
 }

@@ -37,7 +37,7 @@ npm run perf -- --base-url http://127.0.0.1:3100 --pages /,/timing --runs 5 --st
 Playwright needs Chromium: `npx playwright install --with-deps chromium` (or run inside the
 `mcr.microsoft.com/playwright` image of the same version).
 
-Options: `--pages` (comma-separated paths), `--runs`, `--settle` / `--stream` (seconds), `--rate` (templates/s),
+Options: `--pages` (comma-separated paths), `--runs`, `--connections-all` (the realtime table's "Connections: All" setting on; the replayed stream then sends second-connection work), `--settle` / `--stream` (seconds), `--rate` (templates/s),
 `--cpu` (throttling factor, 1 = off), `--out` (JSON), `--markdown`, `--label`, `--compare-url <url>` with
 `--compare-label` / `--compare-out` (measure a second build alternately and compare, below), `--compare <base.json>`
 (compare with an earlier results file; changes beyond noise are marked ⚠️ / ✅), `--profile <dir>` (CPU profiles of the load and stream phases; open them in Chrome DevTools,

@@ -187,7 +187,12 @@ function cases(): Record<string, Case[]> {
     // the height page's template table: full templates, so the excluded pool is left out at every height (#301)
     'mining-notify': [{ qs: `height=${H}` }, { qs: `height=${H + 1}` }],
     'pools': [{ allow: [{ path: '$[*].name', why: REFERENCE }, { path: '$[*].tag', why: REFERENCE }] }],
-    'realtime-prefill': [{}],
+    'realtime-prefill': [
+      {},
+      // another connection's distinct work (#321): by value, the excluded feed's second connection is never served
+      { qs: 'connections=all', aboveTip: (b: { connections?: { template?: { pool_name?: string } }[] }) =>
+        (b.connections ?? []).filter(c => c.template?.pool_name === EXCLUDED) },
+    ],
     'runtime-config': [{ noPoolData: 'configuration only (stream endpoint, flags)' }],
     'stale-blocks': [{ qs: 'n=20', allow: [
       { path: '$.stale_blocks[*].mining_pool.name', why: 'a stale block names the pool that mined it, like a block' },
@@ -338,18 +343,19 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
   const CB2 = 'ffffffff0100f2052a01000000016a00000000';
   let admin: Client;
   const sid: Record<string, number> = {};
+  const sidB: Record<string, number> = {};
 
   const block = (h: string, height: number, at: number, pool: number, o: { analysis?: object } = {}) => admin.query(
     `INSERT INTO blocks (block_hash, height, block_time, seen_at, coinbase_script_sig, pool_id, mining_pool, analysis, bits)
      VALUES (decode($1, 'hex'), $2, to_timestamp($3), to_timestamp($3), '\\x00', $4, $5::jsonb, $6::jsonb, $7)`,
     [h, height, at, pool, JSON.stringify({ id: pool, name: pool === PX ? EXCLUDED : CONTROL }), JSON.stringify(o.analysis ?? {}), BITS]);
   let job = 0;
-  const tpl = (feed: string, height: number, at: number, parent: string, o: { cb1?: string; branch?: string } = {}) => admin.query(
+  const tpl = (feed: string, height: number, at: number, parent: string, o: { cb1?: string; branch?: string; source?: number } = {}) => admin.query(
     `INSERT INTO templates (received_at, source_id, height, job_id, prev_hash, coinbase1, coinbase2, merkle_branches,
                             version, nbits, ntime, clean_jobs, extranonce1, extranonce2_length)
      VALUES (to_timestamp($1::float8), $2, $3, $4, stratum_prev_hash_to_block_hash(decode($5, 'hex')), decode($6, 'hex'),
              decode($7, 'hex'), decode($8, 'hex'), 536870912, $9, $10, true, decode('c0ffee01', 'hex'), 4)`,
-    [at, sid[feed], height, `j${++job}`, parent, o.cb1 ?? cb1(), CB2, o.branch ?? '11'.repeat(32), BITS, 1_790_000_000 + job]);
+    [at, o.source ?? sid[feed], height, `j${++job}`, parent, o.cb1 ?? cb1(), CB2, o.branch ?? '11'.repeat(32), BITS, 1_790_000_000 + job]);
 
   async function cleanup() {
     const hs = [U, UX, UA, S];
@@ -376,8 +382,9 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
     }
     for (const feed of [EXCLUDED, CONTROL]) {
       sid[feed] = (await admin.query(`INSERT INTO sources (name, site, replica) VALUES ($1, $2, 'a') RETURNING id`, [feed, SITE])).rows[0].id;
-      // a second connection, without templates: the live stream's ?connections=all case labels it 'b'
-      await admin.query(`INSERT INTO sources (name, site, replica) VALUES ($1, $2, 'b')`, [feed, SITE]);
+      // a second connection: the live stream's ?connections=all case labels it 'b'; its one template (below) is work of
+      // its own for the pre-fill's ?connections=all
+      sidB[feed] = (await admin.query(`INSERT INTO sources (name, site, replica) VALUES ($1, $2, 'b') RETURNING id`, [feed, SITE])).rows[0].id;
     }
     // the chain: the tip B(H) arrived two minutes ago (recent: the realtime pre-fill reads H and H + 1)
     const offenders = [EXCLUDED, CONTROL].map(p => ({ pool_name: p, total_sats: 330_000_000, subsidy_sats: 312_500_000 }));
@@ -406,6 +413,7 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
     }
     await tpl(EXCLUDED, H, NOW - 900, UX);
     for (const feed of [EXCLUDED, CONTROL]) await tpl(feed, H + 1, NOW - 60, B0);
+    for (const feed of [EXCLUDED, CONTROL]) await tpl(feed, H + 1, NOW - 50, B0, { branch: '44'.repeat(32), source: sidB[feed] });
     // UA: an unknown parent at H, worked on at H + 1 (above the tip): the excluded feed's work there is realtime, one
     // template of it inside U's drill-in minutes
     ABOVE_TIP_JOBS = [];
@@ -451,6 +459,12 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
   it('covers every route with at least one case', () => {
     expect(all().length).toBeGreaterThanOrEqual(discoverRoutes().length);
   });
+
+  it('/api/realtime-prefill?connections=all with the blacklist still serves the control feed\'s second connection', async () => {
+    const shut = await call('realtime-prefill', { qs: 'connections=all' }, EXCLUDED);
+    const b = shut.body as { connections: { connection: string; template: { pool_name: string } }[] };
+    expect(b.connections.map(c => [c.connection, c.template.pool_name])).toEqual([['b', CONTROL]]);
+  }, 60_000);
 
   it('/api/stream?connections=all with the blacklist still sends the control feed\'s second connection, as b', async () => {
     const shut = await call('stream', { qs: 'connections=all' }, EXCLUDED);

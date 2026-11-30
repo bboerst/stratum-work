@@ -11,6 +11,7 @@ export interface SortedRow {
   source_id?: number;       // history reads: the connection that received it
   site?: string;            // live stream: the connection that received it
   replica?: string;
+  connection?: string;      // realtime: another connection's extra row (#321), its letter
   lat_ms?: number;          // stored short key: one-way latency estimate
   lat_m?: string;
   job_id?: string;

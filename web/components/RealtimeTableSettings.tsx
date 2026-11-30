@@ -2,6 +2,7 @@ import React, { useRef, useEffect } from 'react';
 import { SortedRow } from '@/types/tableTypes';
 import { useLatencyAdjusted } from "./TimingDisplayContext";
 import type { TimingVisualKey } from "./TimingDisplayContext";
+import { useStreamStatus } from "@/lib/DataStreamContext";
 
 interface RealtimeTableSettingsProps {
   showSettings: boolean;
@@ -9,6 +10,8 @@ interface RealtimeTableSettingsProps {
   columnsVisible: { [key: string]: boolean };
   toggleColumn: (colKey: string) => void;
   latencySettingKey?: TimingVisualKey;
+  /** Offer "Connections: All" (#321): the realtime table only. */
+  connectionsSetting?: boolean;
 }
 
 export default function RealtimeTableSettings({
@@ -16,8 +19,10 @@ export default function RealtimeTableSettings({
   onShowSettingsChange,
   columnsVisible,
   toggleColumn,
-  latencySettingKey = "table"
+  latencySettingKey = "table",
+  connectionsSetting = false,
 }: RealtimeTableSettingsProps) {
+  const { allConnections, setAllConnections } = useStreamStatus();
   const settingsRef = useRef<HTMLDivElement>(null);
   const [latencyAdjusted, setLatencyAdjusted] = useLatencyAdjusted(latencySettingKey);
 
@@ -86,6 +91,24 @@ export default function RealtimeTableSettings({
           {latencyAdjusted ? "On" : "Off"}
         </button>
       </div>
+      {connectionsSetting && (
+        <div className="flex items-center justify-between px-2 py-1 border-b border-gray-200 dark:border-gray-700 mb-1">
+          <span
+            className="text-sm font-medium"
+            title="Below a pool's row, a row for each of its other connections while that connection's latest work matches no other connection's (only the cells that differ)"
+          >
+            Connections
+          </span>
+          <button
+            onClick={() => setAllConnections(!allConnections)}
+            className={`px-2 py-1 text-sm rounded ${
+              allConnections ? 'bg-blue-500 text-white' : 'bg-gray-200 dark:bg-gray-700'
+            }`}
+          >
+            {allConnections ? "All" : "One"}
+          </button>
+        </div>
+      )}
       <div className="font-bold text-sm px-2 py-1">
         Toggle Columns
       </div>

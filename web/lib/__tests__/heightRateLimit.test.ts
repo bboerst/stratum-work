@@ -60,6 +60,17 @@ describe('HeightLimiter', () => {
     expect(l.take('a', 6_976_415, TIP, t0)).toBeGreaterThan(0);
     expect(l.take('a', TIP, null, t0)).toBeGreaterThan(0);       // tip unknown: nothing is free
   });
+  it('reports a lockout once, until the client is allowed a new height again', () => {
+    const l = new HeightLimiter({ rate: 0.1, burst: 1 });
+    const lockout = vi.fn();
+    expect(l.take('a', 1, TIP, t0, lockout)).toBe(0);
+    expect(l.take('a', 2, TIP, t0, lockout)).toBeGreaterThan(0);
+    expect(l.take('a', 3, TIP, t0, lockout)).toBeGreaterThan(0);
+    expect(lockout).toHaveBeenCalledTimes(1);
+    expect(l.take('a', 2, TIP, t0 + 10_000, lockout)).toBe(0);
+    expect(l.take('a', 3, TIP, t0 + 10_000, lockout)).toBeGreaterThan(0);
+    expect(lockout).toHaveBeenCalledTimes(2);
+  });
   it('keeps clients apart', () => {
     const l = new HeightLimiter({ rate: 0.001, burst: 1 });
     expect(l.take('a', 1, TIP, t0)).toBe(0);
@@ -92,7 +103,7 @@ describe('clientOf', () => {
     expect(clientOf(req({ 'cf-connecting-ip': '198.51.100.1', 'x-forwarded-for': '10.0.0.1' }))).toBe('198.51.100.1');
     expect(clientOf(req({ 'x-forwarded-for': '198.51.100.2, 10.0.0.1', 'x-real-ip': '10.0.0.2' }))).toBe('198.51.100.2');
     expect(clientOf(req({ 'x-real-ip': '198.51.100.3' }))).toBe('198.51.100.3');
-    expect(clientOf(req({}))).toBe('unknown');
+    expect(clientOf(req({}))).toBeNull();
   });
 });
 
@@ -132,6 +143,28 @@ describe('limitPastHeight', () => {
     const all = await Promise.all([1, 1, 1, 1].map(h => limitPastHeight(request(), h, readTip)));
     expect(all).toEqual([null, null, null, null]);
     expect((await limitPastHeight(request(), 2, readTip))?.status).toBe(429);
+  });
+
+  it('leaves a request without a client header unlimited (one shared bucket would refuse everyone), logged once', async () => {
+    vi.stubEnv('HEIGHT_RATE_LIMIT', '1');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const readTip = vi.fn(async () => TIP);
+    for (let h = 1; h <= 5; h++) expect(await limitPastHeight(new Request('http://test/'), h, readTip)).toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(readTip).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('logs the client once when it is first refused', async () => {
+    vi.stubEnv('HEIGHT_RATE_LIMIT', '1');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const readTip = async () => TIP;
+    await limitPastHeight(request('203.0.113.5'), 1, readTip);
+    await limitPastHeight(request('203.0.113.5'), 2, readTip);
+    await limitPastHeight(request('203.0.113.5'), 3, readTip);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain('client 203.0.113.5 refused at height 2');
+    warn.mockRestore();
   });
 
   it('a tip read that fails leaves the limit on', async () => {

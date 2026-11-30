@@ -46,3 +46,33 @@ describe('/api/analysis-data blocks (the fork timeline arrival markers)', () => 
     expect((await res.json()).results[0].blocks).toEqual([]);
   });
 });
+
+describe('/api/analysis-data height list', () => {
+  function mockDb() {
+    const read = vi.fn(async () => []);
+    vi.doMock('../db/blocks', () => ({ getBlockByHeight: vi.fn(async () => null), getInterestingBlocks: vi.fn(async () => []),
+      getHighestBlock: vi.fn(async () => ({ height: 100 })), knownBlockHashes: vi.fn(async () => new Set()) }));
+    vi.doMock('../db/mining-notify', () => ({ getAllMiningNotifyAtHeight: read }));
+    vi.doMock('../db/unknown-parents', () => ({ getDrillBlocks: vi.fn(async () => []) }));
+    return { read };
+  }
+
+  it('refuses a list of heights without reading any', async () => {
+    const { read } = mockDb();
+    const { GET, MAX_HEIGHTS } = await import('../../app/api/analysis-data/route');
+    const list = Array.from({ length: MAX_HEIGHTS + 1 }, (_, i) => 100 + i).join(',');
+    const res = await GET(new NextRequest(`http://test/api/analysis-data?height=${list}`));
+    expect(res.status).toBe(400);
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('reads one height, in a results array', async () => {
+    const db = mockDb();
+    const { GET, MAX_HEIGHTS } = await import('../../app/api/analysis-data/route');
+    expect(MAX_HEIGHTS).toBe(1);
+    const res = await GET(new NextRequest('http://test/api/analysis-data?height=200'));
+    expect(res.status).toBe(200);
+    expect((await res.json()).results.map((r: { height: number }) => r.height)).toEqual([200]);
+    expect(db.read).toHaveBeenCalledTimes(1);
+  });
+});

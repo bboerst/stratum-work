@@ -17,6 +17,13 @@ import {
 const enableHistoricalData = (process.env.ENABLE_HISTORICAL_DATA ?? "true").toLowerCase() === "true";
 
 /**
+ * Heights per request: one, all the app asks for. A height's templates with their decoded fields take tens of MB of
+ * heap while the response is built (measured: ~35 MB for ~2,200 templates, ~80-110 MB for ~7,400), so a list of
+ * heights could run the process out of heap in one request. The response keeps its `results` array.
+ */
+export const MAX_HEIGHTS = 1;
+
+/**
  * API endpoint that returns Bitcoin mining data with all computed values for analysis
  * 
  * This endpoint returns all the original stratum v1 messages along with
@@ -24,11 +31,10 @@ const enableHistoricalData = (process.env.ENABLE_HISTORICAL_DATA ?? "true").toLo
  * It also includes block details for the requested height(s) and the previous height.
  * 
  * Query parameters:
- * - height: Single block height or comma-separated list of heights
+ * - height: Single block height (a comma-separated list is refused: MAX_HEIGHTS)
  * 
  * Example usage:
  * - /api/analysis-data?height=800000
- * - /api/analysis-data?height=800000,800001,800002
  * 
  * Response format:
  * {
@@ -71,13 +77,17 @@ export async function GET(request: NextRequest) {
     if (heights.length === 0) {
       return NextResponse.json({ error: "Invalid block height" }, { status: 400 });
     }
+    if (heights.length > MAX_HEIGHTS) {
+      return NextResponse.json({ error: "One height per request" }, { status: 400 });
+    }
     
     // Blacklisted pools (POOL_BLACKLIST) are kept out of the realtime view only: templates above the tip (the work
     // being handed out now) are filtered, mined heights keep them for analysis.
     const tip = enableHistoricalData ? ((await getHighestBlock())?.height ?? null) : null;
 
-    // Process each height in parallel
-    const results = await Promise.all(heights.map(async (height) => {
+    // MAX_HEIGHTS above
+    const results = [];
+    for (const height of heights) results.push(await (async () => {
       // Fetch mining notifications for the requested height
       // extranonce1 identifies the collector's connection: masked (#105) before anything is derived from it, so
       // coinbaseRaw and the ASCII text carry the pseudonym too.
@@ -191,7 +201,7 @@ export async function GET(request: NextRequest) {
           mining_pool: previousBlock.mining_pool
         } : null,
       };
-    }));
+    })());
     
     // Return all results
     return NextResponse.json({ results });

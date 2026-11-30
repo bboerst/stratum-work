@@ -12,7 +12,7 @@ GET /api/analysis-data
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `height` | string | Required. Single block height or comma-separated list of heights. |
+| `height` | string | Required. A single block height (a comma-separated list answers 400). |
 
 ## Example Requests
 
@@ -20,12 +20,6 @@ GET /api/analysis-data
 
 ```
 GET /api/analysis-data?height=800000
-```
-
-### Multiple Heights
-
-```
-GET /api/analysis-data?height=800000,800001,800002
 ```
 
 ## Response Format

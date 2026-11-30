@@ -4,6 +4,7 @@ import { enableHistoricalData, getHighestBlock } from "../../../lib/db/blocks";
 import { getFirstLatencies, getMatchBlocks, getMatchRows } from "../../../lib/db/block-template-matches";
 import { blockMatches, type BlockMatches } from "../../../lib/blockTemplateMatches";
 import { filterBlacklistedAboveTip } from "../../../lib/poolBlacklist";
+import { limitPastHeight } from "../../../lib/heightRateLimit";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,9 @@ export async function GET(request: Request) {
   const raw = new URL(request.url).searchParams.get("height") ?? "";
   if (!/^[1-9][0-9]{0,8}$/.test(raw)) return NextResponse.json({ error: "height must be a positive integer" }, { status: 400 });
   const height = Number(raw);
+  // Past heights per client (HEIGHT_RATE_LIMIT, off by default)
+  const limited = await limitPastHeight(request, height, () => getHighestBlock().then(b => b ? Number(b.height) : null));
+  if (limited) return limited;
   const now = Date.now();
   let entry = cache.get(height);
   if (!entry || now - entry.at > CACHE_MS) {

@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useLatencyAdjusted } from './TimingDisplayContext';
 import { computePoolTiming, type FirstSeenRow, type PoolTiming } from '@/utils/poolTiming';
+import { rateLimitedMessage } from '@/lib/rateLimited';
 
 interface HistoricalPoolTimingProps {
   blockHeight: number | null;
@@ -43,6 +44,8 @@ const HistoricalPoolTiming: React.FC<HistoricalPoolTimingProps> = ({ blockHeight
       setError(null);
       try {
         const response = await fetch(`/api/block-pool-first-seen?height=${blockHeight}`);
+        const limited = rateLimitedMessage(response);
+        if (limited) throw new Error(limited);
         if (!response.ok) {
           const errorData = await response.json().catch(() => ({ message: 'Failed to fetch data' }));
           throw new Error(errorData.error || `HTTP error! status: ${response.status}`);

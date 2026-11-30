@@ -125,6 +125,7 @@ These are local development credentials: don't expose the ports to an untrusted 
 | `COLLECTOR_SOURCE_KIND` | *(empty)* | Optional label stored as the source's `kind` (`--source-kind`, e.g. `relay`), so collectors of one pool and site that collect differently can be told apart; give a labelled collector its own replica name. Empty = no label (unchanged) |
 | `COLLECTOR_NODE` | *(empty)* | The machine whose clock stamps `received_at`, recorded in its `ingest_events` `start` row (in Kubernetes, the pod's `spec.nodeName`) |
 | `STREAM_POOL_RATE` / `STREAM_POOL_BURST` | `5` / `20` | Per-pool live display limit (every template is still stored) |
+| `HEIGHT_RATE_LIMIT` / `_WINDOW_S` / `_BURST` | *(off)* / `600` / the limit | Web: past heights each client may read per window from the per-height template routes, up to `_BURST` at once ([public API](#public-api)); unset or `0` = no limit |
 | `EXTRANONCE1_MASK_KEY` | *(random per start)* | Key for masking extranonce1 in everything the web serves, and for the hashed last part of template ids (job ids are never served) |
 | `TX_API_SOURCE` / `TX_API_MEMPOOL_SPACE_FALLBACK` | `mempool.space` / `false` | Where the table's first-transaction fee rates come from. Compose runs no mempool recorder, so it defaults to mempool.space; `auto` (the web's own default) = this deployment's `/api/tx` with historical data enabled, mempool.space otherwise; `local` forces `/api/tx`. The fallback asks mempool.space when `/api/tx` fails |
 
@@ -323,6 +324,8 @@ SELECT height, pool, tip, templates, mined_after_switch
 
 ### Public API
 Read-only, served by `web/app/api/` on any deployment (e.g. `https://stratum.work/api/...`). The public sites rate-limit per client; cache what you fetch, and prefer your own instance for bulk reads.
+
+**Past heights are limited per client** when `HEIGHT_RATE_LIMIT` is set: `/api/mining-notify`, `/api/analysis-data?height=`, `/api/block-pool-first-seen` and `/api/block-template-matches` share one budget of past heights per client (a token bucket: `HEIGHT_RATE_LIMIT` heights per `HEIGHT_RATE_LIMIT_WINDOW_S` seconds, up to `HEIGHT_RATE_LIMIT_BURST` at once). A height costs once however many of these routes ask about it, and each client's last 32 heights are free to ask again; the tip and the two heights above it (current work) are always free. Over the limit: `429` with `Retry-After` (seconds) and `{"error": …, "retry_after_s": N}`. The client is `CF-Connecting-IP`, else the first `X-Forwarded-For`, else `X-Real-IP`, so only deploy it behind a proxy that sets them; IPv6 counts per /64. Counts are kept in memory per process: with several replicas each keeps its own.
 
 | Route | Returns |
 |---|---|

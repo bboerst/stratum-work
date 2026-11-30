@@ -82,6 +82,7 @@ export default function RealtimeTable({
     rows,
     visibleRows,
     isLoading,
+    loadError,
     isFiltering,
     hasMore,
     loadMore,
@@ -373,6 +374,11 @@ export default function RealtimeTable({
               <>
                 <div className="text-xl mb-2">No data from selected pools yet</div>
                 <div className="text-sm text-gray-500 dark:text-gray-400">Waiting for messages or adjust the Pools filter</div>
+              </>
+            ) : isFiltering && loadError ? (
+              <>
+                <div className="text-xl mb-2">Templates not loaded</div>
+                <div className="text-sm text-gray-500 dark:text-gray-400">{loadError}</div>
               </>
             ) : isFiltering ? (
               <>

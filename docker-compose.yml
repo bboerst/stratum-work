@@ -140,6 +140,10 @@ services:
       STREAM_POOL_BURST: ${STREAM_POOL_BURST:-20}
       # Key for masking extranonce1 in served data (#105); optional, empty = random per start.
       EXTRANONCE1_MASK_KEY: ${EXTRANONCE1_MASK_KEY:-}
+      # Past heights per client from the per-height template routes; empty = no limit (.env.example)
+      HEIGHT_RATE_LIMIT: ${HEIGHT_RATE_LIMIT:-}
+      HEIGHT_RATE_LIMIT_WINDOW_S: ${HEIGHT_RATE_LIMIT_WINDOW_S:-}
+      HEIGHT_RATE_LIMIT_BURST: ${HEIGHT_RATE_LIMIT_BURST:-}
       # Fee rates for the table (#198). This stack runs no mempool recorder, so the browser asks mempool.space;
       # auto = this deployment's /api/tx.
       TX_API_SOURCE: ${TX_API_SOURCE:-mempool.space}

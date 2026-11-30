@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useLatencyAdjusted } from "./TimingDisplayContext";
 import { matchesByPool, matchTimeMs, type BlockMatches, type CoinbaseFit } from "@/lib/blockTemplateMatches";
+import { rateLimitedMessage } from "@/lib/rateLimited";
 
 /**
  * The height page's "Winning template" (#235): which stored jobs carried exactly this block's transactions, proven by
@@ -107,19 +108,22 @@ function Other({ block }: { block: BlockMatches }) {
 
 export default function BlockWinningTemplate({ height }: { height: number }) {
   // the response for one height; a height that doesn't match is still loading (no reset inside the effect)
-  const [got, setGot] = useState<{ height: number; data: { blocks: BlockMatches[] } | null } | null>(null);
+  const [got, setGot] = useState<{ height: number; data: { blocks: BlockMatches[] } | null; limited?: string } | null>(null);
   const [adjusted] = useLatencyAdjusted("timing-chart");
   useEffect(() => {
     const ctl = new AbortController();
     fetch(`/api/block-template-matches?height=${height}`, { signal: ctl.signal })
-      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(d => setGot({ height, data: d }))
+      .then(r => {
+        const limited = rateLimitedMessage(r);
+        if (limited) { setGot({ height, data: null, limited }); return; }
+        return (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))).then(d => setGot({ height, data: d }));
+      })
       .catch(e => { if (!ctl.signal.aborted) { console.error("Error reading template matches:", e); setGot({ height, data: null }); } });
     return () => ctl.abort();
   }, [height]);
   if (!got || got.height !== height) return <div className="p-4"><div className="h-16 animate-pulse rounded-sm bg-foreground/5" /></div>;
   const data = got.data;
-  if (!data) return <p className="px-6 py-4 text-xs text-foreground/60">Template matches unavailable.</p>;
+  if (!data) return <p className="px-6 py-4 text-xs text-foreground/60">{got.limited ?? "Template matches unavailable."}</p>;
   if (!data.blocks?.length) return <p className="px-6 py-4 text-xs text-foreground/60">No block stored at this height.</p>;
   return (
     <div className="space-y-3 px-6 py-4">

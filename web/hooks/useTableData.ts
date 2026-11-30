@@ -22,6 +22,7 @@ import {
 import { sortRowsByKey } from '@/utils/sortUtils';
 import { templateTimeMs } from '@/lib/txFeeRates';
 import { decodeMergeMining, diffMergeMining, formatMergeMiningChange, MergeMiningSummary } from '@/utils/mergeMining';
+import { rateLimitedMessage } from "@/lib/rateLimited";
 
 // Merge-mining summary of a template, and how it differs from the same pool's previous template (#42).
 interface MergeMiningState {
@@ -95,6 +96,8 @@ export function useTableData(
   const [filteredData, setFilteredData] = useState<SortedRow[]>([]);
   const [isFiltering, setIsFiltering] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  // why a past height's templates couldn't be read (the per-client limit, lib/heightRateLimit.ts), else null
+  const [loadError, setLoadError] = useState<string | null>(null);
   const fetchInProgress = useRef(false);
 
   // Raw records fetched for a historical block; SortedRows are derived from
@@ -331,6 +334,7 @@ export function useTableData(
     // Clear the table immediately when filterBlockHeight changes
     setFilteredData([]);
     setHistoricalRawItems([]);
+    setLoadError(null);
 
     // Reset the fetch in progress flag when filterBlockHeight changes
     fetchInProgress.current = false;
@@ -351,7 +355,11 @@ export function useTableData(
       // With the table's "Connections: All" setting, every connection's templates (#321): a pool's other connections
       // can carry work the first one doesn't. Otherwise one stream per pool, as before.
       fetch(`/api/mining-notify?height=${filterBlockHeight}${allConnections ? '&connections=all' : ''}`)
-        .then(res => res.json())
+        .then(res => {
+          const limited = rateLimitedMessage(res);
+          if (limited) setLoadError(limited);
+          return res.json();
+        })
         .then(data => {
           if (Array.isArray(data)) {
             setHistoricalRawItems(data);
@@ -641,6 +649,7 @@ export function useTableData(
     rows: isFiltering ? filteredData : computedRows,
     visibleRows: isFiltering ? visibleData : computedRows,
     isLoading,
+    loadError,
     isFiltering,
     feeRateMap,
     loadMore,

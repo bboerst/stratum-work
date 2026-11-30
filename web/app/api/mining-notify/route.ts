@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getMiningNotifyByHeight } from "@/lib/db/mining-notify";
 import { maskTemplates } from "@/lib/connectionMask";
 import { filterBlacklistedItems } from "@/lib/poolBlacklist";
+import { getHighestBlock } from "@/lib/db/blocks";
+import { limitPastHeight } from "@/lib/heightRateLimit";
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
@@ -16,6 +18,10 @@ export async function GET(request: NextRequest) {
 
   try {
     const h = parseInt(height);
+    if (isNaN(h)) return NextResponse.json({ error: "Invalid block height" }, { status: 400 });
+    // Past heights per client (HEIGHT_RATE_LIMIT, off by default)
+    const limited = await limitPastHeight(request, h, () => getHighestBlock().then(b => b ? Number(b.height) : null));
+    if (limited) return limited;
     // The height page's template table: every template in full (coinbase, merkle branches), as the realtime
     // table shows them. POOL_BLACKLIST pools are left out at every height, as in the stream (#301); the analysis views
     // (first seen, /api/analysis-data, Forks) keep them at mined heights.

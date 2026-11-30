@@ -114,6 +114,9 @@ type StratumConfig struct {
 	ProbeInterval    time.Duration // latency probes; 0 disables
 	KeepAlive        bool          // re-subscribe every KeepAliveEvery
 	KeepAliveEvery   time.Duration
+	// Configure, when set, is sent as mining.configure's params before mining.subscribe on every connection
+	// (e.g. version rolling), and recorded with the pool's reply in ingest_events (kind "configure"). nil = not sent.
+	Configure *pyValue
 }
 
 type Collector struct {
@@ -262,7 +265,7 @@ func (c *Collector) call(r *lineReader, method string, params pyValue, pending *
 		l, err := r.next(deadline)
 		if err != nil {
 			if isTimeout(err) {
-				return pyValue{}, fmt.Errorf("no response to %s within %s", method, c.cfg.HandshakeTimeout)
+				return pyValue{}, &noResponseError{method, c.cfg.HandshakeTimeout}
 			}
 			c.rejectLineError(err)
 			return pyValue{}, err
@@ -285,6 +288,16 @@ func (c *Collector) call(r *lineReader, method string, params pyValue, pending *
 	}
 }
 
+// noResponseError: the pool didn't answer a handshake request in time.
+type noResponseError struct {
+	method  string
+	timeout time.Duration
+}
+
+func (e *noResponseError) Error() string {
+	return fmt.Sprintf("no response to %s within %s", e.method, e.timeout)
+}
+
 func isTimeout(err error) bool {
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
@@ -294,6 +307,11 @@ func isTimeout(err error) bool {
 func (c *Collector) handshake(r *lineReader) ([]pendingMsg, error) {
 	var pending []pendingMsg
 	start := time.Now()
+	if c.cfg.Configure != nil {
+		if err := c.configure(r, &pending); err != nil {
+			return nil, err
+		}
+	}
 	sub, err := c.call(r, "mining.subscribe", c.subscribeParams(), &pending)
 	if err != nil {
 		return nil, fmt.Errorf("mining.subscribe: %w", err)
@@ -325,6 +343,28 @@ func (c *Collector) handshake(r *lineReader) ([]pendingMsg, error) {
 	c.metrics.SetSubscribed(subscribed)
 	c.log.Info("handshake done", "took", time.Since(start).Round(time.Millisecond), "queued", len(pending))
 	return pending, nil
+}
+
+// configure sends mining.configure and records it with the reply. A pool that doesn't answer (some ignore the
+// method) is recorded as no reply and the handshake goes on; only a connection error fails the attempt.
+func (c *Collector) configure(r *lineReader, pending *[]pendingMsg) error {
+	sent := time.Now()
+	params := eventValueCap(*c.cfg.Configure, detailCap)
+	resp, err := c.call(r, "mining.configure", *c.cfg.Configure, pending)
+	var nr *noResponseError
+	if errors.As(err, &nr) {
+		c.log.Warn("no response to mining.configure, continuing", "within", nr.timeout)
+		c.event(configureEvent("collector", sent, sent, params, false, pyValue{}, pyValue{}))
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("mining.configure: %w", err)
+	}
+	res, _ := resp.get("result")
+	e, _ := resp.get("error")
+	c.log.Info("mining.configure", "result", truncate(string(pyDumps(res)), 300), "error", truncate(string(pyDumps(e)), 300))
+	c.event(configureEvent("collector", sent, time.Now(), params, true, res, e))
+	return nil
 }
 
 // process is _process_notification.
@@ -614,7 +654,15 @@ func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err erro
 	// template count).
 	connected := time.Now()
 	c.sessionTemplates = 0
-	defer func() { c.event(c.sessionEvent(ctx, connected, time.Time{}, err, true)) }()
+	rec := newRelayRecorder(c)
+	defer func() {
+		e := c.sessionEvent(ctx, connected, time.Time{}, err, true)
+		e.Detail["end_cause"] = relayEndCause(ctx, err)
+		for k, v := range rec.finish() { // pending requests become no_reply rows before the session row
+			e.Detail[k] = v
+		}
+		c.event(e)
+	}()
 	defer pool.Close()
 	c.setConn(pool)
 	defer c.setConn(nil)
@@ -635,12 +683,13 @@ func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err erro
 			l, err := r.next(time.Now().Add(c.cfg.ReadTimeout))
 			if err != nil {
 				c.rejectLineError(err)
-				errs <- fmt.Errorf("pool: %w", err)
+				errs <- &relayErr{"pool", fmt.Errorf("pool: %w", err)}
 				cancel()
 				return
 			}
 			if msg, ok := c.decode(l); ok && msg.truthy() {
 				c.process(msg, l)
+				rec.fromPool(msg, l)
 				if res, ok := msg.get("result"); ok && res.kind == pyList && len(res.items) >= 2 {
 					c.extranonce1, c.extranonce2 = res.items[len(res.items)-2], res.items[len(res.items)-1]
 					c.metrics.SetSubscribed(true)
@@ -649,7 +698,7 @@ func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err erro
 			select {
 			case toClient <- append(l.b, '\n'):
 			default:
-				errs <- errors.New("miner is not reading (relay queue full)")
+				errs <- &relayErr{"miner", errors.New("miner is not reading (relay queue full)")}
 				cancel()
 				return
 			}
@@ -660,7 +709,7 @@ func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err erro
 		for b := range toClient {
 			_ = client.SetWriteDeadline(time.Now().Add(c.cfg.HandshakeTimeout))
 			if _, err := client.Write(b); err != nil {
-				errs <- fmt.Errorf("sending to client: %w", err)
+				errs <- &relayErr{"miner", fmt.Errorf("sending to client: %w", err)}
 				cancel()
 				for range toClient { // drain so the pool reader never blocks
 				}
@@ -673,15 +722,16 @@ func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err erro
 	for {
 		l, err := cr.next(time.Time{})
 		if err != nil {
-			errs <- fmt.Errorf("client: %w", err)
+			errs <- &relayErr{"miner", fmt.Errorf("client: %w", err)}
 			break
 		}
+		rec.fromMiner(l)
 		c.sendMu.Lock()
 		_ = pool.SetWriteDeadline(time.Now().Add(c.cfg.HandshakeTimeout))
 		_, werr := pool.Write(append(l.b, '\n'))
 		c.sendMu.Unlock()
 		if werr != nil {
-			errs <- fmt.Errorf("sending to pool: %w", werr)
+			errs <- &relayErr{"pool", fmt.Errorf("sending to pool: %w", werr)}
 			break
 		}
 		c.sampleTCPRTT(pool)

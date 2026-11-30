@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"strconv"
@@ -510,7 +511,7 @@ func TestRelayBetweenMinerAndPool(t *testing.T) {
 	pool := newFakePool(t)
 	c, docs, m, cancel := testCollector(t, poolURL(pool), nil)
 	defer cancel()
-	events := make(chan IngestEvent, 8)
+	events := make(chan IngestEvent, 32)
 	c.Event = func(e IngestEvent) { events <- e }
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := ln.Addr().String()
@@ -573,10 +574,58 @@ func TestRelayBetweenMinerAndPool(t *testing.T) {
 	if e := nextEvent(t, events); e.Kind != "extranonce" || e.Detail["cause"] != "set_extranonce" || e.Detail["applied"] != true {
 		t.Errorf("relay extranonce event %+v", e)
 	}
-	share := `{"id": 8, "method": "mining.submit", "params": ["w", "j", "00", "00", "00"]}` + "\n"
-	_, _ = io.WriteString(miner, share)
-	if _, raw := f.readReq(t); raw != share {
+	// mining.configure from the miner is forwarded and recorded with the pool's reply
+	conf := `{"id": 3, "method": "mining.configure", "params": [["version-rolling"], {"version-rolling.mask": "1fffe000"}]}` + "\n"
+	_, _ = io.WriteString(miner, conf)
+	if _, raw := f.readReq(t); raw != conf {
 		t.Error(raw)
+	}
+	f.send(t, `{"id": 3, "result": {"version-rolling": true, "version-rolling.mask": "1fffe000"}, "error": null}`+"\n")
+	readMiner()
+	if e := nextEvent(t, events); e.Kind != "configure" || e.Detail["by"] != "miner" || e.Detail["replied"] != true ||
+		e.Detail["params"] != `[["version-rolling"], {"version-rolling.mask": "1fffe000"}]` ||
+		e.Detail["result"] != `{"version-rolling": true, "version-rolling.mask": "1fffe000"}` || e.Detail["error"] != nil ||
+		e.End.Before(e.Start) {
+		t.Errorf("configure event %+v", e)
+	}
+	// mining.set_difficulty is relayed and recorded
+	f.send(t, `{"id": null, "method": "mining.set_difficulty", "params": [16384]}`+"\n")
+	if l := readMiner(); !strings.Contains(l, "set_difficulty") {
+		t.Error(l)
+	}
+	if e := nextEvent(t, events); e.Kind != "difficulty" || e.Detail["difficulty"] != int64(16384) || !e.Start.Equal(e.End) {
+		t.Errorf("difficulty event %+v", e)
+	}
+	// submits: accepted, rejected with the pool's reason, and one the pool never answers
+	submit := func(id int, job string) {
+		t.Helper()
+		share := fmt.Sprintf(`{"id": %d, "method": "mining.submit", "params": ["acct.worker", "%s", "00", "00", "00"]}`, id, job) + "\n"
+		_, _ = io.WriteString(miner, share)
+		if _, raw := f.readReq(t); raw != share {
+			t.Error(raw)
+		}
+	}
+	submit(8, "j")
+	f.send(t, `{"id": 8, "result": true, "error": null}`+"\n")
+	readMiner()
+	submit(9, "k")
+	f.send(t, `{"id": 9, "result": null, "error": [23, "Low difficulty share", null]}`+"\n")
+	readMiner()
+	submit(10, "m")
+	for _, want := range []map[string]any{{"job_id": "j", "result": "accepted"},
+		{"job_id": "k", "result": "rejected", "error": `[23, "Low difficulty share", null]`}} {
+		e := nextEvent(t, events)
+		if e.Kind != "share" || e.End.Before(e.Start) || len(e.Detail) != len(want) {
+			t.Errorf("share event %+v", e)
+		}
+		for k, v := range want {
+			if e.Detail[k] != v {
+				t.Errorf("share event %s = %v, want %v", k, e.Detail[k], v)
+			}
+		}
+		if strings.Contains(fmt.Sprint(e.Detail), "acct") {
+			t.Error("worker name stored", e.Detail)
+		}
 	}
 	// the miner leaves: the pool connection is closed too, and the next miner gets a fresh one
 	miner.Close()
@@ -584,9 +633,14 @@ func TestRelayBetweenMinerAndPool(t *testing.T) {
 	if _, err := f.r.ReadString('\n'); err == nil {
 		t.Error("pool connection not closed after the miner left")
 	}
-	// the relayed connection is recorded as a session: two templates, ended by the miner leaving
+	// the unanswered submit is recorded as no_reply when the session ends, before the session record
+	if e := nextEvent(t, events); e.Kind != "share" || e.Detail["job_id"] != "m" || e.Detail["result"] != "no_reply" {
+		t.Errorf("no-reply share event %+v", e)
+	}
+	// the relayed connection is recorded as a session: two templates, ended by the miner leaving, with share totals
 	if e := nextEvent(t, events); e.Kind != "session" || e.Templates != 2 || e.Detail["relay"] != true ||
-		e.Detail["subscribed_at"] != nil || e.Detail["end"] == "shutdown" {
+		e.Detail["subscribed_at"] != nil || e.Detail["end"] == "shutdown" || e.Detail["end_cause"] != "miner_closed" ||
+		e.Detail["submits"] != 3 || e.Detail["accepted"] != 1 || e.Detail["rejected"] != 1 || e.Detail["no_reply"] != 1 {
 		t.Errorf("relay session event %+v", e)
 	}
 	miner2, err := net.Dial("tcp", addr)

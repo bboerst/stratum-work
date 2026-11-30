@@ -57,7 +57,7 @@ jobs:
             -e PG_TEST_HOST=pg -e PG_TEST_USER=collector -e PG_TEST_PASSWORD=collector \
             -e PG_TEST_ADMIN_USER=stratum -e PG_TEST_ADMIN_PASSWORD=stratum \
             golang:1.27.2@sha256:820153096fda4de6ac1b7194d12e416b7dd8f4e9a33d17e0345b111b945162d8 \
-            go test -race -count=1 -run '^TestPostgresIntegration$' -v ./...
+            go test -race -count=1 -run '^TestPostgres(SourceKind)?Integration$' -v ./...
 
   backend-store:
     runs-on: ubuntu-24.04

@@ -5,6 +5,7 @@ import { getAllMiningNotifyAtHeight } from "@/lib/db/mining-notify";
 import { maskTemplates } from "@/lib/connectionMask";
 import { filterBlacklistedAboveTip } from "@/lib/poolBlacklist";
 import { getDrillBlocks } from "@/lib/db/unknown-parents";
+import { limitPastHeight } from "@/lib/heightRateLimit";
 import { formatCoinbaseRaw, reverseHex } from "@/utils/formatters";
 import { 
   formatCoinbaseScriptASCII, 
@@ -80,6 +81,9 @@ export async function GET(request: NextRequest) {
     if (heights.length > MAX_HEIGHTS) {
       return NextResponse.json({ error: "One height per request" }, { status: 400 });
     }
+    // Past heights per client (HEIGHT_RATE_LIMIT, off by default)
+    const limited = await limitPastHeight(request, heights[0], () => getHighestBlock().then(b => b ? Number(b.height) : null));
+    if (limited) return limited;
     
     // Blacklisted pools (POOL_BLACKLIST) are kept out of the realtime view only: templates above the tip (the work
     // being handed out now) are filtered, mined heights keep them for analysis.

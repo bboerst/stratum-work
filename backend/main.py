@@ -113,6 +113,13 @@ STALE_PARENTS_ENABLED = os.getenv("STALE_PARENTS_ENABLED", "true").strip().lower
 TEMPLATE_SETS_ENABLED = os.getenv("TEMPLATE_SETS_ENABLED", "true").strip().lower() not in ("n", "no", "f", "false", "off", "0")
 TEMPLATE_SETS_BACKFILL = os.getenv("TEMPLATE_SETS_BACKFILL", "false").strip().lower() in ("y", "yes", "t", "true", "on", "1")
 TEMPLATE_SETS_BACKFILL_CHUNK = int(os.getenv("TEMPLATE_SETS_BACKFILL_CHUNK", "144"))
+# Template positions 1-15 (resolver.py): every RESOLVER_INTERVAL_S, every height of the last RESOLVER_LOOKBACK below the
+# tip whose receive window has closed and that isn't read yet gets its templates' hash-verified positions 1-15 against
+# the recorded mempool (template_decodes), a batch of heights per mempool read. Its own thread and connection. Off
+# unless RESOLVER_ENABLED=true. Older history: `python -m resolver --backfill`.
+RESOLVER_ENABLED = os.getenv("RESOLVER_ENABLED", "false").strip().lower() in ("y", "yes", "t", "true", "on", "1")
+RESOLVER_LOOKBACK = int(os.getenv("RESOLVER_LOOKBACK", "144"))
+RESOLVER_INTERVAL_S = float(os.getenv("RESOLVER_INTERVAL_S", "3600"))
 
 # --- Connections ---
 def new_rpc_proxy(url=None, timeout=None):
@@ -1020,14 +1027,32 @@ def start_template_sets_filler():
     logger.info("Template-set facts started (history backfill %s)", "on" if TEMPLATE_SETS_BACKFILL else "off")
 
 
+# --- Template positions 1-15 (resolver.py) ---
+def start_resolver():
+    """After the startup sync: one run, then one every RESOLVER_INTERVAL_S, on its own thread and connection."""
+    if not (RESOLVER_ENABLED and store.enabled):
+        logger.info("Resolver off (RESOLVER_ENABLED=%s, storage enabled=%s)", RESOLVER_ENABLED, store.enabled)
+        return
+    try:
+        from resolver import Resolver
+        resolver = Resolver(type(store).from_env(), lookback=RESOLVER_LOOKBACK, interval_s=RESOLVER_INTERVAL_S,
+                            on_progress=metrics.resolver_height.set)
+    except Exception as e:
+        logger.error("Resolver not started: %s", e)
+        return
+    threading.Thread(target=resolver.run_forever, daemon=True, name="resolver").start()
+    logger.info("Resolver started (lookback %d heights, every %.0f s)", RESOLVER_LOOKBACK, RESOLVER_INTERVAL_S)
+
+
 def sync_then_fill_gaps():
     """The startup sync, then the unknown- and stale-parents summaries (unknown_parents.py, stale_parents.py) and the
-    transaction-set facts (template_sets.py), each on its own thread, the historical gap fill (every BLOCK_GAP_FILL_INTERVAL_S seconds) and the full-history best-chain
+    transaction-set facts (template_sets.py) and the resolver (resolver.py), each on its own thread, the historical gap fill (every BLOCK_GAP_FILL_INTERVAL_S seconds) and the full-history best-chain
     check (every BEST_CHAIN_HISTORY_INTERVAL_S seconds), each once right after the sync."""
     sync_blocks()
     start_unknown_parents_refresher()
     start_stale_parents_refresher()
     start_template_sets_filler()
+    start_resolver()
     fill = BLOCK_GAP_FILL_INTERVAL_S > 0 and store.enabled
     check = BEST_CHAIN_HISTORY_INTERVAL_S > 0 and store.enabled
     if not fill:

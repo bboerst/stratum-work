@@ -10,6 +10,8 @@ Text format 0.0.4, written with the standard library like the collector's: two s
   not counted.
 - stratum_backend_template_sets_lowest_height (gauge): the lowest height the transaction-set counts reach, set by the
   in-process history walk (TEMPLATE_SETS_BACKFILL) after each chunk; absent until it has run.
+- stratum_backend_resolver_height (gauge): the highest height the resolver (RESOLVER_ENABLED) read in its last run that
+  had work; absent until then.
 """
 import bisect
 import logging
@@ -120,7 +122,11 @@ template_sets_lowest_height = Gauge(
     NS + "template_sets_lowest_height",
     "Lowest height the transaction-set counts reach, set by the in-process history walk after each chunk.")
 
-REGISTRY = (zmq_block_saved_seconds, reconcile_blocks_saved_total, template_sets_lowest_height)
+resolver_height = Gauge(
+    NS + "resolver_height",
+    "Highest height the resolver read (template positions 1-15), set after each run that had work.")
+
+REGISTRY = (zmq_block_saved_seconds, reconcile_blocks_saved_total, template_sets_lowest_height, resolver_height)
 
 
 def render() -> str:

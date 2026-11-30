@@ -14,7 +14,7 @@ import json
 import logging
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 logger = logging.getLogger("backend.store")
@@ -568,6 +568,130 @@ class PostgresStore:
             "SELECT (SELECT min(height) + 1 FROM blocks),"
             "       (SELECT max(height) FROM blocks WHERE coalesce(seen_at, block_time) + interval '2 hours' < now())"
         ).fetchone()))
+
+    # template positions 1-15 (resolver.py; db/migrations/20261201000001_template_decodes.sql)
+    _RESOLVER_SETS = """
+        WITH w AS MATERIALIZED (SELECT * FROM template_height_windows(%(h_from)s, %(h_to)s)),
+        par AS MATERIALIZED (SELECT DISTINCT height + 1 AS height, prev_hash, block_hash FROM bitcoin_parents
+                              WHERE height BETWEEN %(h_from)s - 1 AND %(h_to)s - 1)
+        SELECT t.height, t.prev_hash, par.block_hash, substring(t.merkle_branches FROM 1 FOR 128),
+               least(length(t.merkle_branches) / 32, 5), min(t.received_at), count(*)
+          FROM templates t
+          JOIN w ON w.height = t.height
+          JOIN par ON par.height = t.height AND par.prev_hash = t.prev_hash
+         WHERE t.height BETWEEN %(h_from)s AND %(h_to)s AND t.received_at >= %(t_from)s AND t.received_at <= %(t_to)s
+           AND t.received_at >= w.w_from AND t.received_at <= w.w_to AND length(t.merkle_branches) > 0
+         GROUP BY 1, 2, 3, 4, 5"""
+
+    def resolver_sets(self, h_from: int, h_to: int) -> List[tuple]:
+        """The transaction sets of heights [h_from, h_to] (resolver.py): (height, prev_hash, parent block hash in
+        internal byte order, first four branches, branch count capped at 5, earliest received_at, templates), over
+        their non-empty templates on a Bitcoin block at h - 1 we know, received in the height's window."""
+        def run(c):
+            t_from, t_to = c.execute("SELECT t_from::text, t_to::text FROM height_window(%s, %s)", (h_from, h_to),
+                                     prepare=False).fetchone()
+            if t_from is None:
+                return []
+            rows = c.execute(self._RESOLVER_SETS, dict(h_from=h_from, h_to=h_to, t_from=t_from, t_to=t_to),
+                             prepare=False).fetchall()
+            # blocks / stale_blocks store display order; mempool_txs.block_hash is internal order
+            return [(h, bytes(p), bytes(b)[::-1], bytes(br), nb, t, n) for h, p, b, br, nb, t, n in rows]
+        return self._run(run)
+
+    # Candidate order: ancestor score recorded at entry, else the row's own fee rate; ties by txid, then first_seen.
+    # Reading the mempool at a time means scanning every chunk a row alive then can be in (no index selects rows alive
+    # at t by score), so one read serves a batch of heights: the first `limit` rows alive at some time in [t_lo,
+    # t_hi]. A row alive at t entered at most -mempoolexpiry (14 days) before; MEMPOOL_MAX_AGE bounds first_seen so
+    # older (compressed) chunks are skipped; it is computed here, not in SQL (timestamptz - interval is only STABLE, so
+    # the planner would keep every chunk), and the statement is never prepared (a generic plan keeps them all too).
+    _RESOLVER_ROWS = """
+        SELECT txid, first_seen, removed_at, ancestor_count,
+               CASE WHEN block_hash = ANY(%(parents)s::bytea[]) THEN block_hash END FROM (
+          SELECT txid, first_seen, removed_at, ancestor_count, block_hash,
+                 CASE WHEN ancestor_fees IS NOT NULL AND ancestor_size <> 0 THEN ancestor_fees::float8 / ancestor_size
+                      ELSE fee::float8 / nullif(vsize, 0) END AS score
+            FROM mempool_txs
+           WHERE first_seen <= %(t_hi)s AND first_seen > %(fs_min)s
+             AND (removed_at IS NULL OR removed_at > %(t_lo)s)) m
+         WHERE score IS NOT NULL
+         ORDER BY score DESC, txid, first_seen
+         LIMIT %(limit)s"""
+    RESOLVER_ROWS_PER_HEIGHT = 4000   # rows per read, per height in the batch (resolver.py reads 4x more if short)
+    MEMPOOL_MAX_AGE = timedelta(days=15)
+
+    def resolver_mempool_rows(self, t_lo, t_hi, limit: int, parents: List[bytes]) -> List[tuple]:
+        """The first `limit` mempool rows alive at some time in [t_lo, t_hi], in candidate order: (txid, first_seen,
+        removed_at, ancestor_count, block_hash if it is one of `parents` (internal byte order; mined in, or
+        conflicting with, that block) else None)."""
+        rows = self._run(lambda c: c.execute(self._RESOLVER_ROWS, dict(
+            t_lo=t_lo, t_hi=t_hi, limit=limit, fs_min=t_lo - self.MEMPOOL_MAX_AGE, parents=parents), prepare=False,
+            binary=True).fetchall())
+        return [(bytes(tx), fs, rm, ac, bytes(bh) if bh is not None else None) for tx, fs, rm, ac, bh in rows]
+
+    _RESOLVER_PARENTS = """
+        SELECT DISTINCT c.txid, c.fs, p.txid, p.first_seen, p.removed_at, p.ancestor_count,
+               CASE WHEN p.block_hash = ANY(%(parents)s::bytea[]) THEN p.block_hash END
+          FROM unnest(%(txids)s::bytea[], %(fss)s::timestamptz[]) AS c(txid, fs)
+          JOIN mempool_tx_inputs i ON i.txid = c.txid AND i.first_seen = c.fs
+          JOIN mempool_txs p ON p.txid = i.prevout_txid AND p.first_seen <= c.fs
+         WHERE i.first_seen BETWEEN %(fs_lo)s AND %(fs_hi)s
+           AND p.first_seen > %(fs_min)s AND p.first_seen <= %(fs_hi)s
+           AND (p.removed_at IS NULL OR p.removed_at > %(t_lo)s)"""
+    RESOLVER_PARENT_ROUNDS = 30       # ancestor generations followed at most
+
+    def resolver_parents(self, keys: List[tuple], t_lo, parents: List[bytes]) -> List[tuple]:
+        """The unconfirmed parents of rows `keys` [(txid, first_seen)], and theirs, recursively: [(child txid, child
+        first_seen, parent txid, parent first_seen, parent removed_at, parent block_hash if one of `parents` else
+        None)]. A parent counts
+        if it entered no later than the child and was still in the mempool at t_lo; whether it is alive at a given
+        time is the resolver's check."""
+        out: List[tuple] = []
+        todo, done = set(keys), set()
+        for _ in range(self.RESOLVER_PARENT_ROUNDS):
+            batch = sorted(todo - done)
+            if not batch:
+                break
+            done |= set(batch)
+            rows = self._run(lambda c: c.execute(self._RESOLVER_PARENTS, dict(
+                txids=[k[0] for k in batch], fss=[k[1] for k in batch], fs_lo=min(k[1] for k in batch),
+                fs_hi=max(k[1] for k in batch), t_lo=t_lo, fs_min=t_lo - self.MEMPOOL_MAX_AGE, parents=parents),
+                prepare=False, binary=True).fetchall())
+            for ctx, cfs, ptx, pfs, prm, pac, pbh in rows:
+                out.append((bytes(ctx), cfs, bytes(ptx), pfs, prm, bytes(pbh) if pbh is not None else None))
+                if (pac or 0) > 1:
+                    todo.add((bytes(ptx), pfs))
+        return out
+
+    def replace_template_decodes(self, height: int, templates: int, sets: List[tuple]) -> None:
+        """Replace height's rows in one transaction: sets as resolver.py makes them (height, prev_hash, branches,
+        branch_count, received_at, templates, candidates, verified_to, txids)."""
+        def tx(c):
+            c.execute("SELECT pg_advisory_xact_lock(%s)", (self.TEMPLATE_DECODES_LOCK,))
+            c.execute("DELETE FROM template_decodes WHERE height = %s", (height,))
+            c.execute("DELETE FROM template_decode_heights WHERE height = %s", (height,))
+            c.execute("INSERT INTO template_decode_heights (height, templates, sets) VALUES (%s, %s, %s)",
+                      (height, templates, len(sets)))
+            if sets:
+                with c.cursor() as cur, cur.copy(
+                        "COPY template_decodes (height, prev_hash, branches, branch_count, received_at, templates,"
+                        " candidates, verified_to, txids) FROM STDIN") as cp:
+                    for r in sets:
+                        cp.write_row(r)
+        self._run(tx)
+
+    TEMPLATE_DECODES_LOCK = 72_011_201   # pg_advisory_xact_lock key of replace_template_decodes
+
+    def resolver_heights_due(self, lookback: int) -> List[int]:
+        """Heights of the last `lookback` up to our highest block whose window has closed, whose block at h - 1 is
+        stored, and that aren't read."""
+        rows = self._run(lambda c: c.execute(
+            "WITH tip AS (SELECT max(height) AS h, min(height) AS lo FROM blocks)"
+            " SELECT w.height FROM tip, LATERAL template_height_windows(greatest(tip.h - %s, tip.lo + 1), tip.h) w"
+            "  WHERE w.w_to < now()"
+            "    AND EXISTS (SELECT 1 FROM blocks b WHERE b.height = w.height - 1)"
+            "    AND NOT EXISTS (SELECT 1 FROM template_decode_heights d WHERE d.height = w.height)"
+            "  ORDER BY w.height", (lookback,)).fetchall())
+        return [r[0] for r in rows]
 
     # reported hashrate (reported_hashrate.py; db/migrations/20261119000005_reported_hashrate.sql): a claim by each
     # pool, kept apart from anything measured.

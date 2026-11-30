@@ -122,6 +122,7 @@ These are local development credentials: don't expose the ports to an untrusted 
 | `POSTGRES_PORT` | `5432` | Host port of the Postgres service |
 | `COLLECTOR_PG_*` / `BACKEND_PG_*` / `WEB_PG_*` | the local `postgres` service, each as its own user | Point a component at another database (`_HOST`, `_PORT`, `_DATABASE`, `_USER`, `_PASSWORD`, and `_SSLMODE` for collectors and web) |
 | `COLLECTOR_SITE` / `COLLECTOR_REPLICA` | `local` / `a` | Collector identity in `sources` |
+| `COLLECTOR_SOURCE_KIND` | *(empty)* | Optional label stored as the source's `kind` (`--source-kind`, e.g. `relay`), so collectors of one pool and site that collect differently can be told apart; give a labelled collector its own replica name. Empty = no label (unchanged) |
 | `COLLECTOR_NODE` | *(empty)* | The machine whose clock stamps `received_at`, recorded in its `ingest_events` `start` row (in Kubernetes, the pod's `spec.nodeName`) |
 | `STREAM_POOL_RATE` / `STREAM_POOL_BURST` | `5` / `20` | Per-pool live display limit (every template is still stored) |
 | `EXTRANONCE1_MASK_KEY` | *(random per start)* | Key for masking extranonce1 in everything the web serves, and for the hashed last part of template ids (job ids are never served) |
@@ -255,7 +256,7 @@ All in [`db/migrations`](db/migrations); the [design doc](docs/design/postgres-t
 
 | Object | What |
 |---|---|
-| `sources` | One row per collector connection: `name` (the pool), `site`, `replica` |
+| `sources` | One row per collector connection: `name` (the pool), `site`, `replica`, and an optional `kind` label (`--source-kind`, e.g. `relay`; NULL = not labelled) |
 | `templates` | Every template, one row per `mining.notify`, whatever chain it is for (hypertable on `received_at`, indexed on `(height, source_id, received_at)`). `prev_hash` is in Stratum's word order; `height` is as the pool sent it (0 if unparseable) |
 | `bitcoin_parents` | The blocks we know (`blocks` and `stale_blocks`) by `prev_hash` in Stratum's order: a template whose `prev_hash` isn't here doesn't build on our Bitcoin chain |
 | `unknown_parent_pools` | The backend's summary of templates on a parent that was no known block, per (`prev_hash`, `pool`): de-duplicated count `n`, `first_received` / `last_received`, `auxpow`, connection ranks `conns`, `heights` and `nbits` (jsonb value → templates). Facts only: join `bitcoin_parents` at read time to keep the still-unknown ones ([methodology](docs/methodology.md#forks)) |
@@ -269,7 +270,7 @@ All in [`db/migrations`](db/migrations); the [design doc](docs/design/postgres-t
 | `stale_blocks`, `chain_reorgs` | Stale blocks and reorgs the node saw, plus stale blocks our node never had whose headers were imported from the public [stale-blocks dataset](https://github.com/bitcoin-data/stale-blocks) after validation (`header_source` = `node` or `bitcoin-data/stale-blocks`; imported rows have status `not-in-node`) |
 | `stale_tip_templates(from_height, to_height)` | Templates built on a tip other than the active chain's block at height − 1 (`tip` = `stale` or `unknown`), per height, pool and prev hash, with how long the pool kept mining on it |
 | `mempool_txs`, `mempool_tx_inputs`, `mempool_blocks`, `mempool_offmempool`, `mempool_tx_raw` | Mempool recorder tables ([details](mempool-recorder/README.md)); hashes in internal byte order |
-| `templates_rejected`, `ingest_events` | collector-go only: messages it couldn't store; bursts, dropped templates, starts, sessions and extranonce changes (`kind`: `burst`, `sink_overflow`, `start`, `session`, `extranonce`) |
+| `templates_rejected`, `ingest_events` | collector-go only: messages it couldn't store; bursts, dropped templates, starts, sessions and extranonce changes (`kind`: `burst`, `sink_overflow`, `start`, `session`, `extranonce`); in relay mode also each miner submit with the pool's result, each `mining.set_difficulty` and `mining.configure` (`share`, `difficulty`, `configure`; [migration](db/migrations/20261130000001_relay_recording.sql) has the fields) |
 | `hash_display(bytea)`, `hash_from_display(text)`, `stratum_prev_hash_to_block_hash(bytea)` | Byte-order helpers: internal ↔ display hex, and Stratum `prev_hash` → block hash |
 
 **Gotchas.** Always filter template reads on `height` (or a height range): the functions take it as arguments, and a raw `templates` read without it reads the whole table. Take the Bitcoin tip from `blocks_best`, never from `max(height)` of templates: other chains' templates are stored too, at their own heights. For one height's templates, bound the receive time with `height_window(h, h)` (the web's height reads do), so a stuck feed's late re-send or another chain's template at a past height isn't counted. Templates at height `h` are work for the block after `h − 1`. With several collectors per pool, count from `templates_dedup(…)`, or group raw rows by pool: one row per collector is not one template.

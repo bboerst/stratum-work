@@ -119,15 +119,15 @@ type fakeDB struct {
 	failWrites  bool
 	failRejects bool
 	failEvents  bool
-	upserts     [][4]string
+	upserts     [][5]string
 	rows        map[string][][]any
 	closed      int
 }
 
-func (f *fakeDB) UpsertSource(_ context.Context, name, site, replica, url string) (int16, error) {
+func (f *fakeDB) UpsertSource(_ context.Context, name, site, replica, kind, url string) (int16, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.upserts = append(f.upserts, [4]string{name, site, replica, url})
+	f.upserts = append(f.upserts, [5]string{name, site, replica, kind, url})
 	return 42, nil
 }
 
@@ -219,11 +219,28 @@ func TestSinkWritesEveryTemplateAndRegistersSource(t *testing.T) {
 	if len(db.rows) != 1 {
 		t.Error("rows outside templates:", db.rows)
 	}
-	if db.upserts[0] != [4]string{"P", "test", "b", "stratum+tcp://x:3333"} {
+	if db.upserts[0] != [5]string{"P", "test", "b", "", "stratum+tcp://x:3333"} {
 		t.Error(db.upserts)
 	}
 	if db.rows["templates"][0][1] != int16(42) {
 		t.Error("source id")
+	}
+}
+
+func TestSinkRegistersTheSourceKind(t *testing.T) {
+	db := &fakeDB{}
+	cfg := testPGCfg
+	cfg.Kind = "relay"
+	s := NewPostgresSink(cfg, "P", "stratum+tcp://x:3333", quietLog)
+	s.connect = func(context.Context, PGConfig) (pgConn, error) { return db, nil }
+	s.Start()
+	s.Submit(testDoc(nil))
+	if !waitFor(func() bool { return s.Stats()["written"] == 1 }, 5*time.Second) {
+		t.Fatal(s.Stats())
+	}
+	s.Close(time.Second)
+	if db.upserts[0] != [5]string{"P", "test", "b", "relay", "stratum+tcp://x:3333"} {
+		t.Error(db.upserts)
 	}
 }
 
@@ -471,5 +488,76 @@ func TestPostgresIntegration(t *testing.T) {
 		FROM ingest_events WHERE source_id = $1`, sid).Scan(&kind, &tmpl, &peak, &sec2, &firstJob, &dur); err != nil ||
 		kind != "burst" || tmpl != 3100 || peak != 2900 || sec2 != 2900 || firstJob != `j"1` || dur != 2*time.Second {
 		t.Error(err, kind, tmpl, peak, sec2, firstJob, dur)
+	}
+}
+
+// Against a real, migrated database: a labelled source is registered with its kind, a collector with another kind
+// is refused on the same (name, site, replica), and the relay event kinds are accepted. Same settings as
+// TestPostgresIntegration.
+func TestPostgresSourceKindIntegration(t *testing.T) {
+	host := os.Getenv("PG_TEST_HOST")
+	if host == "" {
+		t.Skip("set PG_TEST_HOST etc. to run against a migrated Postgres")
+	}
+	cfg := PGConfig{Host: host, Port: envOr("PG_TEST_PORT", "5432"), Database: envOr("PG_TEST_DATABASE", "stratum"),
+		User: os.Getenv("PG_TEST_USER"), Password: os.Getenv("PG_TEST_PASSWORD"), SSLMode: "disable", Site: "ci",
+		Replica: "relay", ConnectTimeout: 5 * time.Second}
+	name := fmt.Sprintf("itest-kind-%d", time.Now().UnixMilli())
+	ctx := context.Background()
+	conn, err := pgxConnect(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	id, err := conn.UpsertSource(ctx, name, "ci", "relay", "relay", "stratum+tcp://example:3333")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := conn.UpsertSource(ctx, name, "ci", "relay", "relay", "stratum+tcp://example:3333"); err != nil || again != id {
+		t.Error("idempotent upsert:", again, err)
+	}
+	// refused, and the source is left as it was (its stratum_url isn't overwritten)
+	if _, err := conn.UpsertSource(ctx, name, "ci", "relay", "other", "stratum+tcp://changed:1"); err == nil ||
+		!strings.Contains(err.Error(), "exists with kind relay, not other") {
+		t.Error("another kind on the same source:", err)
+	}
+	if _, err := conn.UpsertSource(ctx, name, "ci", "a", "", "stratum+tcp://example:3333"); err != nil {
+		t.Error("unlabelled source:", err)
+	}
+	if _, err := conn.UpsertSource(ctx, name, "ci", "a", "relay", "stratum+tcp://changed:1"); err == nil ||
+		!strings.Contains(err.Error(), "exists with kind none, not relay") {
+		t.Error("labelling an unlabelled source:", err)
+	}
+	at := time.Unix(0, testNS).UTC()
+	var rows [][]any
+	for _, e := range []IngestEvent{
+		{Kind: "share", Start: at, End: at.Add(time.Millisecond), Detail: map[string]any{"job_id": "j1", "result": "rejected",
+			"error": eventValueCap(pyValue{kind: pyList, items: []pyValue{pyIntOf(23), pyString("low\x00diff")}}, detailCap)}},
+		{Kind: "difficulty", Start: at, End: at, Detail: map[string]any{"difficulty": int64(16384)}},
+		configureEvent("miner", at, at, `[["version-rolling"], {}]`, false, pyValue{}, pyValue{}),
+	} {
+		rows = append(rows, e.values(id))
+	}
+	if err := conn.WriteEvents(ctx, rows); err != nil {
+		t.Fatal("relay event kinds:", err)
+	}
+	adminUser := os.Getenv("PG_TEST_ADMIN_USER")
+	if adminUser == "" {
+		return
+	}
+	acfg := cfg
+	acfg.User, acfg.Password = adminUser, os.Getenv("PG_TEST_ADMIN_PASSWORD")
+	admin, err := pgxConnect(ctx, acfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	var kinds, labels string
+	if err := admin.(*pgxConn).c.QueryRow(ctx, `SELECT
+		(SELECT string_agg(kind || ':' || coalesce(detail->>'result', detail->>'difficulty', detail->>'by'), ',' ORDER BY kind) FROM ingest_events WHERE source_id = $1),
+		(SELECT string_agg(replica || '=' || coalesce(kind, 'null') || '@' || stratum_url, ',' ORDER BY replica) FROM sources WHERE name = $2)`,
+		id, name).Scan(&kinds, &labels); err != nil || kinds != "configure:miner,difficulty:16384,share:rejected" ||
+		labels != "a=null@stratum+tcp://example:3333,relay=relay@stratum+tcp://example:3333" {
+		t.Error(err, kinds, labels)
 	}
 }

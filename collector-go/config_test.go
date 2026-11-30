@@ -172,3 +172,35 @@ func TestRabbitMQSettingsFromEnv(t *testing.T) {
 		t.Errorf("flags should win: %+v", c)
 	}
 }
+
+func TestSourceKindAndConfigureDefaultToNone(t *testing.T) {
+	t.Setenv("COLLECTOR_SOURCE_KIND", "")
+	c, err := parseConfig([]string{"--url", "stratum+tcp://p:1", "--userpass", "u:p"}, io.Discard)
+	if err != nil || c.SourceKind != "" || c.Configure != nil {
+		t.Fatal(err, c)
+	}
+	c, err = parseConfig([]string{"--url", "stratum+tcp://p:1", "--userpass", "u:p", "--source-kind", "relay",
+		"--stratum-configure", `[["version-rolling"], {"version-rolling.mask": "1fffe000"}]`}, io.Discard)
+	if err != nil || c.SourceKind != "relay" || c.Configure == nil ||
+		string(pyDumps(*c.Configure)) != `[["version-rolling"], {"version-rolling.mask": "1fffe000"}]` {
+		t.Fatal(err, c)
+	}
+	t.Setenv("COLLECTOR_SOURCE_KIND", "from-env")
+	if c, _ := parseConfig([]string{"--url", "stratum+tcp://p:1", "--userpass", "u:p"}, io.Discard); c.SourceKind != "from-env" {
+		t.Error(c.SourceKind)
+	}
+}
+
+func TestBadSourceKindAndConfigureAreRefused(t *testing.T) {
+	base := []string{"--url", "stratum+tcp://p:1", "--userpass", "u:p"}
+	for _, extra := range [][]string{
+		{"--source-kind", strings.Repeat("x", 65)},
+		{"--stratum-configure", `{"version-rolling": true}`}, // params must be a list
+		{"--stratum-configure", `[`},
+		{"--stratum-configure", `[]`, "--enable-stratum-client"}, // the miner sends its own
+	} {
+		if _, err := parseConfig(append(append([]string{}, base...), extra...), io.Discard); err == nil {
+			t.Errorf("%v: accepted", extra)
+		}
+	}
+}

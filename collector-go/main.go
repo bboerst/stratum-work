@@ -37,6 +37,8 @@ type Config struct {
 	EnableStratumClient                                       bool
 	StratumClientPort                                         int
 	UserAgent                                                 *string
+	SourceKind                                                string   // sources.kind label; "" = none
+	Configure                                                 *pyValue // mining.configure params sent on connect; nil = none
 	ProbeInterval                                             float64
 	HandshakeTimeout, ReadTimeout                             float64
 	ReplicaStagger                                            float64
@@ -127,6 +129,11 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 	integer(&c.StratumClientPort, []string{"stratum-client-port"}, 3333, "port for the mining device to connect to")
 	var userAgent string
 	str(&userAgent, []string{"stratum-user-agent"}, "", "client identifier sent with mining.subscribe (default: omitted)")
+	str(&c.SourceKind, []string{"source-kind"}, os.Getenv("COLLECTOR_SOURCE_KIND"),
+		"label stored as this collector's sources.kind (e.g. relay), so sources of one pool and site that collect differently can be told apart; needs a --collector-replica of its own next to unlabelled collectors of the pool; default: none (env COLLECTOR_SOURCE_KIND)")
+	var configure string
+	str(&configure, []string{"stratum-configure"}, "",
+		`mining.configure params (a JSON list) to send before mining.subscribe on every connection, e.g. '[["version-rolling"], {"version-rolling.mask": "1fffe000", "version-rolling.min-bit-count": 2}]'; not with --enable-stratum-client (the miner sends its own); default: not sent`)
 	// Chain classification moved to read time (docs/design/one-templates-table.md), so the collector no longer
 	// follows a node tip. Its flags stay accepted for one release: an unknown flag makes the parser exit, which would
 	// crash-loop a deployment that still passes one. String-typed, so no old value can fail to parse.
@@ -181,6 +188,19 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 	if set["stratum-user-agent"] {
 		c.UserAgent = &userAgent
 	}
+	if len(c.SourceKind) > 64 {
+		return nil, errors.New("--source-kind: at most 64 characters")
+	}
+	if set["stratum-configure"] {
+		if c.EnableStratumClient {
+			return nil, errors.New("--stratum-configure can't be used with --enable-stratum-client: the miner does the handshake")
+		}
+		v, err := pyLoads([]byte(configure))
+		if err != nil || v.kind != pyList {
+			return nil, errors.New("--stratum-configure: must be a JSON list (mining.configure's params)")
+		}
+		c.Configure = &v
+	}
 	if c.PoolName == "" {
 		u, _ := url.Parse(c.URL)
 		c.PoolName = strings.ToLower(u.Hostname()) // Python urlparse().hostname is lower-cased
@@ -229,7 +249,7 @@ func run(cfg *Config) int {
 		"ERROR": slog.LevelError, "CRITICAL": slog.LevelError + 4}[cfg.LogLevel]
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: lvl})).With("pool", cfg.PoolName)
 	logStartupWarnings(log, cfg)
-	log.Info("starting", "version", version, "site", cfg.Site, "replica", cfg.Replica, "node", cfg.Node)
+	log.Info("starting", "version", version, "site", cfg.Site, "replica", cfg.Replica, "kind", cfg.SourceKind, "node", cfg.Node)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -239,7 +259,7 @@ func run(cfg *Config) int {
 	if cfg.PGHost != "" && cfg.PGUser != "" {
 		pg = NewPostgresSink(PGConfig{Host: cfg.PGHost, Port: cfg.PGPort, Database: cfg.PGDatabase, User: cfg.PGUser,
 			Password: cfg.PGPassword, SSLMode: cfg.PGSSLMode, Site: cfg.Site, Replica: cfg.Replica,
-			ConnectTimeout: 10 * time.Second}, cfg.PoolName, cfg.URL, log)
+			Kind: cfg.SourceKind, ConnectTimeout: 10 * time.Second}, cfg.PoolName, cfg.URL, log)
 		if cfg.PGMaxQueue > 0 {
 			pg.maxQueue = cfg.PGMaxQueue
 		}
@@ -287,6 +307,7 @@ func run(cfg *Config) int {
 		HandshakeTimeout: secs(cfg.HandshakeTimeout), ReadTimeout: secs(cfg.ReadTimeout), RetryDelay: 5 * time.Second,
 		StartDelay:    replicaStartDelay(cfg.Replica, secs(cfg.ReplicaStagger)),
 		ProbeInterval: secs(cfg.ProbeInterval), KeepAlive: cfg.KeepAlive, KeepAliveEvery: 480 * time.Second,
+		Configure: cfg.Configure,
 	}, log, metrics, toSinks)
 	if err != nil {
 		log.Error("invalid configuration", "err", err)

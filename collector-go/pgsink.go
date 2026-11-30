@@ -19,12 +19,13 @@ import (
 
 type PGConfig struct {
 	Host, Port, Database, User, Password, SSLMode, Site, Replica string
+	Kind                                                         string // sources.kind label; "" = none (unlabelled)
 	ConnectTimeout                                               time.Duration
 }
 
 // pgConn is what the sink needs from a database connection (a fake in tests).
 type pgConn interface {
-	UpsertSource(ctx context.Context, name, site, replica, stratumURL string) (int16, error)
+	UpsertSource(ctx context.Context, name, site, replica, kind, stratumURL string) (int16, error)
 	WriteBatch(ctx context.Context, rows [][]any) error
 	WriteRejects(ctx context.Context, rows [][]any) error
 	WriteEvents(ctx context.Context, rows [][]any) error
@@ -52,7 +53,9 @@ type PostgresSink struct {
 	quar        quarantine
 	// Ingest events (burst.go): episodes worth analyzing, and template drops when the queue overflows. Same
 	// isolation as the quarantine.
+	// Bounded separately: a relay records one event per share, so its queue must ride out a longer outage.
 	evQ           []IngestEvent
+	maxEvQueue    int
 	overflowStart time.Time
 	overflowEnd   time.Time
 	overflowCount int
@@ -72,7 +75,7 @@ var pgStatKeys = []string{"submitted", "written", "dropped_queue_full", "dropped
 func NewPostgresSink(cfg PGConfig, sourceName, stratumURL string, log *slog.Logger) *PostgresSink {
 	s := &PostgresSink{cfg: cfg, sourceName: sourceName, stratumURL: stratumURL, maxQueue: 10_000,
 		batchSize: 500, statsInterval: 10 * time.Minute, connect: pgxConnect, log: log, stats: map[string]int64{},
-		done: make(chan struct{}), maxRejQueue: 1000, quar: quarantine{b: defaultQuarantineBudget}, wake: time.Minute}
+		done: make(chan struct{}), maxRejQueue: 1000, maxEvQueue: 10_000, quar: quarantine{b: defaultQuarantineBudget}, wake: time.Minute}
 	for _, k := range pgStatKeys {
 		s.stats[k] = 0
 	}
@@ -126,7 +129,7 @@ func (s *PostgresSink) SubmitEvent(e IngestEvent) {
 
 func (s *PostgresSink) enqueueEventsLocked(evs []IngestEvent) {
 	for _, e := range evs {
-		if len(s.evQ) >= s.maxRejQueue {
+		if len(s.evQ) >= s.maxEvQueue {
 			s.evQ = s.evQ[1:]
 			s.stats["events_dropped"]++
 		}
@@ -286,14 +289,14 @@ func (s *PostgresSink) ensureConnected(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	id, err := conn.UpsertSource(ctx, s.sourceName, s.cfg.Site, s.cfg.Replica, s.stratumURL)
+	id, err := conn.UpsertSource(ctx, s.sourceName, s.cfg.Site, s.cfg.Replica, s.cfg.Kind, s.stratumURL)
 	if err != nil {
 		conn.Close()
 		return err
 	}
 	s.conn, s.sourceID = conn, id
 	s.log.Info("postgres sink connected", "host", s.cfg.Host, "port", s.cfg.Port, "db", s.cfg.Database,
-		"user", s.cfg.User, "source", s.sourceName, "site", s.cfg.Site, "replica", s.cfg.Replica, "source_id", id)
+		"user", s.cfg.User, "source", s.sourceName, "site", s.cfg.Site, "replica", s.cfg.Replica, "kind", s.cfg.Kind, "source_id", id)
 	return nil
 }
 
@@ -465,11 +468,33 @@ func dsnQuote(s string) string {
 	return q + "'"
 }
 
-func (p *pgxConn) UpsertSource(ctx context.Context, name, site, replica, stratumURL string) (int16, error) {
+// UpsertSource registers the source and returns its id. Without a kind it runs the statement it always has (so it
+// works on a schema without sources.kind, and doesn't look at the column). With one, a new source gets that kind,
+// and an existing source with another kind (or none) is refused and left unchanged: relabelling it would mix two
+// kinds of collection under one label.
+func (p *pgxConn) UpsertSource(ctx context.Context, name, site, replica, kind, stratumURL string) (int16, error) {
 	var id int16
-	err := p.c.QueryRow(ctx, `INSERT INTO sources (name, site, replica, stratum_url) VALUES ($1, $2, $3, $4)
+	if kind == "" {
+		err := p.c.QueryRow(ctx, `INSERT INTO sources (name, site, replica, stratum_url) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (name, site, replica) DO UPDATE SET stratum_url = EXCLUDED.stratum_url RETURNING id`,
-		name, site, replica, stratumURL).Scan(&id)
+			name, site, replica, stratumURL).Scan(&id)
+		return id, err
+	}
+	err := p.c.QueryRow(ctx, `INSERT INTO sources (name, site, replica, kind, stratum_url) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (name, site, replica) DO UPDATE SET stratum_url = EXCLUDED.stratum_url
+		WHERE sources.kind IS NOT DISTINCT FROM EXCLUDED.kind RETURNING id`,
+		name, site, replica, kind, stratumURL).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		var have *string
+		_ = p.c.QueryRow(ctx, `SELECT kind FROM sources WHERE name = $1 AND site = $2 AND replica = $3`,
+			name, site, replica).Scan(&have)
+		h := "none"
+		if have != nil {
+			h = *have
+		}
+		return 0, fmt.Errorf("source %s/%s/%s exists with kind %s, not %s: use another --collector-replica", name, site,
+			replica, h, kind)
+	}
 	return id, err
 }
 

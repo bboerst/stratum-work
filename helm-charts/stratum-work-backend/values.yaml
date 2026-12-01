@@ -82,6 +82,13 @@ env:
   # when done); or `python -m template_sets --backfill` by hand.
   # TEMPLATE_SETS_BACKFILL: "false"
   # TEMPLATE_SETS_BACKFILL_CHUNK: "144"
+  #
+  # Template positions 1-15 (resolver.py): template_decodes, hash-verified positions 1-15 of each template against the
+  # mempool recorder's tables, hourly for the heights whose receive window has closed; history via
+  # `python -m resolver --backfill`. Off unless "true".
+  # RESOLVER_ENABLED: "false"
+  # RESOLVER_LOOKBACK: "144"
+  # RESOLVER_INTERVAL_S: "3600"
 
 # Environment variables read from Secrets or ConfigMaps (any `valueFrom` source), e.g. a CloudNativePG app secret:
 #   envValueFrom:

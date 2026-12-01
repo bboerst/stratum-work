@@ -21,6 +21,7 @@ details are in the other files in [`docs/`](./).
 - [Blocks](#blocks)
 - [Forks](#forks)
 - [Template providers](#template-providers)
+- [Template positions 1-15](#template-positions-1-15)
 - [First transaction fee rate](#first-transaction-fee-rate)
 - [Reported hashrate](#reported-hashrate)
 - [Older history](#older-history)
@@ -610,6 +611,55 @@ Bitcoin block at h − 1 that we know. Templates for other chains and work on pa
   provider for the whole epoch: one side, or, usually when it splits about evenly, neither. Changing the 5-set minimum
   to anything from 2 to 20 changed no block.
 - **Timing isn't part of the rule.** Matching sets are counted whenever they arrived within the height.
+
+## Template positions 1-15
+
+A template's merkle branches commit to its transactions without listing them. Branch 0 is the txid at position 1
+(position 0 is the coinbase). Branch 1 is the hash of positions 2-3, branch 2 of positions 4-7, branch 3 of positions
+8-15. The backend's resolver (`backend/resolver.py`, `RESOLVER_ENABLED`) reads positions 1-15 of every template from
+those four branches and our own mempool record ([What is recorded](#what-is-recorded)), and stores them in
+`template_decodes`.
+
+**What is stored** (**verified**).
+- **Position 1** is branch 0 itself, so it is always known, whether or not our mempool ever saw it.
+- **Positions 2-3, 4-7 and 8-15** are stored only when transactions from our mempool reproduce branch 1, 2 or 3
+  exactly. A hash match can't happen by chance, so a stored position is that template's transaction.
+- **Levels are read in order** and stop at the first that doesn't match: a template is known at positions 1, 1-3,
+  1-7 or 1-15 (`verified_to`; `full_15` when all fifteen are).
+- **A level that doesn't match proves nothing about the pool.** The template may hold a transaction we never saw, or
+  order the ones we saw differently from the order tried below. A miss is never read as "left out", "private" or
+  "different".
+
+**How a level is read.** Hashes can't be reversed, so the resolver guesses and checks. The candidates are the
+transactions alive in our mempool when the template arrived, in the order a block assembler builds a block:
+- the highest ancestor fee rate first, as recorded when each transaction entered (else its own fee rate), ties by
+  txid;
+- each transaction preceded by its unconfirmed ancestors still in the mempool, deepest first.
+
+Positions 2-3 try every ordered pair of the first 40 candidates. Positions 4-7 try every ordered choice of 4 from the
+next 10, and positions 8-15 every choice of 8 from the next 12, kept in candidate order. A level is read only when
+the template's tree is full there (it has at least that many branches), so no leaf is duplicated.
+
+**The parent block's transactions are left out.** Our recorder closes a transaction's row when our node sees the block
+that mined it, a moment after the pools did. Right after a block, its transactions therefore still look alive in our
+record, though no template building on that block can include them. Both those mined in it and those conflicting
+with it are left out, including as inserted ancestors.
+
+**Shared work.** Templates of one height on one parent with the same first four branches and the same branch count
+have the same positions 1-15. Each such set is read once, against the mempool at the earliest time any
+template carrying it arrived, and every template joins its set (the join is in the migration
+`20261201000001_template_decodes.sql`). A height is read once its receive window has closed, over its non-empty
+templates in that window on a Bitcoin block at h − 1 we know ([Which templates belong to a
+height](#which-templates-belong-to-a-height)).
+
+**Known limits.**
+- Positions 16 and beyond aren't read.
+- One candidate order is tried. A builder that orders differently (other policies, prioritised transactions,
+  transactions we never received) reads as a miss, not as a difference.
+- A set is read at its first arrival only. A later template carrying the same set gets the same positions, which it
+  has by construction.
+- Our mempool record has gaps (recorder restarts, our node's own policy), so misses are more frequent then.
+- A mempool row older than 15 days isn't read as a candidate (the node expires them after 14).
 
 ## First transaction fee rate
 

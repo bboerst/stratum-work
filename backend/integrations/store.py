@@ -617,6 +617,7 @@ class PostgresStore:
          ORDER BY score DESC, txid, first_seen
          LIMIT %(limit)s"""
     RESOLVER_ROWS_PER_HEIGHT = 4000   # rows per read, per height in the batch (resolver.py reads 4x more if short)
+    RESOLVER_ROWS_MAX = 100_000       # at most (memory: ~110 MB resident at 96k rows); beyond, fewer candidates
     MEMPOOL_MAX_AGE = timedelta(days=15)
 
     def resolver_mempool_rows(self, t_lo, t_hi, limit: int, parents: List[bytes]) -> List[tuple]:

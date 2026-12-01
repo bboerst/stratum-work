@@ -206,13 +206,16 @@ def resolve_batch(store: Any, h_from: int, h_to: int, exclude_ancestors: bool = 
     if sets:
         t_lo, t_hi = min(s[5] for s in sets), max(s[5] for s in sets)
         block_parents = sorted({s[2] for s in sets})
-        limit = store.RESOLVER_ROWS_PER_HEIGHT * (h_to - h_from + 1)
+        limit = min(store.RESOLVER_ROWS_PER_HEIGHT * (h_to - h_from + 1), store.RESOLVER_ROWS_MAX)
         while True:
             t0 = time.monotonic()
             rows = store.resolver_mempool_rows(t_lo, t_hi, limit, block_parents)
             db["rows_s"] += time.monotonic() - t0
             reads += 1
-            complete = len(rows) < limit
+            # at the cap, the rows read stand in for all: a set that runs out gets fewer candidates (its
+            # `candidates` says how many), never wrong ones, as the rows are the best-scored
+            complete = len(rows) < limit or limit >= store.RESOLVER_ROWS_MAX
+            capped = complete and len(rows) >= limit
             by_parent: Dict[bytes, Set[bytes]] = {}
             for r in rows:
                 if r[4] is not None:
@@ -224,7 +227,7 @@ def resolve_batch(store: Any, h_from: int, h_to: int, exclude_ancestors: bool = 
                         reach[(r[0], r[1])] = r
                 break
             except Exhausted:
-                limit *= 4
+                limit = min(limit * 4, store.RESOLVER_ROWS_MAX)
         t0 = time.monotonic()
         links = store.resolver_parents(sorted(k for k, r in reach.items() if (r[3] or 0) > 1), t_lo, block_parents)
         db["parents_s"] += time.monotonic() - t0
@@ -239,7 +242,8 @@ def resolve_batch(store: Any, h_from: int, h_to: int, exclude_ancestors: bool = 
             found = decode(split_branches(raw), nb, ids)
             heights[height][1].append((height, prev_hash, raw, nb, t, n, len(ids), len(found), b"".join(found)))
     stats = {"from_height": h_from, "to_height": h_to, "sets": len(sets), "templates": sum(s[6] for s in sets),
-             "mempool_rows": len(rows), "mempool_reads": reads, "parent_links": len(links) if sets else 0,
+             "mempool_rows": len(rows), "mempool_reads": reads,
+             "rows_capped": bool(sets) and capped, "parent_links": len(links) if sets else 0,
              **{k: round(v, 3) for k, v in db.items()}, "db_s": round(sum(db.values()), 3),
              "cpu_s": round(time.process_time() - cpu_start, 3), "wall_s": round(time.monotonic() - t_start, 3),
              "max_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)}
@@ -275,6 +279,9 @@ def resolve(store: Any, heights: Iterable[int], batch: int = BATCH,
                  "(sets %.2f, mempool %.2f, parents %.2f), cpu %.2f s, wall %.2f s, max rss %.0f MB", a, b, st["sets"],
                  full, st["templates"], st["mempool_rows"], st["mempool_reads"], st["db_s"], st["sets_s"],
                  st["rows_s"], st["parents_s"], st["cpu_s"], st["wall_s"], st["max_rss_mb"])
+        if st["rows_capped"]:
+            log.warning("Resolver heights %d-%d: mempool read capped at %d rows; some sets got fewer candidates",
+                        a, b, st["mempool_rows"])
         stats.append(st)
     return stats
 

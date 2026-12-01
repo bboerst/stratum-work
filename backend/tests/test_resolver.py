@@ -139,6 +139,7 @@ class CandidateTests(unittest.TestCase):
 class FakeStore:
     """resolver_* reads over in-memory sets and mempool rows."""
     RESOLVER_ROWS_PER_HEIGHT = 3
+    RESOLVER_ROWS_MAX = 10_000
 
     def __init__(self, sets, rows, links=(), due=()):
         self.sets, self.rows, self.links, self.due = sets, rows, list(links), list(due)
@@ -209,6 +210,15 @@ class BatchTests(unittest.TestCase):
         rs.resolve(st, [100], log=LOG)
         row = [r for r in st.written[100][1] if r[3] == 5][0]
         self.assertEqual(row[7], 15)
+
+
+    def test_reads_stop_at_the_cap_and_the_set_gets_fewer_candidates(self):
+        st = fake(range(70))
+        st.RESOLVER_ROWS_MAX = 40
+        rs.resolve(st, [100], log=LOG)
+        self.assertEqual(st.reads, [3, 12, 40])
+        full = [r for r in st.written[100][1] if r[3] == 5][0]
+        self.assertEqual(full[6:8], (39, 15))   # 40 rows less the parent block's tx: still all fifteen
 
 
 class ScheduleTests(unittest.TestCase):

@@ -186,6 +186,8 @@ function cases(): Record<string, Case[]> {
     ],
     // the height page's template table: full templates, so the excluded pool is left out at every height (#301)
     'mining-notify': [{ qs: `height=${H}` }, { qs: `height=${H + 1}` }, { qs: `height=${H}&connections=all` }],
+    // the coinbase output labels' address map (#344): an excluded pool's name never labels live work
+    'pool-addresses': [{}],
     'pools': [{ allow: [{ path: '$[*].name', why: REFERENCE }, { path: '$[*].tag', why: REFERENCE }] }],
     'realtime-prefill': [
       {},
@@ -377,8 +379,8 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
     await admin.query('SELECT pg_advisory_lock($1)', [TIP_LOCK]);   // released when admin disconnects (afterAll)
     await cleanup();
     for (const [id, name] of [[PX, EXCLUDED], [PY, CONTROL]] as const) {
-      await admin.query(`INSERT INTO pools (id, name, tags, definition) VALUES ($1, $2, $3, $4::jsonb)`,
-        [id, name, [`/${name}/`], JSON.stringify({ id, name, tag: `/${name}/` })]);
+      await admin.query(`INSERT INTO pools (id, name, tags, addresses, definition) VALUES ($1, $2, $3, $4, $5::jsonb)`,
+        [id, name, [`/${name}/`], [`seed-payout-${id}`], JSON.stringify({ id, name, tag: `/${name}/` })]);
     }
     for (const feed of [EXCLUDED, CONTROL]) {
       sid[feed] = (await admin.query(`INSERT INTO sources (name, site, replica) VALUES ($1, $2, 'a') RETURNING id`, [feed, SITE])).rows[0].id;

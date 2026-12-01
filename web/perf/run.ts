@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { chromium, type Browser, type Page } from "playwright";
 import { Fixture } from "./fixture";
+import { addressFromScript } from "../utils/addressFromScript";
 import { aggregate, schedule, type Side } from "./interleave";
 import { markdown, type PageMetrics, type Results } from "./report";
 
@@ -212,6 +213,11 @@ async function measure(
   { url: streamUrl, history }: { url: string; history: (nowS: number, connections: boolean) => ReturnType<Fixture["prefill"]> }, path: string,
 ): Promise<PageMetrics> {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  // The coinbase output labels' address map (#344): half the pools' payout addresses, as about half of real ones are listed
+  const poolAddresses = Object.fromEntries(fixture.pools.flatMap((p, i) => {
+    const a = i % 2 === 0 ? addressFromScript(Buffer.from(fixture.payoutScript(i), "hex")) : null;
+    return a ? [[a, p.name]] : [];
+  }));
   const page: Page = await ctx.newPage();
   await page.addInitScript(INIT);
   if (o.connectionsAll) await page.addInitScript(() => { try { localStorage.setItem("connectionsAll", "true"); } catch {} });
@@ -240,6 +246,8 @@ async function measure(
       }
       case "/api/forks/timeline":
         return json(fixture.forkLanes(nowS, Number(url.searchParams.get("height"))));
+      case "/api/pool-addresses":
+        return json(poolAddresses);
       case "/api/stream":
         return route.abort();
       default:

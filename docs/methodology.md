@@ -18,6 +18,7 @@ details are in the other files in [`docs/`](./).
 - [Which templates belong to a height](#which-templates-belong-to-a-height)
 - [Several connections per pool](#several-connections-per-pool)
 - [What changed between templates](#what-changed-between-templates)
+- [Who a template pays](#who-a-template-pays)
 - [Blocks](#blocks)
 - [Forks](#forks)
 - [Template providers](#template-providers)
@@ -246,6 +247,25 @@ OP_RETURN. Most pools write a fresh nonce or clock value into every job; the `OC
 extranonce, changes on every job too.
 
 The rules are in `web/utils/templateChangeDetection.ts`, tested in `web/utils/__tests__/templateChangePrecision.test.ts`.
+
+## Who a template pays
+
+The realtime table's Outputs cell and the template card name the pool each coinbase output pays. The name comes from
+the public pool list (mempool's `pools-v2.json`, stored in `pools` and refreshed daily): an output whose address is one
+of a pool's listed payout addresses shows that pool's name (**inferred**: the list is the pools' claim, as for
+[blocks](#blocks)). Any other address shows in short form; outputs without an address (OP_RETURN, unparseable scripts)
+show nothing. A template paying several listed pools names each, in output order. Hover for every output's full
+address and value.
+
+- **It says who is paid, not who built the template** (glossary: *pool*, *template provider*). A proxy pool's
+  templates pay another pool, and show that pool's name.
+- **Only listed addresses.** A pool the list identifies only by its coinbase tag stays an address here. Names come
+  from the list as it is now, not as it was when the template was received.
+- **Excluded pools** ([below](#pools-excluded-from-the-live-site)) are left out of the address list served to the
+  browser, so their names never label live work; their addresses show in short form.
+
+The browser fetches the address list once per page load (`/api/pool-addresses`) and labels outputs from it in memory
+(`web/lib/poolAddresses.ts`).
 
 ## Pools excluded from the live site
 

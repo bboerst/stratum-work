@@ -342,6 +342,12 @@ export async function getPoolByName(name: string) {
   return row ? poolRowToPool(row) : null;
 }
 
+/** Each pool with payout addresses: name and addresses only, in id order (/api/pool-addresses, #344). */
+export async function getPoolAddresses(): Promise<{ name: string; addresses: string[] }[]> {
+  return query<{ name: string; addresses: string[] }>(
+    `SELECT name, addresses FROM pools WHERE cardinality(addresses) > 0 ORDER BY id`);
+}
+
 export async function findPoolsByAddress(address: string) {
   return (await query<PoolRow>(`SELECT ${POOL_COLUMNS} FROM pools WHERE addresses @> ARRAY[$1]::text[] ORDER BY id`,
     [address])).map(poolRowToPool);

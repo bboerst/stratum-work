@@ -8,6 +8,7 @@ import { CoinbaseOutputDetail, EMPTY_TEMPLATE } from '@/utils/bitcoinUtils';
 import { Zap } from 'lucide-react';
 import type { PoolBurst } from '@/lib/useDataStream';
 import { childTitle, feeRateChildOf } from '@/lib/txFeeRates';
+import { outputsLabel, poolForAddress, type PoolAddressMap } from '@/lib/poolAddresses';
 
 interface RealtimeTableRowProps {
   row: SortedRow;
@@ -23,6 +24,8 @@ interface RealtimeTableRowProps {
    * only what this connection's work changes.
    */
   base?: SortedRow;
+  /** Payout address → pool, for the Outputs cell's labels (#344); null until loaded. */
+  poolAddresses?: PoolAddressMap | null;
   columnsVisible: { [key: string]: boolean };
   columnWidths: { [key: string]: number };
   handleTemplateSelect: (row: SortedRow) => void;
@@ -33,6 +36,7 @@ function RealtimeTableRowComponent({
   burst,
   connectionLetter,
   base,
+  poolAddresses = null,
   columnsVisible,
   columnWidths,
   handleTemplateSelect
@@ -272,15 +276,8 @@ function RealtimeTableRowComponent({
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
-                <span>
-                  {row.coinbase_outputs && row.coinbase_outputs.length
-                    ? row.coinbase_outputs
-                        .filter((o): o is CoinbaseOutputDetail & { address: string } => !!o.address)
-                        .filter((o) => !o.address.includes("nulldata"))
-                        .map((o) => `${o.address!}:${o.value.toFixed(8)}`)
-                        .join(" | ")
-                    : "N/A"}
-                </span>
+                {/* The pool each output pays (#344): its name when the pools list has the address, else the short address */}
+                <span>{outputsLabel(row.coinbase_outputs, poolAddresses)}</span>
               </TooltipTrigger>
               <TooltipContent className="bg-background text-foreground border rounded-sm shadow-lg p-2 max-w-xs wrap-break-word">
                 {row.coinbase_outputs && row.coinbase_outputs.length > 0 ? (
@@ -288,6 +285,9 @@ function RealtimeTableRowComponent({
                     .filter((o): o is CoinbaseOutputDetail & { address: string } => !!o.address)
                     .map((output, index) => (
                       <div key={index} className="text-xs mb-1">
+                        {poolForAddress(output.address, poolAddresses) && (
+                          <><span className="font-semibold">Pool:</span> {poolForAddress(output.address, poolAddresses)}<br /></>
+                        )}
                         <span className="font-semibold">Address:</span> {output.address}
                         <br />
                         <span className="font-semibold">Value:</span> {(output.value / 100000000).toFixed(8)} BTC

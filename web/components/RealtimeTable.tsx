@@ -16,6 +16,7 @@ import { useColumnVisibility, useColumnResizing, useSorting, usePagination } fro
 import { useTableData } from "@/hooks/useTableData";
 import RealtimeTableHeader from "./RealtimeTableHeader";
 import RealtimeTableRowComponent from "./RealtimeTableRow";
+import { usePoolAddresses } from "@/lib/usePoolAddresses";
 import RealtimeTableSettings from "./RealtimeTableSettings";
 import { tableLatencySettingKey } from "@/utils/latencySettingKey";
 
@@ -27,6 +28,7 @@ export default function RealtimeTable({
   latencySettingKey
 }: RealtimeTableProps) {
   const router = useRouter();
+  const poolAddresses = usePoolAddresses();
   const effectiveLatencySettingKey = latencySettingKey ?? tableLatencySettingKey(filterBlockHeight);
   
   // Pools that recently sent templates faster than the live display shows them (#105); expired by the stream hook.
@@ -338,6 +340,7 @@ export default function RealtimeTable({
               burst={row.connection ? undefined : burstsByPool?.[row.pool_name]}
               connectionLetter={row.connection ?? (isFiltering ? undefined : poolLetters.get(row.pool_name))}
               base={row.connection ? baseRows.get(row.pool_name) : undefined}
+              poolAddresses={poolAddresses}
               columnsVisible={shownColumns}
               columnWidths={columnWidths}
               handleTemplateSelect={handleTemplateSelect}

@@ -51,7 +51,7 @@ describe('outputsLabel', () => {
     expect(outputsLabel([out(X)], MAP)).toBe('bc1qxx…xxx9');
   });
 
-  it('shows short addresses until the map has loaded, then names (no stale cache)', () => {
+  it('shows short addresses until the map has loaded, then names', () => {
     const outputs = [out(A)];
     expect(outputsLabel(outputs, null)).toBe('bc1qaa…aaaa');
     expect(outputsLabel(outputs, MAP)).toBe('Pool A');

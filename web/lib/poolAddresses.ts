@@ -37,31 +37,22 @@ export function poolForAddress(address: string | undefined, map: PoolAddressMap 
   return address && map && Object.hasOwn(map, address) ? map[address] : null;
 }
 
-const labelCache = new WeakMap<object, WeakMap<object, string>>();
-const NO_MAP = {};
-
 /**
  * The Outputs cell's text: one label per paying output, in output order. A known address shows its pool's name, an
  * unknown one its short address; outputs without an address (OP_RETURN, unparseable scripts) show nothing. A pool
- * paid by several outputs is named once. "N/A" when nothing pays an address.
- * Cached per outputs array (computeCoinbaseOutputs returns the same array for the same coinbase) and map.
+ * paid by several outputs is named once. "N/A" when nothing pays an address. Not cached: a few lookups, run only when
+ * a row renders (rows are memoized).
  */
 export function outputsLabel(
   outputs: readonly { address?: string }[] | null | undefined,
   map: PoolAddressMap | null,
 ): string {
   if (!outputs || outputs.length === 0) return 'N/A';
-  const byMap = labelCache.get(outputs) ?? new WeakMap<object, string>();
-  const hit = byMap.get(map ?? NO_MAP);
-  if (hit !== undefined) return hit;
   const labels: string[] = [];
   for (const o of outputs) {
     if (!o.address || o.address.includes('nulldata')) continue;
     const label = poolForAddress(o.address, map) ?? shortAddress(o.address);
     if (!labels.includes(label)) labels.push(label);
   }
-  const text = labels.length ? labels.join(' | ') : 'N/A';
-  byMap.set(map ?? NO_MAP, text);
-  labelCache.set(outputs, byMap);
-  return text;
+  return labels.length ? labels.join(' | ') : 'N/A';
 }

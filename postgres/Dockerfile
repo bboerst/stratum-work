@@ -8,7 +8,7 @@
 # Local development uses the official timescale/timescaledb image instead (docker compose).
 
 # 18.7-standard-trixie, pinned by digest (CNPG rebuilds tags for security fixes; bump deliberately)
-FROM ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:642f8994614f9cd395c59d29092d2c4b6e8d36694b27c76f16a3a5fecfb0343d
+FROM ghcr.io/cloudnative-pg/postgresql:19.0-standard-trixie@sha256:9a7265791a44b34f03d87782b3e727b2b5ced6e0cad518ed14818bd25265a587
 
 # Timescale packages ship the .so of every past release (~400 MB) so `ALTER EXTENSION timescaledb UPDATE` works from any
 # older version. Kept on purpose: pruning would break in-place upgrades when this image is bumped.

@@ -4,13 +4,13 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ChevronDown, LayoutGrid, Pin, Search, X } from "lucide-react";
+import { ChevronDown, LayoutGrid, Search, X } from "lucide-react";
 import { entryForPath, groupByCategory, searchCatalog, type CatalogEntry } from "@/visuals/catalog";
 import { StatusBadge } from "@/visuals/framework/StatusBadge";
-import { isPinned } from "./navigationItems";
 
-// The Visuals button and its menu (#338): search, then every catalog entry grouped by category. `/` opens it from any
-// page; arrow keys move, Enter opens, Esc closes. On a phone it's a full-screen sheet.
+// The view switcher (#338, #386): a button naming the view you're on, opening a menu with search, then every catalog
+// entry grouped by category. `/` opens it from any page; arrow keys move, Enter opens, Esc closes. On a phone it's a
+// full-screen sheet.
 
 function typingIn(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -37,8 +37,6 @@ export function VisualsMenu() {
   const listId = useId();
 
   const current = entryForPath(pathname);
-  const onIndex = pathname === "/v";
-  const showCurrent = current && !isPinned(current);
 
   const groups = useMemo(() => groupByCategory(searchCatalog(query)), [query]);
   const flat = useMemo(() => groups.flatMap((g) => g.entries), [groups]);
@@ -106,27 +104,25 @@ export function VisualsMenu() {
     }
   };
 
-  const ButtonIcon = showCurrent ? current.icon : LayoutGrid;
+  const ButtonIcon = current ? current.icon : LayoutGrid;
   let n = 0;
 
   return (
     <>
-      <div className="h-6 w-px shrink-0 bg-border mx-1" aria-hidden="true" />
       <button
         ref={buttonRef}
         type="button"
         onClick={(e) => (open ? close() : show(e.detail === 0 || window.matchMedia("(pointer: fine)").matches))}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={`${showCurrent ? current.title : "All visuals"} (press /)`}
-        aria-label={showCurrent ? `Visuals: ${current.title}` : "Visuals"}
-        className={`flex shrink-0 items-center gap-2 rounded-md border px-2 py-2 text-sm font-medium transition-colors xl:px-3 ${
-          showCurrent || onIndex ? "nav-active" : open ? "bg-muted text-foreground" : "text-foreground hover:bg-muted"
+        title="Switch view (press /)"
+        aria-label={`View: ${current ? current.title : "Visuals"}. Switch view`}
+        className={`flex min-w-0 items-center gap-2 rounded-md border px-2 py-1.5 text-sm font-medium text-foreground transition-colors sm:px-3 ${
+          open ? "bg-muted" : "hover:bg-muted"
         }`}
       >
         <ButtonIcon className="h-4 w-4 shrink-0" />
-        {/* On a phone the page's own controls leave no room for a name: icon only, the name is in the tooltip */}
-        <span className="hidden truncate sm:inline sm:max-w-[14rem]">{showCurrent ? current.title : "Visuals"}</span>
+        <span className="min-w-0 truncate sm:max-w-[16rem]">{current ? current.title : "Visuals"}</span>
         <ChevronDown className="h-4 w-4 shrink-0" />
       </button>
 
@@ -191,7 +187,7 @@ export function VisualsMenu() {
                         aria-selected={i === active}
                         onClick={() => close(false)}
                         onMouseMove={() => i !== active && setActive(i)}
-                        className={`group flex items-start gap-2.5 rounded-md px-2 py-[7px] ${
+                        className={`flex items-start gap-2.5 rounded-md px-2 py-[7px] ${
                           here ? "nav-active" : i === active ? "bg-muted" : "hover:bg-muted"
                         }`}
                       >
@@ -204,11 +200,6 @@ export function VisualsMenu() {
                             {e.description}
                           </div>
                         </div>
-                        {isPinned(e) && (
-                          <span title="Pinned in the top bar" className="ml-auto text-muted-foreground opacity-0 group-hover:opacity-80">
-                            <Pin className="h-4 w-4" />
-                          </span>
-                        )}
                       </Link>
                     );
                   })}

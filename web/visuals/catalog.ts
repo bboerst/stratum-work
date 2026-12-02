@@ -3,16 +3,18 @@ import { CATEGORIES, categoryLabel, type VisualCategory } from "./framework/cate
 import type { VisualMeta } from "./framework/types";
 import { visuals } from "./registry";
 
-// One list of everything the Visuals menu and the /v index show (#338): the pages that predate the visual framework
+// One list of everything the view switcher and the /v index show (#338, #386): the pages that predate the visual framework
 // (their own routes) and every registered visual (/v/<id>). Metadata only, so importing it costs titles and icons.
 // The Infra page (/infra) is served but not listed.
 
 export interface CatalogEntry extends VisualMeta {
   href: string;
+  /** Other paths that belong to this entry, so the view switcher names it there (a past height's table). */
+  alsoAt?: string[];
 }
 
 const pages: CatalogEntry[] = [
-  { id: "table", href: "/", title: "Table", icon: Table, status: "stable", category: "live",
+  { id: "table", href: "/", alsoAt: ["/height", "/template"], title: "Table", icon: Table, status: "stable", category: "live",
     description: "Every template as it arrives, with the timing chart." },
   { id: "timing", href: "/timing", title: "Timing", icon: ScatterChart, status: "stable", category: "live",
     description: "When each pool sent each template, full screen." },
@@ -24,9 +26,14 @@ const pages: CatalogEntry[] = [
 
 export const catalog: CatalogEntry[] = [...pages, ...visuals.map((v) => ({ ...v, href: `/v/${v.id}` }))];
 
-/** The entry a path belongs to: its own page, or one of its sub-paths (/forks/<height>), but not every path under /. */
+/** Whether a path is `base` or one of its sub-paths (/forks/<height>); "/" matches only itself, not every path. */
+function under(pathname: string, base: string): boolean {
+  return pathname === base || (base !== "/" && pathname.startsWith(`${base}/`));
+}
+
+/** The entry a path belongs to: its own page or a sub-path, or one of the entry's `alsoAt` paths. */
 export function entryForPath(pathname: string, entries: CatalogEntry[] = catalog): CatalogEntry | undefined {
-  return entries.find((e) => pathname === e.href || (e.href !== "/" && pathname.startsWith(`${e.href}/`)));
+  return entries.find((e) => under(pathname, e.href) || (e.alsoAt ?? []).some((p) => under(pathname, p)));
 }
 
 /** Entries matching a search: every word must appear in the title, description or category label. */

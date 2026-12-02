@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
-import { GlobalMenuProvider } from "@/components/GlobalMenuContext";
 import { DataStreamProvider } from "@/lib/DataStreamContext";
 import { BlocksProvider } from "@/lib/BlocksContext";
 import { VisualizationProvider } from "@/components/VisualizationContext";
@@ -9,7 +8,7 @@ import { TimingDisplayProvider } from "@/components/TimingDisplayContext";
 import { HistoricalDataProvider } from "@/lib/HistoricalDataContext";
 import { SelectedTemplateProvider } from "@/lib/SelectedTemplateContext";
 import { PoolFilterProvider } from "@/components/PoolFilterContext";
-import ClientNavigation from "@/components/ClientNavigation";
+import Navigation from "@/components/Navigation";
 
 // Prerendered pages (home, /timing, /sankey, /infra, /v/…) are shells: the data arrives over the stream and the API.
 // A short revalidate makes Next send `s-maxage=60, stale-while-revalidate=…` (see expireTime in next.config.mjs)
@@ -34,16 +33,13 @@ export default function RootLayout({
             <BlocksProvider>
               <HistoricalDataProvider>
                 <SelectedTemplateProvider>
-                  <GlobalMenuProvider>
                     <VisualizationProvider>
                     <TimingDisplayProvider>
-                      {/* ClientNavigation handles passing the blockHeight to Navigation */}
-                      <ClientNavigation>
+                      <Navigation>
                         {children}
-                      </ClientNavigation>
+                      </Navigation>
                     </TimingDisplayProvider>
                     </VisualizationProvider>
-                  </GlobalMenuProvider>
                 </SelectedTemplateProvider>
               </HistoricalDataProvider>
             </BlocksProvider>

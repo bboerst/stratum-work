@@ -1,11 +1,9 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import RealtimeTable from "@/components/RealtimeTable";
 import Blocks from "@/components/Blocks";
 import RealtimeTableMenu from "@/components/RealtimeTableMenu";
-import { useGlobalMenu } from "@/components/GlobalMenuContext";
-import { useStreamStatus } from "@/lib/DataStreamContext";
 import { useBlocks } from "@/lib/BlocksContext";
 import { useVisualization } from "@/components/VisualizationContext";
 import { useSelectedTemplate } from "@/lib/SelectedTemplateContext";
@@ -25,27 +23,10 @@ export default function HeightPage() {
   
   const [paused, setPaused] = useState(true); // Start paused when viewing historical data
   const [showSettings, setShowSettings] = useState(false);
-  const { setMenuContent } = useGlobalMenu();
-  const { isConnected } = useStreamStatus();
   const { resetBlocksState } = useBlocks();
   const { isPanelVisible } = useVisualization();
   const { selectedTemplate, setSelectedTemplate } = useSelectedTemplate();
   
-  // Set the menu content when the component mounts
-  useEffect(() => {
-    setMenuContent(
-      <RealtimeTableMenu 
-        paused={paused}
-        setPaused={setPaused}
-        showSettings={showSettings}
-        setShowSettings={setShowSettings}
-        selectedBlockHeight={blockHeight}
-      />
-    );
-    
-    // Clean up when the component unmounts
-    return () => setMenuContent(null);
-  }, [paused, showSettings, setMenuContent, isConnected, blockHeight]);
 
   // Handle block click
   const handleBlockClick = (height: number) => {
@@ -69,12 +50,22 @@ export default function HeightPage() {
 
   return (
     <main className="min-h-screen h-screen bg-transparent flex flex-col">
-      <header className="p-4 shrink-0">
-        <div>
-          <Blocks 
+      {/* The block strip picks the height; this page's own controls sit beside it (below it on a phone) (#386) */}
+      <header className="p-4 shrink-0 flex flex-col gap-2 md:flex-row md:items-center md:gap-4">
+        <div className="min-w-0 md:flex-1">
+          <Blocks
             onBlockClick={handleBlockClick}
             selectedBlockHeight={blockHeight}
             key={`blocks-with-height-${blockHeight}`} // Add a key to force re-render when height changes
+          />
+        </div>
+        <div className="flex shrink-0 items-center justify-end gap-2 sm:gap-3">
+          <RealtimeTableMenu
+            paused={paused}
+            setPaused={setPaused}
+            showSettings={showSettings}
+            setShowSettings={setShowSettings}
+            selectedBlockHeight={blockHeight}
           />
         </div>
       </header>

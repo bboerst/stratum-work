@@ -1,7 +1,7 @@
 # Visuals: how to add one
 
 Guide for agents and humans adding a visualization to stratum.work (#157). A visual is **one folder** in
-`web/visuals/<id>/`. The app provides everything around it: the route (`/v/<id>`), its entry in the Visuals menu and on `/v`, the frame
+`web/visuals/<id>/`. The app provides everything around it: the route (`/v/<id>`), its entry in the view switcher and on `/v`, the frame
 (title, description, settings, full screen, "about"), the settings panel and the data. You write the data shaping and
 the drawing.
 
@@ -39,14 +39,14 @@ A visual has two files the app reads:
 | `title`, `description` | meta | Shown in the frame and the navigation. One sentence for the description. |
 | `icon` | meta | A `lucide-react` icon. |
 | `status` | meta | Every visual is listed. `lab`: early, not yet verified (a "lab" badge, dashed card on `/v`). `beta`: verified, still changing (a "beta" badge). `stable`: no badge. |
-| `category` | meta | Groups it in the Visuals menu and on `/v`: one of the closed list in `framework/categories.ts` (labels and order live there). Never in the URL. A new category is a change to that file, not a free string. |
+| `category` | meta | Groups it in the view switcher and on `/v`: one of the closed list in `framework/categories.ts` (labels and order live there). Never in the URL. A new category is a change to that file, not a free string. |
 | `settings` | index | A schema (`settings.ts`), see below. |
 | `component` | index | Receives `{ settings, instanceKey, standalone }`. |
 | `about` | index | Optional paragraphs: how to read it, caveats. Shown collapsed under the visual. |
 
 Register it in `registry.ts`: the meta import and its line in `visualLoaders` (the scaffold does both). Nothing else
-in the app changes. The top bar pins a hand-picked few (`components/navigationItems.ts`); everything else is in the
-Visuals menu (`/` opens it) and on `/v`. The pages that predate the framework (Table, Timing, Sankey, Forks) are
+in the app changes. Every visual is listed in the view switcher, the one menu in the top bar (`/` opens it), and on
+`/v`; the top bar holds no per-visual buttons and no page controls (#386). The pages that predate the framework (Table, Timing, Sankey, Forks) are
 entries in `catalog.ts` with their own `href`.
 
 ## Checklist for a new or changed visual
@@ -120,7 +120,7 @@ coinbases, pool names or endpoints: this repository is public). `npm test`, `npx
 ## Sharing a page later
 Visuals are built to be composable: a visual gets its settings and an `instanceKey` as props and reads data through
 shared hooks, and the frame takes a `queryPrefix` so two instances keep separate settings in one URL. Don't rely on
-the global page menu or on being the only visual on the page.
+a page-level menu or on being the only visual on the page.
 
 ## Example
 `pool-clocks/`: the pool's pushed coinbase time vs ntime or our receive time, per pool, with a similar-clock hint.

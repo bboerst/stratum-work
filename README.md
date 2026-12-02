@@ -62,7 +62,6 @@ A pool sends `mining.notify` whenever it has new work: on a new block (with clea
 | [`mempool-recorder/`](mempool-recorder/README.md) | Records the node's mempool in Postgres | Go |
 | [`db/`](db/) | Postgres schema as [dbmate](https://github.com/amacneil/dbmate) migrations (`db/migrations/`), local dev users (`dev-users.sql`), migration and SQL tests | SQL |
 | [`postgres/`](postgres/) | CloudNativePG Postgres + TimescaleDB image used in production | Dockerfile |
-| [`helm-charts/`](helm-charts/) | Charts for [collector](helm-charts/stratum-work-collector/README.md), [backend](helm-charts/stratum-work-backend/README.md) and [webapp](helm-charts/stratum-work-webapp/README.md) | Helm |
 | [`docs/`](docs/) | Field documentation and [design docs](docs/design/postgres-timescale.md) | |
 
 ## Quick start (docker compose)
@@ -485,7 +484,7 @@ Guidelines: keep findings small (what the UI needs to render); keep the logic de
 ## Further reading
 - [Design: MongoDB → Postgres + TimescaleDB](docs/design/postgres-timescale.md): data access, schema, measurements, history migration, redundant collection.
 - [How the data is measured](docs/methodology.md): what each value is, how it was taken, and its limits.
-- Field docs in [`docs/`](docs/); component READMEs: [mempool-recorder](mempool-recorder/README.md), [web/perf](web/perf/README.md), Helm charts ([collector](helm-charts/stratum-work-collector/README.md), [backend](helm-charts/stratum-work-backend/README.md), [webapp](helm-charts/stratum-work-webapp/README.md)).
+- Field docs in [`docs/`](docs/); component READMEs: [mempool-recorder](mempool-recorder/README.md), [web/perf](web/perf/README.md).
 - [CLAUDE.md](CLAUDE.md): guidance for coding agents.
 
 **License:** [MIT](LICENSE), © the stratum.work contributors.

@@ -17,6 +17,8 @@ when it's ready.
 
 ## Design principle
 Simple, in the spirit of mempool.space: a visual should be clear enough from its data that it needs no explanation.
+- **One question.** State the question the visual answers in one line, in the PR body. If you can't, don't build
+  it. Lead with what is notable; don't chart the normal state (every pool on the tip).
 - **Minimal text.** A title and at most one short line. No explanatory paragraphs: link the reasoning in
   [`docs/methodology.md`](../../docs/methodology.md) instead (a small info icon).
 - **Colour and shape carry the meaning**, with a tiny legend of coloured dots. Few numbers; large, clear marks.
@@ -46,6 +48,26 @@ Register it in `registry.ts`: the meta import and its line in `visualLoaders` (t
 in the app changes. The top bar pins a hand-picked few (`components/navigationItems.ts`); everything else is in the
 Visuals menu (`/` opens it) and on `/v`. The pages that predate the framework (Table, Timing, Sankey, Forks) are
 entries in `catalog.ts` with their own `href`.
+
+## Checklist for a new or changed visual
+Score every visual PR against this, including small changes to a chart, colour, axis, legend or copy. Put the score
+in the PR body; an item that doesn't apply says why.
+
+| # | Item | What a reviewer looks for |
+|---|---|---|
+| 1 | **Simple** (see "Design principle"): title and at most one short line, a legend listing only colours that appear, details on hover or click, one idea. | No prose paragraphs in the component; `about` short or absent; legend built from the data's categories. |
+| 2 | **No numbers that barely vary** (rewards, seconds since update) and no "last updated" clocks. A silent feed should read as offline, not as stale work. | Each new column or label changes meaningfully across rows. |
+| 3 | **Same encoding for every pool.** No title, colour, band, annotation or call-out that singles out a named pool. Pool names appear only as row or series labels and in hovers; categories ("block never published") apply to every pool alike. | No pool-name strings in components or selectors; colours from `poolColor()` or category tokens. |
+| 4 | **Per pool first.** The default breakdown is per pool (or per template provider); network-wide or per-height totals come second. Say when the pool named isn't who chose the transactions (proxy pools, providers). | The default setting groups by pool or provider. |
+| 5 | **Bitcoin time.** Axes, buckets, ranges and filters in heights, 2,016-block epochs or "last N blocks". Dates and clock times only in hovers or a secondary line; sub-block timing in ms. | No day/week/month ranges or date axes; range settings in blocks. |
+| 6 | **Glossary words** ([`docs/glossary.md`](../../docs/glossary.md)): feed, pool, template provider, operator, proxy pool, connection, episode, fork, race, active chain, tip, excluded/filtered/duplicate. Not "backend" for a provider, "canonical" or "winner", "hidden", or "shares" for proportions. | UI copy, legend, tooltips, setting labels. |
+| 7 | **Kinds of values.** A value that is inferred or modelled (needs an assumption) says so in its hover; it is never mixed silently with observed values. No operator is named from template data alone. | Tooltip text for derived values. |
+| 8 | **Coverage.** Counts and shares carry what the data couldn't see (blocks unseen, unidentified, unproven), at least on hover. | A coverage figure next to any count or share of blocks. |
+| 9 | **Performance** (see "Performance"): pure selectors with `useMemo`, per-template caches by identity, capped marks, canvas past a few thousand marks. | The CI perf comment shows no regression in streaming CPU, longest task or heap growth; a primary visual's path is in the harness. |
+| 10 | **Methodology in the same PR.** A change to how something is measured, grouped or shown updates [`docs/methodology.md`](../../docs/methodology.md): how and why, limits, which values are inferred. No explanatory page or nav item in the app. | `docs/methodology.md` in the diff when meaning changes. |
+| 11 | **Excluded pools.** Data comes only through the `framework/data.ts` hooks, which keep excluded pools out of live streaming and include them in analysis at heights at or below the tip. | No direct `/api` fetch or stream in the visual; a new API route is covered by `pgExclusionInvariant.test.ts`. |
+| 12 | **Nothing dropped silently.** Every filter is countable (shown on hover or in `about`); a gap in the data looks like a gap, not like absent behaviour. | Selectors return what they dropped; empty and loading states use `<VisualMessage>` saying what's missing. |
+| 13 | **Public repository.** Synthetic test data only; no pool lists, endpoints, hostnames or infrastructure; text from pools rendered as text. | Test fixtures, copy, comments. |
 
 ## Settings
 Declare them; never build settings UI. Types: `boolean`, `number` (`min`, `max`, `step`, `unit`), `enum`

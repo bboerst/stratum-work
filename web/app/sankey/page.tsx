@@ -5,7 +5,6 @@ import { StreamData, StreamDataType } from '@/lib/types';
 import { latestPerPool } from "@/lib/templateBuffer";
 import { useMemo, useState, useEffect, useCallback } from "react";
 import SankeyDiagram from "@/components/SankeyDiagram";
-import { useGlobalMenu } from "@/components/GlobalMenuContext";
 import { usePoolFilter } from "@/components/PoolFilterContext";
 import SankeyMenu from "@/components/SankeyMenu";
 
@@ -30,7 +29,6 @@ export default function SankeyPage() {
   // Global state
   const { paused, setPaused } = useStreamStatus();
   const { entries: bufferedTemplates, currentHeight } = useTemplateBuffer();
-  const { setMenuContent } = useGlobalMenu();
   const { isPoolVisible } = usePoolFilter();
   
   // Each visible pool's latest template from the shared buffer (#130): at the height being mined, or, for a pool
@@ -84,30 +82,28 @@ export default function SankeyPage() {
     }
   }, [showStatus, showRawEvents]);
 
-  
-  // Set the menu content when the component mounts
-  useEffect(() => {
-    setMenuContent(
-      <SankeyMenu
-        paused={paused}
-        setPaused={setPaused}
-        showSettings={showSettings}
-        setShowSettings={setShowSettings}
-        showLabels={showLabels}
-        setShowLabels={setShowLabels}
-        showStatus={showStatus}
-        setShowStatus={setShowStatus}
-        showRawEvents={showRawEvents}
-        setShowRawEvents={setShowRawEvents}
-      />
-    );
-    return () => setMenuContent(null);
-  }, [paused, showSettings, showLabels, showStatus, showRawEvents, setMenuContent, setPaused]);
-  
+
   return (
     <main className="flex min-h-screen flex-col items-center p-8">
       <div className="w-full max-w-7xl">
-        <h1 className="text-2xl font-bold mb-6">Sankey Merkle Branches</h1>
+        {/* This page's controls sit beside its title rather than in the top bar (#386) */}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-2xl font-bold">Sankey Merkle Branches</h1>
+          <div className="flex items-center gap-2 sm:gap-3">
+            <SankeyMenu
+              paused={paused}
+              setPaused={setPaused}
+              showSettings={showSettings}
+              setShowSettings={setShowSettings}
+              showLabels={showLabels}
+              setShowLabels={setShowLabels}
+              showStatus={showStatus}
+              setShowStatus={setShowStatus}
+              showRawEvents={showRawEvents}
+              setShowRawEvents={setShowRawEvents}
+            />
+          </div>
+        </div>
         {/* Sankey Diagram visualization */}
         <div className="w-full border border-gray-300 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-900">
                 

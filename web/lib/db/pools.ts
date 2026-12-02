@@ -33,3 +33,11 @@ export async function findPoolsByAddress(address: string) {
 export async function getPoolAddresses() {
   return pg.getPoolAddresses();
 }
+
+/**
+ * The addresses each recent best-chain block pays, with the block's pool name
+ * @param count How many blocks back from the tip
+ */
+export async function getRecentBlockPayouts(count: number) {
+  return pg.getRecentBlockPayouts(count);
+}

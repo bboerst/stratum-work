@@ -5,7 +5,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { fetchWithRetry } from './fetchRetry';
-import type { PoolAddressMap } from './poolAddresses';
+import type { PoolAddressMap, PoolLabel } from './poolAddresses';
 
 let map: PoolAddressMap | null = null;
 let started = false;
@@ -18,7 +18,7 @@ function load() {
     .then(r => (r.ok ? r.json() : null))
     .then((m: unknown) => {
       if (!m || typeof m !== 'object' || Array.isArray(m)) return;
-      map = Object.freeze(m as Record<string, string>);
+      map = Object.freeze(m as Record<string, PoolLabel>);
       listeners.forEach(l => l());
     })
     .catch(() => {});

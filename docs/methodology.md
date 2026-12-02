@@ -259,12 +259,21 @@ address and value.
 
 - **It says who is paid, not who built the template** (glossary: *pool*, *template provider*). A proxy pool's
   templates pay another pool, and show that pool's name.
-- **Only listed addresses.** A pool the list identifies only by its coinbase tag stays an address here. Names come
-  from the list as it is now, not as it was when the template was received.
+- **Learned addresses.** Most blocks name their pool by coinbase tag, not by a listed address, so the list alone
+  names few outputs. An address that recent blocks pay (the last 4,032, two difficulty epochs) is also named when every
+  block paying it names the same pool and at least 3 of them were named by their tag (**inferred**, a provisional
+  claim not yet tested: an address one pool's tagged blocks keep paying is that pool's). Hover shows how many blocks
+  it was learned from. An address blocks of two pools pay, or a block naming no pool, stays unnamed: a proxy pool
+  that passes on another pool's payouts, or a shared custodian, would otherwise lend one pool's name to the other.
+  Blocks named by a listed address teach nothing: a pool that pays its miners in the coinbase would otherwise lend
+  its name to every miner it pays.
+- **Names are current.** They come from the list and recent blocks as they are now, not as they were when the
+  template was received.
 - **Excluded pools** ([below](#pools-excluded-from-the-live-site)) are left out of the address list served to the
-  browser, so their names never label live work; their addresses show in short form.
+  browser and never learned, nor is any address their blocks pay, so their names never label live work; their
+  addresses show in short form.
 
-The browser fetches the address list once per page load (`/api/pool-addresses`) and labels outputs from it in memory
+The server rebuilds the list at most every 10 minutes; the browser fetches it once per page load (`/api/pool-addresses`) and labels outputs from it in memory
 (`web/lib/poolAddresses.ts`).
 
 ## Pools excluded from the live site

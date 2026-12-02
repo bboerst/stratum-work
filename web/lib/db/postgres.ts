@@ -37,6 +37,8 @@
  *        getHighestBlock / getLowestBlock  best chain (the tip, also used by the realtime pre-fill and analysis)
  * With no stale_blocks rows the view is exactly `blocks`, so behavior is unchanged.
  */
+import { Transaction } from 'bitcoinjs-lib';
+import { addressFromScript } from '../../utils/addressFromScript';
 import { getPgPool } from './pg';
 import {
   blockRowToBlock, blockRowToInterestingItem, firstSeenRowToItem, poolRowToPool, templateRowToMiningNotify,
@@ -346,6 +348,29 @@ export async function getPoolByName(name: string) {
 export async function getPoolAddresses(): Promise<{ name: string; addresses: string[] }[]> {
   return query<{ name: string; addresses: string[] }>(
     `SELECT name, addresses FROM pools WHERE cardinality(addresses) > 0 ORDER BY id`);
+}
+
+/**
+ * The addresses each of the last `count` best-chain blocks pays (outputs with a value and an address, from the stored
+ * coinbase), with the block's pool name (null when no pool was identified) and whether its coinbase tag named it. For
+ * learned payout addresses (#344, lib/poolAddresses.ts learnPoolAddresses). A block whose coinbase can't be decoded
+ * pays nothing here.
+ */
+export async function getRecentBlockPayouts(count: number): Promise<{ pool: string | null; tagged: boolean; addresses: string[] }[]> {
+  const rows = await query<{ pool: string | null; tagged: boolean; coinbase_tx: Buffer }>(
+    `SELECT CASE WHEN pool_id IS NULL THEN NULL ELSE mining_pool->>'name' END AS pool,
+            coalesce(mining_pool->>'identification_method' = 'tag', false) AS tagged, coinbase_tx
+       FROM blocks_best WHERE height > (SELECT max(height) FROM blocks) - $1 AND coinbase_tx IS NOT NULL`, [count]);
+  return rows.map(r => {
+    let addresses: string[] = [];
+    try {
+      addresses = Transaction.fromBuffer(r.coinbase_tx).outs
+        .filter(o => Number(o.value) > 0)
+        .map(o => addressFromScript(o.script))
+        .filter((a): a is string => a !== null);
+    } catch { /* undecodable: pays nothing here */ }
+    return { pool: r.pool, tagged: r.tagged, addresses };
+  });
 }
 
 export async function findPoolsByAddress(address: string) {

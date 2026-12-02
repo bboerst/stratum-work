@@ -24,7 +24,7 @@ import ScriptSigMap from './ScriptSigMap';
 import { parseCoinbase } from '@/utils/coinbaseParser';
 import { decodeMergeMining, OpReturnDecoded } from '@/utils/mergeMining';
 import { AuxPowDetails, MergeMiningSummaryLine, OpReturnFields } from './MergeMiningDetails';
-import { poolForAddress } from '@/lib/poolAddresses';
+import { poolForAddress, poolLine } from '@/lib/poolAddresses';
 import { usePoolAddresses } from '@/lib/usePoolAddresses';
 
 interface BlockTemplateCardProps {
@@ -64,7 +64,7 @@ interface CoinbaseOutputItemProps {
   output: CoinbaseOutput;
   decoded?: OpReturnDecoded | null; // from utils/mergeMining, for OP_RETURN outputs
   showRawData: boolean; // Added prop
-  pool?: string | null; // the pool this output's address pays, from the pools list (#344)
+  pool?: string | null; // the pool this output's address pays: listed or learned (#344)
 }
 
 const CoinbaseOutputItem: React.FC<CoinbaseOutputItemProps> = React.memo(({ output, decoded, showRawData, pool }) => {
@@ -474,7 +474,7 @@ const BlockTemplateCard: React.FC<BlockTemplateCardProps> = ({ latestMessage }) 
                                                 output={output}
                                                 decoded={mergeMining?.outputs[index]?.opReturn}
                                                 showRawData={showRawOutputData}
-                                                pool={poolForAddress(output.address, poolAddresses)}
+                                                pool={poolLine(poolForAddress(output.address, poolAddresses))}
                                             />
                                         ))
                                     ) : (

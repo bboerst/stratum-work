@@ -8,7 +8,7 @@ import { CoinbaseOutputDetail, EMPTY_TEMPLATE } from '@/utils/bitcoinUtils';
 import { Zap } from 'lucide-react';
 import type { PoolBurst } from '@/lib/useDataStream';
 import { childTitle, feeRateChildOf } from '@/lib/txFeeRates';
-import { outputsLabel, poolForAddress, type PoolAddressMap } from '@/lib/poolAddresses';
+import { outputsLabel, poolForAddress, poolLine, type PoolAddressMap } from '@/lib/poolAddresses';
 
 interface RealtimeTableRowProps {
   row: SortedRow;
@@ -283,16 +283,17 @@ function RealtimeTableRowComponent({
                 {row.coinbase_outputs && row.coinbase_outputs.length > 0 ? (
                   row.coinbase_outputs
                     .filter((o): o is CoinbaseOutputDetail & { address: string } => !!o.address)
-                    .map((output, index) => (
+                    .map((output, index) => {
+                      const pool = poolForAddress(output.address, poolAddresses);
+                      return (
                       <div key={index} className="text-xs mb-1">
-                        {poolForAddress(output.address, poolAddresses) && (
-                          <><span className="font-semibold">Pool:</span> {poolForAddress(output.address, poolAddresses)}<br /></>
-                        )}
+                        {pool && <><span className="font-semibold">Pool:</span> {poolLine(pool)}<br /></>}
                         <span className="font-semibold">Address:</span> {output.address}
                         <br />
                         <span className="font-semibold">Value:</span> {(output.value / 100000000).toFixed(8)} BTC
                       </div>
-                    ))
+                      );
+                    })
                 ) : (
                   <p>No coinbase outputs found.</p>
                 )}

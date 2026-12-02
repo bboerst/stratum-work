@@ -216,7 +216,7 @@ async function measure(
   // The coinbase output labels' address map (#344): half the pools' payout addresses, as about half of real ones are listed
   const poolAddresses = Object.fromEntries(fixture.pools.flatMap((p, i) => {
     const a = i % 2 === 0 ? addressFromScript(Buffer.from(fixture.payoutScript(i), "hex")) : null;
-    return a ? [[a, p.name]] : [];
+    return a ? [[a, { pool: p.name }]] : [];
   }));
   const page: Page = await ctx.newPage();
   await page.addInitScript(INIT);

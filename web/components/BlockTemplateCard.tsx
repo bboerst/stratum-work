@@ -24,6 +24,8 @@ import ScriptSigMap from './ScriptSigMap';
 import { parseCoinbase } from '@/utils/coinbaseParser';
 import { decodeMergeMining, OpReturnDecoded } from '@/utils/mergeMining';
 import { AuxPowDetails, MergeMiningSummaryLine, OpReturnFields } from './MergeMiningDetails';
+import { poolForAddress, poolLine } from '@/lib/poolAddresses';
+import { usePoolAddresses } from '@/lib/usePoolAddresses';
 
 interface BlockTemplateCardProps {
   latestMessage?: StratumV1Data;
@@ -62,9 +64,10 @@ interface CoinbaseOutputItemProps {
   output: CoinbaseOutput;
   decoded?: OpReturnDecoded | null; // from utils/mergeMining, for OP_RETURN outputs
   showRawData: boolean; // Added prop
+  pool?: string | null; // the pool this output's address pays: listed or learned (#344)
 }
 
-const CoinbaseOutputItem: React.FC<CoinbaseOutputItemProps> = React.memo(({ output, decoded, showRawData }) => {
+const CoinbaseOutputItem: React.FC<CoinbaseOutputItemProps> = React.memo(({ output, decoded, showRawData, pool }) => {
     // Call the hook correctly at the top level of this component
     const outputFlash = useFlashOnUpdate(JSON.stringify(output));
 
@@ -73,6 +76,7 @@ const CoinbaseOutputItem: React.FC<CoinbaseOutputItemProps> = React.memo(({ outp
             {output.type === 'address' ? (
                 <div>
                     <span className="font-medium">Type:</span> Address <br />
+                    {pool && <><span className="font-medium">Pool:</span> {pool} <br /></>}
                     <span className="font-medium">Address:</span> {output.address || 'N/A'} <br />
                     <span className="font-medium">Value (BTC):</span> {(output.value / 100000000).toFixed(8) || 'N/A'}
                 </div>
@@ -174,6 +178,7 @@ const JsonViewerWithMerkleColors: React.FC<JsonViewerProps> = ({ data }) => {
 const BlockTemplateCard: React.FC<BlockTemplateCardProps> = ({ latestMessage }) => {
     // Add state for the toggle
     const [showRawOutputData, setShowRawOutputData] = useState(false);
+    const poolAddresses = usePoolAddresses();
     
     // Get selected template from context
     const { selectedTemplate } = useSelectedTemplate();
@@ -469,6 +474,7 @@ const BlockTemplateCard: React.FC<BlockTemplateCardProps> = ({ latestMessage }) 
                                                 output={output}
                                                 decoded={mergeMining?.outputs[index]?.opReturn}
                                                 showRawData={showRawOutputData}
+                                                pool={poolLine(poolForAddress(output.address, poolAddresses))}
                                             />
                                         ))
                                     ) : (

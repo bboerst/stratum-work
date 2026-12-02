@@ -82,6 +82,11 @@ export class Fixture {
     this.branchPool = Array.from({ length: 64 }, () => randHex(this.r, 32));
   }
 
+  /** Each pool's payout script (P2WPKH), the same in every template, as a real pool's is. */
+  payoutScript(poolIndex: number): string {
+    return "0014" + hexOf(poolIndex + 1, 4).repeat(5);
+  }
+
   prevHash(height: number): string {
     return hexOf(height, 4).padEnd(64, "0");
   }
@@ -99,8 +104,9 @@ export class Fixture {
     const en2Len = 8;
     const sigLen = sigBefore.length / 2 + p.en1.length / 2 + en2Len + 4;
     const coinbase1 = hexOf(2, 4) + "01" + "00".repeat(32) + "ffffffff" + sigLen.toString(16).padStart(2, "0") + sigBefore;
+    randHex(r, 20); // the per-template payout before #344: drawn still, so the rest of the fixture is unchanged
     const outputs: string[] = [
-      hexOf(312_500_000, 4) + "00000000" + push("0014" + randHex(r, 20)),
+      hexOf(312_500_000, 4) + "00000000" + push(this.payoutScript(poolIndex)),
       "0000000000000000" + push("6a24aa21a9ed" + randHex(r, 32)),
     ];
     if (p.mm) outputs.push("0000000000000000" + push("6a" + push(ascii("RSKBLOCK:") + randHex(r, 32))));

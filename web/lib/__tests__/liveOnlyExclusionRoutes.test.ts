@@ -20,7 +20,13 @@ async function load(route: string, tip: number | null, blacklist = 'Hidden') {
     getFirstSeenByPool: vi.fn(async () => [{ poolName: 'P', timestamp: 1 }, { poolName: 'Hidden', timestamp: 2 }]),
     getPoolNamesAtHeight: vi.fn(async () => ['P', 'Hidden']),
   }));
-  vi.doMock('../db/pools', () => ({ getAllPools: vi.fn(async () => [{ id: 1, name: 'P' }, { id: 2, name: 'Hidden' }]) }));
+  vi.doMock('../db/pools', () => ({
+    getAllPools: vi.fn(async () => [{ id: 1, name: 'P' }, { id: 2, name: 'Hidden' }]),
+    getPoolAddresses: vi.fn(async () => [{ name: 'P', addresses: ['addr-p'] }, { name: 'Hidden', addresses: ['addr-h'] }]),
+    // three blocks each: 'Hidden' would teach addr-hl, and P's addr-pl is learned
+    getRecentBlockPayouts: vi.fn(async () => [1, 2, 3].flatMap(() => [
+      { pool: 'P', tagged: true, addresses: ['addr-pl'] }, { pool: 'Hidden', tagged: true, addresses: ['addr-hl'] }])),
+  }));
   const m = await import(`../../app/api/${route}/route`);
   return async (qs = '') => {
     const res: Response = await m.GET(new NextRequest(`http://test/api/${route}${qs}`));
@@ -60,6 +66,20 @@ describe('POOL_BLACKLIST is live-only', () => {
     expect(vi.mocked(getMiningNotifyByHeight)).toHaveBeenLastCalledWith(TIP + 1, 'all');
     await get(`?height=${TIP}&connections=bogus`);
     expect(vi.mocked(getMiningNotifyByHeight)).toHaveBeenLastCalledWith(TIP, 'one');
+  });
+
+  // The coinbase output labels (#344) name the pool live work pays: an excluded pool's name never labels it
+  it('/api/pool-addresses: leaves the pool out of the address map, at any tip', async () => {
+    for (const tip of [TIP, null]) {
+      const get = await load('pool-addresses', tip);
+      const res = await get();
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ 'addr-p': { pool: 'P' }, 'addr-pl': { pool: 'P', blocks: 3 } });
+    }
+    const all = await load('pool-addresses', TIP, '');
+    expect((await all()).body).toEqual({
+      'addr-p': { pool: 'P' }, 'addr-h': { pool: 'Hidden' }, 'addr-pl': { pool: 'P', blocks: 3 }, 'addr-hl': { pool: 'Hidden', blocks: 3 },
+    });
   });
 
   it('/api/pools: every pool definition (reference data, not live work)', async () => {

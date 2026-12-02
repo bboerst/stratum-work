@@ -373,10 +373,24 @@ func startEvent(node, version string, at time.Time) IngestEvent {
 // replicaStartDelay staggers replicas of a pool by their index: replica "a" (or "0", a StatefulSet ordinal) starts
 // at once, "b" ("1") after one stagger, "c" ("2") after two. Some pools drop idle connections on a fixed timer after
 // they connect, so replicas started together are dropped together; a fixed offset keeps their gaps apart (a random
-// jitter wouldn't: it overlaps often and drifts). Other replica names start at once.
+// jitter wouldn't: it overlaps often and drifts). A name of lowercase letters ending in one digit ("h0", "h1": a
+// prefix before the StatefulSet ordinal, for a second set of replicas at the same site) is staggered by that digit.
+// Other replica names start at once.
 func replicaStartDelay(replica string, stagger time.Duration) time.Duration {
-	if stagger <= 0 || len(replica) != 1 {
+	if stagger <= 0 || replica == "" {
 		return 0
+	}
+	if len(replica) > 1 {
+		last := replica[len(replica)-1]
+		if last < '0' || last > '9' {
+			return 0
+		}
+		for _, r := range replica[:len(replica)-1] {
+			if r < 'a' || r > 'z' {
+				return 0
+			}
+		}
+		return time.Duration(last-'0') * stagger
 	}
 	switch r := replica[0]; {
 	case r >= 'a' && r <= 'z':

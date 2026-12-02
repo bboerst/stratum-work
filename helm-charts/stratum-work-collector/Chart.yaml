@@ -1,5 +1,0 @@
-apiVersion: v2
-name: stratum-work-collector
-description: A Helm chart for deploying the Pool Work Collector (collector-go)
-version: 0.3.0
-appVersion: v1.0.7

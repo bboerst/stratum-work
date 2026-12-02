@@ -708,7 +708,15 @@ func TestReplicaStartDelay(t *testing.T) {
 		{"0", 30 * time.Second, 0}, // StatefulSet ordinals
 		{"1", 30 * time.Second, 30 * time.Second},
 		{"2", 30 * time.Second, 60 * time.Second},
-		{"replica-2", 30 * time.Second, 0}, // not a single letter or digit: no stagger
+		{"h0", 30 * time.Second, 0}, // a prefix before the ordinal: staggered by the digit
+		{"h1", 30 * time.Second, 30 * time.Second},
+		{"new2", 30 * time.Second, 60 * time.Second},
+		{"h1", 0, 0},
+		{"replica-2", 30 * time.Second, 0}, // anything else: no stagger
+		{"h12", 30 * time.Second, 0},
+		{"H1", 30 * time.Second, 0},
+		{"relay", 30 * time.Second, 0},
+		{"idle", 30 * time.Second, 0},
 		{"B", 30 * time.Second, 0},
 		{"", 30 * time.Second, 0},
 	}

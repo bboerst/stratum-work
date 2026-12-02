@@ -56,7 +56,7 @@ jobs:
           docker run --rm --network t -v "$PWD/collector-go:/src" -w /src \
             -e PG_TEST_HOST=pg -e PG_TEST_USER=collector -e PG_TEST_PASSWORD=collector \
             -e PG_TEST_ADMIN_USER=stratum -e PG_TEST_ADMIN_PASSWORD=stratum \
-            golang:1.27.2@sha256:820153096fda4de6ac1b7194d12e416b7dd8f4e9a33d17e0345b111b945162d8 \
+            golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 \
             go test -race -count=1 -run '^TestPostgres(SourceKind)?Integration$' -v ./...
 
   backend-store:

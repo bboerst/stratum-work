@@ -7,6 +7,7 @@ import { useMemo, useState, useEffect, useCallback } from "react";
 import SankeyDiagram from "@/components/SankeyDiagram";
 import { usePoolFilter } from "@/components/PoolFilterContext";
 import SankeyMenu from "@/components/SankeyMenu";
+import LiveBlocksStrip from "@/components/LiveBlocksStrip";
 
 export default function SankeyPage() {
   // Local state
@@ -86,6 +87,10 @@ export default function SankeyPage() {
   return (
     <main className="flex min-h-screen flex-col items-center p-8">
       <div className="w-full max-w-7xl">
+        {/* The block strip shows where the chain is, as on the Table (#389) */}
+        <div className="mb-4">
+          <LiveBlocksStrip />
+        </div>
         {/* This page's controls sit beside its title rather than in the top bar (#386) */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
           <h1 className="text-2xl font-bold">Sankey Merkle Branches</h1>

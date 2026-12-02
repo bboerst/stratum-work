@@ -4,7 +4,7 @@ go 1.27
 
 require (
 	github.com/go-zeromq/zmq4 v0.17.0
-	github.com/jackc/pgx/v5 v5.11.0
+	github.com/jackc/pgx/v5 v5.13.0
 )
 
 require (

@@ -3,9 +3,9 @@ module github.com/bboerst/stratum-work/collector-go
 go 1.27
 
 require (
-	github.com/jackc/pgx/v5 v5.11.0
-	github.com/rabbitmq/amqp091-go v1.16.0
-	golang.org/x/sys v0.44.0
+	github.com/jackc/pgx/v5 v5.13.0
+	github.com/rabbitmq/amqp091-go v1.17.0
+	golang.org/x/sys v0.50.0
 )
 
 require (

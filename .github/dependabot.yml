@@ -29,8 +29,16 @@ updates:
       pip-minor-patch:
         update-types: [minor, patch]
 
+  - package-ecosystem: gomod
+    directories: [/collector-go, /mempool-recorder]
+    schedule: { interval: weekly, day: monday }
+    cooldown: { default-days: 7 }
+    groups:
+      gomod-minor-patch:
+        update-types: [minor, patch]
+
   - package-ecosystem: docker
-    directories: [/web, /backend, /postgres]
+    directories: [/web, /backend, /postgres, /collector-go, /mempool-recorder]
     schedule: { interval: weekly, day: monday }
     cooldown: { default-days: 7 }
     groups:
@@ -41,6 +49,9 @@ updates:
       - dependency-name: node
         update-types: [version-update:semver-major]
       - dependency-name: python
+        update-types: [version-update:semver-minor, version-update:semver-major]
+      # Go 1.27 → 1.28 moves with the `go` line in go.mod and the golang images in the workflows.
+      - dependency-name: golang
         update-types: [version-update:semver-minor, version-update:semver-major]
       - dependency-name: ghcr.io/cloudnative-pg/postgresql
         update-types: [version-update:semver-major]

@@ -40,8 +40,8 @@ export default function Navigation({ children }: NavigationProps) {
             {usesPoolFilter(pathname) && <PoolFilterDropdown />}
             <div className="hidden sm:flex items-center gap-3">
               <ModeToggle />
-              <GitHubLink />
             </div>
+            <GitHubLink />
             <HeaderOverflowMenu />
           </div>
         </div>

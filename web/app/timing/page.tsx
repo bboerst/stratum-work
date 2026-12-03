@@ -3,6 +3,7 @@
 import { useState } from "react";
 import RealtimeChart from "@/components/RealtimeChart";
 import TimingPageControls from "@/components/TimingPageControls";
+import LiveBlocksStrip from "@/components/LiveBlocksStrip";
 
 export default function TimingPage() {
   const [paused, setPaused] = useState(false);
@@ -12,19 +13,24 @@ export default function TimingPage() {
 
   return (
     <main className="flex h-[calc(100vh-4rem)] w-full flex-col gap-2 p-4">
-      {/* This page's controls, on the page rather than in the top bar (#386) */}
-      <div className="flex shrink-0 items-center justify-end gap-2 sm:gap-3">
-        <TimingPageControls 
-          paused={paused}
-          setPaused={setPaused}
-          timeWindow={timeWindow}
-          setTimeWindow={setTimeWindow}
-          showLabels={showLabels}
-          setShowLabels={setShowLabels}
-          sortByTimeReceived={sortByTimeReceived}
-          setSortByTimeReceived={setSortByTimeReceived}
-        />
-      </div>
+      {/* The block strip shows where the chain is (#389); this page's controls sit beside it (below it on a phone) (#386) */}
+      <header className="flex shrink-0 flex-col gap-2 md:flex-row md:items-center md:gap-4">
+        <div className="min-w-0 md:flex-1">
+          <LiveBlocksStrip />
+        </div>
+        <div className="flex shrink-0 items-center justify-end gap-2 sm:gap-3">
+          <TimingPageControls
+            paused={paused}
+            setPaused={setPaused}
+            timeWindow={timeWindow}
+            setTimeWindow={setTimeWindow}
+            showLabels={showLabels}
+            setShowLabels={setShowLabels}
+            sortByTimeReceived={sortByTimeReceived}
+            setSortByTimeReceived={setSortByTimeReceived}
+          />
+        </div>
+      </header>
       <div className="min-h-0 flex-1">
         <RealtimeChart
           paused={paused}

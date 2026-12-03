@@ -1194,23 +1194,10 @@ export default function Blocks({ onBlockClick, selectedBlockHeight }: BlocksProp
           /* Removed border-top styling as requested */
         }
         
-        @keyframes block-pulse {
-          0% {
-            filter: brightness(1);
-          }
-          50% {
-            filter: brightness(0.4);
-          }
-          100% {
-            filter: brightness(1);
-          }
-        }
-        
         .animate-block-pulse-orange {
           position: relative;
           background: rgb(196, 92, 21); /* Orange background for the being-mined block */
           color: white;
-          animation: block-pulse 4s ease-in-out infinite;
           width: 104px; /* Ensure full width */
           overflow: visible; /* Prevent cutting off */
           box-shadow: 0 0 10px rgba(0, 0, 0, 0.2); /* Add shadow to separate from other blocks */
@@ -1243,7 +1230,6 @@ export default function Blocks({ onBlockClick, selectedBlockHeight }: BlocksProp
           position: relative;
           background: rgb(80, 80, 80); /* Gray background for the being-mined block when not in realtime */
           color: white;
-          animation: block-pulse 4s ease-in-out infinite;
           width: 104px; /* Ensure full width */
           overflow: visible; /* Prevent cutting off */
           box-shadow: 0 0 10px rgba(0, 0, 0, 0.2); /* Add shadow to separate from other blocks */
@@ -1303,7 +1289,6 @@ export default function Blocks({ onBlockClick, selectedBlockHeight }: BlocksProp
           position: relative;
           background: rgb(107, 70, 193); /* Purple background for the being-mined block */
           color: white;
-          animation: block-pulse 4s ease-in-out infinite;
           width: 104px; /* Ensure full width */
           overflow: visible; /* Prevent cutting off */
           box-shadow: 0 0 10px rgba(0, 0, 0, 0.2); /* Add shadow to separate from other blocks */

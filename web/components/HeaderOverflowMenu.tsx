@@ -35,7 +35,7 @@ export function GitHubLink() {
   );
 }
 
-/** On a phone, the theme switch and the GitHub link fold into one "…" button so the view switcher keeps its room. */
+/** On a phone, the theme switch folds into a "…" button so the view switcher keeps its room. */
 export function HeaderOverflowMenu() {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -68,7 +68,6 @@ export function HeaderOverflowMenu() {
       {open && (
         <div className="absolute right-0 top-full z-50 mt-1 flex items-center gap-1 rounded-md border bg-background p-1 shadow-md">
           <ModeToggle />
-          <GitHubLink />
         </div>
       )}
     </div>

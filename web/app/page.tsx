@@ -10,6 +10,7 @@ import { useSelectedTemplate } from "../lib/SelectedTemplateContext";
 import VisualizationPanel from "../components/VisualizationPanel";
 import PanelTab from "../components/PanelTab";
 import BlockTemplateCard from "../components/BlockTemplateCard";
+import { showDetailsOnPhone } from "@/lib/showDetailsOnPhone";
 
 export default function HomePage() {
   const router = useRouter();
@@ -61,7 +62,7 @@ export default function HomePage() {
   const detailsOpen = Boolean(selectedTemplate && selectedBlock !== null && selectedBlock !== -1);
 
   return (
-    <main className="min-h-screen h-screen bg-transparent flex flex-col">
+    <main className="bg-transparent flex flex-col">
       {/* The block strip picks the height; this page's own controls sit beside it (below it on a phone) (#386) */}
       <header className="p-4 shrink-0 flex flex-col gap-2 md:flex-row md:items-center md:gap-4">
         <div className="min-w-0 md:flex-1">
@@ -82,10 +83,12 @@ export default function HomePage() {
         </div>
       </header>
       
-      <div className="flex flex-1 overflow-hidden">
+      {/* One scrolling model (#391): the page scrolls, the table scrolls only sideways when it's wider than the
+          screen, and on wider screens the side panels stay in view beside it (sticky). */}
+      <div className="flex flex-1 items-start">
         {/* Main Content */}
         {/* On a phone an open panel takes the full width in place of the table (its toggle switches back). */}
-        <div className={`flex-1 overflow-auto ${isPanelVisible || detailsOpen ? "max-md:hidden" : ""}`}>
+        <div className={`flex-1 min-w-0 ${isPanelVisible || detailsOpen ? "max-md:hidden" : ""}`}>
           <RealtimeTable 
             paused={paused}
             showSettings={showSettings}
@@ -96,7 +99,7 @@ export default function HomePage() {
         
         {/* Selected Template Panel - only show for historical data */}
         {detailsOpen && selectedTemplate && (
-          <div className="w-full md:w-[600px] shrink-0 md:border-l border-border bg-background overflow-auto">
+          <div ref={showDetailsOnPhone} className="w-full md:w-[600px] shrink-0 md:border-l border-border bg-background md:sticky md:top-0 md:h-[calc(100dvh-10rem)] md:min-h-96 md:overflow-y-auto">
             <div className="p-4">
               <div className="flex justify-between items-center mb-4">
                 <h2 className="text-lg font-semibold">Selected Template Details</h2>

@@ -134,9 +134,9 @@ export default function VisualizationPanel({
       return lines;
     }
     return (
-      <div className="border border-border rounded-md bg-card w-full h-full flex flex-col relative">
+      <div className="border border-border rounded-md bg-card w-full md:h-full flex flex-col relative">
         <div className="px-2 py-1.5 border-b border-border text-xs font-semibold shrink-0">Findings</div>
-        <div className="flex-1 overflow-y-auto relative pr-2">
+        <div className="relative pr-2 md:flex-1 md:overflow-y-auto">
           {loadingInteresting && (
             <div className="p-2 text-[11px] opacity-70">Loading…</div>
           )}
@@ -191,7 +191,7 @@ export default function VisualizationPanel({
             </ul>
           )}
           {/* Vertical scroll indicator */}
-          <div aria-hidden className="pointer-events-none absolute right-0 top-2 bottom-2 w-1 bg-linear-to-b from-transparent via-muted/60 to-transparent rounded-sm"></div>
+          <div aria-hidden className="max-md:hidden pointer-events-none absolute right-0 top-2 bottom-2 w-1 bg-linear-to-b from-transparent via-muted/60 to-transparent rounded-sm"></div>
         </div>
       </div>
     );
@@ -236,10 +236,13 @@ export default function VisualizationPanel({
     return null;
   }
 
+  // Wider screens: a column beside the table that stays in view while the page scrolls (sticky), as tall as the screen
+  // below the top bar and block strip, with the findings list scrolling inside it. A phone shows it in place of the
+  // table, in the page's flow: the chart at a fixed height and the findings at full length, so only the page scrolls.
   return (
     <div 
       ref={panelRef}
-      className="h-full bg-background border-r border-border relative shrink-0 w-full md:w-[var(--panel-w)]"
+      className="md:sticky md:top-0 md:h-[calc(100dvh-10rem)] md:min-h-96 bg-background border-r border-border relative shrink-0 w-full md:w-[var(--panel-w)]"
       style={{ '--panel-w': `${width}px`, color: '#9d9d9d' } as React.CSSProperties}
     >
 
@@ -259,11 +262,11 @@ export default function VisualizationPanel({
       </div>
       
       {/* Visualization content */}
-      <div className="pt-2 px-4 pb-4 h-[calc(100%-60px)] w-full min-h-0 flex flex-col gap-3">
-        <div className="basis-3/5 min-h-0">
+      <div className="pt-2 px-4 pb-4 md:h-full w-full min-h-0 flex flex-col gap-3">
+        <div className="h-[26rem] md:h-auto md:basis-3/5 min-h-0">
           {renderPoolTimingChart()}
         </div>
-        <div className="basis-2/5 min-h-0">
+        <div className="md:basis-2/5 min-h-0">
           {renderInterestingPanel()}
         </div>
       </div>

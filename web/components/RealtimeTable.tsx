@@ -301,7 +301,10 @@ export default function RealtimeTable({
   }, [isFiltering, hasMore, isLoading, loadMore, isSorting, loadMoreRef]);
 
   return (
-    <div className="relative overflow-hidden px-4 pb-4 min-h-[200px]">
+    // No scroll anchoring in the table (#391): rows are keyed by pool and move when a new template re-sorts them, and
+    // the browser would follow the row it anchored on, so the reader's scroll position jumped (to the top, as rows
+    // moved up). With anchoring off, a live update never moves the page; rows change under a still viewport.
+    <div className="relative overflow-hidden px-4 pb-4 min-h-[200px] [overflow-anchor:none]">
       {isLoading && (
         <div className="fixed inset-x-0 top-0 bottom-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
           <div className="bg-white dark:bg-gray-800 p-4 rounded-lg shadow-lg text-center">

@@ -10,7 +10,7 @@ export default function PanelTab() {
   const { isPanelVisible, togglePanelVisibility } = useVisualization();
   const label = isPanelVisible ? "Hide the side panel" : "Show the side panel (timing and findings)";
   return (
-    <div className="relative z-20 hidden w-6 shrink-0 justify-center pt-1 md:flex">
+    <div className="sticky top-0 z-20 hidden w-6 shrink-0 justify-center pt-1 md:flex">
       <button
         type="button"
         onClick={togglePanelVisibility}

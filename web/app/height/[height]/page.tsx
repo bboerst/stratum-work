@@ -5,9 +5,7 @@ import RealtimeTable from "@/components/RealtimeTable";
 import Blocks from "@/components/Blocks";
 import RealtimeTableMenu from "@/components/RealtimeTableMenu";
 import { useBlocks } from "@/lib/BlocksContext";
-import { useVisualization } from "@/components/VisualizationContext";
 import { useSelectedTemplate } from "@/lib/SelectedTemplateContext";
-import VisualizationPanel from "@/components/VisualizationPanel";
 import BlockTemplateCard from "@/components/BlockTemplateCard";
 import HistoricalChartWrapper from "@/components/HistoricalChartWrapper";
 import HistoricalPoolTiming from "@/components/HistoricalPoolTiming";
@@ -25,7 +23,6 @@ export default function HeightPage() {
   const [paused, setPaused] = useState(true); // Start paused when viewing historical data
   const [showSettings, setShowSettings] = useState(false);
   const { resetBlocksState } = useBlocks();
-  const { isPanelVisible } = useVisualization();
   const { selectedTemplate, setSelectedTemplate } = useSelectedTemplate();
   
 
@@ -72,11 +69,13 @@ export default function HeightPage() {
       </header>
       
       {/* One scrolling model (#391): the page scrolls, the table scrolls only sideways when it's wider than the
-          screen, and on wider screens the side panels stay in view beside it (sticky). */}
+          screen, and on wider screens the template details panel stays in view beside it (sticky). */}
       <div className="flex flex-1 items-start">
         {/* Main Content */}
-        {/* On a phone an open panel takes the full width in place of the table (its toggle switches back). */}
-        <div className={`flex-1 min-w-0 ${isPanelVisible || selectedTemplate ? "max-md:hidden" : ""}`}>
+        {/* A past height has no Analytics Panel, so this page never hides the table for one: the panel's open state
+            belongs to the live view and is ignored here (#387). A phone hides the column only for the selected
+            template's details. */}
+        <div className={`flex-1 min-w-0 ${selectedTemplate ? "max-md:hidden" : ""}`}>
           {blockHeight !== null && blockHeight > 0 && (
             <div className="px-4">
               <CollapsibleRow title="Findings" defaultExpanded={true}>
@@ -136,15 +135,6 @@ export default function HeightPage() {
           </div>
         )}
         
-        {/* Visualization Panel */}
-        {isPanelVisible && (
-          <div className={selectedTemplate ? "contents max-md:hidden" : "contents"}>
-          <VisualizationPanel 
-            paused={paused}
-            filterBlockHeight={blockHeight ?? undefined}
-          />
-          </div>
-        )}
       </div>
     </main>
   );

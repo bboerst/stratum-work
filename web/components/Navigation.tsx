@@ -26,7 +26,9 @@ export default function Navigation({ children }: NavigationProps) {
 
   return (
     <>
-      <nav className="relative w-full z-10 bg-background">
+      {/* z-40: above everything on the page (sticky block strip, panel tab, chart legend at z-10..30) so the header's
+          dropdowns (Feeds, "…") open over it; below the z-50 dialogs. */}
+      <nav className="relative w-full z-40 bg-background">
         <div className="flex items-center gap-2 h-16 px-2 sm:gap-3 sm:px-4">
           <Link href="/" className="shrink-0 px-1 text-base font-semibold tracking-tight text-foreground sm:text-lg">
             stratum.work

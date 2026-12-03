@@ -239,7 +239,7 @@ export default function VisualizationPanel({
   return (
     <div 
       ref={panelRef}
-      className="h-full bg-background border-r border-border relative shrink-0 w-full md:w-[var(--panel-w)]"
+      className="h-[calc(100dvh-4rem)] md:sticky md:top-0 md:h-dvh bg-background border-r border-border relative shrink-0 w-full md:w-[var(--panel-w)]"
       style={{ '--panel-w': `${width}px`, color: '#9d9d9d' } as React.CSSProperties}
     >
 
@@ -259,7 +259,7 @@ export default function VisualizationPanel({
       </div>
       
       {/* Visualization content */}
-      <div className="pt-2 px-4 pb-4 h-[calc(100%-60px)] w-full min-h-0 flex flex-col gap-3">
+      <div className="pt-2 px-4 pb-4 h-full w-full min-h-0 flex flex-col gap-3">
         <div className="basis-3/5 min-h-0">
           {renderPoolTimingChart()}
         </div>

@@ -30,7 +30,7 @@ export default function Navigation({ children }: NavigationProps) {
           dropdowns (Feeds, "…") open over it; below the z-50 dialogs. */}
       <nav className="relative w-full z-40 bg-background">
         <div className="flex items-center gap-2 h-16 px-2 sm:gap-3 sm:px-4">
-          <Link href="/" className="shrink-0 px-1 text-base font-semibold tracking-tight text-foreground sm:text-lg">
+          <Link href="/" className="shrink-0 px-1 text-base font-semibold tracking-tight text-muted-foreground transition-colors hover:text-foreground sm:text-lg">
             stratum.work
           </Link>
           <VisualsMenu />

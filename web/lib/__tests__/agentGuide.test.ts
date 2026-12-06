@@ -53,7 +53,7 @@ describe('agentGuide', () => {
     const sections = [...text.matchAll(/[Mm]ethodology, "([^"]+)"/g)].map(m => m[1]);
     expect(new Set(sections)).toEqual(new Set([
       'Clocks', 'Kinds of values', 'Blocks', 'Forks', 'Template providers', 'Pools excluded from the live site',
-      'Who a template pays',
+      'Who a template pays', 'What is recorded',
     ]));
     for (const section of sections) expect(methodology, section).toContain(`\n## ${section}\n`);
   });

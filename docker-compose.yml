@@ -140,6 +140,8 @@ services:
       STREAM_POOL_BURST: ${STREAM_POOL_BURST:-20}
       # Key for masking extranonce1 in served data (#105); optional, empty = random per start.
       EXTRANONCE1_MASK_KEY: ${EXTRANONCE1_MASK_KEY:-}
+      # Account names to overwrite in served coinbase text, as feed=text pairs; optional, empty = none (README).
+      COINBASE_REDACT: ${COINBASE_REDACT:-}
       # Past heights per client from the per-height template routes; empty = no limit (.env.example)
       HEIGHT_RATE_LIMIT: ${HEIGHT_RATE_LIMIT:-}
       HEIGHT_RATE_LIMIT_WINDOW_S: ${HEIGHT_RATE_LIMIT_WINDOW_S:-}

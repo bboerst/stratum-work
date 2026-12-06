@@ -70,6 +70,18 @@ Both are made only from stored facts, so recomputing them gives the same answer 
   assumed to stay in force, and these events check that assumption. Some pools answer every re-subscribe with the
   same other values, so a response that repeats the last one recorded on the connection is not recorded again.
 
+**What the site serves differs from what is stored in two places,** both about our own connections, not the pools' work:
+
+- `extranonce1` identifies our connection to the pool. The web replaces it with a pseudonym of the same length; equal
+  values stay equal within a feed, so reconnects and session changes still show. Job ids are not served at all.
+- Some pools write the account a job is for into the coinbase text. On our feeds that account is the collector's own
+  login, so the web overwrites it with `*` characters of the same length (the operator lists such names in
+  `COINBASE_REDACT`; "Mined by *****" in a feed's coinbase text is this, not what the pool sent).
+
+A coinbase rebuilt from served data therefore has the stored layout, lengths and outputs, but not the bytes a miner
+would hash: its transaction id is not the pool's. Anything proven by a commitment (a block matched to a template by
+its merkle path, a coinbase fit) is computed from the stored bytes, before either replacement.
+
 ## Arrival times
 
 A template's time (`received_at`) is when its bytes arrived at the collector (**observed**). It is the operating system

@@ -1,7 +1,7 @@
 /**
- * No raw extranonce1 leaves the web (#105): every route that serves templates, and the live stream, against mocked
- * databases / RabbitMQ with synthetic templates. Each check searches the whole response text for the raw values, so
- * derived fields (coinbaseRaw, ASCII text) are covered too.
+ * No raw extranonce1 leaves the web (#105), and no account name listed in COINBASE_REDACT: every route that serves
+ * templates, and the live stream, against mocked databases / RabbitMQ with synthetic templates. Each check searches
+ * the whole response text for the raw values, so derived fields (coinbaseRaw, ASCII text) are covered too.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
@@ -19,9 +19,19 @@ const RAW = { PoolA: 'f00dfacecafe1234', PoolB: '5eed5eed' } as const;
 const COINBASE1 = '01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff' + '18' + '03a08601';
 const COINBASE2 = 'ffffffff0100f2052a01000000016a00000000';
 
+// PoolA's coinbase names the collector's account in its text, as some pools' do; COINBASE_REDACT lists it.
+const ACCOUNT = 'acct-poola';
+const hexOf = (text: string) => Buffer.from(text, 'latin1').toString('hex');
+const TAG = `/PoolA/Mined by ${ACCOUNT}/`;
+const TAG_SERVED = `/PoolA/Mined by ${'*'.repeat(ACCOUNT.length)}/`;
+// the scriptSig's length covers the height push, the tag, extranonce1 (8 bytes) and extranonce2 (4)
+const coinbase1A = (tag: string) => COINBASE1.slice(0, -10) + (4 + tag.length + 8 + 4).toString(16) + '03a08601' + hexOf(tag);
+const COINBASE1_A = coinbase1A(TAG);
+const COINBASE1_A_SERVED = coinbase1A(TAG_SERVED);
+
 function template(pool: keyof typeof RAW, extra: Record<string, unknown> = {}) {
   return {
-    id: `${pool}-1`, height: 100001, pool_name: pool, coinbase1: COINBASE1, coinbase2: COINBASE2,
+    id: `${pool}-1`, height: 100001, pool_name: pool, coinbase1: pool === 'PoolA' ? COINBASE1_A : COINBASE1, coinbase2: COINBASE2,
     merkle_branches: [], version: '20000000', prev_hash: '00'.repeat(32), timestamp: tsHex(NOW_MS - 1000),
     nbits: '17034219', ntime: '66000000', clean_jobs: true, extranonce1: RAW[pool], extranonce2_length: 4,
     lat_ms: null, lat_m: null, ...extra,
@@ -30,6 +40,10 @@ function template(pool: keyof typeof RAW, extra: Record<string, unknown> = {}) {
 
 function expectMasked(text: string, served: { pool_name: string; extranonce1: string }[]) {
   for (const raw of Object.values(RAW)) expect(text).not.toContain(raw);
+  // the account name is nowhere, as text or as bytes, and its place holds the same number of "*"
+  expect(text).not.toContain(ACCOUNT);
+  expect(text).not.toContain(hexOf(ACCOUNT));
+  expect(text.includes(hexOf(TAG_SERVED)) || text.includes(TAG_SERVED)).toBe(true);
   expect(served.length).toBeGreaterThan(0);
   for (const t of served) {
     const raw = RAW[t.pool_name as keyof typeof RAW];
@@ -41,6 +55,7 @@ function expectMasked(text: string, served: { pool_name: string; extranonce1: st
 beforeEach(() => {
   vi.resetModules();
   vi.stubEnv('EXTRANONCE1_MASK_KEY', KEY);
+  vi.stubEnv('COINBASE_REDACT', `PoolA=${ACCOUNT}`);
   vi.stubEnv('POOL_BLACKLIST', '');
   resetConnectionMaskForTests();
 });
@@ -87,7 +102,7 @@ describe('served templates carry masked extranonce1', () => {
     expectMasked(text, served);
     // The coinbase is rebuilt from the pseudonym: same length as the real one.
     const a = served.find((t: { pool_name: string }) => t.pool_name === 'PoolA');
-    expect(a.coinbaseRaw).toBe(COINBASE1 + a.extranonce1 + '00'.repeat(4) + COINBASE2);
+    expect(a.coinbaseRaw).toBe(COINBASE1_A_SERVED + a.extranonce1 + '00'.repeat(4) + COINBASE2);
   });
 
   it('/api/forks drill-in (Postgres rows: bytea extranonce1, decoded coinbase fields)', async () => {
@@ -95,7 +110,7 @@ describe('served templates carry masked extranonce1', () => {
     const parent = '00'.repeat(32);
     const pgRow = (pool: keyof typeof RAW, job: string) => ({
       source_id: 1, source_name: pool, received_us: String(NOW_MS * 1000), height: 6_976_415, job_id: job,
-      prev_hash: Buffer.alloc(32), coinbase1: Buffer.from(COINBASE1, 'hex'), coinbase2: Buffer.from(COINBASE2, 'hex'),
+      prev_hash: Buffer.alloc(32), coinbase1: Buffer.from(pool === 'PoolA' ? COINBASE1_A : COINBASE1, 'hex'), coinbase2: Buffer.from(COINBASE2, 'hex'),
       merkle_branches: Buffer.alloc(0), version: 536870912, nbits: 386000000, ntime: 1_711_276_032, clean_jobs: true,
       extranonce1: Buffer.from(RAW[pool], 'hex'), extranonce2_length: 4, copies: 1, conns: [1], parent_label: 'this',
     });

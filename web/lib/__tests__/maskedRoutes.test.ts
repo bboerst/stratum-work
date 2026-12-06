@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { createMasker, resetConnectionMaskForTests } from '../connectionMask';
+import { H, hashOf, scenario, seenAt } from './heightDigestSynthetic';
 
 const KEY = 'route-test-key';
 const mask = createMasker(KEY);
@@ -67,6 +68,10 @@ afterEach(() => {
   vi.doUnmock('../rabbitmq');
   vi.doUnmock('../db/unknown-parents');
   vi.doUnmock('../db/template-providers');
+  vi.doUnmock('../db/pg');
+  vi.doUnmock('../forksSummary');
+  vi.doUnmock('../forksShare');
+  delete (globalThis as { __heightDigest?: unknown }).__heightDigest;
   resetConnectionMaskForTests();
 });
 
@@ -168,5 +173,56 @@ describe('served templates carry masked extranonce1', () => {
     expect(served.map(m => m.ntime)).toEqual(expect.arrayContaining(['66000001', '66000002']));
     expect(text).not.toContain('JOBSENTINEL');   // job ids are per connection too: never streamed
     expectMasked(text, served);
+  });
+});
+
+/**
+ * The height digest (/api/height-digest, /llms/height/<h>) is derived from templates but serves none: its statements
+ * count in the database. Here the database answers every statement with rows that also carry what must never be
+ * served (as if a statement had selected it), and a stored finding with a job id: neither output has any of it, and
+ * no statement of the digest's own names those columns.
+ */
+describe('the height digest serves counts, never a template', () => {
+  const s = scenario();
+  const LEAK = { extranonce1: Buffer.from(RAW.PoolA, 'hex'), extranonce: RAW.PoolB, job_id: 'JOBSENTINEL', sample_job_id: 'JOBSENTINEL',
+    coinbase1: Buffer.from(COINBASE1_A, 'hex'), coinbase2: Buffer.from(COINBASE2, 'hex'), coinbase_text: TAG };
+  const flags = [{ key: 'invalid_coinbase_no_merkle', details: { offenders: [{ pool_name: 'Alpha', sample_job_id: 'JOBSENTINEL', extranonce1: RAW.PoolA }] } }];
+  const statements: string[] = [];
+  const answer = (sql: string, values: unknown[]): object[] => {
+    statements.push(sql);
+    const [from, to] = values as number[];
+    if (sql.includes('AS final')) return Array.from({ length: to - from + 1 }, (_, i) => ({ height: from + i, final: from + i < H, t_from: '-infinity', t_to: 'infinity' }));
+    if (sql.includes('WITH per_source')) return s.rows.filter(r => r.height >= from && r.height <= to);
+    if (sql.includes('has_findings')) return s.blocks.filter(b => b.height >= from && b.height <= to).map(b => (b.height === H ? { ...b, has_findings: true, flags } : b));
+    if (sql.includes('FROM stale_blocks')) return [];
+    if (sql.includes('coinbase_known')) return [{ block_hash: hashOf(H), pool: 'Pool One', seen_ms: String(seenAt(H)), branches: 12, coinbase_known: true }];
+    if (sql.includes('block_template_matches')) return [{ block_hash: hashOf(H), pool: 'Alpha', conn: 1, source_id: 1, first_us: String(seenAt(H) * 1000 - 5_000_000),
+      n_rows: '1', branches: 12, match_depth: 12, full_match: true, coinbase_prefix: true, coinbase_suffix: true, coinbase_layout: true }];
+    throw new Error(`unexpected statement: ${sql.slice(0, 80)}`);
+  };
+
+  it('/api/height-digest and /llms/height/<h>', async () => {
+    statements.length = 0;
+    delete (globalThis as { __heightDigest?: unknown }).__heightDigest;
+    vi.doMock('../db/pg', () => ({ getPgPool: () => ({ query: async (sql: string, values: unknown[] = []) => ({ rows: answer(sql, values).map(r => ({ ...r, ...LEAK })) }) }) }));
+    vi.doMock('../db/blocks', () => ({ enableHistoricalData: true, getHighestBlock: vi.fn(async () => ({ height: H })) }));
+    vi.doMock('../forksSummary', () => ({ getSummary: vi.fn(async () => ({ enabled: true, supported: true, tip_height: H, episodes: [] })) }));
+    vi.doMock('../forksShare', () => ({ siteOrigin: async () => new URL('https://example.org') }));
+    const api = await import('../../app/api/height-digest/route');
+    const page = await import('../../app/llms/height/[height]/route');
+    const json = await (await api.GET(new Request(`http://test/api/height-digest?height=${H}`))).text();
+    const text = await (await page.GET(new Request(`http://test/llms/height/${H}`), { params: Promise.resolve({ height: String(H) }) })).text();
+    expect(JSON.parse(json)).toMatchObject({ height: H, block: { findings: [{ key: 'invalid_coinbase_no_merkle', pools: [{ pool: 'Alpha', templates: 1 }] }], match: { state: 'verified' } } });
+    expect(JSON.parse(json).feeds.length).toBeGreaterThan(0);
+    expect(text).toContain('| Alpha | 2 | 21 ');
+    for (const out of [json, text]) {
+      for (const raw of [...Object.values(RAW), ACCOUNT, hexOf(ACCOUNT), 'JOBSENTINEL', COINBASE2, COINBASE1_A, TAG]) expect(out).not.toContain(raw);
+      expect(out).not.toMatch(/extranonce|job_?id|coinbase1|coinbase2/i);
+    }
+    // the digest's own statements read no connection identifier and no coinbase bytes (getMatchBlocks, the existing
+    // read of /api/block-template-matches, only asks whether the block's coinbase is stored)
+    const own = statements.filter(q => !q.includes('coinbase_known'));
+    expect(own.length).toBeGreaterThanOrEqual(5);
+    for (const q of own) expect(q, q.slice(0, 60)).not.toMatch(/extranonce|job_id|coinbase1|coinbase2|coinbase_tx|coinbase_script_sig/);
   });
 });

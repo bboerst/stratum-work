@@ -1,6 +1,6 @@
 /**
  * Per-client limit on reading past heights' templates (/api/mining-notify, /api/analysis-data, /api/block-pool-first-seen,
- * /api/block-template-matches): browsing history by hand never notices it, walking the whole history from one client
+ * /api/block-template-matches, /api/height-digest, /llms/height/<h>): browsing history by hand never notices it, walking the whole history from one client
  * takes weeks instead of hours.
  *
  * A token bucket per client: HEIGHT_RATE_LIMIT heights per HEIGHT_RATE_LIMIT_WINDOW_S seconds (default 600), up to

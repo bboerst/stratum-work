@@ -53,14 +53,16 @@ Everything is read-only JSON over GET. No key is needed. ${tipLine}
 
 ## Rules for every answer
 
-1. **Say what the data shows, in the glossary's words.** Write "one template provider serves these feeds". Don't write "upstream", "gets Pool A's templates", "colludes with" or "owns": the data shows no direction, no agreement and no ownership.
-2. **Don't call a pool "independent".** A feed in a group of its own has a template provider of its own on our feeds. It can still share some transaction sets with other feeds, and a pool can have feeds we don't collect.
-3. **Say what kind each statement is:** **observed** (recorded as received), **verified** (proven by a commitment, such as a merkle path) or **modelled** (rests on a stated assumption). See the methodology, "Kinds of values". The pool that mined a block is identified from its coinbase; the grouping into template providers is modelled, from observed sets.
-4. **Give positions and ranges in block heights,** with dates alongside. A difficulty epoch is 2,016 blocks; epoch N starts at height N × 2,016, and the API names an epoch by its number or its first height.
-5. **Quote each URL you read,** with its \`tip_height\` and \`generated_at\` (milliseconds since 1970) when the response has them, otherwise with the tip height and the time you read it, so a reader can repeat it.
-6. **Check that what you read is current.** Compare a summary's \`tip_height\` with the tip from \`/api/blocks?n=1\`; if it lags, say the summary didn't cover the newest blocks, don't report "none found". Read the tip again before you answer: a block arrives about every ten minutes.
-7. **Compare with what is routine** before calling something unusual: read the same route for the 10 or 20 heights before.
-8. **Say what you could not determine,** how many heights you read, and whether your tool gave you the JSON itself or a summary of it.
+1. **No data, no answer.** Everything you say must come from a response you read on this site. Read ${base}/api/blocks?n=1 first, and give its height and block hash in your answer. If you could not read the API's responses (your tool was refused, or gave you only this file or the home page), say exactly that, give the reader the link to open, and stop. Don't describe the site instead, and don't turn what the home page happens to show into a finding.
+2. **Say what the data shows, in the glossary's words.** Write "one template provider serves these feeds". Don't write "upstream", "gets Pool A's templates", "colludes with" or "owns": the data shows no direction, no agreement and no ownership.
+3. **Don't call a pool "independent".** A feed in a group of its own has a template provider of its own on our feeds. It can still share some transaction sets with other feeds, and a pool can have feeds we don't collect.
+4. **Say what kind each statement is:** **observed** (recorded as received), **verified** (proven by a commitment, such as a merkle path) or **modelled** (rests on a stated assumption). See the methodology, "Kinds of values". The pool that mined a block is identified from its coinbase; the grouping into template providers is modelled, from observed sets.
+5. **Give positions and ranges in block heights,** with dates alongside. A difficulty epoch is 2,016 blocks; epoch N starts at height N × 2,016, and the API names an epoch by its number or its first height.
+6. **Quote each URL you read,** with its \`tip_height\` and \`generated_at\` (milliseconds since 1970) when the response has them, otherwise with the tip height and the time you read it, so a reader can repeat it.
+7. **Check that what you read is current.** Compare a summary's \`tip_height\` with the tip from \`/api/blocks?n=1\`; if it lags, say the summary didn't cover the newest blocks, don't report "none found". Read the tip again before you answer: a block arrives about every ten minutes.
+8. **Compare with what is routine** before calling something unusual: read the same route for the 10 or 20 heights before, and see "Routine, not a finding" below.
+9. **Say what you could not determine,** how many heights you read, and whether your tool gave you the JSON itself or a summary of it.
+10. **Link the page that shows it, and add a picture only when it carries the answer** ("Pages and pictures" below).
 
 ## What the data is
 
@@ -96,11 +98,42 @@ Read this before concluding anything.
 - **Arrival times have a measured error.** Across two collector machines, differences under about 11 ms (up to about 36 ms) aren't meaningful (methodology, "Clocks"). A block's \`timestamp\` is its header's time, set by the miner: not when it arrived.
 - **Our own connection's identifiers are masked.** \`extranonce1\` is replaced by a pseudonym that keeps its length and its equality within a feed, and our own account name in a feed's coinbase text shows as \`*\` characters. A coinbase rebuilt from served data has the right layout and outputs, not the pool's transaction id (methodology, "What is recorded").
 
+## Routine, not a finding
+
+These are true of almost every block. Reporting one as interesting misleads the reader.
+
+- **Feeds share the same first transaction.** It is usually the best-paying transaction in the mempool, so builders that have nothing to do with each other put the same one first. It says nothing about shared transaction sets: only equal merkle branches do.
+- **Feeds have different merkle branches.** Different template providers build different sets from the same mempool. That is the normal case, not a divergence.
+- **Empty templates in the first seconds after a block,** while pools start on the new block before they have validated it.
+- **Feeds change at the same moment.** One provider's feeds do, and many feeds refresh on a timer that restarts at each block.
+- **A block with no matching template.** Common: a pool we don't collect, or work sent to connections we don't hold.
+- **Every feed builds on the same parent.** A different parent is a fork; the same one is every other block.
+
+Something is worth telling when it departs from that feed's or pool's own routine, and you have read enough earlier heights to say so.
+
 ## How to work
 
 1. Start with the small routes. They already apply the documented rules.
 2. If you can run a shell, check a summary against a sample of heights with the per-height routes (megabytes each: \`curl\` and \`jq\`, not a chat fetch tool). A summary can be right and still leave something out.
 3. If your fetch tool summarises what it reads, ask it for the exact field values, and say so in your answer.
+
+## Pages and pictures
+
+Link the page that shows what you describe, next to the statement, so the reader can look for themselves. The pages draw in the browser: link them, don't try to read them.
+
+| What you describe | Page |
+|---|---|
+| One block or height: its templates per feed, when each feed switched to it, the template the block was built from | ${base}/height/${h} |
+| A fork: feeds building on a parent other than the active chain's block | ${base}/forks/<height> opens the most notable episode at that height; ${base}/forks shows them all on a block-height axis |
+| What every feed is sending right now | ${base}/ |
+| When each feed's templates arrive, live | ${base}/timing |
+| Which feeds carry the same merkle branches right now | ${base}/sankey |
+
+A picture (a chart, a diagram, an image) belongs in an answer only when it carries the answer better than a sentence does: several feeds or pools compared, a change across epochs, a sequence in time. One idea per picture. Never add one for its own sake: two numbers are a sentence, and a handful of rows is a table.
+
+- **Use the site's own image where there is one.** A fork episode has a card, ${base}/forks/<height>/opengraph-image (PNG, 1,200 × 630): the parent, the blocks beside it, how many feeds built on it and for how long.
+- **If you draw one yourself,** draw only values you read from the JSON itself, never from a tool's summary of it. Put positions on a block-height axis and name feeds and pools as the API does. Under the picture, name the route it came from, its \`tip_height\`, and the kind of value it shows (observed, verified or modelled).
+- **No page draws the template providers yet.** For "which feeds share a provider", a table of the groups (feeds, pools paid, blocks) for one epoch is the clearest form. A chart of blocks per provider across epochs fits when the question is about change.
 
 ## Small routes
 

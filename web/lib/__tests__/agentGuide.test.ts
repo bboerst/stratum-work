@@ -45,6 +45,18 @@ describe('agentGuide', () => {
     for (const name of named) expect(existsSync(apiDir(name)), `app/api/${name}/route.ts`).toBe(true);
   });
 
+  it('links pages that exist, and says when a picture belongs in an answer', () => {
+    const text = agentGuide({ origin: 'https://example.org', tipHeight: 979045 });
+    const pages = new Set([...text.matchAll(/https:\/\/example\.org\/(height|forks|timing|sankey)\b/g)].map(m => m[1]));
+    expect([...pages].sort()).toEqual(['forks', 'height', 'sankey', 'timing']);
+    for (const page of pages) expect(existsSync(fileURLToPath(new URL(`../../app/${page}`, import.meta.url))), `app/${page}`).toBe(true);
+    expect(text).toContain('https://example.org/height/979045');
+    // the fork card is a real route (app/forks/[height]/opengraph-image.tsx)
+    expect(text).toContain('https://example.org/forks/<height>/opengraph-image');
+    expect(existsSync(fileURLToPath(new URL('../../app/forks/[height]/opengraph-image.tsx', import.meta.url)))).toBe(true);
+    expect(text).toContain('Never add one for its own sake');
+  });
+
   it('names methodology sections that exist', () => {
     const doc = (name: string) => readFileSync(fileURLToPath(new URL(`../../../docs/${name}`, import.meta.url)), 'utf8');
     expect(doc('glossary.md')).toContain('template provider');
@@ -67,6 +79,11 @@ describe('agentGuide', () => {
     expect(text).toContain(`Don't call a pool "independent".`);
     expect(text).toContain('It is a label: it does not say that pool runs the provider');
     expect(text).toContain('The last full epoch is the one before it.');
+    // the first rule is the one that stops an answer made without the data, and what is routine is spelled out
+    expect(text).toMatch(/## Rules for every answer\n\n1\. \*\*No data, no answer\.\*\*/);
+    expect(text).toContain('https://example.org/api/blocks?n=1 first, and give its height and block hash');
+    expect(at('Routine, not a finding')).toBeLessThan(at('Small routes'));
+    expect(text).toContain('**Feeds share the same first transaction.**');
   });
 
   it('states the limits an answer must respect, and links the methodology and glossary', () => {

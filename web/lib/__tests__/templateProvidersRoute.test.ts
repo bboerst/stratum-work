@@ -106,4 +106,27 @@ describe('/api/template-providers', () => {
     expect(read).toHaveBeenCalledTimes(4);
     expect((await get()).body.columns).toHaveLength(6);
   });
+
+  it('says when the result was computed, and never serves one older than 15 minutes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const read = vi.fn().mockResolvedValue(inputs(2));
+    const { get } = await load({ read });
+    const computed = (await get()).body.generated_at;
+    expect(computed).toBe(Date.now());
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    expect((await get()).body.generated_at).toBe(computed);        // the cached result keeps its time
+    // a process nobody asked for 16 minutes: the request waits for the new result
+    vi.setSystemTime(Date.now() + 16 * 60_000);
+    read.mockResolvedValueOnce(inputs(3));
+    const fresh = await get();
+    expect(fresh.body.columns).toHaveLength(4);
+    expect(fresh.body.generated_at).toBe(Date.now());
+    expect(read).toHaveBeenCalledTimes(2);
+    // and when that refresh fails, the request fails: it doesn't fall back to the old result
+    vi.setSystemTime(Date.now() + 16 * 60_000);
+    read.mockRejectedValueOnce(new Error('db down'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await get()).status).toBe(500);
+    expect((await get()).body.columns).toHaveLength(3);            // the failure wasn't kept
+  });
 });

@@ -21,23 +21,28 @@ export const dynamic = "force-dynamic";
  * POOL_BLACKLIST hides live work only, so excluded pools are counted here like any other: the transaction sets are
  * counted per height once its receive window has closed (history). POOL_OWN_TEMPLATE_CREATORS (comma-separated prefixes, default none) names the DATUM template
  * creators that are a pool's own template servers: their blocks count as the pool's, not as miner-built. Computed once
- * per SUMMARY_MS per process and served stale while a refresh runs.
+ * per SUMMARY_MS per process and served stale while a refresh runs, up to STALE_MAX_MS old (then the request waits
+ * for the new one; lib/forksSummary.ts has the reason). `generated_at` is when the result was computed, not when it
+ * was served, so a reader can see its age.
  */
 const SUMMARY_MS = 5 * 60_000;
+const STALE_MAX_MS = 3 * SUMMARY_MS;
 const RANGES: Record<string, number | null> = { "6e": 6, "26e": 26, all: null };
 
 function ownCreatorPrefixes(): string[] {
   return (process.env.POOL_OWN_TEMPLATE_CREATORS ?? "").split(",").map(s => s.trim()).filter(Boolean);
 }
 
-interface Entry { at: number; promise: Promise<TemplateProviders | null>; settled: TemplateProviders | null | undefined; fallback: TemplateProviders | null }
+/** A computed summary (null: nothing counted yet) and when it was computed (ms). */
+interface Result { summary: TemplateProviders | null; at: number }
+interface Entry { at: number; promise: Promise<Result>; settled: Result | null; fallback: Result | null }
 let current: Entry | null = null;
 
-function refresh(now: number, fallback: TemplateProviders | null): Entry {
+function refresh(now: number, fallback: Result | null): Entry {
   const entry: Entry = {
-    at: now, settled: undefined, fallback,
+    at: now, settled: null, fallback,
     promise: getTemplateProviderInputs([])
-      .then(inputs => deriveTemplateProviders({ ...inputs, ownCreatorPrefixes: ownCreatorPrefixes() })),
+      .then(inputs => ({ summary: deriveTemplateProviders({ ...inputs, ownCreatorPrefixes: ownCreatorPrefixes() }), at: Date.now() })),
   };
   entry.promise.then(r => { entry.settled = r; }, () => {
     // Don't keep a failure: serve the previous result (if any) as stale, so the next request retries.
@@ -48,12 +53,13 @@ function refresh(now: number, fallback: TemplateProviders | null): Entry {
   return entry;
 }
 
-async function getSummary(): Promise<TemplateProviders | null> {
+async function getSummary(): Promise<Result> {
   const now = Date.now();
-  const entry = !current || now - current.at > SUMMARY_MS
-    ? refresh(now, current?.settled ?? current?.fallback ?? null) : current;
-  if (entry.settled !== undefined) return entry.settled;
-  return entry.fallback ?? entry.promise;
+  // the previous result is only a fallback when it has something counted
+  const previous = current?.settled?.summary ? current.settled : current?.fallback ?? null;
+  const entry = !current || now - current.at > SUMMARY_MS ? refresh(now, previous) : current;
+  if (entry.settled) return entry.settled;
+  return entry.fallback && now - entry.fallback.at <= STALE_MAX_MS ? entry.fallback : entry.promise;
 }
 
 export async function GET(request: Request) {
@@ -63,13 +69,13 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: `range must be one of ${Object.keys(RANGES).join(", ")}` }, { status: 400 });
   }
   try {
-    const summary = await getSummary();
+    const { summary, at } = await getSummary();
     if (!summary) return NextResponse.json({ error: "no transaction sets counted yet" }, { status: 404 });
     const epochs = RANGES[range];
     // the epoch columns, then "now" (always last)
     const columns = epochs === null ? summary.columns
       : [...summary.columns.slice(0, -1).slice(-epochs), ...summary.columns.slice(-1)];
-    return NextResponse.json({ ...summary, columns, range, generated_at: Date.now() },
+    return NextResponse.json({ ...summary, columns, range, generated_at: at },
       { headers: { "Cache-Control": "public, max-age=60" } });
   } catch (error: unknown) {
     // the tables aren't there yet (the web deployed before the migration): nothing counted, like an empty table

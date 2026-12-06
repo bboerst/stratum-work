@@ -1,12 +1,15 @@
 /**
  * The guide served at /llms.txt (lib/agentGuide.ts) and its route: absolute links on the site's origin, per-height
- * links at the tip (a placeholder without one), every API route it names existing under app/api/, and a response
- * every client gets with the same content type, with or without a database.
+ * links at the tip (a placeholder without one), every API route it names existing under app/api/, the height digest
+ * as the first read for one block (with the same routine observations as the digest's text), and a response every
+ * client gets with the same content type, with or without a database.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DOCS_RAW_URL, GUIDE_API_ROUTES, REPO_URL, agentGuide } from '../agentGuide';
+import { heightDigestText } from '../heightDigestText';
+import { digestOf, scenario } from './heightDigestSynthetic';
 
 const apiDir = (name: string) => fileURLToPath(new URL(`../../app/api/${name}/route.ts`, import.meta.url));
 
@@ -29,6 +32,10 @@ describe('agentGuide', () => {
       expect(text).toContain('http://localhost:3000/api/mining-notify?height=HEIGHT');
       expect(text).toContain('http://localhost:3000/api/block-pool-first-seen?height=HEIGHT+1');
       expect(text).toContain('Take the current height from http://localhost:3000/api/blocks?n=1');
+      // the digest takes "last", so its links work without a tip
+      expect(text).toContain('http://localhost:3000/llms/height/last (text');
+      expect(text).toContain('http://localhost:3000/api/height-digest?height=last');
+      expect(text).not.toContain('height-digest?height=HEIGHT');
     }
   });
 
@@ -43,6 +50,54 @@ describe('agentGuide', () => {
     const named = new Set([...text.matchAll(/\/api\/([a-z-]+)/g)].map(m => m[1]));
     expect([...named].sort()).toEqual([...GUIDE_API_ROUTES].sort());
     for (const name of named) expect(existsSync(apiDir(name)), `app/api/${name}/route.ts`).toBe(true);
+  });
+
+  it('sends a question about one block to the height digest at the tip first, the per-height routes only for detail', () => {
+    const text = agentGuide({ origin: 'https://example.org', tipHeight: 979045 });
+    const digestText = 'https://example.org/llms/height/979045';
+    const digestJson = 'https://example.org/api/height-digest?height=979045';
+    // both forms exist as routes
+    expect(existsSync(apiDir('height-digest'))).toBe(true);
+    expect(existsSync(fileURLToPath(new URL('../../app/llms/height/[height]/route.ts', import.meta.url)))).toBe(true);
+    // named at the top, before the rules, with /llms/height/last for a client that can't fetch JSON
+    const top = text.slice(0, text.indexOf('\n## Rules for every answer\n'));
+    expect(top).toContain(`**One block or height? Start here:** ${digestText} (text, about 10 KB) or ${digestJson}`);
+    expect(top).toContain('https://example.org/llms/height/last is always the tip, as text');
+    // the first rule offers the text tip to a client that can't read JSON, before giving up
+    expect(text).toContain("If your tool can't read JSON, read https://example.org/llms/height/last instead");
+    // first rows of the small routes, with sizes, above every other route
+    const small = text.slice(text.indexOf('\n## Small routes\n'), text.indexOf('\n## Per-height routes (large)\n'));
+    const rows = small.split('\n').filter(l => l.startsWith('| https://'));
+    expect(rows[0]).toMatch(new RegExp(`^\\| ${digestText} \\|.*\\| about 10 KB \\|$`));
+    expect(rows[1]).toMatch(new RegExp(`^\\| ${digestJson.replace(/[?]/g, '\\$&')} \\|.*\\| 10 to 13 KB \\|$`));
+    expect(small.indexOf(digestJson)).toBeLessThan(small.indexOf('https://example.org/api/blocks?n=20'));
+    expect(small).toContain('The per-height routes further down are only for detail the digest doesn\'t hold');
+    // the worked example for a block starts with the digest, and "nothing departs" is an answer
+    const example = text.slice(text.indexOf('### "Tell me something interesting about the last block."'));
+    expect(example).toMatch(new RegExp(`^### .*\\n\\n1\\. GET ${digestText} `));
+    expect(example).toContain('the true answer is that this was an ordinary height');
+    // the digest is budgeted like the per-height routes, and the tip is free
+    expect(text).toContain('budgeted per client on the height digest (both forms)');
+  });
+
+  it('lists the same routine observations, in the same order, as the height digest', () => {
+    const guide = agentGuide({ origin: 'https://example.org' });
+    const section = (text: string, heading: string) => {
+      const from = text.indexOf(`\n## ${heading}\n`);
+      expect(from, heading).toBeGreaterThan(0);
+      const rest = text.slice(from + 1);
+      const end = rest.indexOf('\n## ');
+      return (end < 0 ? rest : rest.slice(0, end)).split('\n').filter(l => l.startsWith('- '));
+    };
+    const ours = section(guide, 'Routine, not a finding');
+    const theirs = section(heightDigestText(digestOf(scenario()), { origin: 'https://example.org' }), 'Routine at almost every height: not findings');
+    const topics = [/same first transaction/, /different merkle branches/, /[Ee]mpty templates in the first seconds/, /same moment/, /no matching/, /same parent/];
+    expect(ours).toHaveLength(topics.length);
+    expect(theirs).toHaveLength(topics.length);
+    topics.forEach((t, i) => { expect(ours[i], `guide ${i}`).toMatch(t); expect(theirs[i], `digest ${i}`).toMatch(t); });
+    // a cause neither measures is called what it is, in both
+    expect(ours[2]).toContain('inferred, not measured');
+    expect(theirs[2]).toContain('inferred, not measured');
   });
 
   it('links pages that exist, and says when a picture belongs in an answer', () => {
@@ -65,7 +120,7 @@ describe('agentGuide', () => {
     const sections = [...text.matchAll(/[Mm]ethodology, "([^"]+)"/g)].map(m => m[1]);
     expect(new Set(sections)).toEqual(new Set([
       'Clocks', 'Kinds of values', 'Blocks', 'Forks', 'Template providers', 'Pools excluded from the live site',
-      'Who a template pays', 'What is recorded',
+      'Who a template pays', 'What is recorded', 'Height digest',
     ]));
     for (const section of sections) expect(methodology, section).toContain(`\n## ${section}\n`);
   });

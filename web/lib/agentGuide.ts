@@ -2,7 +2,8 @@
  * The text of /llms.txt: what an AI agent or a script needs before it reads this deployment's data. The rules for an
  * answer first (a fetch tool that summarises pages keeps the top), then what the data is, what it can't show, and
  * every public route as an absolute URL with its size, so a client that may only follow links it has seen can still
- * reach them.
+ * reach them. For one block or height it sends the client to the height digest first (/llms/height/<h> as text,
+ * /api/height-digest as JSON: lib/heightDigest.ts), which already compares the height with the heights before it.
  *
  * Pure: the route (app/llms.txt/route.ts) supplies the origin and the tip. It names no pool: examples use made-up
  * names, as the glossary does. `GUIDE_API_ROUTES` is checked against app/api/ by the test, so the list can't drift.
@@ -16,7 +17,7 @@ export const DOCS_RAW_URL = "https://raw.githubusercontent.com/bboerst/stratum-w
 /** Every route under /api the guide names (the directory under app/api/). */
 export const GUIDE_API_ROUTES = [
   "blocks", "block-template-matches", "block-pool-first-seen", "template-providers", "forks", "stale-blocks",
-  "pools", "pool-addresses", "tx", "analysis-data", "mining-notify", "stream",
+  "pools", "pool-addresses", "tx", "analysis-data", "mining-notify", "stream", "height-digest",
 ] as const;
 
 export interface AgentGuideOptions {
@@ -39,6 +40,10 @@ export function agentGuide({ origin, tipHeight, streamEndpoint = "/api/stream" }
   const tipLine = hasTip
     ? `The active chain's tip was height ${thousands(tipHeight as number)} when this file was generated; the per-height links below use it. If the tip has moved, use the new height.`
     : `Take the current height from ${base}/api/blocks?n=1 and put it in place of HEIGHT in the per-height links below.`;
+  // the digest takes "last" for the tip, so its links work even when the tip couldn't be read
+  const digestHeight = hasTip ? String(tipHeight) : "last";
+  const digestText = `${base}/llms/height/${digestHeight}`;
+  const digestJson = `${base}/api/height-digest?height=${digestHeight}`;
   const methodology = `${DOCS_RAW_URL}/methodology.md`;
   const glossary = `${DOCS_RAW_URL}/glossary.md`;
 
@@ -46,21 +51,22 @@ export function agentGuide({ origin, tipHeight, streamEndpoint = "/api/stream" }
 
 > stratum.work records the block templates Bitcoin mining pools send their miners: each pool's proposal for the next block, exactly as the pool sent it. This file is for AI agents and scripts. It says what the data is, what it cannot show, and how to read it.
 
-Everything is read-only JSON over GET. No key is needed. ${tipLine}
+Everything is read-only, over GET: JSON under \`/api\`, plain text with Markdown inside under \`/llms\` (this file included). No key is needed. ${tipLine}
 
+- **One block or height? Start here:** ${digestText} (text, about 10 KB) or ${digestJson} (the same as JSON, 10 to 13 KB). ${base}/llms/height/last is always the tip, as text, for a client that can't fetch JSON. The digest lists what departs from the 20 heights before first, and what is routine last.
 - Glossary (short; read it before naming a pool): ${glossary}
 - Methodology (long; read the sections this file names): ${methodology}
 
 ## Rules for every answer
 
-1. **No data, no answer.** Everything you say must come from a response you read on this site. Read ${base}/api/blocks?n=1 first, and give its height and block hash in your answer. If you could not read the API's responses (your tool was refused, or gave you only this file or the home page), say exactly that, give the reader the link to open, and stop. Don't describe the site instead, and don't turn what the home page happens to show into a finding.
+1. **No data, no answer.** Everything you say must come from a response you read on this site. Read ${base}/api/blocks?n=1 first, and give its height and block hash in your answer. If your tool can't read JSON, read ${base}/llms/height/last instead: the tip as plain text, with its height and hash. If you could read neither (your tool was refused, or gave you only this file or the home page), say exactly that, give the reader the link to open, and stop. Don't describe the site instead, and don't turn what the home page happens to show into a finding.
 2. **Say what the data shows, in the glossary's words.** Write "one template provider serves these feeds". Don't write "upstream", "gets Pool A's templates", "colludes with" or "owns": the data shows no direction, no agreement and no ownership.
 3. **Don't call a pool "independent".** A feed in a group of its own has a template provider of its own on our feeds. It can still share some transaction sets with other feeds, and a pool can have feeds we don't collect.
-4. **Say what kind each statement is:** **observed** (recorded as received), **verified** (proven by a commitment, such as a merkle path) or **modelled** (rests on a stated assumption). See the methodology, "Kinds of values". The pool that mined a block is identified from its coinbase; the grouping into template providers is modelled, from observed sets.
+4. **Say what kind each statement is:** **observed** (recorded as received), **verified** (proven by a commitment, such as a merkle path) or **modelled** (rests on a stated assumption or a threshold). See the methodology, "Kinds of values". The pool that mined a block is **inferred** (a stated rule applied to stored facts: its coinbase against the public pool list), as the height digest marks it; the grouping into template providers is modelled, from observed sets.
 5. **Give positions and ranges in block heights,** with dates alongside. A difficulty epoch is 2,016 blocks; epoch N starts at height N × 2,016, and the API names an epoch by its number or its first height.
 6. **Quote each URL you read,** with its \`tip_height\` and \`generated_at\` (milliseconds since 1970) when the response has them, otherwise with the tip height and the time you read it, so a reader can repeat it.
 7. **Check that what you read is current.** Compare a summary's \`tip_height\` with the tip from \`/api/blocks?n=1\`; if it lags, say the summary didn't cover the newest blocks, don't report "none found". Read the tip again before you answer: a block arrives about every ten minutes.
-8. **Compare with what is routine** before calling something unusual: read the same route for the 10 or 20 heights before, and see "Routine, not a finding" below.
+8. **Compare with what is routine** before calling something unusual. For one height the digest has done it: its departures are the values outside the 20 heights before, and when it lists none, "an ordinary height" is the answer. For anything else, read the same route for the 10 or 20 heights before, and see "Routine, not a finding" below.
 9. **Say what you could not determine,** how many heights you read, and whether your tool gave you the JSON itself or a summary of it.
 10. **Link the page that shows it, and add a picture only when it carries the answer** ("Pages and pictures" below).
 
@@ -104,16 +110,16 @@ These are true of almost every block. Reporting one as interesting misleads the 
 
 - **Feeds share the same first transaction.** It is usually the best-paying transaction in the mempool, so builders that have nothing to do with each other put the same one first. It says nothing about shared transaction sets: only equal merkle branches do.
 - **Feeds have different merkle branches.** Different template providers build different sets from the same mempool. That is the normal case, not a divergence.
-- **Empty templates in the first seconds after a block,** while pools start on the new block before they have validated it.
+- **Empty templates in the first seconds after a block.** The usual reading (inferred, not measured) is that the pool mines on the new block before it has validated it.
 - **Feeds change at the same moment.** One provider's feeds do, and many feeds refresh on a timer that restarts at each block.
 - **A block with no matching template.** Common: a pool we don't collect, or work sent to connections we don't hold.
 - **Every feed builds on the same parent.** A different parent is a fork; the same one is every other block.
 
-Something is worth telling when it departs from that feed's or pool's own routine, and you have read enough earlier heights to say so.
+Something is worth telling when it departs from that feed's or pool's own routine, and you have read enough earlier heights to say so. The height digest lists these same six last, under "Routine at almost every height: not findings", and never as a departure.
 
 ## How to work
 
-1. Start with the small routes. They already apply the documented rules.
+1. For one block or height, start with the height digest (${digestText}); for anything else, with the small routes. They already apply the documented rules.
 2. If you can run a shell, check a summary against a sample of heights with the per-height routes (megabytes each: \`curl\` and \`jq\`, not a chat fetch tool). A summary can be right and still leave something out.
 3. If your fetch tool summarises what it reads, ask it for the exact field values, and say so in your answer.
 
@@ -137,8 +143,12 @@ A picture (a chart, a diagram, an image) belongs in an answer only when it carri
 
 ## Small routes
 
+Read the first two before anything else about one block or height. The per-height routes further down are only for detail the digest doesn't hold: each template, its coinbase outputs, the first transaction.
+
 | URL | Returns | Size |
 |---|---|---|
+| ${digestText} | One height in sentences and short tables: what departs from the 20 heights before (or "Nothing"), the block and the feeds that carried its exact transaction set, per feed counts and first templates, feeds with identical sets, forks, and the routine observations last. \`last\` is the tip. Methodology, "Height digest" | about 10 KB |
+| ${digestJson} | The same digest as JSON (fields below). \`height=last\` is the tip | 10 to 13 KB |
 | ${base}/api/blocks?n=20 | \`blocks\`: the latest blocks, newest first, each with the pool that mined it (\`mining_pool\`, and how it was identified), header time, size, transaction count and findings (\`analysis.flags\`; absent when there are none). Older ones: \`&before=<height>\` (that height included); one block: \`&height=<height>\` | 1 KB a block |
 | ${base}/api/block-template-matches?height=${h} | Which stored templates the block at a height was built from (fields below). Methodology, "Blocks" | under 3 KB |
 | ${base}/api/block-pool-first-seen?height=${h} | When each feed's first template for a height arrived: \`firstSeenTimestamp\` (hex nanoseconds since 1970, as received), \`firstSeenLatencyMs\` (that connection's latency estimate, not subtracted) and \`reliable\` (the feed also had a template at the height before, so its collector was connected when this height began). Above the tip, excluded feeds are left out | about 3 KB |
@@ -152,6 +162,16 @@ A picture (a chart, a diagram, an image) belongs in an answer only when it carri
 | ${base}/api/tx?txids=<txid>,<txid> | Transactions as the node saw them: fee, size, fee rates, first seen, how each left the mempool. Up to 100 txids | small |
 
 Each web process computes its own summaries, every few minutes, so two reads of one route can differ: use the one with the higher \`tip_height\`.
+
+### Reading /api/height-digest
+
+- \`state\`: \`mined\`, \`being_mined\` (the tip + 1: every count is so far) or \`above_tip\`. \`final\` is true once the height's receive window has closed and its template counts can't change.
+- \`departures[]\`: what lies outside the 20 heights before, by \`kind\` (\`finding\`, \`empty_block\`, \`block_size\`, \`fork\`, \`feed_absent\`, \`feed_new\`, \`first_template_late\`, \`empty_long\`, \`only_empty\`, \`rate\`, \`pair_new\`, \`pair_gone\`), each with the numbers it rests on. They are modelled: thresholds we chose. An empty list is an answer.
+- \`block\`: the active chain's block (\`pool\` inferred, \`identified_by\`, \`seen_ms\`, \`transactions\`, \`size\`, \`findings\`) and \`match\`, the feeds whose templates carried exactly its transaction set (verified), as in \`/api/block-template-matches\`.
+- \`feeds[]\`: per feed, over every connection: \`templates\`, \`sets\`, \`empty_ms\` (only empty templates for that long), \`first_ms\` (after the earliest feed's; only meaningful when \`reliable\`), \`parents\`, per-minute rates, and \`base\`, that feed's medians over the heights before. \`absent_feeds[]\`: usually there, not here.
+- \`pairs[]\`: two feeds with identical non-empty sets at this height, and how often before. One height is not a template provider in common: that is judged per epoch.
+- \`baseline\`: the heights before (\`from_height\`, \`to_height\`) as \`{median, min, max, n}\`. \`forks\`: episodes at the height from the Forks summary, with the \`tip_height\` it was computed at.
+- Errors: 400 for a height that is not a positive integer or \`last\`, 404 for \`last\` with no block stored, 429 over the budget (below).
 
 ### Reading /api/template-providers
 
@@ -178,6 +198,8 @@ The per-pair counts behind the grouping are stored but not served yet. To measur
 
 ## Per-height routes (large)
 
+Only for detail the height digest doesn't hold. A chat fetch tool can't read these: use the digest.
+
 | URL | Returns | Size |
 |---|---|---|
 | ${base}/api/mining-notify?height=${h} | A JSON array of the templates received for a height, as stored, one stream per feed (\`&connections=all\` for every connection) | 0.1 to 6 MB |
@@ -202,18 +224,17 @@ The per-pair counts behind the grouping are stored but not served yet. To measur
 
 ### "Tell me something interesting about the last block."
 
-1. GET ${base}/api/blocks?n=1 for the block: its height, the pool that mined it, its size and transaction count, and its findings when it has any.
-2. GET ${base}/api/block-template-matches?height=${h} (the block's height). Did any feed hand out exactly this block's transaction set beforehand, which feeds, and how long before the block arrived? Or was the block built from a set none of our feeds received?
-3. GET ${base}/api/block-pool-first-seen?height=${next} (the block's height plus one). Work for the next height builds on the block, so this is when each feed switched to it: who had it first, relative to the others and to \`seen_ms\`, and how long the slowest took. Count only \`reliable\` rows, remember the clock error, and remember that this height is above the tip, so excluded feeds are missing from it.
-4. GET ${base}/api/forks?range=6e and look for an episode at either height: feeds that kept building on another parent. Check its \`tip_height\` first.
-5. Read steps 2 and 3 for the 10 or 20 heights before, so you can say what is routine. Empty templates in the first seconds after a block are normal; so is one provider's feeds switching together.
-6. With a shell, read ${base}/api/analysis-data?height=${h} for what each feed was handing out when the block was found.
-7. Read the tip again before you answer. If a new block arrived, say which block your answer is about.
+1. GET ${digestText} (or ${digestJson}; ${base}/llms/height/last is the tip whenever you read it). It names the block (height, hash, the pool that mined it) and when the digest was computed: quote them.
+2. Lead with its departures. If it lists none, the true answer is that this was an ordinary height: say so, and don't promote a routine observation (the list at the end of the page) to a finding.
+3. For a departure you report, give the numbers it rests on, as the digest states them, and say it is modelled: a threshold we chose, against the 20 heights before.
+4. Detail, when a departure needs it: ${base}/api/block-template-matches?height=${h} for the block's matching templates, by connection; ${base}/api/block-pool-first-seen?height=${next} (the block's height plus one) for when each feed switched to the block (count only \`reliable\` rows, remember the clock error, and that excluded feeds are missing above the tip); ${base}/api/forks?range=6e for an episode, after checking its \`tip_height\`.
+5. With a shell, read ${base}/api/analysis-data?height=${h} for what each feed was handing out when the block was found.
+6. Read the tip again before you answer. If a new block arrived, say which block your answer is about.
 
 ## Limits and manners
 
 - One or two requests per second. Cache what you fetch.
-- Past heights can be budgeted per client on the per-height routes, \`block-pool-first-seen\` and \`block-template-matches\`. Over the budget the answer is \`429\` with \`Retry-After\` (seconds): wait that long. The tip and the two heights above it are always free, and so are the last heights you already asked about.
+- Past heights can be budgeted per client on the height digest (both forms), the per-height routes, \`block-pool-first-seen\` and \`block-template-matches\`. A digest costs one height, its baseline included. Over the budget the answer is \`429\` with \`Retry-After\` (seconds): wait that long. The tip (\`/llms/height/last\` included) and the two heights above it are always free, and so are the last heights you already asked about.
 - For bulk reads, run your own instance: the collector, schema and example SQL are in the repository's README, "Running it for data analysis": ${REPO_URL}#running-it-for-data-analysis
 
 ## Check it, or correct it

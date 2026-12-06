@@ -58,6 +58,17 @@ describe('agentGuide', () => {
     for (const section of sections) expect(methodology, section).toContain(`\n## ${section}\n`);
   });
 
+  it('puts the rules for an answer first, where a summarising fetch tool keeps them', () => {
+    const text = agentGuide({ origin: 'https://example.org' });
+    const at = (heading: string) => { const i = text.indexOf(`\n## ${heading}\n`); expect(i, heading).toBeGreaterThan(0); return i; };
+    expect(at('Rules for every answer')).toBeLessThan(at('What the data is'));
+    expect(at('What the data cannot show')).toBeLessThan(at('Small routes'));
+    expect(text).toContain(`Don't write "upstream", "gets Pool A's templates", "colludes with" or "owns"`);
+    expect(text).toContain(`Don't call a pool "independent".`);
+    expect(text).toContain('It is a label: it does not say that pool runs the provider');
+    expect(text).toContain('The last full epoch is the one before it.');
+  });
+
   it('states the limits an answer must respect, and links the methodology and glossary', () => {
     const text = agentGuide({ origin: 'https://example.org' });
     expect(text).toContain('A template does not list its transactions');

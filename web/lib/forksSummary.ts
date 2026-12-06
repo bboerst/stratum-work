@@ -10,12 +10,19 @@ import { getForkLanes } from "./forkLanes";
 
 /**
  * The Forks summary per range, shared by /api/forks and the Forks pages (short links, link previews, the preview
- * image): computed once per SUMMARY_MS per process and range, and served stale while a refresh runs. POOL_BLACKLIST
+ * image): computed once per SUMMARY_MS per process and range, and served stale while a refresh runs, up to
+ * STALE_MAX_MS old (then the request waits for the new one). POOL_BLACKLIST
  * is realtime-only: an excluded pool's work at or below our tip is history and is shown; above it (or with no tip), and
  * on another chain, it is left out (getEpisodes). Work on a soft fork's own chain (lib/softForks.ts: BIP-110's split) isn't a race
  * on Bitcoin's chain: it isn't shown, and is counted in the response.
  */
 export const SUMMARY_MS = 5 * 60_000;
+/**
+ * The oldest result served while a refresh runs. The cache is per process and per range, so a process nobody asked
+ * for a while (one of several replicas, a rarely read range) holds an old result: without a limit its next request
+ * got that result, hours or days old, with a current HTTP date. A refresh that keeps failing ends the same way.
+ */
+export const STALE_MAX_MS = 3 * SUMMARY_MS;
 
 export interface SummaryResponse {
   enabled: boolean;
@@ -126,10 +133,13 @@ export async function withNeverAppeared(episodes: Episode[], all: Episode[], ex:
 export async function getSummary(range: SummaryKey): Promise<SummaryResponse> {
   const now = Date.now();
   const current = summaries.get(range);
-  // Stale (or none yet): start one refresh, and serve the last good result meanwhile.
+  // Stale (or none yet): start one refresh, and serve the last good result meanwhile, unless it is older than
+  // STALE_MAX_MS: then this request waits for the refresh (and fails with it, rather than answer with old episodes).
   const entry = !current || now - current.at > SUMMARY_MS
     ? refreshSummary(range, now, current?.settled ?? current?.fallback ?? null) : current;
-  return entry.settled ?? entry.fallback ?? entry.promise;
+  if (entry.settled) return entry.settled;
+  const previous = entry.fallback;
+  return previous && now - (previous.generated_at ?? 0) <= STALE_MAX_MS ? previous : entry.promise;
 }
 
 /**

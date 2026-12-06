@@ -445,6 +445,25 @@ describe('GET /api/forks', () => {
     expect((await (await get(route)).json()).episodes).toEqual([]);
   });
 
+  it('never serves a summary older than STALE_MAX_MS: the request waits for the refresh', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { route, getEpisodePoolRows } = await loadRoute();
+    getEpisodePoolRows.mockImplementationOnce(async () => [poolRow()]).mockImplementationOnce(async () => []);
+    const first = await (await get(route)).json();
+    expect(first.episodes).toHaveLength(1);
+    // a process nobody asked for 16 minutes (another replica took the requests): its old result isn't the answer
+    vi.setSystemTime(Date.now() + 16 * 60_000);
+    const second = await (await get(route)).json();
+    expect(second.episodes).toEqual([]);
+    expect(second.generated_at).toBeGreaterThan(first.generated_at);
+    expect(getEpisodePoolRows).toHaveBeenCalledTimes(2);
+    // and when that refresh fails, the request fails: it doesn't fall back to the old result
+    vi.setSystemTime(Date.now() + 16 * 60_000);
+    getEpisodePoolRows.mockRejectedValueOnce(new Error('boom'));
+    expect((await get(route)).status).toBe(500);
+    expect((await get(route)).status).toBe(200);    // the failure wasn't kept
+  });
+
   it('does not keep a failed summary', async () => {
     const { route, getEpisodePoolRows } = await loadRoute();
     getEpisodePoolRows.mockRejectedValueOnce(new Error('boom'));

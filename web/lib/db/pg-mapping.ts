@@ -91,7 +91,7 @@ export interface BlockRow {
 export interface PoolRow {
   id: number;
   name: string;
-  tag: string | null;             // definition->>'tag'
+  tags: string[] | null;          // the coinbase tags the pool is identified by
   addresses: string[];
 }
 
@@ -236,9 +236,13 @@ export function blockRowToInterestingItem(row: Pick<BlockRow, 'block_hash' | 'he
   return item;
 }
 
-/** R7: a pool as the API returns it ({id, name, tag, addresses}). */
+/**
+ * R7: a pool as the API returns it ({id, name, tag, tags, addresses}). `tags` are its coinbase tags; `tag` is the
+ * first of them, kept for readers of the earlier shape (it was always null: the query read a key no definition has).
+ */
 export function poolRowToPool(row: PoolRow) {
-  return { id: String(row.id), name: row.name, tag: row.tag ?? null, addresses: row.addresses ?? [] };
+  const tags = row.tags ?? [];
+  return { id: String(row.id), name: row.name, tag: tags[0] ?? null, tags, addresses: row.addresses ?? [] };
 }
 
 /** R4: one pool's first-seen item. */

@@ -188,7 +188,9 @@ function cases(): Record<string, Case[]> {
     'mining-notify': [{ qs: `height=${H}` }, { qs: `height=${H + 1}` }, { qs: `height=${H}&connections=all` }],
     // the coinbase output labels' address map (#344): an excluded pool's name never labels live work
     'pool-addresses': [{}],
-    'pools': [{ allow: [{ path: '$[*].name', why: REFERENCE }, { path: '$[*].tag', why: REFERENCE }] }],
+    'pools': [{ allow: [
+      { path: '$[*].name', why: REFERENCE }, { path: '$[*].tag', why: REFERENCE }, { path: '$[*].tags[*]', why: REFERENCE },
+    ] }],
     'realtime-prefill': [
       {},
       // another connection's distinct work (#321): by value, the excluded feed's second connection is never served

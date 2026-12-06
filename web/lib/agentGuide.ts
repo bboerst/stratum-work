@@ -106,7 +106,7 @@ Read this before concluding anything.
 | ${base}/api/forks?range=6e | Templates built on a parent other than the active chain's block, as episodes: height, feeds, duration, kind, and \`provider_groups\` (the episode's feeds by template provider). Methodology, "Forks". All history in a few KB: \`/api/forks?view=strip\`. One episode in detail: \`/api/forks?parent=<the parent's block hash>\` | about 25 KB |
 | ${base}/api/stale-blocks?n=20 | Recent stale blocks with the feeds that built on them | about 60 KB |
 | ${base}/api/analysis-data?interesting=true | Blocks that have findings | about 125 KB |
-| ${base}/api/pools | Pool definitions: names and payout addresses (not every pool has addresses) | about 20 KB |
+| ${base}/api/pools | Pool definitions: names, coinbase tags (\`tags\`) and payout addresses (not every pool has addresses) | about 25 KB |
 | ${base}/api/tx?txids=<txid>,<txid> | Transactions as the node saw them: fee, size, fee rates, first seen, how each left the mempool. Up to 100 txids | small |
 
 ### Reading /api/template-providers

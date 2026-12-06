@@ -220,9 +220,12 @@ describe('other rows', () => {
       .toEqual({ firstSeenTimestamp: 'f4240', firstSeenLatencyMs: null, poolName: 'PoolA' });
   });
 
-  it('R7 pool uses the mining-pools id as a string', () => {
-    expect(poolRowToPool({ id: 1, name: 'BlockFills', tag: null, addresses: ['1abc'] }))
-      .toEqual({ id: '1', name: 'BlockFills', tag: null, addresses: ['1abc'] });
+  it('R7 pool uses the mining-pools id as a string, and carries its coinbase tags', () => {
+    expect(poolRowToPool({ id: 1, name: 'BlockFills', tags: [], addresses: ['1abc'] }))
+      .toEqual({ id: '1', name: 'BlockFills', tag: null, tags: [], addresses: ['1abc'] });
+    expect(poolRowToPool({ id: 2, name: 'Pool A', tags: ['/PoolA/', 'Mined by Pool A'], addresses: [] }))
+      .toEqual({ id: '2', name: 'Pool A', tag: '/PoolA/', tags: ['/PoolA/', 'Mined by Pool A'], addresses: [] });
+    expect(poolRowToPool({ id: 3, name: 'Pool B', tags: null, addresses: [] }).tags).toEqual([]);
   });
 });
 

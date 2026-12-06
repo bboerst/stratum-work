@@ -18,7 +18,9 @@ export const revalidate = 60;
 
 export const metadata: Metadata = {
   title: "Stratum Work",
-  description: "Web app that streams realtime mining pool stratum v1 messages to a table. ",
+  description:
+    "The block templates Bitcoin mining pools send their miners, recorded live: what each pool builds on, what it " +
+    "pays, which transaction it puts first, and who builds the templates.",
 };
 
 export default function RootLayout({
@@ -26,7 +28,19 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* For clients that don't run JavaScript (AI agents, scripts): where the data and its rules are described. */}
+        <link rel="alternate" type="text/plain" href="/llms.txt" title="stratum.work for AI agents and scripts" />
+      </head>
       <body>
+        {/* The pages render in the browser, so without JavaScript this is all there is to read (app/llms.txt). */}
+        <noscript>
+          <p style={{ padding: "1rem", maxWidth: "48rem" }}>
+            stratum.work records the block templates Bitcoin mining pools send their miners. These pages need
+            JavaScript. The same data is a read-only JSON API: <a href="/llms.txt">/llms.txt</a> describes it, for
+            AI agents and scripts too.
+          </p>
+        </noscript>
         <ThemeProvider attribute="class" defaultTheme="dark" storageKey="theme-default-dark">
           <DataStreamProvider>
             <PoolFilterProvider>

@@ -184,6 +184,23 @@ function cases(): Record<string, Case[]> {
         { path: '$.lanes[*].pool', why: FORKS_HISTORY }] },
       { qs: `height=${H + 1}`, aboveTip: (b: { lanes: { pool: string }[] }) => b.lanes.filter(l => l.pool === EXCLUDED) },
     ],
+    // one height's digest: at our tip the excluded pool is history like in the other analysis routes; at H + 1 (the
+    // work being handed out now) its feed is in nothing, the baseline of the heights before included
+    'height-digest': [
+      { qs: `height=${H}`, allow: [
+        { path: '$.feeds[*].feed', why: LIVE_ONLY },
+        { path: '$.pairs[*].feeds[*]', why: LIVE_ONLY },
+        { path: '$.parents[*].names[*]', why: FORKS_HISTORY },
+        { path: '$.parents[*].pool', why: STALE_MINER.why },
+        { path: '$.block.findings[*].pools[*].pool', why: BLOCK_FINDING.why },
+        { path: '$.block.match.feeds[*].feed',
+          why: 'which stored templates a mined block was built from is analysis at a height at or below our tip, as in /api/block-template-matches' },
+        { path: '$.forks.episodes[*].feeds[*]', why: FORKS_HISTORY },
+      ] },
+      { qs: `height=${H + 1}`, aboveTip: (b: { feeds: { feed: string }[]; parents: { names: string[] }[]; forks: { episodes: { feeds: string[] }[] } | null }) => [
+        ...b.feeds.filter(f => f.feed === EXCLUDED), ...b.parents.filter(p => p.names.includes(EXCLUDED)),
+        ...(b.forks?.episodes ?? []).filter(e => e.feeds.includes(EXCLUDED))] },
+    ],
     // the height page's template table: full templates, so the excluded pool is left out at every height (#301)
     'mining-notify': [{ qs: `height=${H}` }, { qs: `height=${H + 1}` }, { qs: `height=${H}&connections=all` }],
     // the coinbase output labels' address map (#344): an excluded pool's name never labels live work
@@ -299,7 +316,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__providersEvidence']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',

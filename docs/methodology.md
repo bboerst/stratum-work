@@ -25,6 +25,7 @@ details are in the other files in [`docs/`](./).
 - [Template positions 1-15](#template-positions-1-15)
 - [First transaction fee rate](#first-transaction-fee-rate)
 - [Reported hashrate](#reported-hashrate)
+- [Height digest](#height-digest)
 - [Older history](#older-history)
 
 ## Kinds of values
@@ -729,6 +730,47 @@ overwrites the hours it covers again with the site's latest values, and `fetched
 Hours without a value have no row. A file that fails its sanity checks (too few pools, no network estimate, a series
 that doesn't reconstruct to the site's own last-hour average) is not written at all, nor is anything when the site's
 page names no `last_time` token (the data file is fetched with it).
+
+## Height digest
+
+`/api/height-digest?height=H` and its text form `/llms/height/H` (`/llms/height/last` for the tip) state one height in
+a few KB, for AI agents and scripts that can't read a height's templates (megabytes). Every number is counted in the
+database from the stored templates and blocks; no template is served, so nothing that identifies our connections is.
+
+What is counted, per feed, from the templates received inside the height's window
+([above](#which-templates-belong-to-a-height)) on **every connection** of the feed (**observed**):
+
+- **Templates:** exact copies on a feed's connections count once (the duplicate rule of
+  [Several connections per pool](#several-connections-per-pool)); a re-send with another `ntime` is another template.
+- **Sets:** distinct non-empty transaction sets (merkle branches), on any parent.
+- **Empty start:** from the feed's first template, if it was empty, to its first with transactions; 0 when its first
+  template had transactions.
+- **First template:** after the earliest feed's, by receive time, not latency adjusted. It is only the feed's first
+  for the height when we also hold a template from it at the height before (`reliable`, as
+  `/api/block-pool-first-seen` marks it); only such a feed can be the earliest.
+- **Parents:** the blocks its templates build on, each as the active chain's block at height - 1, a recorded stale
+  block, or no block we know.
+- **Pairs:** for two feeds, the distinct non-empty sets both received at this height. Identical sets within one height
+  are not a template provider: that is judged per difficulty epoch ([Template providers](#template-providers)).
+
+The block is the active chain's, with the feeds whose templates carried exactly its transaction set
+(**verified**, as in [Blocks](#blocks)); its pool is the stored identification (**inferred**).
+
+**The baseline** is the same counts over the 20 heights before, so a reader can tell an ordinary height from an
+unusual one. **Departures** are **modelled**: thresholds we chose, each listed with the numbers it rests on. Nothing
+is compared against fewer than 10 heights with templates. A value departs when it is more than twice the highest of
+the heights before, or under half the lowest; a late first template or a long empty start must also exceed the
+highest by 5 s; per-minute rates are compared only at a height that has its block and lasted 2 minutes or more, against
+heights that lasted at least 1; a feed, or a pair's identical sets, is "usually there" at 80% of the heights. A stored finding, an
+empty block and a feed on a parent other than the active chain's block are always listed. The rules are in
+`web/lib/heightDigest.ts`. Observations that are true of almost every block (the same first transaction on several
+feeds, different merkle branches, empty templates in the first seconds, feeds changing at the same moment, a block
+with no matching template, every feed on one parent) are never departures; the text page lists them as routine.
+
+Limits: a gap in our collection looks the same as a feed that sent nothing. Fork episodes come from the Forks summary,
+computed at its own tip, which the digest states; the parents come from the templates themselves. A pool excluded
+from the live site has its feed in a digest at or below our tip and left out above it, the baseline included, so the
+comparison stays like for like.
 
 ## Older history
 

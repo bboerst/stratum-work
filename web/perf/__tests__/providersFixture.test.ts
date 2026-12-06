@@ -1,0 +1,30 @@
+import { describe, it, expect } from "vitest";
+import { DEFAULT_FIXTURE, Fixture } from "../fixture";
+import { chartLegend, epochColumns, epochDetail, lastFullEpoch } from "../../lib/providersPage";
+import type { TemplateProviders } from "../../lib/templateProviders";
+
+// The harness answers /api/template-providers from the fixture: it must read as the page reads the real route.
+describe("the template providers fixture", () => {
+  const now = 1_800_000_000;
+  const answer = (range: string) => new Fixture(DEFAULT_FIXTURE).templateProviders(now, range) as unknown as TemplateProviders;
+
+  it("gives the page its epoch columns per range, the current epoch last and so far", () => {
+    expect(epochColumns(answer("6e"))).toHaveLength(6);
+    expect(epochColumns(answer("26e"))).toHaveLength(26);
+    const all = epochColumns(answer("all"));
+    expect(all).toHaveLength(66);
+    expect(all.slice(0, -1).every((c) => c.complete && c.blocks === 2016)).toBe(true);
+    expect(all[65].complete).toBe(false);
+    expect(lastFullEpoch(all)).toBe(all[64]);
+  });
+
+  it("counts every block of a column once, with providers serving several feeds", () => {
+    const data = answer("26e");
+    const col = lastFullEpoch(epochColumns(data))!;
+    const d = epochDetail(col);
+    expect(d.rows.reduce((s, r) => s + r.blocks, 0)).toBe(2016);
+    expect(d.providers).toBe(14);
+    expect(d.shared).toBeGreaterThan(3);
+    expect(chartLegend([col], data.legend).map((l) => l.kind)).toEqual([...Array(8).fill("provider"), "others", "miner", "unplaced"]);
+  });
+});

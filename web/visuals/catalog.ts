@@ -1,4 +1,4 @@
-import { Layers, ScatterChart, Table, Workflow } from "lucide-react";
+import { Layers, Network, ScatterChart, Table, Workflow } from "lucide-react";
 import { CATEGORIES, categoryLabel, type VisualCategory } from "./framework/categories";
 import type { VisualMeta } from "./framework/types";
 import { visuals } from "./registry";
@@ -20,6 +20,8 @@ const pages: CatalogEntry[] = [
     description: "When each pool sent each template, full screen." },
   { id: "sankey", href: "/sankey", title: "Sankey", icon: Workflow, status: "stable", category: "live",
     description: "Pools linked by the merkle branches their current templates share." },
+  { id: "providers", href: "/providers", title: "Template providers", icon: Network, status: "beta", category: "pools",
+    description: "Who builds the templates: block share per template provider by epoch, and the feeds each serves." },
   { id: "forks", href: "/forks", title: "Forks", icon: Layers, status: "stable", category: "chain",
     description: "Templates built on a block other than our best one, as episodes, with what each parent is." },
 ];

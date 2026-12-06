@@ -569,8 +569,8 @@ most five minutes old): never ahead of ours, so it can only leave out more.
 
 ## Template providers
 
-"Who builds the templates" on the home page groups our feeds by **template provider**: whatever chooses the
-transactions. A pool brand doesn't say who that is. Several feeds can carry identical transaction sets, built by one
+The Template providers page (`/providers`, "Who builds the templates") groups our feeds by **template provider**:
+whatever chooses the transactions. A pool brand doesn't say who that is. Several feeds can carry identical transaction sets, built by one
 template provider and sent under different names. When that provider has a problem, every feed it serves has it at
 about the same time.
 
@@ -636,6 +636,16 @@ Bitcoin block at h − 1 that we know. Templates for other chains and work on pa
   and all blocks from the first counted epoch, exact by height.
 - **Pools excluded from the live site** are counted like any other ([the rule](#pools-excluded-from-the-live-site)): the
   counts are per height once its receive window has closed, so they are history.
+
+**How the page shows it** (**modelled**, like the providers themselves). One column per difficulty epoch, as each
+provider's block share of that epoch; the current epoch's column is its blocks so far and is provisional. A provider
+has the same colour in every column and on the link-preview image; providers without a colour are drawn as one grey
+band, and blocks that are not on our feeds or unidentified as one band. A provider whose templates pay more than one
+pool is hatched. Below the chart, one epoch (the last full one unless another is picked; `/providers/<height>` is the
+epoch holding that height) lists each provider that had a block with its blocks, the feeds it serves and the pools its
+templates pay. A provider's name is a label, its pool with the most blocks, never an operator. A provider with no
+block in the epoch isn't listed. A template creator whose name is a Bitcoin address is counted but not named: the
+page and the image show no payout address or script.
 
 **What it does not claim:**
 

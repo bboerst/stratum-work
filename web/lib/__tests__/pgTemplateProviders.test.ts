@@ -53,6 +53,7 @@ describe.skipIf(!enabled)('Postgres template providers', () => {
     vi.resetModules();
     // cold: these tests edit the rows directly, without the backend's re-fill (new filled_at) the cache keys on
     delete (globalThis as { __templateSetEpochs?: unknown }).__templateSetEpochs;
+    delete (globalThis as { __templateProvidersSummary?: unknown }).__templateProvidersSummary;
     Object.assign(process.env, {
       PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
       PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable', POOL_BLACKLIST: blacklist,

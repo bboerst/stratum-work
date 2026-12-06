@@ -1,8 +1,9 @@
 /**
  * The reads behind /api/template-providers (lib/templateProviders.ts derives the providers): the backend's per-height
  * counts (template_set_heights / _feeds / _pairs, backend/template_sets.py) summed per difficulty epoch, our
- * best-chain blocks from the first counted epoch, and the pool names; and for /api/forks just the epochs its episodes
- * need. Both take the counts from one cached per-epoch read (readEpochRows, below). Excluded names (POOL_BLACKLIST,
+ * best-chain blocks from the first counted epoch, and the pool names; for /api/forks just the epochs its episodes
+ * need; and for /api/template-providers/evidence one epoch's rows and blocks (getEpochEvidenceInputs). All take the
+ * counts from one cached per-epoch read (readEpochRows, below). Excluded names (POOL_BLACKLIST,
  * passed as $1) are dropped here, before any grouping: a node whose feed is excluded or whose paid pool's name is
  * (exact match on pools.name; an unidentified payer is kept), and every pair touching one. All SQL is parameterized.
  */
@@ -16,21 +17,43 @@ export async function getTemplateProviderInputs(excluded: string[]): Promise<Omi
   const { nodes, pairs, counted } = assemble(epochs, [...epochs.keys()]);
   if (counted.length === 0) return { nodes: [], pairs: [], counted: [], blocks: [], poolNames: new Map() };
   const from = counted[0].epoch * EPOCH_BLOCKS;
-  const pool = getPgPool();
-  const [blocks, pools] = await Promise.all([
-    pool.query(
-      `SELECT height, pool_id, mining_pool->>'name' AS pool, nullif(mining_pool->>'datum_template_creator', '') AS creator,
-              mining_pool ? 'datum_gateway_default' AS gateway_default,
-              (extract(epoch FROM block_time) * 1000)::bigint AS time_ms
-         FROM blocks_best WHERE height >= $1 ORDER BY height`, [from]),
-    pool.query(`SELECT id, name FROM pools`),
-  ]);
-  return {
-    counted,
-    nodes, pairs,
-    blocks: blocks.rows.map((r): BlockRow => ({ height: Number(r.height), pool_id: toNum(r.pool_id), pool: r.pool ?? null, creator: r.creator ?? (r.gateway_default ? UNNAMED_CREATOR : null), time_ms: Number(r.time_ms) })),
-    poolNames: new Map(pools.rows.map(r => [Number(r.id), String(r.name)])),
-  };
+  const [blocks, poolNames] = await Promise.all([readBlocks(from, null), readPoolNames()]);
+  return { counted, nodes, pairs, blocks, poolNames };
+}
+
+/** Our best-chain blocks at heights [from, to) (to null: up to the tip), height ascending, as the grouping reads them. */
+async function readBlocks(from: number, to: number | null): Promise<BlockRow[]> {
+  const { rows } = await getPgPool().query(
+    `SELECT height, pool_id, mining_pool->>'name' AS pool, nullif(mining_pool->>'datum_template_creator', '') AS creator,
+            mining_pool ? 'datum_gateway_default' AS gateway_default,
+            (extract(epoch FROM block_time) * 1000)::bigint AS time_ms
+       FROM blocks_best WHERE height >= $1 AND height < $2 ORDER BY height`, [from, to ?? 2147483647]);
+  return rows.map((r): BlockRow => ({ height: Number(r.height), pool_id: toNum(r.pool_id), pool: r.pool ?? null, creator: r.creator ?? (r.gateway_default ? UNNAMED_CREATOR : null), time_ms: Number(r.time_ms) }));
+}
+
+async function readPoolNames(): Promise<Map<number, string>> {
+  const { rows } = await getPgPool().query(`SELECT id, name FROM pools`);
+  return new Map(rows.map(r => [Number(r.id), String(r.name)]));
+}
+
+export interface EpochEvidenceInputs {
+  heights: number;                                   // the epoch's counted heights
+  nodes: NodeRow[];
+  pairs: PairRow[];
+  blocks: BlockRow[];                                // the epoch's best-chain blocks, height ascending
+  poolNames: Map<number, string>;
+}
+
+/**
+ * One epoch's inputs for the evidence behind its template providers (lib/providersEvidence.ts): its node and pair
+ * rows from the shared per-epoch read below (so the same rows /api/template-providers groups), its blocks and the pool
+ * names. null: the epoch has no counted heights.
+ */
+export async function getEpochEvidenceInputs(epoch: number, excluded: string[]): Promise<EpochEvidenceInputs | null> {
+  const rows = (await readEpochRows(excluded)).get(epoch);
+  if (!rows || rows.heights === 0) return null;
+  const [blocks, poolNames] = await Promise.all([readBlocks(epoch * EPOCH_BLOCKS, (epoch + 1) * EPOCH_BLOCKS), readPoolNames()]);
+  return { heights: rows.heights, nodes: rows.nodes, pairs: rows.pairs, blocks, poolNames };
 }
 
 /**

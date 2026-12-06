@@ -644,8 +644,9 @@ Bitcoin block at h − 1 that we know. Templates for other chains and work on pa
 - **Only our feeds.** A pool's blocks are attributed through the feeds we collect. Its other endpoints may be built
   differently, and a pool we don't collect from could share a provider we can't see.
 - **The threshold is a choice.** It is 80% of the smaller node's sets, with at least 5 sets each. It is not a measured
-  boundary. The counts behind every pair are stored, so another threshold can be applied to the same data. The rule
-  says "these feeds received the same work", not why.
+  boundary. The counts behind every pair are stored and served per epoch (`/api/template-providers/evidence`; as text
+  for AI agents, `/llms/providers`), so another threshold can be applied to the same data. The rule says "these feeds
+  received the same work", not why.
 - **The epoch window was tested, and it blurs a change of provider.** In a pre-registered test, grouping per 144 blocks
   instead of per epoch credited 0.2% of blocks to a different provider, against a pass bar of 1%. Those blocks belong
   to the few pools whose feeds move between providers within an epoch. The epoch credits such a pool's blocks to one

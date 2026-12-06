@@ -1,7 +1,8 @@
 /**
  * Template providers ("Who builds the templates" on the home page; docs/methodology.md, "Template providers"),
  * derived at read time from the backend's per-height counts (template_set_feeds, template_set_pairs; read in
- * lib/db/template-providers.ts). Pure functions, unit-tested in lib/__tests__/templateProviders.test.ts.
+ * lib/db/template-providers.ts). Pure functions (ownCreatorPrefixes alone reads the environment), unit-tested in
+ * lib/__tests__/templateProviders.test.ts.
  *
  * Per difficulty epoch (2,016 blocks):
  *   node     (feed, pool paid). An unidentified payer (pool null) is a node of its own, named by its feed.
@@ -236,6 +237,37 @@ function isOwnCreator(creator: string, prefixes: readonly string[]): boolean {
   return prefixes.some(p => p.length > 0 && creator.startsWith(p));
 }
 
+/** POOL_OWN_TEMPLATE_CREATORS: the DATUM template creators (name prefixes, comma-separated, default none) that are a pool's own template servers. */
+export function ownCreatorPrefixes(): string[] {
+  return (process.env.POOL_OWN_TEMPLATE_CREATORS ?? "").split(",").map(s => s.trim()).filter(Boolean);
+}
+
+export type BlockPlace =
+  | { kind: "miner" }
+  | { kind: "other"; name: typeof NOT_ON_FEEDS | typeof UNIDENTIFIED }
+  | { kind: "producer"; group: number };
+
+/**
+ * Where a block counts (the rules above: miner, group, other), with its epoch's groups. null: the block's pool needs
+ * its epoch's groups and there are none. One rule for /api/template-providers and the evidence behind it
+ * (lib/providersEvidence.ts), so their block counts can't differ.
+ */
+export function placeBlock(b: BlockRow, groups: EpochGroups | undefined, prefixes: readonly string[]): BlockPlace | null {
+  if (b.creator && !isOwnCreator(b.creator, prefixes)) return { kind: "miner" };
+  if (b.pool_id === null) return { kind: "other", name: UNIDENTIFIED };
+  if (!groups) return null;
+  const gi = groups.ownerOf.get(b.pool_id);
+  return gi === undefined ? { kind: "other", name: NOT_ON_FEEDS } : { kind: "producer", group: gi };
+}
+
+/** A pool's name (pools.name), or "pool <id>" for an id the pool list no longer has. */
+export const poolNameOf = (id: number, poolNames: ReadonlyMap<number, string>): string => poolNames.get(id) ?? `pool ${id}`;
+
+/** The name a block's pool is counted under: the pool list's, else the block's own, else "unidentified". */
+export function blockPoolLabel(b: BlockRow, poolNames: ReadonlyMap<number, string>): string {
+  return b.pool_id !== null ? poolNames.get(b.pool_id) ?? b.pool ?? poolNameOf(b.pool_id, poolNames) : b.pool ?? UNIDENTIFIED;
+}
+
 /** Template providers: columns per epoch, pies per range, legend (rules above). */
 export function deriveTemplateProviders(input: ProviderInputs): TemplateProviders | null {
   const prefixes = input.ownCreatorPrefixes ?? [];
@@ -245,25 +277,24 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
   const lastCounted = counted[counted.length - 1].epoch;
   const firstHeight = counted[0].epoch * EPOCH_BLOCKS;
 
-  const name = (id: number) => input.poolNames.get(id) ?? `pool ${id}`;
+  const name = (id: number) => poolNameOf(id, input.poolNames);
   const blocks = input.blocks.filter(b => b.height >= firstHeight).sort((a, b) => a.height - b.height);
   const tip = blocks.length ? blocks[blocks.length - 1].height : null;
   const epochOf = (h: number) => {
     const e = Math.floor(h / EPOCH_BLOCKS);
     return grouping.has(e) ? e : e > lastCounted ? lastCounted : null;
   };
-  const poolLabel = (b: BlockRow) => (b.pool_id !== null ? input.poolNames.get(b.pool_id) ?? b.pool ?? name(b.pool_id) : b.pool ?? UNIDENTIFIED);
+  const poolLabel = (b: BlockRow) => blockPoolLabel(b, input.poolNames);
 
-  /** Which bucket a block goes to, keyed for aggregation. `lead` = the pie identity (null in columns). */
+  /** Which bucket a block goes to (placeBlock), keyed for aggregation. `lead` = the pie identity (null in columns). */
   type Place = { key: string; kind: GroupKind; epoch?: number; group?: number };
   const place = (b: BlockRow): Place | null => {
-    if (b.creator && !isOwnCreator(b.creator, prefixes)) return { key: "m", kind: "miner" };
-    if (b.pool_id === null) return { key: `x:${UNIDENTIFIED}`, kind: "other" };
     const e = epochOf(b.height);
-    if (e === null) return null;
-    const gi = grouping.get(e)!.ownerOf.get(b.pool_id);
-    if (gi === undefined) return { key: `x:${NOT_ON_FEEDS}`, kind: "other" };
-    return { key: `g:${e}:${gi}`, kind: "producer", epoch: e, group: gi };
+    const p = placeBlock(b, e === null ? undefined : grouping.get(e), prefixes);
+    if (!p) return null;
+    if (p.kind === "miner") return { key: "m", kind: "miner" };
+    if (p.kind === "other") return { key: `x:${p.name}`, kind: "other" };
+    return { key: `g:${e}:${p.group}`, kind: "producer", epoch: e!, group: p.group };
   };
   const addTo = (bk: Bucket, b: BlockRow, p: Place) => {
     bk.n++;

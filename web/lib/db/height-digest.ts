@@ -8,6 +8,11 @@
  * chunks outside it at planning. Every connection of a feed is read, not one stream per feed; exact copies on a
  * feed's connections count once, paired as templates_copies pairs them (the k-th copy on one connection with the k-th
  * on another).
+ *
+ * The newest chunk's statistics can lag far behind its rows (24 estimated, 44,000 read), so the planner may expect
+ * one row from every step and choose nested loops. The statement is written so that such a plan stays cheap: pairs
+ * come from each shared set's list of feeds, never from joining the sets to themselves (325 million comparisons,
+ * 40 s, on 22 heights of production data), and the one join left is between two materialized per-feed lists.
  */
 import { getPgPool } from './pg';
 import type { MatchRowSql } from './block-template-matches';
@@ -79,33 +84,43 @@ export async function getTemplateCounts(from: number, to: number, tFrom: string,
        SELECT k.height, k.feed, k.prev_hash, k.merkle_branches, sum(k.n) AS n, min(k.first_at) AS first_at
          FROM per_key k
         GROUP BY k.height, k.feed, k.prev_hash, k.merkle_branches
-     ), feed_sets AS (      -- per feed: its distinct non-empty transaction sets, on any parent and connection
-       SELECT DISTINCT x.height, x.feed, x.merkle_branches FROM per_set x WHERE length(x.merkle_branches) > 0
-     ), feed_conns AS (
+     ), feed_totals AS (    -- per feed: its templates, distinct non-empty sets, empty templates, firsts
+       SELECT x.height, x.feed, sum(x.n) AS templates,
+              count(DISTINCT x.merkle_branches) FILTER (WHERE length(x.merkle_branches) > 0) AS sets,
+              coalesce(sum(x.n) FILTER (WHERE length(x.merkle_branches) = 0), 0) AS empty_templates,
+              min(x.first_at) AS first_at,
+              min(x.first_at) FILTER (WHERE length(x.merkle_branches) = 0) AS first_empty_at,
+              min(x.first_at) FILTER (WHERE length(x.merkle_branches) > 0) AS first_set_at
+         FROM per_set x
+        GROUP BY x.height, x.feed
+     ), feed_conns AS MATERIALIZED (   -- else it is counted again for every feed it is joined to (below)
        SELECT p.height, p.feed, count(DISTINCT p.source_id) AS conns FROM per_source p GROUP BY p.height, p.feed
+     ), set_feeds AS (      -- per non-empty transaction set: the feeds that received it, when more than one
+       SELECT x.height, array_agg(DISTINCT x.feed COLLATE "C" ORDER BY x.feed COLLATE "C") AS feeds
+         FROM per_set x
+        WHERE length(x.merkle_branches) > 0
+        GROUP BY x.height, x.merkle_branches
+       HAVING count(DISTINCT x.feed) > 1
      )
-     SELECT 'feed' AS kind, x.height, x.feed, NULL::text AS other, NULL::text AS parent,
-            sum(x.n)::int AS templates,
-            (count(DISTINCT x.merkle_branches) FILTER (WHERE length(x.merkle_branches) > 0))::int AS sets,
-            coalesce(sum(x.n) FILTER (WHERE length(x.merkle_branches) = 0), 0)::int AS empty_templates,
+     SELECT 'feed' AS kind, t.height, t.feed, NULL::text AS other, NULL::text AS parent,
+            t.templates::int AS templates, t.sets::int AS sets, t.empty_templates::int AS empty_templates,
             c.conns::int AS conns,
-            ${us('min(x.first_at)')} AS first_us,
-            ${us('min(x.first_at) FILTER (WHERE length(x.merkle_branches) = 0)')} AS first_empty_us,
-            ${us('min(x.first_at) FILTER (WHERE length(x.merkle_branches) > 0)')} AS first_set_us
-       FROM per_set x
-       JOIN feed_conns c ON c.height = x.height AND c.feed = x.feed
-      GROUP BY x.height, x.feed, c.conns
+            ${us('t.first_at')} AS first_us,
+            ${us('t.first_empty_at')} AS first_empty_us,
+            ${us('t.first_set_at')} AS first_set_us
+       FROM feed_totals t
+       JOIN feed_conns c ON c.height = t.height AND c.feed = t.feed
      UNION ALL
      SELECT 'parent', x.height, x.feed, NULL, encode(stratum_prev_hash_to_block_hash(x.prev_hash), 'hex'),
             sum(x.n)::int, NULL, NULL, NULL, ${us('min(x.first_at)')}, NULL, NULL
        FROM per_set x
       GROUP BY x.height, x.feed, x.prev_hash
      UNION ALL
-     SELECT 'pair', a.height, a.feed, b.feed, NULL, NULL, count(*)::int, NULL, NULL, NULL, NULL, NULL
-       FROM feed_sets a
-       JOIN feed_sets b ON b.height = a.height AND b.merkle_branches = a.merkle_branches
-                       AND a.feed COLLATE "C" < b.feed COLLATE "C"
-      GROUP BY a.height, a.feed, b.feed
+     SELECT 'pair', f.height, f.feeds[i], f.feeds[j], NULL, NULL, count(*)::int, NULL, NULL, NULL, NULL, NULL
+       FROM set_feeds f
+      CROSS JOIN LATERAL generate_series(1, cardinality(f.feeds)) i
+      CROSS JOIN LATERAL generate_series(i + 1, cardinality(f.feeds)) j
+      GROUP BY f.height, f.feeds[i], f.feeds[j]
      UNION ALL
      SELECT 'match', p.height, p.feed, NULL, NULL, sum(p.n)::int, NULL, NULL, count(DISTINCT p.source_id)::int,
             ${us('min(p.first_at)')}, NULL, NULL

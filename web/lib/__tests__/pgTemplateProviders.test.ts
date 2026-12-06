@@ -9,7 +9,8 @@
  *   blocks by A, B, C, a pool no feed pays (Z), an unidentified one, and a miner-built one (a DATUM creator), plus one
  *       above the last counted epoch
  * Checks the columns and pies, names from pools, kinds, POOL_BLACKLIST (the excluded feed's output equals that of a
- * database where it never existed, and its name appears nowhere), and that the web role can't write the tables.
+ * database where it never existed, and its name appears nowhere), the evidence route for one epoch against that
+ * epoch's column, and that the web role can't write the tables.
  *
  * Holds TIP_LOCK (as pgForks and pgBlocksBest do) while its blocks, above every other suite's, exist. Skipped unless
  * a test database is configured:
@@ -178,6 +179,56 @@ describe.skipIf(!enabled)('Postgres template providers', () => {
     expect(bx.feeds).toEqual([fc, fx]);
     expect(bx.payers).toEqual([NAME[B], NAME[C], NAME[X]].sort());
     expect(bx.pools).toContain(NAME[X]);                                     // X's block is on our feeds now
+  });
+
+  it('the evidence route gives an epoch\'s nodes, pairs and providers, agreeing with that epoch\'s column', async () => {
+    const column = (await route('')).body.columns.find((c: { label: string }) => c.label === h0.toLocaleString('en-US'));
+    async function evidence(q: string, blacklist: string) {
+      vi.resetModules();
+      const g = globalThis as { __templateSetEpochs?: unknown; __providersEvidence?: unknown };
+      delete g.__templateSetEpochs;
+      delete g.__providersEvidence;
+      Object.assign(process.env, {
+        PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
+        PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable', POOL_BLACKLIST: blacklist,
+        POOL_OWN_TEMPLATE_CREATORS: 'OWN', ENABLE_HISTORICAL_DATA: 'true',
+      });
+      const m = await import('../../app/api/template-providers/evidence/route');
+      const res = await m.GET(new Request(`http://localhost/api/template-providers/evidence${q}`));
+      const body = await res.json();
+      const { getPgPool } = await import('../db/pg');
+      await getPgPool().end();
+      delete (global as unknown as { stratumPgPool?: unknown }).stratumPgPool;
+      return { status: res.status, body };
+    }
+    const { status, body } = await evidence(`?epoch=${E0}`, '');
+    expect(status).toBe(200);
+    expect(body).toMatchObject({ epoch: E0, first_height: h0, last_height: h0 + 2015, heights_counted: 2, blocks: 10, complete: false,
+      tip_height: h1 + 2016 + 3, other_blocks: { miner_built: 2, not_on_our_feeds: 1, unidentified: 1 } });
+    // nodes: the feed and the pool's name, summed over the epoch's heights; fx's unidentified payer has no pool
+    const nodes: { feed: string; pool: string | null; sets: number; templates: number; provider: number }[] = body.nodes;
+    expect(nodes.map(n => [n.feed, n.pool, n.sets]).sort()).toEqual([
+      [fa, NAME[A], 20], [fb, NAME[B], 20], [fc, NAME[C], 20], [fx, NAME[B], 40], [fx, NAME[X], 12], [fx, null, 6]].sort());
+    expect(JSON.stringify(body)).not.toMatch(/address|script/);
+    // pairs: the sets both received, over the smaller node's sets
+    const at = (feed: string, pool: string | null) => nodes.findIndex(n => n.feed === feed && n.pool === pool);
+    const pair = (a: number, b: number) => body.pairs.find((p: number[]) => p[0] === Math.min(a, b) && p[1] === Math.max(a, b));
+    expect(body.pairs).toHaveLength(4);
+    expect(pair(at(fa, NAME[A]), at(fb, NAME[B])).slice(2)).toEqual([18, 0.9]);
+    expect(pair(at(fc, NAME[C]), at(fx, NAME[B])).slice(2)).toEqual([20, 1]);
+    // providers and their blocks: those of /api/template-providers' column for the epoch
+    const key = (g: { feeds: string[]; payers: string[]; n: number; pools: string[] }) => JSON.stringify([g.feeds, g.payers, g.n, g.pools]);
+    expect(body.providers.filter((g: { blocks: number }) => g.blocks > 0)
+      .map((g: { feeds: string[]; payers: string[]; blocks: number; block_pools: { pool: string }[] }) =>
+        key({ feeds: g.feeds, payers: g.payers, n: g.blocks, pools: g.block_pools.map(b => b.pool) })).sort())
+      .toEqual(column.groups.filter((g: { kind: string }) => g.kind === 'producer').map(key).sort());
+    expect(body.providers.map((g: { feeds: string[] }) => g.feeds)).toEqual(expect.arrayContaining([[fa, fb], [fc, fx]]));
+    // POOL_BLACKLIST hides live work only: the excluded feed is counted here like any other
+    const strip = (b: Record<string, unknown>) => ({ ...b, generated_at: 0 });
+    expect(strip((await evidence(`?epoch=${E0}`, fx)).body)).toEqual(strip(body));
+    // the tip is in E1 + 1: "last" is E1, and the current epoch has no counted heights yet
+    expect((await evidence('', '')).body).toMatchObject({ epoch: E1, heights_counted: 1, blocks: 2 });
+    expect((await evidence('?epoch=current', '')).status).toBe(404);
   });
 
   it('reads just the asked epochs for Forks\' providers per episode, the excluded feed dropped', async () => {

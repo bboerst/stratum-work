@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 // Relative imports so the route can be unit-tested (lib/__tests__/pgTemplateProviders.test.ts)
 import { enableHistoricalData } from "../../../lib/db/blocks";
 import { getTemplateProviderInputs } from "../../../lib/db/template-providers";
-import { deriveTemplateProviders, type TemplateProviders } from "../../../lib/templateProviders";
+import { deriveTemplateProviders, ownCreatorPrefixes, type TemplateProviders } from "../../../lib/templateProviders";
 
 export const dynamic = "force-dynamic";
 
@@ -28,10 +28,6 @@ export const dynamic = "force-dynamic";
 const SUMMARY_MS = 5 * 60_000;
 const STALE_MAX_MS = 3 * SUMMARY_MS;
 const RANGES: Record<string, number | null> = { "6e": 6, "26e": 26, all: null };
-
-function ownCreatorPrefixes(): string[] {
-  return (process.env.POOL_OWN_TEMPLATE_CREATORS ?? "").split(",").map(s => s.trim()).filter(Boolean);
-}
 
 /** A computed summary (null: nothing counted yet) and when it was computed (ms). */
 interface Result { summary: TemplateProviders | null; at: number }

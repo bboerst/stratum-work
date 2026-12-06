@@ -229,6 +229,10 @@ function cases(): Record<string, Case[]> {
     ],
     'template-providers': [{ qs: 'range=all', allow: ['columns', 'pies'].flatMap(k => ['pools', 'payers', 'feeds'].map(f => (
       { path: `$.${k}[*].groups[*].${f}[*]`, why: PROVIDERS_HISTORY }))) }],
+    // the counts behind the providers, for the tip's epoch (the seeded one): history too, so every pool is counted
+    'template-providers/evidence': [{ qs: `epoch=${Math.floor(H / 2016)}`, allow: [
+      '$.nodes[*].feed', '$.nodes[*].pool', '$.providers[*].feeds[*]', '$.providers[*].payers[*]', '$.providers[*].block_pools[*].pool',
+    ].map(path => ({ path, why: PROVIDERS_HISTORY })) }],
     'tx': [{ qs: `txids=${TXID}`, noPoolData: 'mempool transactions: no pool fields' }],
     'tx/[txid]': [{ params: { txid: TXID }, noPoolData: 'mempool transactions: no pool fields' }],
     'unknown-parents': [{ qs: 'range=all', allow: [STALE_MINER, ...FORKS_SUMMARY], aboveTip: excludedOn(UA) }],
@@ -312,7 +316,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',

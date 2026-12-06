@@ -94,7 +94,7 @@ Read this before concluding anything.
 - **Some feeds are excluded from the live site.** Their work above the tip is never served, and \`/api/mining-notify\` leaves them out at every height; the analysis routes include them at or below the tip (methodology, "Pools excluded from the live site"). A feed absent above the tip has not necessarily stopped.
 - **Not every template is for Bitcoin.** Some endpoints also send other chains' work, at heights far from Bitcoin's. Take the tip from \`/api/blocks\`, never from the highest template height.
 - **Arrival times have a measured error.** Across two collector machines, differences under about 11 ms (up to about 36 ms) aren't meaningful (methodology, "Clocks"). A block's \`timestamp\` is its header's time, set by the miner: not when it arrived.
-- **Connection identifiers are masked.** \`extranonce1\` is replaced by a pseudonym that keeps its length and its equality within a pool.
+- **Our own connection's identifiers are masked.** \`extranonce1\` is replaced by a pseudonym that keeps its length and its equality within a feed, and our own account name in a feed's coinbase text shows as \`*\` characters. A coinbase rebuilt from served data has the right layout and outputs, not the pool's transaction id (methodology, "What is recorded").
 
 ## How to work
 

@@ -4,7 +4,8 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  createMasker, maskExtranonce1, maskStreamMessage, maskTemplate, maskTemplates, resetConnectionMaskForTests,
+  createMasker, maskExtranonce1, maskStreamMessage, maskTemplate, maskTemplates, parseRedactions, redactCoinbase,
+  resetConnectionMaskForTests,
 } from '../connectionMask';
 
 const KEY = 'test-key-0123456789abcdef';
@@ -133,5 +134,99 @@ describe('maskStreamMessage', () => {
 
   it('drops an unparseable message that mentions extranonce1', () => {
     expect(maskStreamMessage('{"extranonce1":"0011aabb"', mask)).toBeNull();
+  });
+});
+
+/**
+ * COINBASE_REDACT: an account name a pool writes into the coinbase text is overwritten with "*" bytes of the same
+ * length, per feed, wherever the web serves a template. All names are synthetic.
+ */
+describe('coinbase text redaction', () => {
+  const hex = (text: string) => Buffer.from(text, 'latin1').toString('hex');
+  const ACCOUNT = 'acct-poola';
+  const TAG = `/PoolA/Mined by ${ACCOUNT}/`;
+  const STARS = `/PoolA/Mined by ${'*'.repeat(ACCOUNT.length)}/`;
+  const redactions = parseRedactions(`PoolA=${ACCOUNT}`).redactions;
+
+  it('parses feed=text pairs, several per feed, and ignores what could match by chance', () => {
+    const { redactions: r, ignored } = parseRedactions(' PoolA = longer-name , PoolA=name, Pool B=other,*=everywhere, noequals, =nofeed, PoolC=ab ,');
+    expect([...r.keys()]).toEqual(['PoolA', 'Pool B', '*']);
+    expect(r.get('PoolA')!.map(String)).toEqual(['longer-name', 'name']);   // the longest first
+    expect(String(r.get('Pool B')![0])).toBe('other');
+    expect(ignored).toBe(3);
+    expect(parseRedactions(undefined)).toEqual({ redactions: new Map(), ignored: 0 });
+    expect(parseRedactions('')).toEqual({ redactions: new Map(), ignored: 0 });
+  });
+
+  it('overwrites every occurrence with the same number of "*" bytes, in hex and in a Buffer', () => {
+    const texts = redactions.get('PoolA')!;
+    const before = '03a08601' + hex(TAG) + 'ff' + hex(ACCOUNT);
+    const after = redactCoinbase(before, texts);
+    expect(after).toBe('03a08601' + hex(STARS) + 'ff' + hex('*'.repeat(ACCOUNT.length)));
+    expect(after).toHaveLength(before.length);
+    const buf = Buffer.from(before, 'hex');
+    expect(redactCoinbase(buf, texts).toString('hex')).toBe(after);
+    expect(buf.toString('hex')).toBe(before);                               // the input isn't written to
+  });
+
+  it('returns the input itself when nothing matches, and never touches what is not whole bytes of hex', () => {
+    const texts = redactions.get('PoolA')!;
+    const clean = '03a08601' + hex('/PoolA/Mined by someone-else/');
+    expect(redactCoinbase(clean, texts)).toBe(clean);
+    expect(redactCoinbase(hex(ACCOUNT).slice(1), texts)).toBe(hex(ACCOUNT).slice(1));   // odd length
+    expect(redactCoinbase(ACCOUNT, texts)).toBe(ACCOUNT);                              // not hex
+    expect(redactCoinbase(null, texts)).toBeNull();
+    expect(redactCoinbase(clean, [])).toBe(clean);
+    // only byte-aligned text counts: the same hex digits shifted by half a byte are other bytes
+    const shifted = '0' + hex(ACCOUNT) + '0';
+    expect(redactCoinbase(shifted, texts)).toBe(shifted);
+  });
+
+  it('redacts a template for its own feed only, in coinbase1 and coinbase2, keeping every other field', () => {
+    const doc = { id: 'x', pool_name: 'PoolA', coinbase1: '03a08601' + hex(TAG), coinbase2: hex(ACCOUNT) + 'ffffffff', extranonce1: '0011aabb', extranonce2_length: 4 };
+    const out = maskTemplate(doc, mask, redactions);
+    expect(out).toEqual({ ...doc, coinbase1: '03a08601' + hex(STARS), coinbase2: hex('*'.repeat(ACCOUNT.length)) + 'ffffffff', extranonce1: mask('PoolA', '0011aabb') });
+    expect(doc.coinbase1).toBe('03a08601' + hex(TAG));
+    const other = { ...doc, pool_name: 'PoolB' };
+    expect(maskTemplate(other, mask, redactions).coinbase1).toBe(doc.coinbase1);      // another feed's text is its own
+    expect(maskTemplate(other, mask, parseRedactions(`*=${ACCOUNT}`).redactions).coinbase1).toBe('03a08601' + hex(STARS));
+    expect(maskTemplates([doc], mask, redactions)[0].coinbase1).toBe('03a08601' + hex(STARS));
+  });
+
+  it('redacts a raw Postgres row and a template without extranonce1', () => {
+    const row = { source_name: 'PoolA', coinbase1: Buffer.from(hex(TAG), 'hex'), extranonce1: Buffer.from('0011aabb', 'hex') };
+    expect((maskTemplate(row, mask, redactions).coinbase1 as Buffer).toString('latin1')).toBe(STARS);
+    const bare = { pool_name: 'PoolA', coinbase1: hex(TAG) };
+    expect(maskTemplate(bare, mask, redactions)).toEqual({ pool_name: 'PoolA', coinbase1: hex(STARS) });
+    const block = { type: 'block', height: 1 };
+    expect(maskTemplate(block, mask, redactions)).toBe(block);
+  });
+
+  it('reads COINBASE_REDACT for the stream and the routes, and warns about ignored entries without printing them', () => {
+    vi.stubEnv('EXTRANONCE1_MASK_KEY', KEY);
+    vi.stubEnv('COINBASE_REDACT', `PoolA=${ACCOUNT},PoolB=zz`);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    resetConnectionMaskForTests();
+    const message = JSON.stringify({ pool_name: 'PoolA', coinbase1: hex(TAG), coinbase2: '00', extranonce1: '0011aabb', job_id: 'j1' });
+    const out = maskStreamMessage(message)!;
+    expect(out).not.toContain(hex(ACCOUNT));
+    expect(JSON.parse(out)).toEqual({ pool_name: 'PoolA', coinbase1: hex(STARS), coinbase2: '00', extranonce1: mask('PoolA', '0011aabb') });
+    // a template message without extranonce1 is redacted too
+    expect(JSON.parse(maskStreamMessage(JSON.stringify({ pool_name: 'PoolA', coinbase1: hex(TAG) }))!).coinbase1).toBe(hex(STARS));
+    // a block event that mentions a coinbase is forwarded as it was
+    const block = JSON.stringify({ type: 'block', coinbase_script_sig: hex(TAG) });
+    expect(maskStreamMessage(block)).toBe(block);
+    expect(maskTemplate({ pool_name: 'PoolA', coinbase1: hex(TAG), extranonce1: 'aa' }).coinbase1).toBe(hex(STARS));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toContain('1 entry ignored');
+    expect(String(warn.mock.calls[0][0])).not.toContain('zz');
+  });
+
+  it('changes nothing when COINBASE_REDACT is not set', () => {
+    vi.stubEnv('EXTRANONCE1_MASK_KEY', KEY);
+    resetConnectionMaskForTests();
+    const message = JSON.stringify({ pool_name: 'PoolA', coinbase1: hex(TAG) });
+    expect(maskStreamMessage(message)).toBe(message);
+    expect(maskTemplate({ pool_name: 'PoolA', coinbase1: hex(TAG), extranonce1: 'aa' }).coinbase1).toBe(hex(TAG));
   });
 });

@@ -211,7 +211,7 @@ ${sections.join("\n\n")}
 - A feed is listed as paying another pool when the pool's name is not the feed's label (compared without case, spaces and punctuation; one may begin with the other) and another feed's templates pay that pool too. A feed's label is ours.
 - Partial overlap has no cause in the data. Report it as observed, with its counts.
 - Empty templates are never counted, and timing is not part of the rule.
-- Feeds excluded from the live site are included: these are counts of finished heights (history), as in the site's "Who builds the templates" chart. Their live work is not served anywhere.
+- Feeds excluded from the live site are included: these are counts of finished heights (history), as in the site's "Who builds the templates" chart. Their live templates are not shown on this site.
 - No payout address or script is given: a node is named by its feed and its pool only.
 
 The same facts as JSON, with every pair of nodes: ${json}?epoch=last (or \`epoch=current\`, or an epoch's number${last ? `: \`epoch=${last.epoch}\`` : ""})

@@ -333,7 +333,8 @@ export async function getInterestingBlocks() {
 
 // ── pools (R7) ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const POOL_COLUMNS = `id, name, definition->>'tag' AS tag, addresses`;
+// The pool's coinbase tags are the `tags` column (the backend fills it from pools-v2.json); a definition has no `tag` key.
+const POOL_COLUMNS = `id, name, tags, addresses`;
 
 export async function getAllPools() {
   return (await query<PoolRow>(`SELECT ${POOL_COLUMNS} FROM pools ORDER BY id`)).map(poolRowToPool);

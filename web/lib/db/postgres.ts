@@ -298,7 +298,7 @@ async function getBlocksBare(n: number, before?: number, height?: number, after?
   const hasMore = blocks.length > n;
   const result = hasMore ? blocks.slice(0, n) : blocks;
   // before= includes that height, so the next page starts one below the lowest block returned (as in the height mode)
-  return { blocks: result, has_more: hasMore, next_height: result.length > 0 ? result[result.length - 1].height - 1 : null };
+  return { blocks: result, has_more: hasMore, next_height: result.length > 0 && result[result.length - 1].height > 0 ? result[result.length - 1].height - 1 : null };
 }
 
 /** R5: blocks after / around / before a height (three modes), with pagination fields and stale siblings. */

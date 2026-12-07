@@ -75,7 +75,8 @@ export interface TemplateGroup {
   kind: GroupKind; creators: [string, number][]; via: [string, number][];
 }
 export interface GroupColumn { label: string; title: string; tot: number; groups: TemplateGroup[] }
-export interface GroupPie { label: string; tot: number; groups: TemplateGroup[] }
+/** A trailing window: `from_height` to `to_height` (the tip), both included; null when it holds no blocks. */
+export interface GroupPie { label: string; from_height: number | null; to_height: number | null; tot: number; groups: TemplateGroup[] }
 export interface TemplateProviders {
   columns: GroupColumn[];
   pies: GroupPie[];
@@ -379,11 +380,14 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
   const pies: GroupPie[] = PIE_RANGES.map(({ blocks: n, label }) => {
     const buckets = new Map<string, Bucket>();
     let tot = 0;
+    let from: number | null = null, to: number | null = null;
     for (const b of blocks) {
       if (n !== null && tip !== null && b.height <= tip - n) continue;
       const p = place(b);
       if (!p) continue;
       tot++;
+      if (from === null) from = b.height;
+      to = b.height;
       let key = p.key;
       let lead: string | undefined;
       if (p.kind === "producer") {
@@ -393,7 +397,7 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
       if (!buckets.has(key)) buckets.set(key, { ...bucket(p.kind), lead });
       addTo(buckets.get(key)!, b, p);
     }
-    return { label, tot, groups: finish(buckets, false) };
+    return { label, from_height: from, to_height: to, tot, groups: finish(buckets, false) };
   });
 
   // legend: coloured leads, miner-built, others; by share of the 144-block pie

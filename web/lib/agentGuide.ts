@@ -182,13 +182,13 @@ Each web process computes its own summaries, every few minutes, so two reads of 
 The route counts **blocks**, per template provider. Methodology, "Template providers", has the rules.
 
 - \`columns\`: one entry per difficulty epoch (\`label\` is the epoch's first height, \`title\` its range and dates), then \`now\` (the last 144 blocks). \`range\` only limits these. The entry before \`now\` is the current epoch so far (its \`title\` says so, and \`tot\` is under 2,016): treat it as provisional. The last full epoch is the one before it.
-- \`pies\`: trailing windows (the last 144, 2,016, 12,096 and 52,416 blocks, and all). Each block is counted with its own epoch's grouping, so a pie mixes epochs: use \`columns\` to say what was true in one epoch.
+- \`pies\`: trailing windows (the last 144, 2,016, 12,096 and 52,416 blocks, and all), each from \`from_height\` to \`to_height\` (the tip), both included. Each block is counted with its own epoch's grouping, so a pie mixes epochs: use \`columns\` to say what was true in one epoch.
 - Each entry's \`groups\`: one per template provider that had blocks. \`n\` blocks; \`pools\` the pools whose blocks were counted; \`payers\` the pools its templates pay; \`feeds\` the feeds that carried its templates; \`hatched\` is true when it pays more than one pool; \`kind\` is \`producer\` (a template provider), \`miner\` (the miner built the template; \`creators\` and \`via\` say who and through which pool) or \`other\` (not on our feeds, or unidentified).
 - A group's \`name\` is the pool with the most blocks in it, plus "+N" for N further pools paid. It is a label: it does not say that pool runs the provider or that the others receive its templates.
 - A pool's blocks are counted for one provider: that of the feed which pays that pool and has the most transaction sets in the epoch. So a group's \`feeds\` can lack the pool's own-named feed, and blocks can be counted for a provider that did not build them.
 - A provider with no blocks in the window has no group, so a feed can be missing here without having stopped, and a feed whose templates pay another pool may never appear. \`/api/forks?view=providers\` lists every feed.
 - Feeds are grouped through **nodes** (a feed together with the pool its templates pay). Two feeds in one group need not share sets with each other directly: say "one template provider serves these feeds", not "these two feeds receive the same sets", unless you checked the pair.
-- \`from_height\` and \`heights_counted\` say how far back transaction sets have been counted, not the range you asked for.
+- \`from_height\` and \`heights_counted\` say how far back transaction sets have been counted, not the range you asked for. \`heights_counted\` is a little below the "All" pie's \`tot\`, mostly because the newest heights are counted once their receive window closes, two hours after their block, and their blocks are in the pies before that.
 
 The per-pair counts behind the grouping are in \`/api/template-providers/evidence\` (below).
 
@@ -243,6 +243,13 @@ Only for detail the height digest doesn't hold. A chat fetch tool can't read the
 4. Detail, when a departure needs it: ${base}/api/block-template-matches?height=${h} for the block's matching templates, by connection; ${base}/api/block-pool-first-seen?height=${next} (the block's height plus one) for when each feed switched to the block (count only \`reliable\` rows, remember the clock error, and that excluded feeds are missing above the tip); ${base}/api/forks?range=6e for an episode, after checking its \`tip_height\`.
 5. Only if a departure needs it, and with a shell: ${base}/api/analysis-data?height=${h} for what each feed was handing out when the block was found.
 6. Read the tip again before you answer. If a new block arrived, say which block your answer is about.
+
+### "What share of blocks does each template provider have?" (a pie chart, a split)
+
+1. GET ${base}/llms/providers: per template provider, the blocks counted for it in the last full epoch (2,016 blocks, final) and the current one so far (provisional). Those are the shares; quote the epoch, \`tip_height\` and \`generated_at\`.
+2. For a picture, use the site's: ${base}/providers/opengraph-image (PNG: an epoch's providers with their block share and feeds) and link ${base}/providers. Draw your own only from values you read as written, never from a tool's summary of JSON.
+3. Trailing windows (the last 144, 2,016 or 12,096 blocks) are only in ${base}/api/template-providers?range=6e (\`pies\`, each with \`from_height\` and \`to_height\`). If your tool can't give you that JSON as written, use the epochs from step 1 and say so.
+4. "Blocks counted for" a provider is a rule's attribution, not who built them. Call a group "one template provider serving these feeds"; a feed alone in its row has a provider of its own *on our feeds*, which doesn't make the pool independent. Name "not on our feeds", "unidentified" and miner-built blocks as their own slices.
 
 ### "Does Pool B build its own templates?"
 

@@ -288,7 +288,7 @@ Only for detail the height digest doesn't hold. A chat fetch tool can't read the
 
 ## Bulk data: Parquet files for any range
 
-For a question over many heights, several difficulty epochs or all history (blocks per pool across months, every fork by kind, template providers epoch by epoch), don't read the per-height routes one by one: query the published Parquet files, with code. One file per table and difficulty epoch, heights up to the tip minus 6, refreshed daily.
+For a question over many heights, several difficulty epochs or all history (blocks per pool across months, every fork by kind, template providers epoch by epoch), don't read the per-height routes one by one: query the published Parquet files, with code. The per-height tables have one file per difficulty epoch; \`fork_episodes\`, \`fork_episode_pools\`, \`stale_blocks\`, \`chain_reorgs\` and \`pools\` are one file each. Heights go up to the tip minus 6, refreshed daily.
 
 - **Index:** ${DATASETS_URL}/index.json lists every table with its columns, and every file with its epoch, heights and rows. Build file URLs from it: ${DATASETS_URL}/ followed by a file's \`path\`.
 - **Schema, every column, more examples:** ${DATASETS_DOC_URL}
@@ -316,7 +316,7 @@ duckdb.sql(f"""SELECT (coalesce(tip_at_first + 1, height)) // 2016 AS epoch, kin
                 GROUP BY ALL ORDER BY epoch, kind""").show(max_rows=200)
 \`\`\`
 
-The last epoch is the current one, still growing (\`complete: false\` in the index). Name epochs by their heights in the answer, with dates alongside.
+The last epoch is the current one, still growing (\`complete: false\` in the index). Name epochs by their heights in the answer, with dates alongside. Cite the site's page for what you computed (${base}/forks, ${base}/providers, ${base}/height/<height>), then ${DATASETS_URL}/index.json with its \`exported_to_height\` and \`generated_at\`.
 
 ## Worked examples
 

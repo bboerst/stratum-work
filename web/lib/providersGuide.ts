@@ -131,8 +131,15 @@ function epochSection(e: ProvidersEvidence, role: "last" | "current"): string {
   const big = nodes.filter(n => n.pool !== null && n.sets >= sets_min);
   const other = big.filter(n => !sameName(n.feed, n.pool!, feeds));
   const payersOf = (pool: string, but: string) => [...new Set(big.filter(n => n.pool === pool && n.feed !== but).map(n => n.feed))].sort();
-  const proxies = other.filter(n => payersOf(n.pool!, n.feed).length > 0);
-  const renamed = other.filter(n => payersOf(n.pool!, n.feed).length === 0);
+  // the alias line looks at each feed's largest node only, on both sides (#417): a feed whose smaller node pays another
+  // pool carries templates for two pools, which is not a feed labelled differently from the pool it pays; and another
+  // feed's smaller node paying the pool doesn't make that pool "paid by another feed"
+  const largest = new Map<string, EvidenceNode>();
+  for (const n of nodes) if (!largest.has(n.feed) || n.sets > largest.get(n.feed)!.sets) largest.set(n.feed, n);
+  const isLargest = (n: EvidenceNode) => largest.get(n.feed) === n;
+  const mainPayersOf = (pool: string, but: string) => big.some(n => isLargest(n) && n.pool === pool && n.feed !== but);
+  const renamed = other.filter(n => isLargest(n) && !mainPayersOf(n.pool!, n.feed));
+  const proxies = other.filter(n => !renamed.includes(n) && payersOf(n.pool!, n.feed).length > 0);
   out.push("### Feeds whose templates pay another pool", "");
   if (proxies.length === 0) {
     out.push(`None in this epoch (observed): no feed with at least ${sets_min} sets pays a pool that another feed pays too and that isn't the feed's own name.`);
@@ -208,7 +215,7 @@ ${sections.join("\n\n")}
 - Two nodes share a template provider when the sets both received are at least ${bar} of the smaller node's sets and each has at least ${setsMin}. The providers are the connected groups of such pairs, so two feeds in one row need not have sets in common directly: the evidence table has each row's weakest pairs.
 - A feed is listed under the provider of its node with the most sets. Its smaller nodes can sit elsewhere.
 - A pool's blocks are counted for one provider: that of the node paying that pool with the most sets. So blocks counted for a row are not proof that its provider built them.
-- A feed is listed as paying another pool when the pool's name is not the feed's label (compared without case, spaces and punctuation; one may begin with the other) and another feed's templates pay that pool too. A feed's label is ours.
+- A feed is listed as paying another pool when the pool's name is not the feed's label (compared without case, spaces and punctuation; one may begin with the other) and another feed's templates pay that pool too. "May be one pool under two names" is said only of a feed's node with the most sets, and only when no other feed's node with the most sets pays that pool. A feed's label is ours.
 - Partial overlap has no cause in the data. Report it as observed, with its counts.
 - Empty templates are never counted, and timing is not part of the rule.
 - Feeds excluded from the live site are included: these are counts of finished heights (history), as in the site's "Who builds the templates" chart. Their live templates are not shown on this site.

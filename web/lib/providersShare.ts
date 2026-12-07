@@ -7,10 +7,13 @@ import {
   parseProvidersHeight, poolColours, type EpochColumn, type PoolColours, type ProvidersData,
 } from "./providersPage";
 
+export const PROVIDERS_IMAGE_ALT = "Template providers on stratum.work: blocks per provider and the feeds each serves";
+export const EPOCH_IMAGE_ALT = "One difficulty epoch's template providers on stratum.work";
+
 /**
  * The Template providers pages' server side: /providers/<height> resolved to its difficulty epoch (once per request:
  * generateMetadata, the page and the preview image share it), and the link-preview metadata (lib/forksShare.ts
- * shareMetadata; the images come from opengraph-image.tsx).
+ * shareMetadata; the images are the opengraph-image / twitter-image route handlers).
  */
 
 export type ResolvedEpoch =
@@ -35,11 +38,17 @@ export async function resolveEpoch(segment: string, load: () => Promise<Provider
 export const resolveEpochCached = cache((segment: string) => resolveEpoch(segment));
 
 export async function providersIndexMetadata(): Promise<Metadata> {
-  return shareMetadata({ title: PROVIDERS_TITLE, description: PROVIDERS_DESCRIPTION, path: "/providers", origin: await siteOrigin() });
+  return shareMetadata({ title: PROVIDERS_TITLE, description: PROVIDERS_DESCRIPTION, path: "/providers", origin: await siteOrigin(),
+    image: { path: "/providers", alt: PROVIDERS_IMAGE_ALT } });
 }
 
 /** An epoch link's metadata: its heights and its providers, or the page's own when there is no epoch to name. */
 export function epochMetadata(r: ResolvedEpoch, origin: URL | undefined): Metadata {
-  if (r.status !== "found") return shareMetadata({ title: PROVIDERS_TITLE, description: PROVIDERS_DESCRIPTION, path: "/providers", origin });
-  return shareMetadata({ title: epochTitle(r.column), description: epochDescription(r.column), path: r.canonical, origin });
+  const page = { title: PROVIDERS_TITLE, description: PROVIDERS_DESCRIPTION, path: "/providers", origin };
+  // a 404 (not a height, or an epoch that isn't counted) has nothing to preview
+  if (r.status === "invalid" || r.status === "none") return shareMetadata(page);
+  // nothing to read on the server: the page asks the API, so its preview is the page's own card
+  if (r.status !== "found") return shareMetadata({ ...page, image: { path: "/providers", alt: PROVIDERS_IMAGE_ALT } });
+  return shareMetadata({ title: epochTitle(r.column), description: epochDescription(r.column), path: r.canonical, origin,
+    image: { path: r.canonical, alt: EPOCH_IMAGE_ALT } });
 }

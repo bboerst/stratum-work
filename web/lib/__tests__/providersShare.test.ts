@@ -49,6 +49,20 @@ describe('metadata', () => {
     expect(String(m.metadataBase)).toBe('https://example.org/');
     expect(m.openGraph).toMatchObject({ url: `/providers/${FIRST}`, siteName: 'stratum.work' });
     expect(m.twitter).toMatchObject({ card: 'summary_large_image', title: 'Template providers · blocks 907,200–909,215 · stratum.work' });
+    // the epoch's card, at its canonical path (route handlers, resolved against metadataBase)
+    expect(m.openGraph?.images).toEqual([{ url: `/providers/${FIRST}/opengraph-image`, width: 1200, height: 630, alt: expect.any(String), type: 'image/png' }]);
+    expect(m.twitter?.images).toEqual([{ url: `/providers/${FIRST}/twitter-image`, width: 1200, height: 630, alt: expect.any(String) }]);
+  });
+
+  it('a 404 (not a height, an uncounted epoch) lists no image', async () => {
+    const { epochMetadata, resolveEpoch } = await import('../providersShare');
+    for (const segment of ['abc', '100000']) {
+      const r = await resolveEpoch(segment, load);
+      expect(['invalid', 'none']).toContain(r.status);
+      const m = epochMetadata(r, new URL('https://example.org'));
+      expect(m.openGraph?.images).toBeUndefined();
+      expect(m.twitter?.images).toBeUndefined();
+    }
   });
 
   it('falls back to the page itself without an epoch, and the index names the page', async () => {
@@ -56,12 +70,15 @@ describe('metadata', () => {
     const m = epochMetadata({ status: 'no-data', first: FIRST }, undefined);
     expect(m.title).toEqual({ absolute: 'Template providers · stratum.work' });
     expect(m.alternates?.canonical).toBe('/providers');
+    expect(m.openGraph?.images).toMatchObject([{ url: '/providers/opengraph-image' }]);   // the page's own card
     hdrs.set('host', 'localhost:3000');
     const index = await providersIndexMetadata();
     expect(index.title).toEqual({ absolute: 'Template providers · stratum.work' });
     expect(index.description).toMatch(/^Which pools share a template provider/);
     expect(index.alternates?.canonical).toBe('/providers');
     expect(String(index.metadataBase)).toBe('http://localhost:3000/');
+    expect(index.openGraph?.images).toMatchObject([{ url: '/providers/opengraph-image' }]);
+    expect(index.twitter?.images).toMatchObject([{ url: '/providers/twitter-image' }]);
   });
 });
 

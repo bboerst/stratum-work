@@ -57,12 +57,23 @@ describe('metadata', () => {
     expect(String(m.metadataBase)).toBe('https://example.org/');
     expect(m.openGraph).toMatchObject({ title: 'Other chain at 976,175 · 2 pools · stratum.work', url: '/forks/976175/other-chain' });
     expect(m.twitter).toMatchObject({ card: 'summary_large_image', title: 'Other chain at 976,175 · 2 pools · stratum.work' });
+    expect(m.openGraph?.images).toEqual([{ url: '/forks/976175/other-chain/opengraph-image', width: 1200, height: 630, alt: expect.any(String), type: 'image/png' }]);
+    expect(m.twitter?.images).toEqual([{ url: '/forks/976175/other-chain/twitter-image', width: 1200, height: 630, alt: expect.any(String) }]);
+  });
+  it('a 404 (not a short link, no episode at that height) lists no image', async () => {
+    const { episodeMetadata } = await import('../forksShare');
+    for (const status of ['invalid', 'none'] as const) {
+      const m = episodeMetadata({ status }, new URL('https://example.org'));
+      expect(m.openGraph?.images).toBeUndefined();
+      expect(m.twitter?.images).toBeUndefined();
+    }
   });
   it('falls back to the Forks page itself without an episode', async () => {
     const { episodeMetadata } = await import('../forksShare');
     const m = episodeMetadata({ status: 'no-data' }, undefined);
     expect(m.title).toEqual({ absolute: 'Forks · stratum.work' });
     expect(m.alternates?.canonical).toBe('/forks');
+    expect(m.openGraph?.images).toMatchObject([{ url: '/forks/opengraph-image' }]);
   });
   it('takes the origin from SITE_URL, else Host', async () => {
     const { siteOrigin } = await import('../forksShare');

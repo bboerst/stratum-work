@@ -163,6 +163,15 @@ describe('agentGuide', () => {
     expect(text).toContain('## References');
   });
 
+  it('tells the agent to check its setup once, and gives the human one fixed line for deeper analysis', () => {
+    const text = agentGuide({ origin: 'https://example.org/', tipHeight: 979045 });
+    const setup = text.slice(text.indexOf('## Your setup: check it first'), text.indexOf('## Rules for every answer'));
+    expect(setup).toContain('curl -sI https://example.org/api/blocks?n=1');
+    expect(setup).toContain('add example.org under Settings > Capabilities (allowed domains)');
+    expect(setup).toContain('Say it once per conversation');
+    expect(text.indexOf('## Your setup')).toBeLessThan(text.indexOf('## Rules for every answer'));
+  });
+
   it('names methodology sections that exist', () => {
     const doc = (name: string) => readFileSync(fileURLToPath(new URL(`../../../docs/${name}`, import.meta.url)), 'utf8');
     expect(doc('glossary.md')).toContain('template provider');

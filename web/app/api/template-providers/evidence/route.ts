@@ -50,7 +50,7 @@ export async function GET(request: Request) {
     }
     // an epoch by number that is complete won't change; "last" and "current" move on with the tip
     const maxAge = typeof selector === "number" && evidence.complete ? 3600 : 60;
-    return NextResponse.json({ read_me: providersReadMe(request.url), ...evidence }, { headers: { "Cache-Control": `public, max-age=${maxAge}` } });
+    return NextResponse.json({ read_me: providersReadMe(request), ...evidence }, { headers: { "Cache-Control": `public, max-age=${maxAge}` } });
   } catch (error: unknown) {
     // the tables aren't there yet (the web deployed before the migration): nothing counted, like an empty table
     if ((error as { code?: string })?.code === "42P01") {

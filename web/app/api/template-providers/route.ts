@@ -38,7 +38,7 @@ export async function GET(request: Request) {
     // the epoch columns, then "now" (always last)
     const columns = epochs === null ? summary.columns
       : [...summary.columns.slice(0, -1).slice(-epochs), ...summary.columns.slice(-1)];
-    return NextResponse.json({ read_me: providersReadMe(request.url), ...summary, columns, range, generated_at: at },
+    return NextResponse.json({ read_me: providersReadMe(request), ...summary, columns, range, generated_at: at },
       { headers: { "Cache-Control": "public, max-age=60" } });
   } catch (error: unknown) {
     // the tables aren't there yet (the web deployed before the migration): nothing counted, like an empty table

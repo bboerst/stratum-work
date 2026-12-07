@@ -10,6 +10,7 @@
  * Words as in docs/glossary.md. A feed is never called a pool, and nothing here says who built or runs anything.
  */
 import { DOCS_RAW_URL } from './agentGuide';
+import { answerHeader } from './llmsAnswer';
 import { KIND_TITLE } from './forksPath';
 import {
   FACTOR, FLOOR_MS, MIN_BASE, RATE_MIN_MS, USUAL_SHARE,
@@ -126,6 +127,7 @@ export function heightDigestText(d: HeightDigest, { origin }: HeightDigestTextOp
     : d.state === 'being_mined' ? 'No block has arrived at this height yet: it is being mined now, and every count below is so far.'
       : 'This height is above our tip: there is no block, and any templates below are work pools already hand out for it.';
   p(`# Block height ${H} on stratum.work`, '',
+    answerHeader(base, 'for example this height against the 20 before it', `For more than one height, read the heights before (${base}/llms/height/${h - 1}).`), '',
     `> What stratum.work's stored templates and blocks say about height ${H}, next to the same numbers for ${before}. Computed ${utc(d.generated_at)}, when ${tip}. ${state}`, '',
     'Each statement is marked **observed** (recorded as received), **verified** (proven by a commitment), **inferred** (a stated rule applied to stored facts) or **modelled** (rests on an assumption or a threshold we chose). A **feed** is the templates we collect from one pool endpoint, under our label; a **pool** is who a block pays or names. A feed\'s label is not a claim that the pool built those templates.', '',
     `- This height on the site: ${base}${d.links.page}`,

@@ -1,38 +1,21 @@
 /**
- * GET /llms.txt: the guide for AI agents and scripts (lib/agentGuide.ts), as Markdown served as text/plain so a
- * browser shows it. Every page's HTML points here (app/layout.tsx): the pages themselves render in the browser, so a
- * client that doesn't run JavaScript finds nothing else to read.
+ * GET /llms.txt: the short guide for AI agents and scripts (lib/agentGuide.ts agentGuide), as Markdown served as
+ * text/plain so a browser shows it. Every page's HTML points here (app/layout.tsx). It is kept short so a fetch tool
+ * that summarises pages keeps all of it; the full reference is /llms/guide, by section.
  *
- * Links are absolute, from the site's origin (SITE_URL, else the request). The tip comes from the database, read at
- * most once per TIP_MS per process; without it (no database, or a failed read) the guide says where to get a height.
- * One content type for every client: the edge caches by URL, not by Accept.
+ * Links are absolute, from the site's origin (SITE_URL, else the request). The tip is read at most once a minute per
+ * process (lib/agentGuideTip.ts). One content type for every client: the edge caches by URL, not by Accept.
  */
 import { agentGuide } from '@/lib/agentGuide';
-import { getHighestBlock } from '@/lib/db/blocks';
+import { guideTipHeight } from '@/lib/agentGuideTip';
 import { siteOrigin } from '@/lib/forksShare';
 import { getStreamEndpoint } from '@/lib/streamEndpoint';
 
 export const dynamic = 'force-dynamic';
 
-const TIP_MS = 60_000;
-let tip: { at: number; height: number | null } | undefined;
-
-async function tipHeight(): Promise<number | null> {
-  if (tip && Date.now() - tip.at < TIP_MS) return tip.height;
-  let height: number | null = null;
-  try {
-    const block = await getHighestBlock();
-    if (typeof block?.height === 'number') height = block.height;
-  } catch (error) {
-    console.error('llms.txt: reading the tip failed:', error);
-  }
-  tip = { at: Date.now(), height };
-  return height;
-}
-
 export async function GET(request: Request) {
   const origin = (await siteOrigin())?.origin ?? new URL(request.url).origin;
-  const body = agentGuide({ origin, tipHeight: await tipHeight(), streamEndpoint: getStreamEndpoint() });
+  const body = agentGuide({ origin, tipHeight: await guideTipHeight(), streamEndpoint: getStreamEndpoint() });
   return new Response(body, {
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',

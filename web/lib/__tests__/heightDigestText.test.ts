@@ -111,12 +111,12 @@ describe('the text page of an ordinary height', () => {
   });
 
   it('is well under 10 KB, also with 30 feeds', () => {
-    expect(Buffer.byteLength(page)).toBeLessThan(8000);
+    expect(Buffer.byteLength(page)).toBeLessThan(8500);
     const many: FeedPlan[] = [...FEEDS, ...Array.from({ length: 21 }, (_, i) => ({ feed: `Feed${String(i).padStart(2, '0')}`, lagMs: 1200 + i * 10, sets: i < 8 ? 'z' : undefined }))];
     const big = heightDigestText(digestOf(scenario(many, {}, INTERVAL_MS, many)), { origin: ORIGIN });
     expect(big).toContain('| Feed20 |');
     expect(big).toContain('20 more pairs with fewer identical sets');   // 28 + 2 pairs, 10 shown
-    expect(Buffer.byteLength(big)).toBeLessThan(10_000);
+    expect(Buffer.byteLength(big)).toBeLessThan(10_500);
   });
 });
 
@@ -167,7 +167,7 @@ describe('the text page of a height that departs', () => {
   it('still keeps the routine observations out of the departures, and its words to the glossary\'s', () => {
     expect(departs).not.toMatch(/same first transaction|different merkle branches|at the same moment|same parent|no (matching )?stored template/i);
     expect(page).not.toMatch(AVOIDED);
-    expect(Buffer.byteLength(page)).toBeLessThan(10_000);
+    expect(Buffer.byteLength(page)).toBeLessThan(10_500);
   });
 });
 

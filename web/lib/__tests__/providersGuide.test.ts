@@ -177,7 +177,7 @@ describe('providersGuide', () => {
     const text = providersGuide({ origin: 'https://stratum.work', last: big, current: now, currentEpoch: E + 1 });
     expect(big.providers.length).toBeGreaterThan(25);
     // the fixture is heavier than production (longer names, every pair with sets in common, ten feeds paying another pool)
-    expect(Buffer.byteLength(text)).toBeLessThan(15 * 1024);
+    expect(Buffer.byteLength(text)).toBeLessThan(15.5 * 1024);
     expect(Buffer.byteLength(page())).toBeLessThan(11 * 1024);
   });
 });

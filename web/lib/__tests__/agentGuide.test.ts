@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DOCS_RAW_URL, GUIDE_API_ROUTES, REPO_URL, agentGuide } from '../agentGuide';
+import { DOCS_RAW_URL, GUIDE_API_ROUTES, REPO_URL, agentGuide, agentReference } from '../agentGuide';
 import { heightDigestText } from '../heightDigestText';
 import { digestOf, scenario } from './heightDigestSynthetic';
 
@@ -15,8 +15,8 @@ const apiDir = (name: string) => fileURLToPath(new URL(`../../app/api/${name}/ro
 
 describe('agentGuide', () => {
   it('links every route as an absolute URL on the origin, per-height ones at the tip', () => {
-    const text = agentGuide({ origin: 'https://example.org/', tipHeight: 979045 });
-    expect(text.startsWith('# stratum.work\n')).toBe(true);
+    const text = agentReference({ origin: 'https://example.org/', tipHeight: 979045 });
+    expect(text.startsWith('# stratum.work: the full reference for AI agents\n')).toBe(true);
     expect(text).toContain('https://example.org/api/template-providers?range=6e');
     expect(text).toContain('https://example.org/api/mining-notify?height=979045');
     expect(text).toContain('https://example.org/api/block-template-matches?height=979045');
@@ -28,7 +28,7 @@ describe('agentGuide', () => {
 
   it('says where to get a height when the tip is unknown', () => {
     for (const tipHeight of [undefined, null, 0, 1.5]) {
-      const text = agentGuide({ origin: 'http://localhost:3000', tipHeight });
+      const text = agentReference({ origin: 'http://localhost:3000', tipHeight });
       expect(text).toContain('http://localhost:3000/api/mining-notify?height=HEIGHT');
       expect(text).toContain('http://localhost:3000/api/block-pool-first-seen?height=HEIGHT+1');
       expect(text).toContain('Take the current height from http://localhost:3000/api/blocks?n=1');
@@ -40,7 +40,7 @@ describe('agentGuide', () => {
   });
 
   it('sends a question about template providers to the evidence, as text first', () => {
-    const text = agentGuide({ origin: 'https://example.org', tipHeight: 979045 });
+    const text = agentReference({ origin: 'https://example.org', tipHeight: 979045 });
     expect(existsSync(fileURLToPath(new URL('../../app/api/template-providers/evidence/route.ts', import.meta.url)))).toBe(true);
     expect(existsSync(fileURLToPath(new URL('../../app/llms/providers/route.ts', import.meta.url)))).toBe(true);
     // named at the top, text before JSON
@@ -63,7 +63,7 @@ describe('agentGuide', () => {
   });
 
   it('has worked examples for one pool and for the newest fork, and documents what the test agents tripped on', () => {
-    const text = agentGuide({ origin: 'https://example.org', tipHeight: 979045 });
+    const text = agentReference({ origin: 'https://example.org', tipHeight: 979045 });
     const ex = (title: string) => text.slice(text.indexOf(`### "${title}"`), text.indexOf('\n### ', text.indexOf(`### "${title}"`) + 4));
     expect(ex('Does Pool B build its own templates?')).toContain('1. GET https://example.org/llms/providers');
     expect(ex('Does Pool B build its own templates?')).toContain("Don't call the pool independent");
@@ -87,20 +87,20 @@ describe('agentGuide', () => {
   });
 
   it('points at the configured stream, on this origin or another host', () => {
-    expect(agentGuide({ origin: 'https://example.org' })).toContain('| https://example.org/api/stream |');
-    expect(agentGuide({ origin: 'https://example.org', streamEndpoint: 'https://stream.example.org/api/stream' }))
+    expect(agentReference({ origin: 'https://example.org' })).toContain('| https://example.org/api/stream |');
+    expect(agentReference({ origin: 'https://example.org', streamEndpoint: 'https://stream.example.org/api/stream' }))
       .toContain('| https://stream.example.org/api/stream |');
   });
 
   it('names only API routes that exist, and every one it lists', () => {
-    const text = agentGuide({ origin: 'https://example.org', tipHeight: 1 });
+    const text = agentReference({ origin: 'https://example.org', tipHeight: 1 });
     const named = new Set([...text.matchAll(/\/api\/([a-z-]+)/g)].map(m => m[1]));
     expect([...named].sort()).toEqual([...GUIDE_API_ROUTES].sort());
     for (const name of named) expect(existsSync(apiDir(name)), `app/api/${name}/route.ts`).toBe(true);
   });
 
   it('sends a question about one block to the height digest at the tip first, the per-height routes only for detail', () => {
-    const text = agentGuide({ origin: 'https://example.org', tipHeight: 979045 });
+    const text = agentReference({ origin: 'https://example.org', tipHeight: 979045 });
     const digestText = 'https://example.org/llms/height/979045';
     const digestJson = 'https://example.org/api/height-digest?height=979045';
     // both forms exist as routes
@@ -128,7 +128,7 @@ describe('agentGuide', () => {
   });
 
   it('lists the same routine observations, in the same order, as the height digest', () => {
-    const guide = agentGuide({ origin: 'https://example.org' });
+    const guide = agentReference({ origin: 'https://example.org' });
     const section = (text: string, heading: string) => {
       const from = text.indexOf(`\n## ${heading}\n`);
       expect(from, heading).toBeGreaterThan(0);
@@ -148,7 +148,7 @@ describe('agentGuide', () => {
   });
 
   it('links pages that exist, and says when a picture belongs in an answer', () => {
-    const text = agentGuide({ origin: 'https://example.org', tipHeight: 979045 });
+    const text = agentReference({ origin: 'https://example.org', tipHeight: 979045 });
     const pages = new Set([...text.matchAll(/https:\/\/example\.org\/(height|forks|timing|sankey)\b/g)].map(m => m[1]));
     expect([...pages].sort()).toEqual(['forks', 'height', 'sankey', 'timing']);
     for (const page of pages) expect(existsSync(fileURLToPath(new URL(`../../app/${page}`, import.meta.url))), `app/${page}`).toBe(true);
@@ -164,7 +164,7 @@ describe('agentGuide', () => {
   });
 
   it('tells the agent to check its setup once, and gives the human one fixed line for deeper analysis', () => {
-    const text = agentGuide({ origin: 'https://example.org/', tipHeight: 979045 });
+    const text = agentReference({ origin: 'https://example.org/', tipHeight: 979045 });
     const setup = text.slice(text.indexOf('## Your setup: check it first'), text.indexOf('## Rules for every answer'));
     expect(setup).toContain('curl -sI https://example.org/api/blocks?n=1');
     expect(setup).toContain('add example.org under Settings > Capabilities (allowed domains)');
@@ -176,7 +176,7 @@ describe('agentGuide', () => {
     const doc = (name: string) => readFileSync(fileURLToPath(new URL(`../../../docs/${name}`, import.meta.url)), 'utf8');
     expect(doc('glossary.md')).toContain('template provider');
     const methodology = doc('methodology.md');
-    const text = agentGuide({ origin: 'https://example.org' });
+    const text = agentReference({ origin: 'https://example.org' });
     const sections = [...text.matchAll(/[Mm]ethodology, "([^"]+)"/g)].map(m => m[1]);
     expect(new Set(sections)).toEqual(new Set([
       'Clocks', 'Kinds of values', 'Blocks', 'Forks', 'Template providers', 'Pools excluded from the live site',
@@ -186,7 +186,7 @@ describe('agentGuide', () => {
   });
 
   it('puts the rules for an answer first, where a summarising fetch tool keeps them', () => {
-    const text = agentGuide({ origin: 'https://example.org' });
+    const text = agentReference({ origin: 'https://example.org' });
     const at = (heading: string) => { const i = text.indexOf(`\n## ${heading}\n`); expect(i, heading).toBeGreaterThan(0); return i; };
     expect(at('Rules for every answer')).toBeLessThan(at('What the data is'));
     expect(at('What the data cannot show')).toBeLessThan(at('Small routes'));
@@ -202,7 +202,7 @@ describe('agentGuide', () => {
   });
 
   it('states the limits an answer must respect, and links the methodology and glossary', () => {
-    const text = agentGuide({ origin: 'https://example.org' });
+    const text = agentReference({ origin: 'https://example.org' });
     expect(text).toContain('A template does not list its transactions');
     expect(text).toContain('Identical transaction sets show a shared template provider and nothing more');
     expect(text).toContain('Two feeds in one group need not share sets with each other directly');
@@ -218,8 +218,32 @@ async function loadRoute(getHighestBlock: () => Promise<{ height: number } | nul
   vi.doMock('../db/blocks', () => ({ getHighestBlock: highest }));
   vi.doMock('../forksShare', () => ({ siteOrigin: async () => origin }));
   const route = await import('../../app/llms.txt/route');
-  return { route, highest };
+  const guide = await import('../../app/llms/guide/route');
+  const section = await import('../../app/llms/guide/[section]/route');
+  const get = (s: string) => section.GET(new Request(`http://x/llms/guide/${s}`), { params: Promise.resolve({ section: s }) });
+  return { route, guide, get, highest };
 }
+
+describe('the short guide (/llms.txt)', () => {
+  const text = agentGuide({ origin: 'https://example.org/', tipHeight: 979045 });
+  it('is short enough that a summarising tool keeps it whole', () => {
+    expect(text.length).toBeLessThan(8_000);
+  });
+  it('has the setup check, the answer shape with a figure, the rules, where to start, and every reference section', () => {
+    expect(text).toContain('fetch https://example.org/api/blocks?n=1');
+    expect(text).toContain('add example.org under Settings > Capabilities (allowed domains)');
+    expect(text).toContain('Every answer has at least one figure you draw');
+    expect(text).toContain('## Limits');
+    expect(text).toContain('## References');
+    expect(text).toContain('Dig past the summary');
+    expect(text).toContain('one template provider serves these feeds');
+    expect(text).toContain('| One fork episode, feed by feed | https://example.org/llms/forks/<height> |');
+    for (const s of ['small-routes', 'worked-examples', 'what-the-data-cannot-show', 'writing-the-answer']) {
+      expect(text).toContain(`https://example.org/llms/guide/${s}`);
+    }
+    expect(text).not.toContain('/llms/guide/introduction');
+  });
+});
 
 describe('GET /llms.txt', () => {
   afterEach(() => {
@@ -235,7 +259,8 @@ describe('GET /llms.txt', () => {
     expect(res.headers.get('content-type')).toBe('text/plain; charset=utf-8');
     expect(res.headers.get('cache-control')).toBe('public, max-age=300');
     const text = await res.text();
-    expect(text).toContain('https://example.org/api/analysis-data?height=979045');
+    expect(text).toContain('The active chain\'s tip was height 979,045');
+    expect(text).toContain('https://example.org/llms/height/979045');
     expect(text).not.toContain('internal:3000');
     await route.GET(new Request('http://internal:3000/llms.txt'));
     expect(highest).toHaveBeenCalledTimes(1);
@@ -247,14 +272,30 @@ describe('GET /llms.txt', () => {
       const { route } = await loadRoute(read);
       const res = await route.GET(new Request('http://localhost:3000/llms.txt'));
       expect(res.status).toBe(200);
-      expect(await res.text()).toContain('http://localhost:3000/api/mining-notify?height=HEIGHT');
+      expect(await res.text()).toContain('Read the tip from http://localhost:3000/api/blocks?n=1');
       error.mockRestore();
     }
   });
 
   it('uses the configured stream endpoint', async () => {
     vi.stubEnv('STREAM_ENDPOINT', 'https://stream.example.org/api/stream');
-    const { route } = await loadRoute(async () => null, new URL('https://example.org'));
-    expect(await (await route.GET(new Request('http://x/llms.txt'))).text()).toContain('| https://stream.example.org/api/stream |');
+    const { get } = await loadRoute(async () => null, new URL('https://example.org'));
+    expect(await (await get('all')).text()).toContain('| https://stream.example.org/api/stream |');
+  });
+
+  it('serves the reference by section: an index, each section, all of it, and a 404 that lists them', async () => {
+    const { guide, get } = await loadRoute(async () => ({ height: 979045 }), new URL('https://example.org'));
+    const index = await (await guide.GET(new Request('http://x/llms/guide'))).text();
+    expect(index).toContain('https://example.org/llms/guide/small-routes');
+    expect(index).toContain('https://example.org/llms/guide/all');
+    const routes = await (await get('small-routes')).text();
+    expect(routes.startsWith('## Small routes')).toBe(true);
+    expect(routes).toContain('https://example.org/api/block-template-matches?height=979045');
+    expect(routes).not.toContain('## Worked examples');
+    // the answer skeleton's headings are inside a code fence: not sections of their own
+    expect(index).not.toMatch(/\/llms\/guide\/(limits|references) /);
+    const missing = await get('nope');
+    expect(missing.status).toBe(404);
+    expect(await missing.text()).toContain('https://example.org/llms/guide/writing-the-answer');
   });
 });

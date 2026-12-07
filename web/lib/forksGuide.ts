@@ -10,6 +10,7 @@
  * no intent and no operator is stated.
  */
 import { DOCS_RAW_URL } from "./agentGuide";
+import { answerHeader } from "./llmsAnswer";
 import { isInvalid } from "./forkRaces";
 import { pagePath, type ShareKind } from "./forksPath";
 import type { Episode } from "./unknownParents";
@@ -123,6 +124,7 @@ export function forksGuide({ origin, episodes, tipHeight, fromHeight, generatedA
   const out: string[] = [];
 
   out.push("# Forks and invalid work: templates built on something other than the chain's best block", "");
+  out.push(answerHeader(base, "for example every episode of invalid work on a block-height axis, from the Chart data table at the end", `Go deeper: each episode's story, feed by feed, is at ${base}/llms/forks/<height>.`), "");
   out.push("> stratum.work records the block templates Bitcoin mining pools send their miners. Almost always every pool builds on the same block, the active chain's newest. This page lists the exceptions: work that could never have become a valid block, and forks, where pools built on another block for a while. Plain text for AI agents: every number can be quoted as written.", "");
   out.push(generatedAt !== null && tipHeight !== null
     ? `Computed ${utc(generatedAt)} (\`generated_at\` ${generatedAt}) at tip height ${num(tipHeight)} (\`tip_height\` ${tipHeight}), over all history${fromHeight !== null ? ` from height ${num(fromHeight)}` : ""}. Cite the pages linked below; this page is ${base}/llms/forks.`

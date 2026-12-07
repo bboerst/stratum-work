@@ -8,9 +8,11 @@ needs), or download them. No database access, and no per-client limit like the A
 The words follow the [glossary](docs/glossary.md) (feed, pool, template provider, episode); what each value is and
 how it is measured is in [docs/methodology.md](docs/methodology.md).
 
-**Where:** the files are published under one base URL, given in [`/llms.txt`](https://stratum.work/llms.txt) once
-they are live. Examples below write it as `$BASE`. The same layout comes out of the exporter locally
-([below](#making-the-files)), so `$BASE` can also be a directory.
+**Where:** `https://data.stratum.work` (written `$BASE` below), served over HTTPS with no key and no per-client
+budget like the API's per-height routes. The site itself is on `stratum.work`, so a client with an allowlist (an AI
+assistant's allowed domains, a proxy) needs **both domains, `stratum.work` and `data.stratum.work`**, as two exact
+entries. The same layout comes out of the exporter locally ([below](#making-the-files)), so `$BASE` can also be a
+directory.
 
 ## Layout
 
@@ -96,11 +98,12 @@ chain's block, as episodes, one per parent ([rules](docs/methodology.md#forks)).
 
 | Column | What |
 |---|---|
-| `parent`, `height`, `heights` | the parent built on (display order), the episode's height and every height its templates carried |
+| `parent`, `height`, `heights` | the parent built on (display order), the episode's height and every height its templates carried. For `other_chain` these are another chain's heights (e.g. 6,976,415); place an episode on Bitcoin's heights at `tip_at_first + 1`, as the site does |
 | `kind` | `stale` (a recorded stale block); for a parent we never recorded, inferred: `bitcoin_block`, `never_appeared`, `other_chain`, `invalid_parent`, `undetermined`; `invalid_coinbase` (a finding with no fork at its height) |
 | `first_received`, `last_received`, `duration_ms`, `templates`, `pools` | the episode's span and size (exact copies on a pool's connections count once) |
 | `auxpow_templates`, `auxpow_share` | templates carrying a merge-mining commitment (null for a stale parent) |
-| `tip_at_first`, `tip_at_last`, `tip_offset`, `nbits`, `bitcoin_bits`, `bitcoin_difficulty`, `pow_ok`, `pow_bits`, `in_stale_blocks`, `stale_block_*` | the facts the kind is inferred from |
+| `tip_at_first`, `tip_at_last` | our node's tip when the episode's first and last templates arrived |
+| `tip_offset`, `nbits`, `bitcoin_bits`, `bitcoin_difficulty`, `pow_ok`, `pow_bits`, `in_stale_blocks`, `stale_block_*` | the facts the kind is inferred from |
 | `invalid_coinbase` | the invalid-coinbase finding at the height (JSON), if any |
 | `providers`, `provider_groups` | template providers among the episode's pools in the epoch it began in (null before that epoch is counted) |
 
@@ -127,7 +130,7 @@ DuckDB, from its CLI or Python (`pip install duckdb`; these were run with DuckDB
 web directory); `index.json` has them all.
 
 ```sql
-SET VARIABLE base = 'https://…';   -- $BASE (or a local directory)
+SET VARIABLE base = 'https://data.stratum.work';   -- $BASE (or a local directory)
 
 -- Blocks by pool in one difficulty epoch
 SELECT pool, count(*) AS blocks
@@ -155,12 +158,14 @@ SELECT feed_a, pool_a, feed_b, pool_b, sum(shared) AS shared
  GROUP BY ALL ORDER BY shared DESC LIMIT 10;
 ```
 
-Several epochs: build the file list from `index.json` (Python):
+Several epochs: build the file list from `index.json` (Python, runs as written):
 
 ```python
 import duckdb, json, urllib.request
-base = "https://…"                                  # $BASE
-index = json.load(urllib.request.urlopen(f"{base}/index.json"))
+
+base = "https://data.stratum.work"                 # $BASE
+with urllib.request.urlopen(f"{base}/index.json") as r:
+    index = json.load(r)
 files = [f"{base}/{f['path']}" for f in index["tables"]["blocks"]["files"] if f["epoch"] >= 478]
 duckdb.sql(f"""SELECT height // 2016 AS epoch, count(*) FILTER (WHERE seen_at IS NOT NULL) AS with_arrival,
                       count(*) AS blocks

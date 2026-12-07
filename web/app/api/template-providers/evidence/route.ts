@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 // Relative imports so the route can be unit-tested (lib/__tests__/providersEvidenceRoute.test.ts)
 import { enableHistoricalData } from "../../../../lib/db/blocks";
 import { getEvidence, parseEpoch } from "../../../../lib/providersEvidence";
+import { providersReadMe } from "../../../../lib/providersReadMe";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,7 @@ export const dynamic = "force-dynamic";
  *   GET /api/template-providers/evidence[?epoch=<N>|current|last]
  *       epoch: a difficulty epoch's number (its first height / 2,016), `current` (the epoch our tip is in: provisional)
  *       or `last` (the one before it, the last full epoch: the default).
- *       { epoch, first_height, last_height, heights_counted (of 2,016), blocks (the epoch's blocks on the active
+ *       { read_me (how to read and word it: lib/providersReadMe.ts), epoch, first_height, last_height, heights_counted (of 2,016), blocks (the epoch's blocks on the active
  *         chain), complete (every height counted and every block stored: final), first_block_ms, last_block_ms,
  *         tip_height, generated_at (ms: when it was computed, not when it was served), share_min, sets_min (the rule),
  *         nodes: [{ feed, pool (the pool its templates pay; null: unidentified), sets, templates, provider }],
@@ -49,7 +50,7 @@ export async function GET(request: Request) {
     }
     // an epoch by number that is complete won't change; "last" and "current" move on with the tip
     const maxAge = typeof selector === "number" && evidence.complete ? 3600 : 60;
-    return NextResponse.json(evidence, { headers: { "Cache-Control": `public, max-age=${maxAge}` } });
+    return NextResponse.json({ read_me: providersReadMe(request.url), ...evidence }, { headers: { "Cache-Control": `public, max-age=${maxAge}` } });
   } catch (error: unknown) {
     // the tables aren't there yet (the web deployed before the migration): nothing counted, like an empty table
     if ((error as { code?: string })?.code === "42P01") {

@@ -152,7 +152,7 @@ Read the first two before anything else about one block or height, and the next 
 | ${digestText} | One height in sentences and short tables: what departs from the 20 heights before (or "Nothing"), the block and the feeds that carried its exact transaction set, per feed counts and first templates, feeds with identical sets, forks, and the routine observations last. \`last\` is the tip. Methodology, "Height digest" | about 10 KB |
 | ${digestJson} | The same digest as JSON (fields below). \`height=last\` is the tip | 10 to 13 KB |
 | ${base}/llms/providers | For the last full epoch and the current one, in sentences and tables: each template provider with the feeds it serves, the pool each feed's templates pay and the blocks counted for it; the sets two feeds both received; feeds whose templates pay another pool; the strongest overlaps between feeds under different providers; what the page can't show. Methodology, "Template providers" | about 15 KB |
-| ${base}/api/template-providers/evidence?epoch=last | The same evidence as JSON for one epoch (fields below): \`epoch=last\` (the last full one, the default), \`current\`, or an epoch's number | 7 to 9 KB |
+| ${base}/api/template-providers/evidence?epoch=last | The same evidence as JSON for one epoch (fields below): \`epoch=last\` (the last full one, the default), \`current\`, or an epoch's number | 8 to 10 KB |
 | ${base}/api/blocks?n=20 | \`blocks\`: the latest blocks, newest first, each with the pool that mined it (\`mining_pool\`, and how it was identified), header time, size, transaction count and findings (\`analysis.flags\`; absent when there are none). Older ones: \`&before=<height>\` (that height included); one block: \`?height=<height>&n=1\` (without \`n=1\`, the blocks around it) | 1 KB a block |
 | ${base}/api/block-template-matches?height=${h} | Which stored templates the block at a height was built from (fields below). Methodology, "Blocks" | under 3 KB |
 | ${base}/api/block-pool-first-seen?height=${h} | When each feed's first template for a height arrived: \`firstSeenTimestamp\` (hex nanoseconds since 1970, as received), \`firstSeenLatencyMs\` (that connection's latency estimate, not subtracted) and \`reliable\` (the feed also had a template at the height before, so its collector was connected when this height began). Above the tip, excluded feeds are left out | about 3 KB |
@@ -180,6 +180,8 @@ Each web process computes its own summaries, every few minutes, so two reads of 
 ### Reading /api/template-providers
 
 The route counts **blocks**, per template provider. Methodology, "Template providers", has the rules.
+
+- \`read_me\` (first, in this route and the evidence route): the rules below in four lines, so a tool that summarises the JSON keeps them.
 
 - \`columns\`: one entry per difficulty epoch (\`label\` is the epoch's first height, \`title\` its range and dates), then \`now\` (the last 144 blocks). \`range\` only limits these. The entry before \`now\` is the current epoch so far (its \`title\` says so, and \`tot\` is under 2,016): treat it as provisional. The last full epoch is the one before it.
 - \`pies\`: trailing windows (the last 144, 2,016, 12,096 and 52,416 blocks, and all), each from \`from_height\` to \`to_height\` (the tip), both included. Each block is counted with its own epoch's grouping, so a pie mixes epochs: use \`columns\` to say what was true in one epoch.

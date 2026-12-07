@@ -51,8 +51,11 @@ describe('/api/template-providers/evidence', () => {
       blocks: 2016, complete: true, tip_height: TIP, share_min: 0.8, sets_min: 5, pair_fields: ['a', 'b', 'shared', 'share'] });
     expect(typeof last.body.generated_at).toBe('number');
     expect(Object.keys(last.body).sort()).toEqual(['blocks', 'complete', 'epoch', 'first_block_ms', 'first_height', 'generated_at',
-      'heights_counted', 'last_block_ms', 'last_height', 'nodes', 'other_blocks', 'pair_fields', 'pairs', 'providers', 'sets_min',
+      'heights_counted', 'last_block_ms', 'last_height', 'nodes', 'other_blocks', 'pair_fields', 'pairs', 'providers', 'read_me', 'sets_min',
       'share_min', 'tip_height']);
+    // read_me comes first, so a tool that summarises the JSON keeps it
+    expect(Object.keys(last.body)[0]).toBe('read_me');
+    expect(last.body.read_me.join(' ')).toMatch(/\/llms\/providers/);
     expect((await get('?epoch=last')).body).toEqual(last.body);
     expect((await get(`?epoch=${E}`)).body).toEqual(last.body);
     const current = await get('?epoch=current');

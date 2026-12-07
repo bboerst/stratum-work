@@ -74,6 +74,8 @@ describe('/api/template-providers', () => {
     const all = (await get()).body;
     expect(all.columns).toHaveLength(31);
     expect(all.range).toBe('all');
+    expect(Object.keys(all)[0]).toBe('read_me');
+    expect(all.read_me.join(' ')).toMatch(/not templates or blocks it built/);
     const six = (await get('?range=6e')).body;
     expect(six.columns.map((c: { label: string }) => c.label)).toEqual([...all.columns.slice(24, 30).map((c: { label: string }) => c.label), 'now']);
     expect(six.pies).toEqual(all.pies);

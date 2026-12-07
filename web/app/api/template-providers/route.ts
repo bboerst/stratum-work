@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 // Relative imports so the route can be unit-tested (lib/__tests__/pgTemplateProviders.test.ts)
 import { enableHistoricalData } from "../../../lib/db/blocks";
 import { getProvidersSummary } from "../../../lib/providersSummary";
+import { providersReadMe } from "../../../lib/providersReadMe";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +11,7 @@ export const dynamic = "force-dynamic";
  * providers"), derived at read time from the backend's per-height transaction-set counts.
  *
  *   GET /api/template-providers[?range=6e|26e|all]
- *       { columns (one per counted difficulty epoch, oldest first, then "now" = the last 144 blocks), pies (the last
+ *       { read_me (how to read and word it: lib/providersReadMe.ts), columns (one per counted difficulty epoch, oldest first, then "now" = the last 144 blocks), pies (the last
  *       144 / 2,016 / 12,096 / 52,416 blocks and All), legend, tip_height, from_height, heights_counted, range,
  *       generated_at (ms) }. range narrows the columns to the last 6 or 26 epochs (default all); pies, colours and
  *       legend don't change with it.
@@ -37,7 +38,7 @@ export async function GET(request: Request) {
     // the epoch columns, then "now" (always last)
     const columns = epochs === null ? summary.columns
       : [...summary.columns.slice(0, -1).slice(-epochs), ...summary.columns.slice(-1)];
-    return NextResponse.json({ ...summary, columns, range, generated_at: at },
+    return NextResponse.json({ read_me: providersReadMe(request.url), ...summary, columns, range, generated_at: at },
       { headers: { "Cache-Control": "public, max-age=60" } });
   } catch (error: unknown) {
     // the tables aren't there yet (the web deployed before the migration): nothing counted, like an empty table

@@ -39,6 +39,29 @@ describe('agentGuide', () => {
     }
   });
 
+  it('sends a question about template providers to the evidence, as text first', () => {
+    const text = agentGuide({ origin: 'https://example.org', tipHeight: 979045 });
+    expect(existsSync(fileURLToPath(new URL('../../app/api/template-providers/evidence/route.ts', import.meta.url)))).toBe(true);
+    expect(existsSync(fileURLToPath(new URL('../../app/llms/providers/route.ts', import.meta.url)))).toBe(true);
+    // named at the top, text before JSON
+    const top = text.slice(0, text.indexOf('\n## Rules for every answer\n'));
+    expect(top).toContain('**Which feeds share a template provider? Start here:** https://example.org/llms/providers (text');
+    expect(top.indexOf('/llms/providers')).toBeLessThan(top.indexOf('/api/template-providers/evidence'));
+    // small routes: right after the digest's two rows
+    const small = text.slice(text.indexOf('\n## Small routes\n'), text.indexOf('\n## Per-height routes (large)\n'));
+    const rows = small.split('\n').filter(l => l.startsWith('| https://'));
+    expect(rows[2]).toMatch(/^\| https:\/\/example\.org\/llms\/providers \|/);
+    expect(rows[3]).toMatch(/^\| https:\/\/example\.org\/api\/template-providers\/evidence\?epoch=last \|/);
+    // the pair counts are served now, and the fields are described
+    expect(text).not.toContain('stored but not served yet');
+    expect(text).not.toContain('No route maps a feed');
+    expect(text).toContain('/api/template-providers/evidence (its `nodes`)');
+    expect(text).toContain('### Reading /api/template-providers/evidence');
+    // the worked example starts with the evidence
+    const ex = text.slice(text.indexOf('### "Which pools might have a relationship?"'));
+    expect(ex.split('\n')[2]).toContain('1. GET https://example.org/llms/providers');
+  });
+
   it('points at the configured stream, on this origin or another host', () => {
     expect(agentGuide({ origin: 'https://example.org' })).toContain('| https://example.org/api/stream |');
     expect(agentGuide({ origin: 'https://example.org', streamEndpoint: 'https://stream.example.org/api/stream' }))
@@ -139,13 +162,6 @@ describe('agentGuide', () => {
     expect(text).toContain('https://example.org/api/blocks?n=1 first, and give its height and block hash');
     expect(at('Routine, not a finding')).toBeLessThan(at('Small routes'));
     expect(text).toContain('**Feeds share the same first transaction.**');
-
-    // the template providers' evidence is served: both routes are named, and nothing says it isn't
-    expect(text).toContain('| https://example.org/llms/providers |');
-    expect(text).toContain('| https://example.org/api/template-providers/evidence?epoch=last |');
-    expect(text).toContain('### Reading /api/template-providers/evidence');
-    expect(text).not.toContain('not served yet');
-    expect(text).not.toContain('No route maps a feed');
   });
 
   it('states the limits an answer must respect, and links the methodology and glossary', () => {

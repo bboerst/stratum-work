@@ -139,6 +139,13 @@ describe('agentGuide', () => {
     expect(text).toContain('https://example.org/api/blocks?n=1 first, and give its height and block hash');
     expect(at('Routine, not a finding')).toBeLessThan(at('Small routes'));
     expect(text).toContain('**Feeds share the same first transaction.**');
+
+    // the template providers' evidence is served: both routes are named, and nothing says it isn't
+    expect(text).toContain('| https://example.org/llms/providers |');
+    expect(text).toContain('| https://example.org/api/template-providers/evidence?epoch=last |');
+    expect(text).toContain('### Reading /api/template-providers/evidence');
+    expect(text).not.toContain('not served yet');
+    expect(text).not.toContain('No route maps a feed');
   });
 
   it('states the limits an answer must respect, and links the methodology and glossary', () => {

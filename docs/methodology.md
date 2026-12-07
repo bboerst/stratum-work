@@ -606,9 +606,11 @@ Bitcoin block at h − 1 that we know. Templates for other chains and work on pa
   smaller node's sets, and each has at least 5.
 - **Providers.** The providers are the connected components of these links: every pair at or above the bar is a link.
   Nodes on one provider overlap almost completely. Solo pools, which build their own templates, match each other on a
-  few tenths of a percent of their sets, and no pair of them has reached 5% in any epoch. Some feeds under different
-  providers overlap more, 10-30% of the smaller one's sets in an epoch: far below the bar, and what such an overlap
-  means is not settled. `/llms/providers` lists the strongest of them.
+  few tenths of a percent of their sets, and no pair of them has reached 5% in any epoch. Feeds under different
+  providers can overlap more: in most epochs the strongest such pair is under a quarter of the smaller feed's sets,
+  but in some (epoch 484) several are between 30% and 80%. What such an overlap means is not settled; a feed that
+  switches provider within the epoch (below) is one way to get it. `/api/template-providers/evidence` serves every
+  pair, and `/llms/providers` lists the strongest.
 - **A feed that switches provider within an epoch** may join neither side, join one side, or link both into one
   provider, depending on how its sets fall on each side of the switch. In a pre-registered check, 21 such switches
   joined neither side 17 times and one side twice, and none linked two providers itself. Found afterwards, not

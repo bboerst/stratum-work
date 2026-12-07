@@ -245,7 +245,8 @@ export class Fixture {
     const tip = this.tipAt(nowS), current = Math.floor(tip / 2016);
     const fmt = (h: number) => h.toLocaleString("en-US");
     const name = (k: number) => this.pools[k % this.opts.pools].name;
-    const column = (label: string, title: string, tot: number) => {
+    // gap: the second pool's templates weren't collected that epoch (its blocks are "not on our feeds", drawn outlined)
+    const column = (label: string, title: string, tot: number, gap = false) => {
       const weights = Array.from({ length: 14 }, (_, k) => (0.8 + 0.4 * r()) / (k + 1.5));
       const sum = weights.reduce((a, b) => a + b, 0);
       const groups = weights.map((w, k) => {
@@ -255,20 +256,23 @@ export class Fixture {
           name: name(k) + (payers.length > 1 ? ` +${payers.length - 1}` : ""), n: Math.floor((tot * 0.94 * w) / sum),
           colour: palette[k] ?? "#5d5c57", hatched: payers.length > 1, pools: payers, payers, feeds, kind: "producer", creators: [], via: [],
         };
-      }).sort((a, b) => b.n - a.n);
+      });
+      const missed = gap ? groups.splice(1, 1)[0].n : 0;
+      groups.sort((a, b) => b.n - a.n);
       const miner = Math.floor(tot * 0.03);
       const rest = tot - miner - groups.reduce((a, g) => a + g.n, 0);
+      const via: [string, number][] = missed ? [[name(1), missed], [name(29), rest - missed]] : [[name(29), rest]];
       return { label, title, tot, groups: [
         ...groups,
         { name: "Miner-built", n: miner, colour: "#facc15", hatched: false, pools: ["Miner-built templates"], payers: [], feeds: [], kind: "miner",
           creators: Array.from({ length: 12 }, (_, i) => [`Miner ${i + 1}`, 12 - i]), via: [[name(9), miner]] },
-        { name: "not on our feeds", n: rest, colour: "#2a2a28", hatched: false, pools: ["not on our feeds"], payers: [], feeds: [], kind: "other", creators: [], via: [] },
+        { name: "not on our feeds", n: rest, colour: "#2a2a28", hatched: false, pools: ["not on our feeds"], payers: [], feeds: [], kind: "other", creators: [], via },
       ] };
     };
     const day = (h: number) => new Date((nowS - (tip - h) * BLOCK_SECONDS) * 1000).toISOString().slice(0, 10);
     const epochs = Array.from({ length: 66 }, (_, i) => {
       const lo = (current - 65 + i) * 2016, hi = lo + 2015, last = Math.min(hi, tip);
-      return column(fmt(lo), `blocks ${fmt(lo)}–${fmt(hi)}${last < hi ? ` (to ${fmt(last)} so far)` : ""}, ${day(lo)} to ${day(last)}`, last - lo + 1);
+      return column(fmt(lo), `blocks ${fmt(lo)}–${fmt(hi)}${last < hi ? ` (to ${fmt(last)} so far)` : ""}, ${day(lo)} to ${day(last)}`, last - lo + 1, i < 8);
     });
     const keep = range === "6e" ? 6 : range === "26e" ? 26 : epochs.length;
     const now = column("now", "last 144 blocks", 144);

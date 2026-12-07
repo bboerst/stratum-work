@@ -9,7 +9,7 @@ import { GREY, MINER_COLOUR, OTHER_COLOUR, PALETTE, type TemplateGroup } from '.
 import {
   CARD_FEED_CHARS, CARD_NAME_CHARS, CARD_ROWS, PROVIDERS_DESCRIPTION, chartLegend, columnSegments, creatorList, epochColumns,
   epochDates, epochDescription, epochDetail, epochFirst, epochHeights, epochPath, epochTitle, lastFullEpoch, looksLikeAddress,
-  parseProvidersHeight, pct, providersCard, rangeOfEpoch, type EpochColumn,
+  CARD_REST_CHARS, parseProvidersHeight, pct, poolColours, providersCard, rangeOfEpoch, UNCOLLECTED_LABEL, UNPLACED_LABEL, type EpochColumn,
 } from '../providersPage';
 import { ADDRESS_NAME, FIRST, TIP, summary } from './providersFixture';
 
@@ -203,5 +203,68 @@ describe('the preview card', () => {
     expect(m.rows[0].name.length).toBeLessThanOrEqual(CARD_NAME_CHARS);
     expect(m.rows[0].feeds.length).toBeLessThanOrEqual(CARD_FEED_CHARS);
     expect(m.rows[0].feeds).toMatch(/ \+\d+$/);
+  });
+});
+
+describe('templates not collected', () => {
+  // Pool C has a colour (it is a provider in other epochs) but none of our feeds' templates paid it in this one: its
+  // blocks are "not on our feeds", with Pool X and Pool Y, which have no colour
+  const legend = [{ name: 'Pool A', colour: PALETTE[0] }, { name: 'Pool C', colour: PALETTE[1] }, { name: 'Pool B', colour: PALETTE[2] },
+    { name: 'miner-built templates', colour: MINER_COLOUR }, { name: 'others', colour: GREY }];
+  const colours = poolColours(legend);
+  const c = column([
+    group({ name: 'Pool A', n: 50, colour: PALETTE[0] }), group({ name: 'Pool B', n: 20, colour: PALETTE[2] }),
+    group({ name: 'not on our feeds', n: 40, kind: 'other', colour: OTHER_COLOUR, feeds: [], payers: [], via: [['Pool C', 30], ['Pool X', 8], ['Pool Y', 2]] }),
+    group({ name: 'unidentified', n: 2, kind: 'other', colour: OTHER_COLOUR, feeds: [], payers: [] }),
+  ]);
+
+  it('the colours follow the legend\'s pools, palette colours only', () => {
+    expect([...colours]).toEqual([['Pool A', PALETTE[0]], ['Pool C', PALETTE[1]], ['Pool B', PALETTE[2]]]);
+  });
+
+  it('draws a pool with a colour outlined where its colour sits in the stack; the rest stays one band; the total holds', () => {
+    expect(columnSegments(c, colours).map(s => [s.kind, s.colour, s.n, s.pool ?? null])).toEqual([
+      ['provider', PALETTE[0], 50, null], ['uncollected', PALETTE[1], 30, 'Pool C'], ['provider', PALETTE[2], 20, null],
+      ['unplaced', OTHER_COLOUR, 12, null],
+    ]);
+    expect(columnSegments(c, colours).reduce((s, x) => s + x.n, 0)).toBe(c.blocks);
+    // without the colours (or for a pool without one) nothing changes
+    expect(columnSegments(c).map(s => [s.kind, s.n])).toEqual([['provider', 50], ['provider', 20], ['unplaced', 42]]);
+  });
+
+  it('names the outlined colour by its pool and adds one entry for the outline', () => {
+    expect(chartLegend([c], legend).map(l => [l.kind, l.name])).toEqual([
+      ['provider', 'Pool A'], ['provider', 'Pool C'], ['provider', 'Pool B'], ['uncollected', UNCOLLECTED_LABEL], ['unplaced', UNPLACED_LABEL],
+    ]);
+  });
+
+  it('lists the pool after the providers, never as one; "not on our feeds" keeps the other pools', () => {
+    const d = epochDetail(c, colours);
+    expect(d.rows.map(r => [r.kind, r.name, r.blocks])).toEqual([
+      ['producer', 'Pool A', 50], ['producer', 'Pool B', 20], ['uncollected', 'Pool C', 30], ['other', 'not on our feeds', 10], ['other', 'unidentified', 2],
+    ]);
+    expect(d.rows[2]).toMatchObject({ feeds: [], pays: [], colour: PALETTE[1], share: pct(30, 112) });
+    expect(d.rows[3].others).toBe('Pool X 8, Pool Y 2');
+    expect(d.rows[4].others).toBeNull();
+    expect([d.providers, d.feeds, d.shared]).toEqual([2, 2, 0]);
+    expect(d.rows.reduce((s, r) => s + r.blocks, 0)).toBe(c.blocks);
+  });
+
+  it('the card: the pool outlined in the bar and named in the rest line, not as a provider row', () => {
+    const m = providersCard(c, true, colours);
+    expect(m.rows.map(r => r.name)).toEqual(['Pool A', 'Pool B']);
+    expect(m.bar.map(s => s.kind)).toEqual(['provider', 'uncollected', 'provider', 'unplaced']);
+    expect(m.rest).toBe(`Pool C (${UNCOLLECTED_LABEL}) 26.8% · not on our feeds 8.9% · unidentified 1.8%`);
+  });
+
+  it('gives a rest line too long for one line the last row\'s room', () => {
+    const many = Array.from({ length: 12 }, (_, i) => group({ name: `Pool ${String.fromCharCode(65 + i)}`, n: 120 - i * 10 }));
+    const gap = group({ name: 'not on our feeds', n: 300, kind: 'other', colour: OTHER_COLOUR, feeds: [], payers: [], via: [['Pool C', 290], ['Pool X', 10]] });
+    const wide = column([...many.filter(g => g.name !== 'Pool C'), gap, group({ name: 'unidentified', n: 5, kind: 'other', colour: OTHER_COLOUR })]);
+    const m = providersCard(wide, true, colours);
+    expect(m.rows).toHaveLength(CARD_ROWS - 1);
+    expect(m.rest.length).toBeGreaterThan(CARD_REST_CHARS);
+    expect(m.rest).toMatch(/^4 more providers .* Pool C \(templates not collected\) /);
+    expect(providersCard(column(many), true, colours).rows).toHaveLength(CARD_ROWS);   // nothing to name: all 8 rows
   });
 });

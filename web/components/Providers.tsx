@@ -6,7 +6,8 @@ import { fmtInt } from "@/lib/forksPath";
 import type { TemplateProviders } from "@/lib/templateProviders";
 import {
   DEFAULT_PROVIDERS_RANGE, PROVIDER_RANGES, chartLegend, columnSegments, epochColumns, epochDates, epochDetail, epochHeights,
-  epochPath, lastFullEpoch, pct, plural, rangeOfEpoch, type EpochColumn, type ProviderRow, type ProvidersRange, type SegmentKind,
+  epochPath, lastFullEpoch, plural, poolColours, rangeOfEpoch, type EpochColumn, type PoolColours, type ProviderRow,
+  type ProvidersRange, type SegmentKind,
 } from "@/lib/providersPage";
 
 /**
@@ -28,13 +29,20 @@ const RANGE_TEXT: Record<ProvidersRange, string> = { "6e": "last 12,096 blocks",
 type Api = TemplateProviders & { range?: string; generated_at?: number };
 type Loaded = { data: Api } | { missing: true } | { error: string };
 
-// A provider whose templates pay several pools is hatched, here and in the API (`hatched`).
+// A provider whose templates pay several pools is hatched, here and in the API (`hatched`). A pool's blocks whose
+// templates we didn't collect are outlined in its colour (no provider: we can't see who built them).
 const HATCH = "repeating-linear-gradient(135deg, transparent 0 3px, rgba(0,0,0,0.3) 3px 5px)";
-const paint = (colour: string, kind: SegmentKind | ProviderRow["kind"], hatched: boolean): React.CSSProperties =>
-  kind === "unplaced" || kind === "other" ? {} : { backgroundColor: colour, backgroundImage: hatched ? HATCH : undefined };
-const unplacedClass = (kind: SegmentKind | ProviderRow["kind"]) => (kind === "unplaced" || kind === "other" ? "bg-foreground/15" : "");
+type Kind = SegmentKind | ProviderRow["kind"];
+const paint = (colour: string, kind: Kind, hatched: boolean): React.CSSProperties =>
+  kind === "unplaced" || kind === "other" ? {}
+    : kind === "uncollected" ? { backgroundColor: `${colour}2e`, boxShadow: `inset 0 0 0 1.5px ${colour}` }
+      : { backgroundColor: colour, backgroundImage: hatched ? HATCH : undefined };
+const unplacedClass = (kind: Kind) => (kind === "unplaced" || kind === "other" ? "bg-foreground/15" : "");
+const UNCOLLECTED_HINT = "Templates not collected: none of our feeds' templates paid this pool in this epoch, so its template provider is unknown.";
 
-function Swatch({ colour, kind, hatched }: { colour: string; kind: SegmentKind | ProviderRow["kind"]; hatched: boolean }) {
+function Swatch({ colour, kind, hatched, neutral = false }: { colour: string; kind: Kind; hatched: boolean; neutral?: boolean }) {
+  // neutral: the legend's one entry for the outline, in no pool's colour
+  if (neutral) return <span aria-hidden className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm border border-foreground/60 bg-foreground/10" />;
   return <span aria-hidden className={`inline-block h-2.5 w-2.5 shrink-0 rounded-sm ${unplacedClass(kind)}`} style={paint(colour, kind, hatched)} />;
 }
 
@@ -43,18 +51,20 @@ function EpochChart({ cols, legend, selected, onPick }: {
   cols: EpochColumn[]; legend: TemplateProviders["legend"]; selected: number | null; onPick: (first: number) => void;
 }) {
   const [hover, setHover] = useState<number | null>(null);
-  const stacks = useMemo(() => cols.map(c => columnSegments(c)), [cols]);
+  const colours = useMemo(() => poolColours(legend), [legend]);
+  const stacks = useMemo(() => cols.map(c => columnSegments(c, colours)), [cols, colours]);
   const items = useMemo(() => chartLegend(cols, legend), [cols, legend]);
   const hatched = stacks.some(s => s.some(x => x.hatched));
   const n = cols.length;
   const step = Math.ceil(n / 6);
   const tip = hover !== null ? cols[hover] : null;
+  const tipRows = useMemo(() => (tip ? epochDetail(tip, colours).rows : []), [tip, colours]);
   return (
     <section className="mb-8" aria-label="Block share per template provider, by difficulty epoch">
       <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
         {items.map(l => (
           <span key={l.key} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-            <Swatch colour={l.colour} kind={l.kind} hatched={false} />{l.name}
+            <Swatch colour={l.colour} kind={l.kind} hatched={false} neutral={l.kind === "uncollected"} />{l.name}
           </span>
         ))}
         {hatched && (
@@ -97,12 +107,12 @@ function EpochChart({ cols, legend, selected, onPick }: {
               <div className="mb-1.5 text-[11px] text-foreground/60">
                 {epochDates(tip.title)}{tip.complete ? "" : ` · ${fmtInt(tip.blocks)} of 2,016 blocks`}
               </div>
-              {tip.groups.map((g, k) => (
-                <div key={k} className="flex items-center gap-1.5 leading-5">
-                  <Swatch colour={g.colour} kind={g.kind} hatched={g.hatched} />
-                  <span className="min-w-0 flex-1 truncate">{g.name}</span>
-                  <span className="font-mono text-foreground/60">{fmtInt(g.n)}</span>
-                  <span className="w-11 text-right font-mono">{pct(g.n, tip.blocks)}</span>
+              {tipRows.map(r => (
+                <div key={r.key} className="flex items-center gap-1.5 leading-5">
+                  <Swatch colour={r.colour} kind={r.kind} hatched={r.hatched} />
+                  <span className="min-w-0 flex-1 truncate">{r.name}{r.kind === "uncollected" ? <span className="text-foreground/55"> · not collected</span> : null}</span>
+                  <span className="font-mono text-foreground/60">{fmtInt(r.blocks)}</span>
+                  <span className="w-11 text-right font-mono">{r.share}</span>
                 </div>
               ))}
             </div>
@@ -117,14 +127,14 @@ function EpochChart({ cols, legend, selected, onPick }: {
 const PROVIDER_HINT = "Modelled from identical transaction sets. The name is a label (the pool with the most blocks), not who runs it.";
 const NO_FEED_HINT = "No feed is listed here: a feed is listed under the provider of its largest part in the epoch.";
 const OTHER_TEXT: Record<string, string> = {
-  "not on our feeds": "pools we don't collect from",
+  "not on our feeds": "pools we didn't collect templates from",
   unidentified: "no pool identified in the coinbase",
 };
 
 function Row({ r }: { r: ProviderRow }) {
   return (
     <div role="row" className="grid grid-cols-1 gap-x-4 gap-y-1.5 border-b border-border/60 py-2.5 sm:grid-cols-[minmax(0,13rem)_minmax(0,12rem)_minmax(0,1fr)_minmax(0,1fr)] sm:items-start">
-      <div role="cell" className="flex min-w-0 items-center gap-2 text-sm" title={r.kind === "producer" ? PROVIDER_HINT : undefined}>
+      <div role="cell" className="flex min-w-0 items-center gap-2 text-sm" title={r.kind === "producer" ? PROVIDER_HINT : r.kind === "uncollected" ? UNCOLLECTED_HINT : undefined}>
         <Swatch colour={r.colour} kind={r.kind} hatched={r.hatched} />
         <span className="truncate font-medium">{r.name}</span>
       </div>
@@ -160,15 +170,23 @@ function Row({ r }: { r: ProviderRow }) {
             <p className="mt-1 break-words">Template creators, by blocks: {r.creators || "none named"}</p>
           </details>
         </div>
+      ) : r.kind === "uncollected" ? (
+        <div role="cell" className="min-w-0 pt-0.5 text-xs text-foreground/60 sm:col-span-2" title={UNCOLLECTED_HINT}>
+          templates not collected · its template provider is unknown
+        </div>
       ) : (
-        <div role="cell" className="min-w-0 pt-0.5 text-xs text-foreground/60 sm:col-span-2">{OTHER_TEXT[r.name] ?? ""}</div>
+        <div role="cell" className="min-w-0 pt-0.5 text-xs text-foreground/60 sm:col-span-2">
+          {OTHER_TEXT[r.name] ?? ""}{r.others ? `: ${r.others}` : ""}
+        </div>
       )}
     </div>
   );
 }
 
-function EpochDetail({ col, cols, isLastFull, onPick }: { col: EpochColumn; cols: EpochColumn[]; isLastFull: boolean; onPick: (first: number) => void }) {
-  const d = useMemo(() => epochDetail(col), [col]);
+function EpochDetail({ col, cols, colours, isLastFull, onPick }: {
+  col: EpochColumn; cols: EpochColumn[]; colours: PoolColours; isLastFull: boolean; onPick: (first: number) => void;
+}) {
+  const d = useMemo(() => epochDetail(col, colours), [col, colours]);
   const i = cols.indexOf(col);
   const step = (to: EpochColumn | undefined, label: string, Icon: typeof ChevronLeft) => (
     <button type="button" disabled={!to} onClick={() => to && onPick(to.first)} aria-label={label} title={label}
@@ -247,6 +265,7 @@ export default function Providers({ initial = null }: { initial?: { first: numbe
   const cols = useMemo(() => (data ? epochColumns(data) : []), [data]);
   const lastFull = useMemo(() => lastFullEpoch(cols), [cols]);
   const pickedCol = picked !== null ? cols.find(c => c.first === picked) ?? null : null;
+  const colours = useMemo(() => poolColours(data?.legend ?? []), [data]);
 
   // Keep the address on what's shown (shareable): history.replaceState, which Next.js keeps in step with its router.
   useEffect(() => {
@@ -287,12 +306,12 @@ export default function Providers({ initial = null }: { initial?: { first: numbe
       <>
         <EpochChart cols={cols} legend={data!.legend} selected={shownCol.first} onPick={pick} />
         {note && <p className="-mt-4 mb-4 text-xs text-foreground/60">{note}</p>}
-        <EpochDetail col={shownCol} cols={cols} isLastFull={shownCol === lastFull} onPick={pick} />
+        <EpochDetail col={shownCol} cols={cols} colours={colours} isLastFull={shownCol === lastFull} onPick={pick} />
         <ul className="mt-6 max-w-4xl list-disc space-y-1 pl-4 text-xs text-foreground/60">
           <li>Modelled, per epoch: feeds share a template provider when at least 80% of the smaller one&apos;s transaction sets are identical. Why they match isn&apos;t shown.</li>
           <li>A provider&apos;s name is a label: the pool with the most blocks among those its templates pay. It doesn&apos;t say who runs it.</li>
           <li>A feed alone under a provider shares it with no other feed we collect. A feed we don&apos;t collect could.</li>
-          <li>&ldquo;Not on our feeds&rdquo;: blocks of pools we don&apos;t collect from. A provider with no block in the epoch isn&apos;t listed.</li>
+          <li>&ldquo;Not on our feeds&rdquo;: blocks of pools we didn&apos;t collect templates from that epoch. A pool with a colour is outlined instead (&ldquo;templates not collected&rdquo;): its provider is unknown. A provider with no block in the epoch isn&apos;t listed.</li>
           {data!.from_height !== null && <li>Transaction sets are counted from block {fmtInt(data!.from_height)}.</li>}
         </ul>
       </>

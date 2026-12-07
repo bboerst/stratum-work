@@ -616,7 +616,9 @@ Bitcoin block at h − 1 that we know. Templates for other chains and work on pa
   in that epoch, when that node has at least 5. A feed's smaller node can sit in another provider (a few of its
   templates paying another pool, sharing that pool's transaction sets) without listing the feed there.
 - **Which blocks count for a provider.** A block counts for the provider of its pool's node with the most sets in
-  that epoch (an unidentified block is "unidentified"). It is "not on our feeds" when none of our feeds pays its pool.
+  that epoch (an unidentified block is "unidentified"). It is "not on our feeds" when none of our feeds pays its pool
+  in that epoch: we didn't collect that pool's templates then, so its template provider is unknown (`via` lists those
+  blocks by pool).
 - **Miner-built.** A block whose coinbase names a DATUM template creator is miner-built, a kind of its own, split by
   creator. Creators that are the pool's own template servers are the exception (`POOL_OWN_TEMPLATE_CREATORS`, name
   prefixes, none by default): their blocks count for the pool.
@@ -640,7 +642,11 @@ Bitcoin block at h − 1 that we know. Templates for other chains and work on pa
 **How the page shows it** (**modelled**, like the providers themselves). One column per difficulty epoch, as each
 provider's block share of that epoch; the current epoch's column is its blocks so far and is provisional. A provider
 has the same colour in every column and on the link-preview image; providers without a colour are drawn as one grey
-band, and blocks that are not on our feeds or unidentified as one band. A provider whose templates pay more than one
+band, and blocks that are not on our feeds or unidentified as one band. A pool with a colour whose templates we didn't
+collect in an epoch ("templates not collected", as when one of our feeds was missing) is drawn outlined in its colour
+where its colour sits in the stack, so a gap in our collection reads as a gap and doesn't move the other bands; it is
+that pool's blocks, not a template provider, and is listed after the providers. The same rule holds for every pool
+with a colour; the other pools stay in "not on our feeds". A provider whose templates pay more than one
 pool is hatched. Below the chart, one epoch (the last full one unless another is picked; `/providers/<height>` is the
 epoch holding that height) lists each provider that had a block with its blocks, the feeds it serves and the pools its
 templates pay. A provider's name is a label, its pool with the most blocks, never an operator. A provider with no

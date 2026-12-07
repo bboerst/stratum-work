@@ -1,7 +1,7 @@
 import { BG, FG, FG50, FG60, FG70, Frame, respond } from "../forks/ogImage";
 import { loadProviders } from "@/lib/providersSummary";
 import { resolveEpochCached } from "@/lib/providersShare";
-import { epochColumns, lastFullEpoch, providersCard, type ProvidersCard } from "@/lib/providersPage";
+import { epochColumns, lastFullEpoch, poolColours, providersCard, type ProvidersCard } from "@/lib/providersPage";
 
 /**
  * The Template providers link-preview card (opengraph-image / twitter-image of /providers and /providers/<height>), in
@@ -31,7 +31,10 @@ function EpochCard({ m }: { m: ProvidersCard }) {
         {m.bar.map((s, i) => (
           <div key={i} style={{
             display: "flex", height: 26, width: Math.max(2, Math.round(s.share * (W - 3 * (m.bar.length - 1)))),
-            marginRight: i < m.bar.length - 1 ? 3 : 0, background: s.kind === "unplaced" ? UNPLACED : s.colour, borderRadius: 3,
+            marginRight: i < m.bar.length - 1 ? 3 : 0, borderRadius: 3,
+            // a pool whose templates we didn't collect: outlined in its colour, as on the page
+            ...(s.kind === "uncollected" ? { background: `${s.colour}2e`, border: `3px solid ${s.colour}` }
+              : { background: s.kind === "unplaced" ? UNPLACED : s.colour }),
           }} />
         ))}
       </div>
@@ -70,11 +73,11 @@ function PlainCard() {
 export async function providersImage() {
   const data = await loadProviders();
   const column = data ? lastFullEpoch(epochColumns(data)) : null;
-  return respond(column ? <EpochCard m={providersCard(column, true)} /> : <PlainCard />);
+  return respond(column ? <EpochCard m={providersCard(column, true, poolColours(data!.legend))} /> : <PlainCard />);
 }
 
 /** /providers/<height>: that height's epoch. */
 export async function epochImage(segment: string) {
   const r = await resolveEpochCached(segment);
-  return respond(r.status === "found" ? <EpochCard m={providersCard(r.column, r.lastFull)} /> : <PlainCard />);
+  return respond(r.status === "found" ? <EpochCard m={providersCard(r.column, r.lastFull, r.colours)} /> : <PlainCard />);
 }

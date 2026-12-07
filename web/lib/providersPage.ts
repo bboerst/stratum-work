@@ -1,6 +1,6 @@
 import { fitName, nameList } from "./forksCard";
 import { SITE_NAME, fmtInt } from "./forksPath";
-import { EPOCH_BLOCKS, GREY, PALETTE, type GroupKind, type TemplateGroup, type TemplateProviders } from "./templateProviders";
+import { EPOCH_BLOCKS, GREY, NOT_ON_FEEDS, PALETTE, type GroupKind, type TemplateGroup, type TemplateProviders } from "./templateProviders";
 
 /**
  * What the Template providers page (components/Providers.tsx), its link previews and its preview card
@@ -20,8 +20,8 @@ export const PROVIDER_RANGES: readonly ProvidersRange[] = ["6e", "26e", "all"];
 export const DEFAULT_PROVIDERS_RANGE: ProvidersRange = "26e";
 const RANGE_EPOCHS: Record<ProvidersRange, number | null> = { "6e": 6, "26e": 26, all: null };
 
-/** What these functions read of the API's answer (or of the summary on the server). */
-export type ProvidersData = Pick<TemplateProviders, "columns" | "tip_height">;
+/** What these functions read of the API's answer (or of the summary on the server); `legend` names the pools' colours. */
+export type ProvidersData = Pick<TemplateProviders, "columns" | "tip_height"> & { legend?: TemplateProviders["legend"] };
 
 /** One difficulty epoch's column, with its heights worked out. */
 export interface EpochColumn {
@@ -98,66 +98,112 @@ export function epochDates(title: string): string {
 }
 
 // --- the chart ------------------------------------------------------------------------------------------------------
-/** A provider of its own colour, "others" (the providers without one, together), miner-built, or blocks we can't place. */
-export type SegmentKind = "provider" | "others" | "miner" | "unplaced";
+/**
+ * A provider of its own colour, "others" (the providers without one, together), miner-built, a pool with a colour
+ * whose templates we didn't collect ("uncollected": its blocks, not a provider), or blocks we can't place.
+ */
+export type SegmentKind = "provider" | "others" | "miner" | "uncollected" | "unplaced";
 export interface Segment {
-  key: string;                   // the same provider's key in every column: its colour
+  key: string;                   // the same provider's key in every column: its colour ("u:" + colour when uncollected)
   kind: SegmentKind;
-  colour: string;                // the API's; the page draws "unplaced" in a theme colour instead
+  colour: string;                // the API's; the page draws "unplaced" in a theme colour instead, "uncollected" outlined
   hatched: boolean;              // its templates pay more than one pool
   n: number;
   groups: TemplateGroup[];       // one, or the groups drawn together
+  pool?: string;                 // uncollected: the pool
+}
+
+/**
+ * The pools the colours follow (the API's legend: a lead pool's name and its palette colour). A pool whose templates we
+ * didn't collect in an epoch keeps its colour there, outlined, so its band doesn't move the others: one rule for every
+ * pool with a colour; the rest of "not on our feeds" stays one band.
+ */
+export type PoolColours = ReadonlyMap<string, string>;
+export const poolColours = (legend: TemplateProviders["legend"]): PoolColours =>
+  new Map(legend.filter(l => PALETTE.includes(l.colour)).map(l => [l.name, l.colour]));
+
+/** A "not on our feeds" group's blocks by pool, split into the pools with a colour (most blocks first) and the rest. */
+export function uncollected(g: TemplateGroup, colours: PoolColours): { coloured: { pool: string; colour: string; n: number }[]; rest: [string, number][]; restN: number } {
+  const coloured: { pool: string; colour: string; n: number }[] = [];
+  const rest: [string, number][] = [];
+  if (g.kind !== "other" || g.name !== NOT_ON_FEEDS) return { coloured, rest, restN: g.n };
+  for (const [pool, n] of g.via) {
+    const colour = colours.get(pool);
+    if (colour && n > 0) coloured.push({ pool, colour, n }); else rest.push([pool, n]);
+  }
+  return { coloured, rest, restN: g.n - coloured.reduce((s, c) => s + c.n, 0) };
 }
 
 const paletteRank = (colour: string) => { const i = PALETTE.indexOf(colour); return i < 0 ? PALETTE.length : i; };
 const segmentKind = (g: TemplateGroup): SegmentKind =>
   g.kind === "miner" ? "miner" : g.kind === "other" ? "unplaced" : g.colour === GREY ? "others" : "provider";
-const KIND_RANK: Record<SegmentKind, number> = { provider: 0, others: 1, miner: 2, unplaced: 3 };
+// a pool's outlined band sits where its colour's provider band would: the bands above it don't jump between columns
+const KIND_RANK: Record<SegmentKind, number> = { provider: 0, uncollected: 0, others: 1, miner: 2, unplaced: 3 };
+const byStack = (a: Segment, b: Segment) =>
+  KIND_RANK[a.kind] - KIND_RANK[b.kind] || paletteRank(a.colour) - paletteRank(b.colour) || (a.kind === "uncollected" ? 1 : 0) - (b.kind === "uncollected" ? 1 : 0);
 
 /**
  * One column's stack, bottom first, in the same order in every column so a provider's band can be followed: the
- * providers with a colour in the palette's order, the other providers as one grey band, miner-built, then the blocks
- * that are on no feed of ours or unidentified.
+ * providers with a colour in the palette's order (a pool with that colour whose templates we didn't collect, outlined,
+ * in the same place), the other providers as one grey band, miner-built, then the blocks that are on no feed of ours
+ * or unidentified. The bands add up to the column's blocks.
  */
-export function columnSegments(c: Pick<EpochColumn, "groups">): Segment[] {
+export function columnSegments(c: Pick<EpochColumn, "groups">, colours: PoolColours = new Map()): Segment[] {
   const by = new Map<string, Segment>();
+  const add = (key: string, kind: SegmentKind, colour: string, hatched: boolean, n: number, g: TemplateGroup, pool?: string) => {
+    if (n <= 0) return;
+    const s = by.get(key);
+    if (s) { s.n += n; if (!s.groups.includes(g)) s.groups.push(g); s.hatched ||= hatched; }
+    else by.set(key, { key, kind, colour, hatched, n, groups: [g], ...(pool ? { pool } : {}) });
+  };
   for (const g of c.groups) {
     if (g.n <= 0) continue;
     const kind = segmentKind(g);
-    const key = kind === "provider" ? g.colour : kind;
-    const s = by.get(key);
-    if (s) { s.n += g.n; s.groups.push(g); s.hatched ||= g.hatched; }
-    else by.set(key, { key, kind, colour: g.colour, hatched: g.hatched, n: g.n, groups: [g] });
+    if (kind !== "unplaced") { add(kind === "provider" ? g.colour : kind, kind, g.colour, g.hatched, g.n, g); continue; }
+    const u = uncollected(g, colours);
+    for (const x of u.coloured) add(`u:${x.colour}`, "uncollected", x.colour, false, x.n, g, x.pool);
+    add("unplaced", "unplaced", g.colour, false, u.restN, g);
   }
-  return [...by.values()].sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || paletteRank(a.colour) - paletteRank(b.colour));
+  return [...by.values()].sort(byStack);
 }
 
 export interface LegendItem { key: string; kind: SegmentKind; name: string; colour: string }
 export const OTHERS_LABEL = "other providers";
 export const MINER_LABEL = "miner-built";
 export const UNPLACED_LABEL = "not on our feeds, unidentified";
+export const UNCOLLECTED_LABEL = "templates not collected";
 
 /**
  * The legend for the columns shown: only what appears in them, in the stack's order. A colour's name is the API
- * legend's (the pool the colour follows), so it is the same provider in every column.
+ * legend's (the pool the colour follows), so it is the same provider in every column; a colour seen only outlined is
+ * listed too, and the outline gets one entry of its own.
  */
 export function chartLegend(cols: readonly Pick<EpochColumn, "groups">[], legend: TemplateProviders["legend"]): LegendItem[] {
+  const colours = poolColours(legend);
   const seen = new Map<string, Segment>();
-  for (const c of cols) for (const s of columnSegments(c)) if (!seen.has(s.key)) seen.set(s.key, s);
+  let outlined = false;
+  for (const c of cols) for (const s of columnSegments(c, colours)) {
+    if (s.kind === "uncollected") outlined = true;
+    const key = s.kind === "uncollected" ? s.colour : s.key;
+    if (!seen.has(key)) seen.set(key, s.kind === "uncollected" ? { ...s, key, kind: "provider" } : s);
+  }
   const nameOf = new Map(legend.map(l => [l.colour, l.name]));
-  return [...seen.values()]
-    .sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || paletteRank(a.colour) - paletteRank(b.colour))
-    .map(s => ({
-      key: s.key, kind: s.kind, colour: s.colour,
-      name: s.kind === "provider" ? nameOf.get(s.colour) ?? s.groups[0].pools[0] ?? s.groups[0].name
-        : s.kind === "others" ? OTHERS_LABEL : s.kind === "miner" ? MINER_LABEL : UNPLACED_LABEL,
-    }));
+  const items = [...seen.values()].sort(byStack).map((s): LegendItem => ({
+    key: s.key, kind: s.kind, colour: s.colour,
+    name: s.kind === "provider" ? nameOf.get(s.colour) ?? s.pool ?? s.groups[0].pools[0] ?? s.groups[0].name
+      : s.kind === "others" ? OTHERS_LABEL : s.kind === "miner" ? MINER_LABEL : UNPLACED_LABEL,
+  }));
+  if (outlined) {
+    const at = items.findIndex(i => i.kind === "unplaced");
+    items.splice(at < 0 ? items.length : at, 0, { key: "uncollected", kind: "uncollected", name: UNCOLLECTED_LABEL, colour: GREY });
+  }
+  return items;
 }
 
 // --- one epoch ------------------------------------------------------------------------------------------------------
 export interface ProviderRow {
   key: string;
-  kind: GroupKind;
+  kind: GroupKind | "uncollected";   // uncollected: a pool with a colour whose templates we didn't collect (its blocks)
   name: string;                  // a label: the pool with the most blocks ("+N" further pools paid), not who runs it
   colour: string;
   hatched: boolean;
@@ -168,6 +214,7 @@ export interface ProviderRow {
   pays: string[];                // the pools its templates pay
   creators: string | null;       // miner-built: the template creators, most blocks first
   via: string[];                 // miner-built: the pools those blocks were mined through
+  others: string | null;         // "not on our feeds": the pools left in it, by blocks
 }
 
 export interface EpochDetail {
@@ -196,14 +243,37 @@ export function creatorList(creators: readonly (readonly [string, number])[], ma
   return shown.join(", ");
 }
 
-/** One epoch's template providers as the page lists them. */
-export function epochDetail(c: EpochColumn): EpochDetail {
-  const most = Math.max(1, ...c.groups.map(g => g.n));
-  const rows = c.groups.filter(g => g.n > 0).map((g, i): ProviderRow => ({
-    key: `${g.kind}:${g.name}:${i}`, kind: g.kind, name: g.name, colour: g.colour, hatched: g.hatched, blocks: g.n,
-    share: pct(g.n, c.blocks), width: g.n / most, feeds: g.feeds, pays: g.payers,
-    creators: g.kind === "miner" ? creatorList(g.creators) : null, via: g.via.map(([pool]) => pool),
-  }));
+/**
+ * One epoch's template providers as the page lists them, then the blocks that aren't a provider's: each pool with a
+ * colour whose templates we didn't collect (as in the chart), then "not on our feeds" (the other pools) and
+ * "unidentified".
+ */
+export function epochDetail(c: EpochColumn, colours: PoolColours = new Map()): EpochDetail {
+  const placed = c.groups.filter(g => g.n > 0 && g.kind !== "other");
+  const outlined: { pool: string; colour: string; n: number }[] = [];
+  const others: { g: TemplateGroup; n: number; rest: [string, number][] }[] = [];
+  for (const g of c.groups.filter(g => g.n > 0 && g.kind === "other")) {
+    const u = uncollected(g, colours);
+    outlined.push(...u.coloured);
+    if (u.restN > 0) others.push({ g, n: u.restN, rest: u.rest });
+  }
+  const most = Math.max(1, ...placed.map(g => g.n), ...outlined.map(x => x.n), ...others.map(o => o.n));
+  const base = { hatched: false, feeds: [], pays: [], creators: null, via: [], others: null };
+  const rows: ProviderRow[] = [
+    ...placed.map((g, i): ProviderRow => ({
+      key: `${g.kind}:${g.name}:${i}`, kind: g.kind, name: g.name, colour: g.colour, hatched: g.hatched, blocks: g.n,
+      share: pct(g.n, c.blocks), width: g.n / most, feeds: g.feeds, pays: g.payers,
+      creators: g.kind === "miner" ? creatorList(g.creators) : null, via: g.via.map(([pool]) => pool), others: null,
+    })),
+    ...outlined.sort((a, b) => b.n - a.n).map((x): ProviderRow => ({
+      ...base, key: `uncollected:${x.pool}`, kind: "uncollected", name: x.pool, colour: x.colour, blocks: x.n,
+      share: pct(x.n, c.blocks), width: x.n / most,
+    })),
+    ...others.map(({ g, n, rest }): ProviderRow => ({
+      ...base, key: `other:${g.name}`, kind: "other", name: g.name, colour: g.colour, blocks: n, share: pct(n, c.blocks),
+      width: n / most, others: rest.length ? creatorList(rest) : null,
+    })),
+  ];
   const producers = rows.filter(r => r.kind === "producer");
   return {
     rows, providers: producers.length, feeds: new Set(producers.flatMap(r => r.feeds)).size,
@@ -243,6 +313,8 @@ export const CARD_ROWS = 8;
 /** Characters of a provider's label and of its feeds on one line of the card: its monospace at 25 px is 15 px a character. */
 export const CARD_NAME_CHARS = 16;
 export const CARD_FEED_CHARS = 42;
+/** Characters of the rest line on one line of the card (its monospace at 21 px); a longer one wraps onto a second. */
+export const CARD_REST_CHARS = 86;
 
 export interface CardRow { name: string; colour: string; hatched: boolean; share: string; feeds: string }
 export interface ProvidersCard {
@@ -254,12 +326,18 @@ export interface ProvidersCard {
 }
 
 /** The preview card of one epoch: its column as a bar, and its providers with their block share and feeds. */
-export function providersCard(c: EpochColumn, lastFull: boolean): ProvidersCard {
-  const d = epochDetail(c);
+export function providersCard(c: EpochColumn, lastFull: boolean, colours: PoolColours = new Map()): ProvidersCard {
+  const d = epochDetail(c, colours);
+  const one = cardWith(c, d, lastFull, colours, CARD_ROWS);
+  // a rest line too long for one line (a pool whose templates we didn't collect, named there) gets the last row's room
+  return one.rest.length > CARD_REST_CHARS ? cardWith(c, d, lastFull, colours, CARD_ROWS - 1) : one;
+}
+
+function cardWith(c: EpochColumn, d: EpochDetail, lastFull: boolean, colours: PoolColours, rows: number): ProvidersCard {
   const producers = d.rows.filter(r => r.kind === "producer");
   // a row for every provider that serves several feeds (what the card is for), then for those with the most blocks
-  const picked = new Set(producers.filter(r => r.feeds.length > 1).slice(0, CARD_ROWS));
-  for (const r of producers) { if (picked.size >= CARD_ROWS) break; picked.add(r); }
+  const picked = new Set(producers.filter(r => r.feeds.length > 1).slice(0, rows));
+  for (const r of producers) { if (picked.size >= rows) break; picked.add(r); }
   const shown = producers.filter(r => picked.has(r));
   const left = producers.filter(r => !picked.has(r));
   const sum = (rs: ProviderRow[]) => rs.reduce((s, r) => s + r.blocks, 0);
@@ -267,11 +345,12 @@ export function providersCard(c: EpochColumn, lastFull: boolean): ProvidersCard 
   if (left.length) rest.push(`${plural(left.length, "more provider")} ${pct(sum(left), c.blocks)}`);
   const miner = d.rows.filter(r => r.kind === "miner");
   if (miner.length) rest.push(`${MINER_LABEL} ${pct(sum(miner), c.blocks)}`);
+  for (const r of d.rows.filter(r => r.kind === "uncollected")) rest.push(`${r.name} (${UNCOLLECTED_LABEL}) ${r.share}`);
   for (const r of d.rows.filter(r => r.kind === "other")) rest.push(`${r.name} ${r.share}`);
   return {
     heights: epochHeights(c).replace(/ so far$/, ""),
     note: c.complete ? (lastFull ? "last full epoch" : "") : "so far",
-    bar: columnSegments(c).map(s => ({ colour: s.colour, kind: s.kind, hatched: s.hatched, share: c.blocks > 0 ? s.n / c.blocks : 0 })),
+    bar: columnSegments(c, colours).map(s => ({ colour: s.colour, kind: s.kind, hatched: s.hatched, share: c.blocks > 0 ? s.n / c.blocks : 0 })),
     rows: shown.map(r => ({
       name: fitName(r.name, CARD_NAME_CHARS), colour: r.colour, hatched: r.hatched, share: r.share,
       feeds: nameList(r.feeds, CARD_FEED_CHARS),

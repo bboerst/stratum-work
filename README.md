@@ -257,6 +257,7 @@ python -m resolver --backfill --from-height 977000 --to-height 977005 --out deco
 
 ### Getting data
 - **Collect your own.** Connect a node, set `MIN_BLOCK_HEIGHT` near the tip, and let a few collectors run: `docker compose up -d --build web backend collector-f2pool collector-antpool`. A few hours give dozens of heights; every height has a few hundred templates per pool. Without a node you still get templates (but no blocks).
+- **Bulk files.** Blocks, fork episodes, transaction-set counts and template providers as Parquet files, one per difficulty epoch, to query in place with DuckDB: [DATASETS.md](DATASETS.md) (schema, example queries, and `python -m dataset_export`, which writes them).
 - **From the public site.** The web's JSON API is read-only and public (below). Fetch it politely: a request or two per second, honor `Retry-After`, and cache what you've read.
 
 ### The schema in one table
@@ -458,7 +459,7 @@ Client performance: `npm run perf` against a running production build ([web/perf
 Issues and pull requests are welcome. The essentials (longer form in [CLAUDE.md](CLAUDE.md)):
 - **Defaults preserve existing behavior.** New settings are optional, documented in `.env.example`, and default to the previous behavior.
 - **No machine-specific values** in the repo: hostnames, IPs, credentials, node URLs go in your gitignored `.env` or `docker-compose.override.yml`. Keep secrets out of command lines (env vars or files).
-- **Database changes only through migrations** in `db/migrations/`, with a working `-- migrate:down`. Applications connect as least-privilege roles (`stratum_collector`, `stratum_backend`, `stratum_web`, `stratum_mempool`), never as the owner.
+- **Database changes only through migrations** in `db/migrations/`, with a working `-- migrate:down`. Applications connect as least-privilege roles (`stratum_collector`, `stratum_backend`, `stratum_web`, `stratum_mempool`, `stratum_export`), never as the owner.
 - **Bitcoin RPC over https** is verified with `BITCOIN_RPC_CA_FILE`; never disable verification.
 - **The browser does the processing**: keep client CPU and memory low and check `npm run perf` for web changes.
 - **Images are built by CI only** (`images.yml`); deployments pin `sha-<7>` tags and promote the same image from dev to prod.

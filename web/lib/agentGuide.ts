@@ -65,11 +65,23 @@ Everything is read-only, over GET: JSON under \`/api\`, plain text with Markdown
 3. **Don't call a pool "independent".** A feed in a group of its own has a template provider of its own on our feeds. It can still share some transaction sets with other feeds, and a pool can have feeds we don't collect.
 4. **Say what kind each statement is:** **observed** (recorded as received), **verified** (proven by a commitment, such as a merkle path) or **modelled** (rests on a stated assumption or a threshold). See the methodology, "Kinds of values". The pool that mined a block is **inferred** (a stated rule applied to stored facts: its coinbase against the public pool list), as the height digest marks it; the grouping into template providers is modelled, from observed sets.
 5. **Give positions and ranges in block heights,** with dates alongside. A difficulty epoch is 2,016 blocks; epoch N starts at height N × 2,016, and the API names an epoch by its number or its first height.
-6. **Quote each URL you read,** with its \`tip_height\` and \`generated_at\` (milliseconds since 1970) when the response has them, otherwise with the tip height and the time you read it, so a reader can repeat it.
+6. **Quote each URL you read** in the references at the end of the answer, with its \`tip_height\` and \`generated_at\` (milliseconds since 1970) when the response has them, otherwise with the tip height and the time you read it, so a reader can repeat it.
 7. **Check that what you read is current.** Compare a summary's \`tip_height\` with the tip from \`/api/blocks?n=1\`; if it lags, say the summary didn't cover the newest blocks, don't report "none found". Read the tip again before you answer: a block arrives about every ten minutes.
 8. **Compare with what is routine** before calling something unusual. For one height the digest has done it: its departures are the values outside the 20 heights before, and when it lists none, "an ordinary height" is the answer. For anything else, read the same route for the 10 or 20 heights before, and see "Routine, not a finding" below.
-9. **Say what you could not determine,** how many heights you read, and whether your tool gave you the JSON itself or a summary of it.
+9. **Say what you could not determine,** how many heights you read, and whether your tool gave you the JSON itself or a summary of it, briefly, in a Limits section before the references.
 10. **Link the page that shows it, and add a picture only when it carries the answer** ("Pages and pictures" below).
+11. **Write it like a short encyclopedia article,** with a lead, sections, figures and numbered references, not as a log of your work ("Writing the answer" below).
+
+## Writing the answer
+
+The rules above say what you may claim. This says how to tell it: **like a short encyclopedia article**, with references and pictures, that someone who has never heard of Stratum can read.
+
+- **Lead section first:** two to four sentences that answer the question on their own: what happened, to whom, when (block heights with dates), how it ended and why it matters. A reader who stops there has the answer.
+- **Then a section per example or theme,** under a heading, told as a short story: what was sent, by which feeds, when, for how long, how it ended. Pick the best few and tell each well, rather than listing every row; say how many there were in all and why you chose these (the newest, the largest, the strangest). Explain each term in passing the first time ("an empty template: work with no transactions in it").
+- **Figures with captions.** Put the site's image for what a section describes in it (a fork or invalid work: the episode's card; template providers: the providers card), with a one-line caption saying what it shows and at which heights. Add a table or chart of your own only when it carries something the prose can't, drawn from values read as written.
+- **References, numbered.** Cite each fact inline, like [1], and end with a **References** list: each the page or route you read, its tip height and when you read it. Link the page a reader can open (\`/forks/<height>\`, \`/height/<height>\`, \`/providers\`) where there is one, and the route behind it.
+- **Use the question's words, not the API's.** No field names, route names or finding keys in the prose: "an empty template that paid itself 0.011 BTC more than the block reward allows", not \`invalid_coinbase_no_merkle\`. Amounts in BTC, durations in seconds or minutes.
+- **Keep the method out of the article.** Don't narrate which routes you read or how. The kind of a statement can be one word in the sentence ("recorded", "inferred"). What you couldn't determine goes in a short **Limits** section before the references (rules 6 and 9).
 
 ## What the data is
 
@@ -160,7 +172,7 @@ Read the first two before anything else about one block or height, and the next 
 | ${base}/api/forks?view=providers | Per difficulty epoch, the template providers and the feeds each serves: \`epochs[N]\` is a list of feed lists, one per provider, a feed on its own included. Only epochs that have a fork, so its newest epoch can be older than the current one; it carries no \`tip_height\` | about 20 KB |
 | ${base}/api/forks?range=6e | Templates built on a parent other than the active chain's block, as episodes: height, feeds, duration, kind, and \`provider_groups\` (the episode's feeds by template provider). Methodology, "Forks". All history in a few KB: \`/api/forks?view=strip\`, \`rows\` newest first, each \`[position, height, kind, invalid, key]\`: \`height\` is the one \`/forks/<height>\` takes, \`key\` the parent's block hash. One episode in detail: \`/api/forks?parent=<the parent's block hash>\` | about 25 KB |
 | ${base}/api/stale-blocks?n=20 | Recent stale blocks with the feeds that built on them | about 60 KB |
-| ${base}/api/analysis-data?interesting=true | Blocks that have findings | about 125 KB |
+| ${base}/api/analysis-data?interesting=true | Blocks that have findings: forks and templates with an invalid coinbase. Not every kind of invalid work: for that, read \`/api/forks?view=strip\` (its \`invalid\` column) | about 125 KB |
 | ${base}/api/pools | Pool definitions: names, coinbase tags (\`tags\`) and payout addresses (not every pool has addresses) | about 25 KB |
 | ${base}/api/pool-addresses | Payout address to pool name, for naming who a coinbase output pays: the listed addresses plus those recent blocks pay (methodology, "Who a template pays"). Pools excluded from the live site are left out | about 13 KB |
 | ${base}/api/tx?txids=<txid>,<txid> | Transactions as the node saw them: fee, size, fee rates, first seen, how each left the mempool. Up to 100 txids | small |
@@ -259,6 +271,13 @@ Only for detail the height digest doesn't hold. A chat fetch tool can't read the
 2. GET ${base}/api/template-providers/evidence?epoch=last and \`?epoch=current\` for every pair with that feed's nodes: the text page shows only the strongest overlaps. Report the shares as counts.
 3. Find the pool's blocks in ${base}/api/blocks?n=144 (\`mining_pool\`), then read ${base}/api/block-template-matches?height=<height> for a few of them: which feeds carried each block's exact set (verified).
 4. Say what it doesn't show: who runs the provider, endpoints we don't collect, and why sets are shared. Don't call the pool independent.
+
+### "Show me templates that would have produced invalid blocks."
+
+1. GET ${base}/api/forks?view=strip. Every row whose \`invalid\` is 1 is an episode of invalid work, newest first: work that could never make a valid block, whoever found the proof of work. Its kind says which: \`invalid_parent\` (templates on a parent that is not a valid block at all), \`invalid_coinbase\`, or a fork kind that also carries an invalid-coinbase finding (empty templates whose coinbase pays more than the block reward: with no transactions there are no fees to pay it from). Methodology, "Forks". ${base}/forks lists the same under its "Invalid" filter.
+2. For the episodes you will tell, GET ${base}/api/forks?parent=<key> (\`key\` is the row's last column): the feeds, how many templates each sent, when it began and how long it lasted. For an invalid coinbase, what each template paid against the reward is in ${base}/api/analysis-data?interesting=true for that height.
+3. Write it as an article ("Writing the answer"). The lead says how many episodes there were, over which heights, and names the most striking. Then a section for each of a few (the newest, the longest or most widespread, the largest overpayment), told as a story: what was sent, by which feeds, for how long, how it ended. Its card ${base}/forks/<height>/opengraph-image is the figure, and ${base}/forks/<height> goes in the references.
+4. Say what it doesn't show: why a pool sent the work, and whether a miner found a block on it (a block on it would have been rejected, so it never reaches the chain).
 
 ### "Show me the most recent fork."
 

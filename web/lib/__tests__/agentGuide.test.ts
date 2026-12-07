@@ -76,6 +76,11 @@ describe('agentGuide', () => {
     expect(text).toContain('one block: `?height=<height>&n=1`');
     expect(text).toContain('Which feed received a shared set first is not a direction either');
     expect(text).toContain("don't match one against the other by spelling");
+    // the providers page and its card replace "no page draws the template providers"
+    expect(text).not.toContain('No page draws the template providers yet');
+    expect(text).toContain('| https://example.org/providers, or https://example.org/providers/<height>');
+    expect(text).toContain('https://example.org/providers/<height>/opengraph-image (PNG, 1,200 × 630)');
+    expect(existsSync(fileURLToPath(new URL('../../app/providers/[height]/opengraph-image.tsx', import.meta.url)))).toBe(true);
     // the last block: analysis-data only when a departure needs it
     expect(ex('Tell me something interesting about the last block.')).toContain('5. Only if a departure needs it');
   });

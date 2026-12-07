@@ -132,6 +132,7 @@ Link the page that shows what you describe, next to the statement, so the reader
 |---|---|
 | One block or height: its templates per feed, when each feed switched to it, the template the block was built from | ${base}/height/${h} |
 | A fork: feeds building on a parent other than the active chain's block | ${base}/forks/<height> opens the most notable episode at that height; ${base}/forks shows them all on a block-height axis |
+| Which feeds share a template provider, and each provider's share of blocks, by epoch | ${base}/providers, or ${base}/providers/<height> for the epoch holding that height |
 | What every feed is sending right now | ${base}/ |
 | When each feed's templates arrive, live | ${base}/timing |
 | Which feeds carry the same merkle branches right now | ${base}/sankey |
@@ -140,7 +141,7 @@ A picture (a chart, a diagram, an image) belongs in an answer only when it carri
 
 - **Use the site's own image where there is one.** A fork episode has a card, ${base}/forks/<height>/opengraph-image (PNG, 1,200 × 630): the parent, the blocks beside it, how many feeds built on it and for how long.
 - **If you draw one yourself,** draw only values you read from the JSON itself, never from a tool's summary of it. Put positions on a block-height axis and name feeds and pools as the API does. Under the picture, name the route it came from, its \`tip_height\`, and the kind of value it shows (observed, verified or modelled).
-- **No page draws the template providers yet.** For "which feeds share a provider", a table of the groups (feeds, pools paid, blocks) for one epoch is the clearest form. A chart of blocks per provider across epochs fits when the question is about change.
+- **Use the site's own page for template providers.** ${base}/providers draws blocks per template provider by difficulty epoch and lists one epoch's providers with the feeds each serves and the pools its templates pay; ${base}/providers/<height> opens the epoch holding that height. Its card, ${base}/providers/<height>/opengraph-image (PNG, 1,200 × 630), shows that epoch's providers with their block share and feeds (${base}/providers/opengraph-image: the current epoch once it has 144 blocks, else the last full one).
 
 ## Small routes
 

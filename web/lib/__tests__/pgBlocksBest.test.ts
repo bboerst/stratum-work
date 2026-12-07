@@ -90,6 +90,10 @@ describe.skipIf(!enabled)('Postgres block reads skip stale blocks', () => {
     expect(around.blocks.filter(b => b.height >= h && b.height <= h + 2).map(b => b.block_hash)).toEqual([plain, back, won]);
     const before = await pg.getBlocks(3, h + 2);
     expect(before.blocks.map(b => b.block_hash)).toEqual([plain, back, won]);
+    // before= is inclusive: following next_height must not return the page's lowest block again
+    expect(before.next_height).toBe(h - 1);
+    const next = await pg.getBlocks(3, before.next_height!);
+    expect(next.blocks.every(b => b.height < h)).toBe(true);
     const after = await pg.getBlocks(3, undefined, undefined, h - 1);
     expect(after.blocks.map(b => b.block_hash)).toEqual([plain, back, won]);
     const latest = await pg.getBlocks(5);

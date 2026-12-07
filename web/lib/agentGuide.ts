@@ -60,8 +60,8 @@ Everything is read-only, over GET: JSON under \`/api\`, plain text with Markdown
 
 ## Rules for every answer
 
-1. **No data, no answer.** Everything you say must come from a response you read on this site. Read ${base}/api/blocks?n=1 first, and give its height and block hash in your answer. If your tool can't read JSON, read ${base}/llms/height/last instead: the tip as plain text, with its height and hash. If you could read neither (your tool was refused, or gave you only this file or the home page), say exactly that, give the reader the link to open, and stop. Don't describe the site instead, and don't turn what the home page happens to show into a finding.
-2. **Say what the data shows, in the glossary's words.** Write "one template provider serves these feeds". Don't write "upstream", "gets Pool A's templates", "colludes with" or "owns": the data shows no direction, no agreement and no ownership.
+1. **No data, no answer.** Everything you say must come from a response you read on this site. Read the tip first and give its height and block hash in your answer: ${base}/api/blocks?n=1, or ${base}/llms/height/last (the tip's digest, as plain text, with its height and hash; it serves for a question about the last block too). If you could read neither (your tool was refused, or gave you only this file or the home page), say exactly that, give the reader the link to open, and stop. Don't describe the site instead, and don't turn what the home page happens to show into a finding.
+2. **Say what the data shows, in the glossary's words.** Write "one template provider serves these feeds". Don't write "upstream", "gets Pool A's templates", "colludes with" or "owns": the data shows no direction, no agreement and no ownership. Which feed received a shared set first is not a direction either: arrival order depends on our connections.
 3. **Don't call a pool "independent".** A feed in a group of its own has a template provider of its own on our feeds. It can still share some transaction sets with other feeds, and a pool can have feeds we don't collect.
 4. **Say what kind each statement is:** **observed** (recorded as received), **verified** (proven by a commitment, such as a merkle path) or **modelled** (rests on a stated assumption or a threshold). See the methodology, "Kinds of values". The pool that mined a block is **inferred** (a stated rule applied to stored facts: its coinbase against the public pool list), as the height digest marks it; the grouping into template providers is modelled, from observed sets.
 5. **Give positions and ranges in block heights,** with dates alongside. A difficulty epoch is 2,016 blocks; epoch N starts at height N × 2,016, and the API names an epoch by its number or its first height.
@@ -84,7 +84,7 @@ Four words are four kinds of evidence, and mixing them up turns a guess into a c
 - **template provider**: whatever chooses a template's transactions. Several feeds can have one.
 - **operator**: the company or people running a pool or a template provider. This data never decides that.
 
-In the API, a **feed's label** is what \`pool_name\`, \`poolName\`, \`feeds\`, a fork episode's \`pools\` and a match's \`pool\` hold. A **pool's name** is what a block's \`mining_pool\` and \`pool\`, and \`payers\`, hold. The two are spelled differently ("PoolA" the feed, "Pool A" the pool), and sometimes named differently: keep each as written. Which pool a feed's templates pay, per difficulty epoch, is in ${base}/api/template-providers/evidence (its \`nodes\`); for one template, it is in that template's coinbase.
+In the API, a **feed's label** is what \`pool_name\`, \`poolName\`, \`feeds\`, a fork episode's \`pools\` and a match's \`pool\` hold. A **pool's name** is what a block's \`mining_pool\` and \`pool\`, and \`payers\`, hold. The two are often spelled differently ("PoolA" the feed, "Pool A" the pool), sometimes named differently and sometimes identical: keep each as written, and don't match one against the other by spelling. Which pool a feed's templates pay, per difficulty epoch, is in ${base}/api/template-providers/evidence (its \`nodes\`); for one template, it is in that template's coinbase.
 
 ## Why template providers matter
 
@@ -132,6 +132,7 @@ Link the page that shows what you describe, next to the statement, so the reader
 |---|---|
 | One block or height: its templates per feed, when each feed switched to it, the template the block was built from | ${base}/height/${h} |
 | A fork: feeds building on a parent other than the active chain's block | ${base}/forks/<height> opens the most notable episode at that height; ${base}/forks shows them all on a block-height axis |
+| Which feeds share a template provider, and each provider's share of blocks, by epoch | ${base}/providers, or ${base}/providers/<height> for the epoch holding that height |
 | What every feed is sending right now | ${base}/ |
 | When each feed's templates arrive, live | ${base}/timing |
 | Which feeds carry the same merkle branches right now | ${base}/sankey |
@@ -140,7 +141,7 @@ A picture (a chart, a diagram, an image) belongs in an answer only when it carri
 
 - **Use the site's own image where there is one.** A fork episode has a card, ${base}/forks/<height>/opengraph-image (PNG, 1,200 × 630): the parent, the blocks beside it, how many feeds built on it and for how long.
 - **If you draw one yourself,** draw only values you read from the JSON itself, never from a tool's summary of it. Put positions on a block-height axis and name feeds and pools as the API does. Under the picture, name the route it came from, its \`tip_height\`, and the kind of value it shows (observed, verified or modelled).
-- **No page draws the template providers yet.** For "which feeds share a provider", a table of the groups (feeds, pools paid, blocks) for one epoch is the clearest form. A chart of blocks per provider across epochs fits when the question is about change.
+- **Use the site's own page for template providers.** ${base}/providers draws blocks per template provider by difficulty epoch and lists one epoch's providers with the feeds each serves and the pools its templates pay; ${base}/providers/<height> opens the epoch holding that height. Its card, ${base}/providers/<height>/opengraph-image (PNG, 1,200 × 630), shows that epoch's providers with their block share and feeds (${base}/providers/opengraph-image: the current epoch once it has 144 blocks, else the last full one).
 
 ## Small routes
 
@@ -152,12 +153,12 @@ Read the first two before anything else about one block or height, and the next 
 | ${digestJson} | The same digest as JSON (fields below). \`height=last\` is the tip | 10 to 13 KB |
 | ${base}/llms/providers | For the last full epoch and the current one, in sentences and tables: each template provider with the feeds it serves, the pool each feed's templates pay and the blocks counted for it; the sets two feeds both received; feeds whose templates pay another pool; the strongest overlaps between feeds under different providers; what the page can't show. Methodology, "Template providers" | about 15 KB |
 | ${base}/api/template-providers/evidence?epoch=last | The same evidence as JSON for one epoch (fields below): \`epoch=last\` (the last full one, the default), \`current\`, or an epoch's number | 7 to 9 KB |
-| ${base}/api/blocks?n=20 | \`blocks\`: the latest blocks, newest first, each with the pool that mined it (\`mining_pool\`, and how it was identified), header time, size, transaction count and findings (\`analysis.flags\`; absent when there are none). Older ones: \`&before=<height>\` (that height included); one block: \`&height=<height>\` | 1 KB a block |
+| ${base}/api/blocks?n=20 | \`blocks\`: the latest blocks, newest first, each with the pool that mined it (\`mining_pool\`, and how it was identified), header time, size, transaction count and findings (\`analysis.flags\`; absent when there are none). Older ones: \`&before=<height>\` (that height included); one block: \`?height=<height>&n=1\` (without \`n=1\`, the blocks around it) | 1 KB a block |
 | ${base}/api/block-template-matches?height=${h} | Which stored templates the block at a height was built from (fields below). Methodology, "Blocks" | under 3 KB |
 | ${base}/api/block-pool-first-seen?height=${h} | When each feed's first template for a height arrived: \`firstSeenTimestamp\` (hex nanoseconds since 1970, as received), \`firstSeenLatencyMs\` (that connection's latency estimate, not subtracted) and \`reliable\` (the feed also had a template at the height before, so its collector was connected when this height began). Above the tip, excluded feeds are left out | about 3 KB |
 | ${base}/api/template-providers?range=6e | Blocks by template provider (fields below). \`range=26e\` and \`range=all\` give more epochs | 40 KB (6e), 100 KB (26e), 210 KB (all) |
 | ${base}/api/forks?view=providers | Per difficulty epoch, the template providers and the feeds each serves: \`epochs[N]\` is a list of feed lists, one per provider, a feed on its own included. Only epochs that have a fork, so its newest epoch can be older than the current one; it carries no \`tip_height\` | about 20 KB |
-| ${base}/api/forks?range=6e | Templates built on a parent other than the active chain's block, as episodes: height, feeds, duration, kind, and \`provider_groups\` (the episode's feeds by template provider). Methodology, "Forks". All history in a few KB: \`/api/forks?view=strip\`. One episode in detail: \`/api/forks?parent=<the parent's block hash>\` | about 25 KB |
+| ${base}/api/forks?range=6e | Templates built on a parent other than the active chain's block, as episodes: height, feeds, duration, kind, and \`provider_groups\` (the episode's feeds by template provider). Methodology, "Forks". All history in a few KB: \`/api/forks?view=strip\`, \`rows\` newest first, each \`[position, height, kind, invalid, key]\`: \`height\` is the one \`/forks/<height>\` takes, \`key\` the parent's block hash. One episode in detail: \`/api/forks?parent=<the parent's block hash>\` | about 25 KB |
 | ${base}/api/stale-blocks?n=20 | Recent stale blocks with the feeds that built on them | about 60 KB |
 | ${base}/api/analysis-data?interesting=true | Blocks that have findings | about 125 KB |
 | ${base}/api/pools | Pool definitions: names, coinbase tags (\`tags\`) and payout addresses (not every pool has addresses) | about 25 KB |
@@ -203,7 +204,7 @@ The per-pair counts behind the grouping are in \`/api/template-providers/evidenc
 ### Reading /api/block-template-matches
 
 - \`blocks[]\`: each block at the height, with \`pool\` (the pool that mined it), \`seen_ms\` (when it reached our node, milliseconds since 1970; null when that wasn't recorded) and \`state\`: \`verified\` (a stored template has exactly its transactions), \`empty_block\`, \`no_match\` (no stored template has them: a pool we don't collect, work never sent to our connections, or a gap) or \`unknown\` (not checked yet).
-- \`matches[]\`: one row per feed and connection that received that exact transaction set beforehand: \`pool\` (the feed), \`connection\` (a letter; a retired connection keeps its letter), \`first_us\` (first arrival, microseconds since 1970, as text), \`lat_ms\` (latency estimate), \`templates\`.
+- Each block's \`matches[]\`: one row per feed and connection that received that exact transaction set beforehand: \`pool\` (the feed), \`connection\` (a letter; a retired connection keeps its letter), \`first_us\` (first arrival, microseconds since 1970, as text), \`lat_ms\` (latency estimate), \`templates\`.
 - A match's \`coinbase\` says how much more than the transactions agrees: \`coinbase\` (the block's coinbase is this template's), \`layout\` (this pool's coinbase layout) or \`merkle\` (the transaction set only; another pool's feed can carry the same set).
 - A match on a feed other than the mining pool's own is an observation, with no cause given.
 - \`closest\` (only without a match): how far the nearest stored set agreed, and on which feeds.
@@ -215,7 +216,7 @@ Only for detail the height digest doesn't hold. A chat fetch tool can't read the
 | URL | Returns | Size |
 |---|---|---|
 | ${base}/api/mining-notify?height=${h} | A JSON array of the templates received for a height, as stored, one stream per feed (\`&connections=all\` for every connection) | 0.1 to 6 MB |
-| ${base}/api/analysis-data?height=${h} | \`results[0].mining_notifications[]\`: the same templates, one stream per feed, with decoded fields (coinbase outputs, tags, first transaction), and the block | 0.5 to 5 MB |
+| ${base}/api/analysis-data?height=${h} | \`results[0].mining_notifications[]\`: the same templates, one stream per feed, with decoded fields (coinbase outputs, tags, first transaction), and the block | 0.5 to 8 MB |
 | ${stream} | Server-Sent Events: live templates and block events | endless |
 
 - Templates at height h are the work for the block after the block at h − 1. A height stops changing two hours after its block; cache what you read at older heights.
@@ -228,8 +229,8 @@ Only for detail the height digest doesn't hold. A chat fetch tool can't read the
 ### "Which pools might have a relationship?"
 
 1. GET ${base}/llms/providers (or ${base}/api/template-providers/evidence?epoch=last and \`?epoch=current\`). A row with several feeds is one template provider serving them; the pool each feed's templates pay, and the sets two feeds both received, are observed. Quote the epoch, \`tip_height\` and \`generated_at\`, and treat the current epoch as provisional.
-2. Lead with the strongest evidence: the pairs at or near 100% of the smaller feed's sets, and feeds whose templates pay another pool. Report a partial overlap below the bar as a count, not as a relationship.
-3. For since when, GET ${base}/api/template-providers?range=6e and compare the epochs in \`columns\`. A group that is absent from an epoch had no blocks there, or its feed wasn't collected: say you can't tell which.
+2. Lead with the strongest evidence: the pairs at or near 100% of the smaller feed's sets, and feeds whose templates pay another pool. Report a partial overlap below the bar as a count, not as a relationship. "Blocks counted for" a provider is a rule's attribution, not who built them: only a block's matches (step 4) are verified.
+3. For since when, read ${base}/api/template-providers/evidence?epoch=<N> for earlier epochs (it lists every feed, blocks or not), or ${base}/api/template-providers?range=6e for blocks per provider across epochs. A group that is absent from an epoch had no blocks there, or its feed wasn't collected: say you can't tell which.
 4. Check it against mined blocks, cheaply: read ${base}/api/block-template-matches?height=${h} for a pool's recent blocks. Matches on feeds other than the pool's own, and on which connection, are verified evidence of which feeds carried the block's set.
 5. With a shell, check a few heights in that epoch with \`/api/mining-notify?height=…&connections=all\`: group templates by \`merkle_branches\` and count the sets each pair of feeds has in common. Report the counts and how many heights you read.
 6. Say what it doesn't show: who runs a provider, which pool it belongs to, or why the feeds share it. The grouping is modelled from observed sets. A feed in a group of its own is not shown to be independent.
@@ -237,11 +238,25 @@ Only for detail the height digest doesn't hold. A chat fetch tool can't read the
 ### "Tell me something interesting about the last block."
 
 1. GET ${digestText} (or ${digestJson}; ${base}/llms/height/last is the tip whenever you read it). It names the block (height, hash, the pool that mined it) and when the digest was computed: quote them.
-2. Lead with its departures. If it lists none, the true answer is that this was an ordinary height: say so, and don't promote a routine observation (the list at the end of the page) to a finding.
+2. Lead with its departures. If it lists none, the true answer is that this was an ordinary height: say so, and don't promote a routine observation (the list at the end of the page) to a finding. Plain facts with their range over the heights before (the interval, the size, how long before the block its set first reached us) may follow, as observed.
 3. For a departure you report, give the numbers it rests on, as the digest states them, and say it is modelled: a threshold we chose, against the 20 heights before.
 4. Detail, when a departure needs it: ${base}/api/block-template-matches?height=${h} for the block's matching templates, by connection; ${base}/api/block-pool-first-seen?height=${next} (the block's height plus one) for when each feed switched to the block (count only \`reliable\` rows, remember the clock error, and that excluded feeds are missing above the tip); ${base}/api/forks?range=6e for an episode, after checking its \`tip_height\`.
-5. With a shell, read ${base}/api/analysis-data?height=${h} for what each feed was handing out when the block was found.
+5. Only if a departure needs it, and with a shell: ${base}/api/analysis-data?height=${h} for what each feed was handing out when the block was found.
 6. Read the tip again before you answer. If a new block arrived, say which block your answer is about.
+
+### "Does Pool B build its own templates?"
+
+1. GET ${base}/llms/providers and find the row with Pool B's feed. Alone in its row: a template provider of its own *on our feeds* (modelled). Not alone: one template provider serves it and the row's other feeds.
+2. GET ${base}/api/template-providers/evidence?epoch=last and \`?epoch=current\` for every pair with that feed's nodes: the text page shows only the strongest overlaps. Report the shares as counts.
+3. Find the pool's blocks in ${base}/api/blocks?n=144 (\`mining_pool\`), then read ${base}/api/block-template-matches?height=<height> for a few of them: which feeds carried each block's exact set (verified).
+4. Say what it doesn't show: who runs the provider, endpoints we don't collect, and why sets are shared. Don't call the pool independent.
+
+### "Show me the most recent fork."
+
+1. GET ${base}/api/forks?view=strip. Its first row is the newest episode; check \`tip_height\`. \`height\` is the height of the templates built on the other parent, one above the rival blocks.
+2. Link ${base}/forks/<height> with that height, and use its card, ${base}/forks/<height>/opengraph-image, as the picture.
+3. GET ${base}/api/forks?parent=<key> for the episode's feeds, durations and blocks, and ${base}/api/height-digest?height=<height> for that height against the 20 before.
+4. A stale block our node never had carries the time our first feed built on it, not an arrival time: don't say which rival block was found first.
 
 ## Limits and manners
 

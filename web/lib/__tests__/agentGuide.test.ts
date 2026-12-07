@@ -62,6 +62,29 @@ describe('agentGuide', () => {
     expect(ex.split('\n')[2]).toContain('1. GET https://example.org/llms/providers');
   });
 
+  it('has worked examples for one pool and for the newest fork, and documents what the test agents tripped on', () => {
+    const text = agentGuide({ origin: 'https://example.org', tipHeight: 979045 });
+    const ex = (title: string) => text.slice(text.indexOf(`### "${title}"`), text.indexOf('\n### ', text.indexOf(`### "${title}"`) + 4));
+    expect(ex('Does Pool B build its own templates?')).toContain('1. GET https://example.org/llms/providers');
+    expect(ex('Does Pool B build its own templates?')).toContain("Don't call the pool independent");
+    const fork = ex('Show me the most recent fork.');
+    expect(fork).toContain('1. GET https://example.org/api/forks?view=strip');
+    expect(fork).toContain('https://example.org/api/height-digest?height=<height>');
+    expect(fork).toContain("don't say which rival block was found first");
+    // the strip's columns, one block by height, arrival order, spelling
+    expect(text).toContain('`[position, height, kind, invalid, key]`');
+    expect(text).toContain('one block: `?height=<height>&n=1`');
+    expect(text).toContain('Which feed received a shared set first is not a direction either');
+    expect(text).toContain("don't match one against the other by spelling");
+    // the providers page and its card replace "no page draws the template providers"
+    expect(text).not.toContain('No page draws the template providers yet');
+    expect(text).toContain('| https://example.org/providers, or https://example.org/providers/<height>');
+    expect(text).toContain('https://example.org/providers/<height>/opengraph-image (PNG, 1,200 × 630)');
+    expect(existsSync(fileURLToPath(new URL('../../app/providers/[height]/opengraph-image.tsx', import.meta.url)))).toBe(true);
+    // the last block: analysis-data only when a departure needs it
+    expect(ex('Tell me something interesting about the last block.')).toContain('5. Only if a departure needs it');
+  });
+
   it('points at the configured stream, on this origin or another host', () => {
     expect(agentGuide({ origin: 'https://example.org' })).toContain('| https://example.org/api/stream |');
     expect(agentGuide({ origin: 'https://example.org', streamEndpoint: 'https://stream.example.org/api/stream' }))
@@ -87,7 +110,7 @@ describe('agentGuide', () => {
     expect(top).toContain(`**One block or height? Start here:** ${digestText} (text, about 10 KB) or ${digestJson}`);
     expect(top).toContain('https://example.org/llms/height/last is always the tip, as text');
     // the first rule offers the text tip to a client that can't read JSON, before giving up
-    expect(text).toContain("If your tool can't read JSON, read https://example.org/llms/height/last instead");
+    expect(text).toContain('https://example.org/api/blocks?n=1, or https://example.org/llms/height/last (the tip\'s digest, as plain text');
     // first rows of the small routes, with sizes, above every other route
     const small = text.slice(text.indexOf('\n## Small routes\n'), text.indexOf('\n## Per-height routes (large)\n'));
     const rows = small.split('\n').filter(l => l.startsWith('| https://'));
@@ -159,7 +182,7 @@ describe('agentGuide', () => {
     expect(text).toContain('The last full epoch is the one before it.');
     // the first rule is the one that stops an answer made without the data, and what is routine is spelled out
     expect(text).toMatch(/## Rules for every answer\n\n1\. \*\*No data, no answer\.\*\*/);
-    expect(text).toContain('https://example.org/api/blocks?n=1 first, and give its height and block hash');
+    expect(text).toContain('Read the tip first and give its height and block hash in your answer: https://example.org/api/blocks?n=1');
     expect(at('Routine, not a finding')).toBeLessThan(at('Small routes'));
     expect(text).toContain('**Feeds share the same first transaction.**');
   });

@@ -13,6 +13,14 @@
 export const REPO_URL = "https://github.com/bboerst/stratum-work";
 /** The docs as plain Markdown: a client reads these more reliably than GitHub's HTML pages. */
 export const DOCS_RAW_URL = "https://raw.githubusercontent.com/bboerst/stratum-work/main/docs";
+/** The public Parquet datasets (DATASETS.md): stratum.work's, whichever deployment serves the guide. */
+export const DATASETS_URL = "https://data.stratum.work";
+export const DATASETS_DOC_URL = "https://raw.githubusercontent.com/bboerst/stratum-work/main/DATASETS.md";
+const DATASETS_HOST = new URL(DATASETS_URL).host;
+
+/** The line a chat-access answer ends with when it needed more than the text pages: both domains, exact. */
+const setupLine = (host: string) =>
+  `This answer uses stratum.work's published summaries. For a deeper analysis, let your assistant run code with access to ${host} and ${DATASETS_HOST}: on claude.ai, add both under Settings > Capabilities (allowed domains), each as its own exact entry, and turn on code execution; or ask a coding agent such as Claude Code.`;
 
 /** Every route under /api the guide names (the directory under app/api/). */
 export const GUIDE_API_ROUTES = [
@@ -65,11 +73,11 @@ Everything is read-only, over GET: JSON under \`/api\`, plain text with Markdown
 
 What you can do here depends on two things: whether you can run code, and whether that code can reach this site. Find out once, at the start:
 
-1. **If you have a shell or a code tool,** run \`curl -sI ${base}/api/blocks?n=1\` (or fetch it from your code). An HTTP 200 means **full access**. A 403 from a proxy, a connection error, or no code tool at all means **chat access**.
-2. **Full access:** read the JSON routes as written, compute what the question needs with your own code, and draw your figures from the results. Use the text pages too, as a starting point. Nothing limits you to the questions this file foresees: the worked examples below are starting points, not the edge of what the data can answer.
+1. **If you have a shell or a code tool,** run \`curl -sI ${base}/api/blocks?n=1\` (or fetch it from your code). An HTTP 200 means **full access**. A 403 from a proxy, a connection error, or no code tool at all means **chat access**. With full access, also run \`curl -sI ${DATASETS_URL}/index.json\`: a 200 means you can query the bulk data ("Bulk data" below); a 403 means ${DATASETS_HOST} isn't allowed yet.
+2. **Full access:** read the JSON routes as written, compute what the question needs with your own code, and draw your figures from the results. Use the text pages too, as a starting point. For a question over many heights, several difficulty epochs or all history, query the bulk data instead of reading heights one by one. Nothing limits you to the questions this file foresees: the worked examples below are starting points, not the edge of what the data can answer.
 3. **Chat access:** answer from the text pages under \`/llms\`. They hold the numbers as written, so you can quote and chart them. When the question needs more than they hold (a new measurement, many heights, a comparison the pages don't make), say so once, at the end of your answer, in these words:
 
-   > This answer uses stratum.work's published summaries. For a deeper analysis, let your assistant run code with access to ${host}: on claude.ai, add ${host} under Settings > Capabilities (allowed domains) and turn on code execution; or ask a coding agent such as Claude Code.
+   > ${setupLine(host)}
 
    Say it once per conversation, and not at all when the text pages answered the question in full. Don't make up a workaround or describe the site instead.
 
@@ -278,6 +286,38 @@ Only for detail the height digest doesn't hold. A chat fetch tool can't read the
 - Who a template pays is in its coinbase. \`analysis-data\` decodes the outputs' addresses; name them with \`/api/pool-addresses\`, then the coinbase text against the pools' \`tags\` (methodology, "Who a template pays").
 - Two templates carry the same transaction set when their \`merkle_branches\` are equal, exactly. Leave out templates with no branches: every feed sends that empty set right after a block.
 
+## Bulk data: Parquet files for any range
+
+For a question over many heights, several difficulty epochs or all history (blocks per pool across months, every fork by kind, template providers epoch by epoch), don't read the per-height routes one by one: query the published Parquet files, with code. The per-height tables have one file per difficulty epoch; \`fork_episodes\`, \`fork_episode_pools\`, \`stale_blocks\`, \`chain_reorgs\` and \`pools\` are one file each. Heights go up to the tip minus 6, refreshed daily.
+
+- **Index:** ${DATASETS_URL}/index.json lists every table with its columns, and every file with its epoch, heights and rows. Build file URLs from it: ${DATASETS_URL}/ followed by a file's \`path\`.
+- **Schema, every column, more examples:** ${DATASETS_DOC_URL}
+- **Tables:** \`blocks\` (every block we stored, active and stale, with its pool, header facts and findings), \`fork_episodes\` and \`fork_episode_pools\` (every fork episode and the pools that built on it, as ${base}/forks shows them), \`stale_blocks\`, \`chain_reorgs\`, \`pools\`, the transaction-set counts per height (\`template_set_heights\`, \`template_set_feeds\`, \`template_set_pairs\`) and each epoch's template providers (\`provider_epochs\`, \`provider_nodes\`, \`providers\`, as ${base}/providers shows them).
+- **Not there:** templates themselves, per-connection timing and the mempool. For those, use the per-height routes above.
+- **A second domain.** The files are on ${DATASETS_HOST}, the site on ${host}: a client with an allowlist needs both, each as its own exact entry.
+- **Read them as the methodology says:** a block's arrival time (\`seen_at\`) exists only from height 976,000, so never substitute the header time; older blocks carry no fork finding, so an empty \`findings\` list is not evidence of no fork (count forks from \`fork_episodes\`); a fork episode's \`height\` is the one its templates carried, which for \`other_chain\` is another chain's, so place episodes on Bitcoin's heights by \`tip_at_first + 1\`, as ${base}/forks does; fork kinds and template providers are the site's judgements (modelled or inferred), not observations.
+
+DuckDB reads Parquet over HTTPS and fetches only what a query needs (\`pip install duckdb\`). Blocks per pool in each of the last six difficulty epochs, then every fork episode by kind, per epoch, over all history:
+
+\`\`\`python
+import duckdb, json, urllib.request
+
+base = "${DATASETS_URL}"
+with urllib.request.urlopen(f"{base}/index.json") as r:
+    index = json.load(r)
+files = sorted(index["tables"]["blocks"]["files"], key=lambda f: f["epoch"])[-6:]
+blocks = [f"{base}/{f['path']}" for f in files]
+duckdb.sql(f"""SELECT height // 2016 AS epoch, pool, count(*) AS blocks
+                 FROM read_parquet({blocks}) WHERE active
+                GROUP BY ALL ORDER BY epoch, blocks DESC""").show(max_rows=60)
+duckdb.sql(f"""SELECT (coalesce(tip_at_first + 1, height)) // 2016 AS epoch, kind, count(*) AS episodes,
+                      sum(templates) AS templates
+                 FROM read_parquet('{base}/fork_episodes.parquet')
+                GROUP BY ALL ORDER BY epoch, kind""").show(max_rows=200)
+\`\`\`
+
+The last epoch is the current one, still growing (\`complete: false\` in the index). Name epochs by their heights in the answer, with dates alongside. Cite the site's page for what you computed (${base}/forks, ${base}/providers, ${base}/height/<height>), then ${DATASETS_URL}/index.json with its \`exported_to_height\` and \`generated_at\`.
+
 ## Worked examples
 
 ### "Which pools might have a relationship?"
@@ -331,7 +371,7 @@ Only for detail the height digest doesn't hold. A chat fetch tool can't read the
 
 - One or two requests per second. Cache what you fetch.
 - Past heights can be budgeted per client on the height digest (both forms), the per-height routes, \`block-pool-first-seen\` and \`block-template-matches\`. A digest costs one height, its baseline included. Over the budget the answer is \`429\` with \`Retry-After\` (seconds): wait that long. The tip (\`/llms/height/last\` included) and the two heights above it are always free, and so are the last heights you already asked about.
-- For bulk reads, run your own instance: the collector, schema and example SQL are in the repository's README, "Running it for data analysis": ${REPO_URL}#running-it-for-data-analysis
+- For bulk reads, query the Parquet files ("Bulk data" above) rather than the API, height by height. For templates themselves, run your own instance: the collector, schema and example SQL are in the repository's README, "Running it for data analysis": ${REPO_URL}#running-it-for-data-analysis
 
 ## Check it, or correct it
 
@@ -380,9 +420,9 @@ export function agentGuide(opts: AgentGuideOptions): string {
 
 ## 1. Check your setup once
 
-If you can run code, fetch ${base}/api/blocks?n=1 from it. **HTTP 200: full access.** Read the JSON routes as written, compute what the question needs, and don't stop at the questions this site foresees. **A 403 from a proxy, an error, or no code tool: chat access.** Answer from the text pages under \`${base}/llms/\`; they state their numbers as written, so you can quote and chart them. When the question needs more than they hold, end your answer once with this line:
+If you can run code, fetch ${base}/api/blocks?n=1 from it. **HTTP 200: full access.** Read the JSON routes as written, compute what the question needs, and don't stop at the questions this site foresees. For many heights, several epochs or all history, query the bulk data (Parquet, on a second domain): ${DATASETS_URL}/index.json, read with DuckDB as section 5's "Bulk data" shows. **A 403 from a proxy, an error, or no code tool: chat access.** Answer from the text pages under \`${base}/llms/\`; they state their numbers as written, so you can quote and chart them. When the question needs more than they hold, end your answer once with this line:
 
-> This answer uses stratum.work's published summaries. For a deeper analysis, let your assistant run code with access to ${host}: on claude.ai, add ${host} under Settings > Capabilities (allowed domains) and turn on code execution; or ask a coding agent such as Claude Code.
+> ${setupLine(host)}
 
 ## 2. Write the answer as a short encyclopedia article
 
@@ -420,6 +460,7 @@ If you can run code, fetch ${base}/api/blocks?n=1 from it. **HTTP 200: full acce
 | Forks, and work that could never make a valid block | ${base}/llms/forks | ${base}/api/forks?view=strip |
 | One fork episode, feed by feed | ${base}/llms/forks/<height> | ${base}/api/forks?parent=<hash> |
 | Which feeds share a template provider; providers' shares of blocks | ${base}/llms/providers | ${base}/api/template-providers?range=6e |
+| A range of heights, several epochs, all forks (needs code) | (none) | ${DATASETS_URL}/index.json, then "Bulk data" below |
 | Anything else | the reference below | the routes in its "Small routes" section |
 
 ## 5. The full reference, by section

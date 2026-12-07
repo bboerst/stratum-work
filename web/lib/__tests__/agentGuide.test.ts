@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DOCS_RAW_URL, GUIDE_API_ROUTES, REPO_URL, agentGuide, agentReference } from '../agentGuide';
+import { DATASETS_DOC_URL, DATASETS_URL, DOCS_RAW_URL, GUIDE_API_ROUTES, REPO_URL, agentGuide, agentReference, referenceSections } from '../agentGuide';
 import { heightDigestText } from '../heightDigestText';
 import { digestOf, scenario } from './heightDigestSynthetic';
 
@@ -167,9 +167,40 @@ describe('agentGuide', () => {
     const text = agentReference({ origin: 'https://example.org/', tipHeight: 979045 });
     const setup = text.slice(text.indexOf('## Your setup: check it first'), text.indexOf('## Rules for every answer'));
     expect(setup).toContain('curl -sI https://example.org/api/blocks?n=1');
-    expect(setup).toContain('add example.org under Settings > Capabilities (allowed domains)');
+    // both domains, each named exactly, in the fixed line; the line's opening is what the eval looks for
+    expect(setup).toContain("> This answer uses stratum.work's published summaries. For a deeper analysis, let your assistant run code with access to example.org and data.stratum.work: on claude.ai, add both under Settings > Capabilities (allowed domains), each as its own exact entry");
+    expect(setup).toContain('curl -sI https://data.stratum.work/index.json');
     expect(setup).toContain('Say it once per conversation');
     expect(text.indexOf('## Your setup')).toBeLessThan(text.indexOf('## Rules for every answer'));
+  });
+
+  it('sends questions over many heights to the Parquet files, with examples that name real tables and columns', () => {
+    const text = agentReference({ origin: 'https://example.org', tipHeight: 979045 });
+    const bulk = referenceSections(text).find(s => s.slug === 'bulk-data-parquet-files-for-any-range');
+    expect(bulk, 'the "Bulk data" section').toBeDefined();
+    const body = bulk!.text;
+    // the index and the docs, written out in full (a fetch tool opens only URLs it has seen whole)
+    expect(DATASETS_URL).toBe('https://data.stratum.work');
+    expect(body).toContain('https://data.stratum.work/index.json');
+    expect(body).toContain(DATASETS_DOC_URL);
+    expect(DATASETS_DOC_URL.endsWith('/DATASETS.md')).toBe(true);
+    // both domains, exact; the gotchas DATASETS.md states
+    expect(body).toContain('The files are on data.stratum.work, the site on example.org');
+    expect(body).toContain('only from height 976,000');
+    expect(body).toContain('an empty `findings` list is not evidence of no fork');
+    // every table the section names is one DATASETS.md documents, and the example reads real columns
+    const doc = readFileSync(fileURLToPath(new URL('../../../DATASETS.md', import.meta.url)), 'utf8');
+    const tablesLine = body.split('\n').find(l => l.startsWith('- **Tables:**')) ?? '';
+    const tables = [...tablesLine.matchAll(/`([a-z_]+)`/g)].map(m => m[1]);
+    expect(tables.length).toBeGreaterThan(8);
+    for (const t of tables) expect(doc, t).toContain(`$BASE/${t}`);
+    const code = body.slice(body.indexOf('```python'), body.lastIndexOf('```'));
+    expect(code).toContain('urllib.request.urlopen(f"{base}/index.json")');
+    expect(code).toContain("read_parquet('{base}/fork_episodes.parquet')");
+    for (const col of ['height', 'pool', 'active', 'kind', 'templates']) expect(code).toContain(col);
+    // full access is told to use it; the routes that stay per-height are said
+    expect(text).toContain('For a question over many heights, several difficulty epochs or all history, query the bulk data');
+    expect(body).toContain('**Not there:** templates themselves');
   });
 
   it('names methodology sections that exist', () => {
@@ -231,14 +262,16 @@ describe('the short guide (/llms.txt)', () => {
   });
   it('has the setup check, the answer shape with a figure, the rules, where to start, and every reference section', () => {
     expect(text).toContain('fetch https://example.org/api/blocks?n=1');
-    expect(text).toContain('add example.org under Settings > Capabilities (allowed domains)');
+    expect(text).toContain('access to example.org and data.stratum.work: on claude.ai, add both under Settings > Capabilities (allowed domains)');
     expect(text).toContain('Every answer has at least one figure you draw');
     expect(text).toContain('## Limits');
     expect(text).toContain('## References');
     expect(text).toContain('Dig past the summary');
     expect(text).toContain('one template provider serves these feeds');
     expect(text).toContain('| One fork episode, feed by feed | https://example.org/llms/forks/<height> |');
-    for (const s of ['small-routes', 'worked-examples', 'what-the-data-cannot-show', 'writing-the-answer']) {
+    expect(text).toContain('| A range of heights, several epochs, all forks (needs code) | (none) | https://data.stratum.work/index.json, then "Bulk data" below |');
+    expect(text).toContain('https://example.org/llms/guide/bulk-data-parquet-files-for-any-range');
+    for (const s of ['small-routes', 'worked-examples', 'bulk-data-parquet-files-for-any-range', 'what-the-data-cannot-show', 'writing-the-answer']) {
       expect(text).toContain(`https://example.org/llms/guide/${s}`);
     }
     expect(text).not.toContain('/llms/guide/introduction');

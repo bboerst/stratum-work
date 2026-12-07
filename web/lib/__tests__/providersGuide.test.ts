@@ -182,6 +182,50 @@ describe('providersGuide', () => {
   });
 });
 
+describe('providersGuide: the alias line looks at each feed\'s largest node only (#417)', () => {
+  // SigmaX: most sets pay Pool S (also paid by PoolS), a smaller node pays Pool O. WhiteB pays WhitePool, and only a
+  // small node of LuxQ pays it too. Kpool pays Solo K, nobody else does.
+  const ev: ProvidersEvidence = {
+    ...last,
+    nodes: [
+      { feed: 'SigmaX', pool: 'Pool S', sets: 30000, templates: 90000, provider: 0 },
+      { feed: 'PoolS', pool: 'Pool S', sets: 20000, templates: 60000, provider: 1 },
+      { feed: 'LuxQ', pool: 'LuxQ', sets: 15000, templates: 45000, provider: 2 },
+      { feed: 'SigmaX', pool: 'Pool O', sets: 8000, templates: 24000, provider: 3 },
+      { feed: 'WhiteB', pool: 'WhitePool', sets: 5000, templates: 15000, provider: 4 },
+      { feed: 'Kpool', pool: 'Solo K', sets: 900, templates: 2700, provider: 5 },
+      { feed: 'LuxQ', pool: 'WhitePool', sets: 17, templates: 295, provider: 6 },
+    ],
+    providers: [
+      { feeds: ['SigmaX'], payers: ['Pool S'], nodes: [0], blocks: 10, block_pools: [{ pool: 'Pool S', blocks: 10 }] },
+      { feeds: ['PoolS'], payers: ['Pool S'], nodes: [1], blocks: 0, block_pools: [] },
+      { feeds: ['LuxQ'], payers: ['LuxQ'], nodes: [2], blocks: 5, block_pools: [{ pool: 'LuxQ', blocks: 5 }] },
+      { feeds: [], payers: ['Pool O'], nodes: [3], blocks: 2, block_pools: [{ pool: 'Pool O', blocks: 2 }] },
+      { feeds: ['WhiteB'], payers: ['WhitePool'], nodes: [4], blocks: 1, block_pools: [{ pool: 'WhitePool', blocks: 1 }] },
+      { feeds: ['Kpool'], payers: ['Solo K'], nodes: [5], blocks: 1, block_pools: [{ pool: 'Solo K', blocks: 1 }] },
+      { feeds: [], payers: ['WhitePool'], nodes: [6], blocks: 0, block_pools: [] },
+    ],
+    pairs: [],
+  };
+  const s = section(page({ last: ev }), ev.epoch);
+  const at = s.indexOf('### Feeds whose templates pay another pool');
+  const part = s.slice(at, s.indexOf('###', at + 5));
+
+  it('offers only a feed\'s largest node as a possible alias, and ignores other feeds\' smaller nodes', () => {
+    expect(part).toContain('may be one pool under two names (a feed\'s label is ours): WhiteB pays WhitePool; Kpool pays Solo K.');
+    // SigmaX's smaller node pays Pool O: not an alias of SigmaX, whose main templates pay Pool S
+    expect(part).not.toContain('SigmaX pays Pool O');
+  });
+
+  it('still lists the observations as rows: the main node paying another feed\'s pool, and a smaller node', () => {
+    const rows = part.split('\n').filter(l => l.startsWith('| ') && !l.startsWith('| Feed'));
+    expect(rows.some(r => r.startsWith('| SigmaX | Pool S | 30,000 |'))).toBe(true);
+    expect(rows.some(r => r.startsWith('| LuxQ | WhitePool | 17 |'))).toBe(true);
+    // WhiteB is an alias candidate, not a feed paying another feed's pool
+    expect(rows.some(r => r.startsWith('| WhiteB |'))).toBe(false);
+  });
+});
+
 describe('sameName', () => {
   const feeds = ['PoolA', 'Pool B Solo', 'PoolB', 'Kpool'];
   it('takes a feed\'s label as its pool\'s name apart from case, spaces and punctuation', () => {

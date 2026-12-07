@@ -84,7 +84,7 @@ Four words are four kinds of evidence, and mixing them up turns a guess into a c
 - **template provider**: whatever chooses a template's transactions. Several feeds can have one.
 - **operator**: the company or people running a pool or a template provider. This data never decides that.
 
-In the API, a **feed's label** is what \`pool_name\`, \`poolName\`, \`feeds\`, a fork episode's \`pools\` and a match's \`pool\` hold. A **pool's name** is what a block's \`mining_pool\` and \`pool\`, and \`payers\`, hold. The two are spelled differently ("PoolA" the feed, "Pool A" the pool), and sometimes named differently: keep each as written. No route maps a feed to the pool it pays; that is in each template's coinbase.
+In the API, a **feed's label** is what \`pool_name\`, \`poolName\`, \`feeds\`, a fork episode's \`pools\` and a match's \`pool\` hold. A **pool's name** is what a block's \`mining_pool\` and \`pool\`, and \`payers\`, hold. The two are spelled differently ("PoolA" the feed, "Pool A" the pool), and sometimes named differently: keep each as written. Which pool a feed's templates pay, per difficulty epoch, is in ${base}/api/template-providers/evidence (its \`nodes\`); for one template, it is in that template's coinbase.
 
 ## Why template providers matter
 
@@ -197,6 +197,7 @@ The per-pair counts behind the grouping are in \`/api/template-providers/evidenc
 - \`nodes[]\`: a feed together with the pool its templates pay (\`pool\` null: unidentified), with its \`sets\` and \`templates\`, and \`provider\`, an index into \`providers\`. A feed can have several nodes.
 - \`providers[]\`: the groups, most blocks first: \`feeds\`, \`payers\`, \`nodes\` (indices), \`blocks\` and \`block_pools\`. These equal \`/api/template-providers\`' groups for the epoch. \`other_blocks\` counts the blocks no provider got: miner-built, by pools not on our feeds, unidentified.
 - \`pairs\`: rows \`[a, b, shared, share]\` (\`pair_fields\`): two node indices, the sets both received (observed), and that over the smaller node's sets, rounded down. Two nodes are linked at \`share_min\` (0.8) when each has at least \`sets_min\` (5) sets; a provider is a connected group of links, so two of its feeds can share little directly.
+- Pools excluded from the live site are counted, as in \`/api/template-providers\`: finished heights are history. No payout address or script is served.
 - Errors: 400 for an epoch that is not a number, \`current\` or \`last\`; 404 when the epoch has no counted heights (the current epoch's first two hours, or one before counting began).
 
 ### Reading /api/block-template-matches

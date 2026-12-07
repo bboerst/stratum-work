@@ -54,6 +54,8 @@ describe('agentGuide', () => {
     expect(rows[3]).toMatch(/^\| https:\/\/example\.org\/api\/template-providers\/evidence\?epoch=last \|/);
     // the pair counts are served now, and the fields are described
     expect(text).not.toContain('stored but not served yet');
+    expect(text).not.toContain('No route maps a feed');
+    expect(text).toContain('/api/template-providers/evidence (its `nodes`)');
     expect(text).toContain('### Reading /api/template-providers/evidence');
     // the worked example starts with the evidence
     const ex = text.slice(text.indexOf('### "Which pools might have a relationship?"'));

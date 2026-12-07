@@ -22,7 +22,7 @@ describe('resolveEpoch', () => {
   it('finds the epoch of any of its heights, its range and its canonical path', async () => {
     const { resolveEpoch } = await import('../providersShare');
     const r = await resolveEpoch(String(FIRST + 700), load);
-    expect(r).toMatchObject({ status: 'found', range: '6e', canonical: `/providers/${FIRST}`, lastFull: false });
+    expect(r).toMatchObject({ status: 'found', canonical: `/providers/${FIRST}`, lastFull: false });
     expect(r.status === 'found' && r.column.first).toBe(FIRST);
     expect(await resolveEpoch(String(FIRST + 2016), load)).toMatchObject({ status: 'found', canonical: `/providers/${FIRST + 2016}`, lastFull: true });
     expect(await resolveEpoch(String(FIRST + 4032 + 10), load)).toMatchObject({ status: 'found', lastFull: false });

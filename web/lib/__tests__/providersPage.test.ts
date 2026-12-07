@@ -9,7 +9,7 @@ import { GREY, MINER_COLOUR, OTHER_COLOUR, PALETTE, type TemplateGroup } from '.
 import {
   CARD_FEED_CHARS, CARD_NAME_CHARS, CARD_ROWS, PROVIDERS_DESCRIPTION, chartLegend, columnSegments, creatorList, epochColumns,
   epochDates, epochDescription, epochDetail, epochFirst, epochHeights, epochPath, epochTitle, lastFullEpoch, looksLikeAddress,
-  CARD_REST_CHARS, parseProvidersHeight, pct, poolColours, rowsByShare, providersCard, rangeOfEpoch, UNCOLLECTED_LABEL, UNPLACED_LABEL, type EpochColumn,
+  CARD_REST_CHARS, CURRENT_MIN_BLOCKS, defaultEpoch, parseProvidersHeight, pct, poolColours, rowsByShare, providersCard, rangeOfEpoch, UNCOLLECTED_LABEL, UNPLACED_LABEL, type EpochColumn,
 } from '../providersPage';
 import { ADDRESS_NAME, FIRST, TIP, summary } from './providersFixture';
 
@@ -39,6 +39,14 @@ describe('epochColumns', () => {
     expect(lastFullEpoch(cols)).toBe(next);
     expect(lastFullEpoch([current])).toBe(current);
     expect(lastFullEpoch([])).toBeNull();
+  });
+
+  it('opens on the current epoch once it has a day of blocks, else the last full one', () => {
+    expect(current.blocks).toBeGreaterThanOrEqual(CURRENT_MIN_BLOCKS);
+    expect(defaultEpoch(cols)).toBe(current);
+    expect(defaultEpoch([full, next, { ...current, blocks: CURRENT_MIN_BLOCKS - 1 }])).toBe(next);
+    expect(defaultEpoch([full, next])).toBe(next);
+    expect(defaultEpoch([])).toBeNull();
   });
 });
 
@@ -238,20 +246,20 @@ describe('templates not collected', () => {
     ]);
   });
 
-  it('lists the pool after the providers, never as one; "not on our feeds" keeps the other pools', () => {
+  it('lists the pool by its blocks, never as a provider; "not on our feeds" keeps the other pools, last', () => {
     const d = epochDetail(c, colours);
     expect(d.rows.map(r => [r.kind, r.name, r.blocks])).toEqual([
-      ['producer', 'Pool A', 50], ['producer', 'Pool B', 20], ['uncollected', 'Pool C', 30], ['other', 'not on our feeds', 10], ['other', 'unidentified', 2],
+      ['producer', 'Pool A', 50], ['uncollected', 'Pool C', 30], ['producer', 'Pool B', 20], ['other', 'not on our feeds', 10], ['other', 'unidentified', 2],
     ]);
-    expect(d.rows[2]).toMatchObject({ feeds: [], pays: [], colour: PALETTE[1], share: pct(30, 112) });
+    expect(d.rows[1]).toMatchObject({ feeds: [], pays: [], colour: PALETTE[1], share: pct(30, 112) });
     expect(d.rows[3].others).toBe('Pool X 8, Pool Y 2');
     expect(d.rows[4].others).toBeNull();
     expect([d.providers, d.feeds, d.shared]).toEqual([2, 2, 0]);
     expect(d.rows.reduce((s, r) => s + r.blocks, 0)).toBe(c.blocks);
   });
 
-  it('the hover lists them by share, the pool among the providers; what is left stays last', () => {
-    expect(rowsByShare(epochDetail(c, colours).rows).map(r => [r.name, r.blocks])).toEqual([
+  it('by share, the pool among the providers; what is left stays last', () => {
+    expect(rowsByShare([...epochDetail(c, colours).rows].reverse()).map(r => [r.name, r.blocks])).toEqual([
       ['Pool A', 50], ['Pool C', 30], ['Pool B', 20], ['not on our feeds', 10], ['unidentified', 2],
     ]);
   });

@@ -10,7 +10,7 @@ export function generateMetadata(): Promise<Metadata> {
 }
 
 /**
- * /providers: block share per template provider by difficulty epoch, and the last full epoch's providers.
+ * /providers: block share per template provider by difficulty epoch, and one epoch's providers (lib/providersPage.ts defaultEpoch).
  * ?range=6e|26e|all picks how many epochs the chart shows (lib/providersPage.ts).
  */
 export default async function ProvidersPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {

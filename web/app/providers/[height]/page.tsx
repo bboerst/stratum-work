@@ -24,7 +24,7 @@ export default async function ProvidersEpochPage({ params }: Props) {
   if (r.status === "invalid" || r.status === "none") notFound();
   return (
     <main className="min-h-[calc(100vh-4rem)] w-full">
-      <Providers initial={r.status === "found" ? { first: r.column.first, range: r.range } : { first: r.first, range: null }} />
+      <Providers initial={{ first: r.status === "found" ? r.column.first : r.first, range: null }} />
     </main>
   );
 }

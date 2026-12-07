@@ -6,7 +6,7 @@ import { fmtInt } from "@/lib/forksPath";
 import type { TemplateProviders } from "@/lib/templateProviders";
 import {
   DEFAULT_PROVIDERS_RANGE, PROVIDER_RANGES, chartLegend, columnSegments, epochColumns, epochDates, epochDetail, epochHeights,
-  epochPath, lastFullEpoch, plural, poolColours, rangeOfEpoch, rowsByShare, type EpochColumn, type PoolColours, type ProviderRow,
+  defaultEpoch, epochPath, lastFullEpoch, plural, poolColours, rangeOfEpoch, type EpochColumn, type PoolColours, type ProviderRow,
   type ProvidersRange, type SegmentKind,
 } from "@/lib/providersPage";
 
@@ -58,7 +58,7 @@ function EpochChart({ cols, legend, selected, onPick }: {
   const n = cols.length;
   const step = Math.ceil(n / 6);
   const tip = hover !== null ? cols[hover] : null;
-  const tipRows = useMemo(() => (tip ? rowsByShare(epochDetail(tip, colours).rows) : []), [tip, colours]);
+  const tipRows = useMemo(() => (tip ? epochDetail(tip, colours).rows : []), [tip, colours]);
   return (
     <section className="mb-8" aria-label="Block share per template provider, by difficulty epoch">
       <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
@@ -234,7 +234,7 @@ async function fetchRange(r: ProvidersRange): Promise<Loaded> {
 
 /**
  * initial: what a link opens, read on the server: the epoch (its first height) of /providers/<height>, and the range
- * (the smallest that has the epoch when the server could read it; ?range=… on /providers).
+ * (?range=… on /providers; otherwise the default, all counted history).
  */
 export default function Providers({ initial = null }: { initial?: { first: number | null; range: ProvidersRange | null } | null }) {
   const initialRange = initial?.range ?? DEFAULT_PROVIDERS_RANGE, initialFirst = initial?.first ?? null;
@@ -284,7 +284,8 @@ export default function Providers({ initial = null }: { initial?: { first: numbe
     open(r, keep);
   };
 
-  const shownCol = pickedCol ?? lastFull;
+  // unless one is picked: the current epoch once it has a day's blocks, else the last full one (defaultEpoch)
+  const shownCol = pickedCol ?? defaultEpoch(cols);
   const rangePicker = (
     <div className="ml-auto inline-flex overflow-hidden rounded-full border border-border text-xs" role="group" aria-label="Range">
       {PROVIDER_RANGES.map(r => (

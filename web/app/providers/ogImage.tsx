@@ -1,13 +1,13 @@
 import { BG, FG, FG50, FG60, FG70, Frame, respond } from "../forks/ogImage";
 import { loadProviders } from "@/lib/providersSummary";
 import { resolveEpochCached } from "@/lib/providersShare";
-import { epochColumns, lastFullEpoch, poolColours, providersCard, type ProvidersCard } from "@/lib/providersPage";
+import { defaultEpoch, epochColumns, lastFullEpoch, poolColours, providersCard, type ProvidersCard } from "@/lib/providersPage";
 
 /**
  * The Template providers link-preview card (opengraph-image / twitter-image of /providers and /providers/<height>), in
  * the Forks card's frame, dark theme and monospace font (app/forks/ogImage.tsx): one difficulty epoch's column as a
  * bar, and its template providers with their block share and the feeds each serves (lib/providersPage.ts
- * providersCard). /providers draws the last full epoch. It reads the cached summary (lib/providersSummary.ts), so a
+ * providersCard). /providers draws the epoch the page opens on (defaultEpoch). It reads the cached summary (lib/providersSummary.ts), so a
  * card costs one render. Never a payout address or script: providers are named by pools and feeds only.
  */
 
@@ -69,11 +69,12 @@ function PlainCard() {
   );
 }
 
-/** /providers: the last full epoch. */
+/** /providers: the epoch the page opens on (the current one once it has a day's blocks, else the last full one). */
 export async function providersImage() {
   const data = await loadProviders();
-  const column = data ? lastFullEpoch(epochColumns(data)) : null;
-  return respond(column ? <EpochCard m={providersCard(column, true, poolColours(data!.legend))} /> : <PlainCard />);
+  const cols = data ? epochColumns(data) : [];
+  const column = defaultEpoch(cols);
+  return respond(column ? <EpochCard m={providersCard(column, column === lastFullEpoch(cols), poolColours(data!.legend))} /> : <PlainCard />);
 }
 
 /** /providers/<height>: that height's epoch. */

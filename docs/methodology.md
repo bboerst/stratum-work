@@ -645,11 +645,12 @@ has the same colour in every column and on the link-preview image; providers wit
 band, and blocks that are not on our feeds or unidentified as one band. A pool with a colour whose templates we didn't
 collect in an epoch ("templates not collected", as when one of our feeds was missing) is drawn outlined in its colour
 where its colour sits in the stack, so a gap in our collection reads as a gap and doesn't move the other bands; it is
-that pool's blocks, not a template provider, and is listed after the providers. The same rule holds for every pool
+that pool's blocks, not a template provider, and is listed by its blocks, marked "templates not collected". The same rule holds for every pool
 with a colour; the other pools stay in "not on our feeds". A provider whose templates pay more than one
-pool is hatched. Below the chart, one epoch (the last full one unless another is picked; `/providers/<height>` is the
-epoch holding that height) lists each provider that had a block with its blocks, the feeds it serves and the pools its
-templates pay. A provider's name is a label, its pool with the most blocks, never an operator. A provider with no
+pool is hatched. The chart opens on all counted history. Below it, one epoch (unless another is picked, the current
+epoch once it has 144 blocks, else the last full one: a day's blocks are too few for shares to mean much;
+`/providers/<height>` is the epoch holding that height) lists, most blocks first, each provider that had a block with
+its blocks, the feeds it serves and the pools its templates pay. A provider's name is a label, its pool with the most blocks, never an operator. A provider with no
 block in the epoch isn't listed. A template creator whose name is a Bitcoin address is counted but not named: the
 page and the image show no payout address or script.
 

@@ -4,7 +4,7 @@ import { shareMetadata, siteOrigin } from "./forksShare";
 import { loadProviders } from "./providersSummary";
 import {
   PROVIDERS_DESCRIPTION, PROVIDERS_TITLE, epochColumns, epochDescription, epochFirst, epochPath, epochTitle, lastFullEpoch,
-  parseProvidersHeight, poolColours, rangeOfEpoch, type EpochColumn, type PoolColours, type ProvidersData, type ProvidersRange,
+  parseProvidersHeight, poolColours, type EpochColumn, type PoolColours, type ProvidersData,
 } from "./providersPage";
 
 /**
@@ -14,7 +14,7 @@ import {
  */
 
 export type ResolvedEpoch =
-  | { status: "found"; column: EpochColumn; range: ProvidersRange; canonical: string; lastFull: boolean; colours: PoolColours }
+  | { status: "found"; column: EpochColumn; canonical: string; lastFull: boolean; colours: PoolColours }
   | { status: "none" }                    // the data was read and that epoch isn't counted: 404
   | { status: "no-data"; first: number }  // nothing to read (historical data off, or the read failed): the page asks the API
   | { status: "invalid" };                // not a height: 404
@@ -28,7 +28,7 @@ export async function resolveEpoch(segment: string, load: () => Promise<Provider
   const cols = epochColumns(data);
   const column = cols.find(c => c.first === first);
   if (!column) return { status: "none" };
-  return { status: "found", column, range: rangeOfEpoch(first, cols) ?? "all", canonical: epochPath(first), lastFull: lastFullEpoch(cols) === column, colours: poolColours(data.legend ?? []) };
+  return { status: "found", column, canonical: epochPath(first), lastFull: lastFullEpoch(cols) === column, colours: poolColours(data.legend ?? []) };
 }
 
 /** Per request (React cache): the page, its metadata and its image resolve a link once. */

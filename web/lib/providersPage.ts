@@ -17,7 +17,7 @@ import { EPOCH_BLOCKS, GREY, NOT_ON_FEEDS, PALETTE, type GroupKind, type Templat
 
 export type ProvidersRange = "6e" | "26e" | "all";
 export const PROVIDER_RANGES: readonly ProvidersRange[] = ["6e", "26e", "all"];
-export const DEFAULT_PROVIDERS_RANGE: ProvidersRange = "26e";
+export const DEFAULT_PROVIDERS_RANGE: ProvidersRange = "all";
 const RANGE_EPOCHS: Record<ProvidersRange, number | null> = { "6e": 6, "26e": 26, all: null };
 
 /** What these functions read of the API's answer (or of the summary on the server); `legend` names the pools' colours. */
@@ -51,10 +51,21 @@ export function epochColumns(data: ProvidersData): EpochColumn[] {
   return out.sort((a, b) => a.first - b.first);
 }
 
-/** The epoch the page opens on: the last full one (the current epoch's counts still move); the last one if none is full. */
+/** The last full epoch; the last one if none is full. */
 export function lastFullEpoch(cols: readonly EpochColumn[]): EpochColumn | null {
   for (let i = cols.length - 1; i >= 0; i--) if (cols[i].complete) return cols[i];
   return cols[cols.length - 1] ?? null;
+}
+
+/** Blocks the current epoch needs before the page opens on it: a day's. Fewer are too few for its shares to mean much. */
+export const CURRENT_MIN_BLOCKS = 144;
+/**
+ * The epoch the page and its preview image open on: the current one (its blocks so far, provisional) once it has
+ * CURRENT_MIN_BLOCKS blocks, else the last full one.
+ */
+export function defaultEpoch(cols: readonly EpochColumn[]): EpochColumn | null {
+  const last = cols[cols.length - 1];
+  return last && !last.complete && last.blocks >= CURRENT_MIN_BLOCKS ? last : lastFullEpoch(cols);
 }
 
 // --- links ----------------------------------------------------------------------------------------------------------
@@ -218,7 +229,7 @@ export interface ProviderRow {
 }
 
 export interface EpochDetail {
-  rows: ProviderRow[];           // as the API orders them: most blocks first, the blocks we can't place last
+  rows: ProviderRow[];           // most blocks first, the blocks we can't place last (rowsByShare)
   providers: number;             // template providers with a block in the epoch
   feeds: number;                 // the feeds they serve
   shared: number;                // providers serving more than one feed
@@ -244,9 +255,9 @@ export function creatorList(creators: readonly (readonly [string, number])[], ma
 }
 
 /**
- * One epoch's template providers as the page lists them, then the blocks that aren't a provider's: each pool with a
- * colour whose templates we didn't collect (as in the chart), then "not on our feeds" (the other pools) and
- * "unidentified".
+ * One epoch's rows as the page lists them, most blocks first: the template providers, miner-built and each pool with a
+ * colour whose templates we didn't collect (as in the chart; its blocks, not a provider), then "not on our feeds" (the
+ * other pools) and "unidentified" last.
  */
 export function epochDetail(c: EpochColumn, colours: PoolColours = new Map()): EpochDetail {
   const placed = c.groups.filter(g => g.n > 0 && g.kind !== "other");
@@ -276,15 +287,12 @@ export function epochDetail(c: EpochColumn, colours: PoolColours = new Map()): E
   ];
   const producers = rows.filter(r => r.kind === "producer");
   return {
-    rows, providers: producers.length, feeds: new Set(producers.flatMap(r => r.feeds)).size,
+    rows: rowsByShare(rows), providers: producers.length, feeds: new Set(producers.flatMap(r => r.feeds)).size,
     shared: producers.filter(r => r.feeds.length > 1).length,
   };
 }
 
-/**
- * The rows by share, most blocks first, for the chart's hover: providers, miner-built and pools whose templates we
- * didn't collect together; "not on our feeds" and "unidentified" (what is left) last.
- */
+/** Rows by share, most blocks first; "not on our feeds" and "unidentified" (what is left) last. */
 export function rowsByShare(rows: readonly ProviderRow[]): ProviderRow[] {
   const last = (r: ProviderRow) => (r.kind === "other" ? 1 : 0);
   return [...rows].sort((a, b) => last(a) - last(b) || b.blocks - a.blocks);

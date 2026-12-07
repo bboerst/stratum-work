@@ -107,7 +107,7 @@ function invalidSection(e: Episode, all: readonly Episode[], origin: string, n: 
       ? `Templates per feed (${plural(e.pools.length, "feed")}, the first to arrive first): ${feedList(e, true)}.`
       : `Feeds in the fork (${e.pools.length}, the first to arrive first): ${feedList(e)}.`, "");
   }
-  out.push(`Page: ${page} · Picture (PNG): ${page}/opengraph-image`, "");
+  out.push(`Page: ${page} · Picture (PNG): ${page}/opengraph-image · Feed by feed (who switched when, who went back, who stayed): ${origin}/llms${pagePath(e, all, "all")}`, "");
   return out.join("\n");
 }
 
@@ -132,6 +132,7 @@ export function forksGuide({ origin, episodes, tipHeight, fromHeight, generatedA
   out.push(`- **Words.** A **feed** is the templates we collect from one pool endpoint, under our own label (often the pool's name, not a claim that the pool built them). An **episode** is the templates built on one parent other than our best block. **Invalid work** is work that could never make a valid block, whoever found the proof of work: templates on a parent that is not a valid block, or empty templates that paid out more than the block reward.`);
   out.push("- **What this page does not show:** why a pool sent the work, whether a miner found a block on it (a block on invalid work would be rejected, so it never reaches the chain), or anything about endpoints we don't collect.");
   out.push(`- **How to cite.** Link each episode's page (${base}/forks/<height>): it draws the episode on a block-height axis. Its picture, ${base}/forks/<height>/opengraph-image, is a 1,200 × 630 PNG of the episode; if your client can't show an image from its URL, link it as a figure. ${base}/forks lists every episode; its "Invalid" filter shows the invalid work.`);
+  out.push(`- **Go deeper.** ${base}/llms/forks/<height> tells one episode feed by feed: what each feed was building on before, when it switched, how many templates it sent (empty or not, and which overpaid), when it left, and whether it went back to its previous work or on to the next block, with the blocks around it. That is where the story is.`);
   out.push(`- **Kinds of statement.** The templates, their times and what they paid are recorded as received. Whether a parent is a valid block is checked against Bitcoin's difficulty target. The kind of a parent we never received as a block is inferred by stated rules (methodology, "Forks": ${DOCS_RAW_URL}/methodology.md).`, "");
 
   out.push(`## Invalid work: ${plural(invalid.length, "episode")}${invalid.length ? `, heights ${num(Math.min(...invalid.map(e => e.height)))} to ${num(Math.max(...invalid.map(e => e.height)))}` : ""}`, "");

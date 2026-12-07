@@ -80,7 +80,7 @@ describe('agentGuide', () => {
     expect(text).not.toContain('No page draws the template providers yet');
     expect(text).toContain('| https://example.org/providers, or https://example.org/providers/<height>');
     expect(text).toContain('https://example.org/providers/<height>/opengraph-image (PNG, 1,200 × 630)');
-    expect(existsSync(fileURLToPath(new URL('../../app/providers/[height]/opengraph-image.tsx', import.meta.url)))).toBe(true);
+    expect(existsSync(fileURLToPath(new URL('../../app/providers/[height]/opengraph-image/route.ts', import.meta.url)))).toBe(true);
     // the last block: analysis-data only when a departure needs it
     expect(ex('Tell me something interesting about the last block.')).toContain('5. Only if a departure needs it');
   });
@@ -152,9 +152,9 @@ describe('agentGuide', () => {
     expect([...pages].sort()).toEqual(['forks', 'height', 'sankey', 'timing']);
     for (const page of pages) expect(existsSync(fileURLToPath(new URL(`../../app/${page}`, import.meta.url))), `app/${page}`).toBe(true);
     expect(text).toContain('https://example.org/height/979045');
-    // the fork card is a real route (app/forks/[height]/opengraph-image.tsx)
+    // the fork card is a real route (app/forks/[height]/opengraph-image/route.ts)
     expect(text).toContain('https://example.org/forks/<height>/opengraph-image');
-    expect(existsSync(fileURLToPath(new URL('../../app/forks/[height]/opengraph-image.tsx', import.meta.url)))).toBe(true);
+    expect(existsSync(fileURLToPath(new URL('../../app/forks/[height]/opengraph-image/route.ts', import.meta.url)))).toBe(true);
     expect(text).toContain('Never add one for its own sake');
   });
 

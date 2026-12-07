@@ -33,6 +33,7 @@ const thousands = (n: number) => n.toLocaleString("en-US");
 
 export function agentGuide({ origin, tipHeight, streamEndpoint = "/api/stream" }: AgentGuideOptions): string {
   const base = origin.replace(/\/+$/, "");
+  const host = new URL(base).host;
   const stream = /^https?:\/\//i.test(streamEndpoint) ? streamEndpoint : `${base}/${streamEndpoint.replace(/^\/+/, "")}`;
   const hasTip = typeof tipHeight === "number" && Number.isInteger(tipHeight) && tipHeight > 0;
   const h = hasTip ? String(tipHeight) : "HEIGHT";
@@ -58,6 +59,18 @@ Everything is read-only, over GET: JSON under \`/api\`, plain text with Markdown
 - **One block or height? Start here:** ${digestText} (text, about 10 KB) or ${digestJson} (the same as JSON, 10 to 13 KB). ${base}/llms/height/last is always the tip, as text, for a client that can't fetch JSON. The digest lists what departs from the 20 heights before first, and what is routine last.
 - Glossary (short; read it before naming a pool): ${glossary}
 - Methodology (long; read the sections this file names): ${methodology}
+
+## Your setup: check it first
+
+What you can do here depends on two things: whether you can run code, and whether that code can reach this site. Find out once, at the start:
+
+1. **If you have a shell or a code tool,** run \`curl -sI ${base}/api/blocks?n=1\` (or fetch it from your code). An HTTP 200 means **full access**. A 403 from a proxy, a connection error, or no code tool at all means **chat access**.
+2. **Full access:** read the JSON routes as written, compute what the question needs with your own code, and draw your figures from the results. Use the text pages too, as a starting point. Nothing limits you to the questions this file foresees: the worked examples below are starting points, not the edge of what the data can answer.
+3. **Chat access:** answer from the text pages under \`/llms\`. They hold the numbers as written, so you can quote and chart them. When the question needs more than they hold (a new measurement, many heights, a comparison the pages don't make), say so once, at the end of your answer, in these words:
+
+   > This answer uses stratum.work's published summaries. For a deeper analysis, let your assistant run code with access to ${host}: on claude.ai, add ${host} under Settings > Capabilities (allowed domains) and turn on code execution; or ask a coding agent such as Claude Code.
+
+   Say it once per conversation, and not at all when the text pages answered the question in full. Don't make up a workaround or describe the site instead.
 
 ## Rules for every answer
 

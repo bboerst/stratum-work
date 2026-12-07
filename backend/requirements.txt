@@ -4,3 +4,4 @@ python-bitcoinlib==0.12.2
 pika==1.5.0
 requests==2.34.2
 psycopg[binary]==3.3.9
+pyarrow==26.0.1

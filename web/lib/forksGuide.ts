@@ -70,8 +70,8 @@ export const KIND_SHORT: Record<ShareKind, string> = {
 const builtOn = (e: Episode) => e.kind === "stale" && e.facts.stale_block?.miner
   ? `a stale block mined by ${cell(e.facts.stale_block.miner)} (a block that lost a race)` : KIND_SHORT[e.kind];
 
-const feedList = (e: Episode) => {
-  const names = e.pools.map(p => cell(p.pool));
+const feedList = (e: Episode, counts = false) => {
+  const names = e.pools.map(p => counts ? `${cell(p.pool)} ${num(p.templates)}` : cell(p.pool));
   return names.length <= FEEDS_MAX ? names.join(", ") : `${names.slice(0, FEEDS_MAX).join(", ")} and ${names.length - FEEDS_MAX} more`;
 };
 
@@ -103,7 +103,9 @@ function invalidSection(e: Episode, all: readonly Episode[], origin: string, n: 
     }
   }
   if (e.kind !== "invalid_coinbase") {
-    out.push(`${e.kind === "invalid_parent" ? "Feeds" : "Feeds in the fork"} (${e.pools.length}, the first to arrive first): ${feedList(e)}.`, "");
+    out.push(e.kind === "invalid_parent"
+      ? `Templates per feed (${plural(e.pools.length, "feed")}, the first to arrive first): ${feedList(e, true)}.`
+      : `Feeds in the fork (${e.pools.length}, the first to arrive first): ${feedList(e)}.`, "");
   }
   out.push(`Page: ${page} · Picture (PNG): ${page}/opengraph-image`, "");
   return out.join("\n");
@@ -159,6 +161,22 @@ export function forksGuide({ origin, episodes, tipHeight, fromHeight, generatedA
   }
   const withFinding = all.filter(e => e.kind !== "invalid_coinbase" && e.invalid_coinbase !== null).length;
   if (withFinding) out.push("", `${plural(withFinding, "fork episode")} above also had empty templates that paid out more than the block reward at the same height (listed under invalid work).`);
+  out.push("");
+
+  // one row per invalid episode, for an agent to chart as written (oldest first: a block-height axis reads left to right)
+  out.push("## Chart data: invalid work", "");
+  out.push("One row per episode of invalid work, oldest first, for a chart on a block-height axis. \"Over the reward\" is the largest excess of an empty template at that height (blank for a parent that is not a valid block).", "");
+  out.push("| Height | Date | Kind | Feeds | Templates | Seconds | Over the reward (BTC) | Page |", "|---|---|---|---|---|---|---|---|");
+  for (const e of [...invalid].sort((a, b) => a.height - b.height)) {
+    const ic = e.invalid_coinbase?.pools ?? [];
+    const parent = e.kind === "invalid_parent";
+    const over = ic.filter(p => p.subsidy_sats !== null).map(p => p.total_sats - p.subsidy_sats!);
+    const feeds = parent ? e.pools.length : ic.length;
+    const templates = parent ? e.templates : ic.reduce((t, p) => t + p.templates, 0);
+    const secs = parent ? Math.round(e.duration_ms / 1000) : "";
+    const btcOver = over.length ? (Math.max(...over) / 1e8).toFixed(8) : "";
+    out.push(`| ${e.height} | ${day(e.first_ms)} | ${parent ? "invalid parent" : "overpaying empty template"} | ${feeds} | ${templates} | ${secs} | ${btcOver} | ${base}${pagePath(e, all, "all")} |`);
+  }
   out.push("");
 
   out.push("## The data behind this page", "");

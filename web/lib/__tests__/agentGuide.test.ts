@@ -156,7 +156,11 @@ describe('agentGuide', () => {
     // the fork card is a real route (app/forks/[height]/opengraph-image/route.ts)
     expect(text).toContain('https://example.org/forks/<height>/opengraph-image');
     expect(existsSync(fileURLToPath(new URL('../../app/forks/[height]/opengraph-image/route.ts', import.meta.url)))).toBe(true);
-    expect(text).toContain('Never add one for its own sake');
+    expect(text).toContain('Every answer has at least one figure');
+    expect(text).not.toContain('Never add one for its own sake');
+    // the answer's shape, as a literal template
+    expect(text).toContain('## Limits');
+    expect(text).toContain('## References');
   });
 
   it('names methodology sections that exist', () => {

@@ -36,6 +36,14 @@ describe('/llms/forks text', () => {
     expect(text).toContain('The last arrived 15 min 38 s after the first');
     expect(text).toContain('| Antpool | 2 | 3.18398868 BTC | 0.05898868 BTC |');
     expect(text).toContain('a stale block mined by Pool M (a block that lost a race)');
+    expect(text).toContain('Templates per feed (3 feeds, the first to arrive first): F2Pool 57, K8X 57, SpiderPool 57.');
+  });
+
+  it('ends with chart data: one row per invalid episode, oldest first, numbers as written', () => {
+    const chart = text.slice(text.indexOf('## Chart data: invalid work'), text.indexOf('## The data behind this page'));
+    expect(chart).toContain('| 894658 | 2026-06-19 | overpaying empty template | 1 | 2 |  | 0.05898868 | https://example.org/forks/894658 |');
+    expect(chart).toContain('| 971185 | 2026-10-13 | invalid parent | 3 | 171 | 938 |  | https://example.org/forks/971185 |');
+    expect(chart.indexOf('894658')).toBeLessThan(chart.indexOf('971185'));
   });
 
   it('links the pages and pictures a reader can open, not API routes, until the data section', () => {

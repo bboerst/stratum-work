@@ -149,6 +149,10 @@ describe('deriveTemplateProviders', () => {
     expect(g['Pool B'].colour).toBe(PALETTE[1]);
     expect(r.pies[4].tot).toBe(150);
     expect(r.pies[0].groups.reduce((s, x) => s + x.n, 0)).toBe(144);
+    // each pie names the heights it covers: a trailing window ending at the tip
+    expect([p144.from_height, p144.to_height]).toEqual([h1 + 9 - 143, h1 + 9]);
+    expect([r.pies[1].from_height, r.pies[1].to_height]).toEqual([h1 - 140, h1 + 9]);
+    expect([r.pies[4].from_height, r.pies[4].to_height]).toEqual([h1 - 140, h1 + 9]);
   });
 
   it('a block above the last counted epoch uses its groups; uncounted epochs below are left out', () => {

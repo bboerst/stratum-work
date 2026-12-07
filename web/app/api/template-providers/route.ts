@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 // Relative imports so the route can be unit-tested (lib/__tests__/pgTemplateProviders.test.ts)
 import { enableHistoricalData } from "../../../lib/db/blocks";
-import { getTemplateProviderInputs } from "../../../lib/db/template-providers";
-import { deriveTemplateProviders, ownCreatorPrefixes, type TemplateProviders } from "../../../lib/templateProviders";
+import { getProvidersSummary } from "../../../lib/providersSummary";
 
 export const dynamic = "force-dynamic";
 
@@ -18,45 +17,12 @@ export const dynamic = "force-dynamic";
  *       404 while nothing is counted yet (also before the migration has created the tables), or with historical data
  *       disabled (the home page leaves the section out).
  *
- * POOL_BLACKLIST hides live work only, so excluded pools are counted here like any other: the transaction sets are
- * counted per height once its receive window has closed (history). POOL_OWN_TEMPLATE_CREATORS (comma-separated prefixes, default none) names the DATUM template
- * creators that are a pool's own template servers: their blocks count as the pool's, not as miner-built. Computed once
- * per SUMMARY_MS per process and served stale while a refresh runs, up to STALE_MAX_MS old (then the request waits
- * for the new one; lib/forksSummary.ts has the reason). `generated_at` is when the result was computed, not when it
- * was served, so a reader can see its age.
+ * POOL_BLACKLIST hides live work only, so excluded pools are counted here like any other. The summary is shared with
+ * the Template providers pages and their preview image (lib/providersSummary.ts): computed once per 5 minutes per
+ * process and served stale while a refresh runs, up to 15 minutes old (then the request waits for the new one).
+ * `generated_at` is when the result was computed, not when it was served, so a reader can see its age.
  */
-const SUMMARY_MS = 5 * 60_000;
-const STALE_MAX_MS = 3 * SUMMARY_MS;
 const RANGES: Record<string, number | null> = { "6e": 6, "26e": 26, all: null };
-
-/** A computed summary (null: nothing counted yet) and when it was computed (ms). */
-interface Result { summary: TemplateProviders | null; at: number }
-interface Entry { at: number; promise: Promise<Result>; settled: Result | null; fallback: Result | null }
-let current: Entry | null = null;
-
-function refresh(now: number, fallback: Result | null): Entry {
-  const entry: Entry = {
-    at: now, settled: null, fallback,
-    promise: getTemplateProviderInputs([])
-      .then(inputs => ({ summary: deriveTemplateProviders({ ...inputs, ownCreatorPrefixes: ownCreatorPrefixes() }), at: Date.now() })),
-  };
-  entry.promise.then(r => { entry.settled = r; }, () => {
-    // Don't keep a failure: serve the previous result (if any) as stale, so the next request retries.
-    if (current !== entry) return;
-    current = fallback ? { at: 0, promise: Promise.resolve(fallback), settled: fallback, fallback: null } : null;
-  });
-  current = entry;
-  return entry;
-}
-
-async function getSummary(): Promise<Result> {
-  const now = Date.now();
-  // the previous result is only a fallback when it has something counted
-  const previous = current?.settled?.summary ? current.settled : current?.fallback ?? null;
-  const entry = !current || now - current.at > SUMMARY_MS ? refresh(now, previous) : current;
-  if (entry.settled) return entry.settled;
-  return entry.fallback && now - entry.fallback.at <= STALE_MAX_MS ? entry.fallback : entry.promise;
-}
 
 export async function GET(request: Request) {
   if (!enableHistoricalData) return NextResponse.json({ error: "historical data is disabled" }, { status: 404 });
@@ -65,7 +31,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: `range must be one of ${Object.keys(RANGES).join(", ")}` }, { status: 400 });
   }
   try {
-    const { summary, at } = await getSummary();
+    const { summary, at } = await getProvidersSummary();
     if (!summary) return NextResponse.json({ error: "no transaction sets counted yet" }, { status: 404 });
     const epochs = RANGES[range];
     // the epoch columns, then "now" (always last)

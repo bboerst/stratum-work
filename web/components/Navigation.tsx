@@ -14,7 +14,7 @@ import { VisualsMenu } from "./VisualsMenu";
 
 /** Pages that don't read the pool filter, so the Feeds button would do nothing there. */
 function usesPoolFilter(pathname: string): boolean {
-  return !(pathname === "/v" || pathname === "/forks" || pathname.startsWith("/forks/"));
+  return !["/forks", "/providers"].some(p => pathname === p || pathname.startsWith(`${p}/`)) && pathname !== "/v";
 }
 
 interface NavigationProps {

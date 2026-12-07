@@ -26,7 +26,7 @@ const CACHE_S = 300;
 const FONT_REGULAR = new URL("./fonts/LiberationMono-Regular.ttf", import.meta.url);
 const FONT_BOLD = new URL("./fonts/LiberationMono-Bold.ttf", import.meta.url);
 let fonts: Promise<{ name: string; data: Buffer; weight: 400 | 700; style: "normal" }[]> | null = null;
-function loadFonts() {
+export function loadFonts() {
   fonts ??= Promise.all([readFile(fileURLToPath(FONT_REGULAR)), readFile(fileURLToPath(FONT_BOLD))]).then(([r, b]) => [
     { name: "Mono", data: r, weight: 400 as const, style: "normal" as const },
     { name: "Mono", data: b, weight: 700 as const, style: "normal" as const },
@@ -36,9 +36,9 @@ function loadFonts() {
 }
 
 // The page's dark theme (globals.css .dark, Forks.tsx KIND_BG / WhyUnknown)
-const BG = "#020817";                          // --background: 222.2 84% 4.9%
-const FG = "#f8fafc";                          // --foreground: 210 40% 98%
-const FG70 = "rgba(248,250,252,0.7)", FG50 = "rgba(248,250,252,0.5)", FG60 = "rgba(248,250,252,0.6)";
+export const BG = "#020817";                          // --background: 222.2 84% 4.9%
+export const FG = "#f8fafc";                          // --foreground: 210 40% 98%
+export const FG70 = "rgba(248,250,252,0.7)", FG50 = "rgba(248,250,252,0.5)", FG60 = "rgba(248,250,252,0.6)";
 const STRIP = "#313131", TILE_TEXT = "#d7d7d7", TILE_SUB = "rgba(215,215,215,0.75)";
 const DOT: Record<ShareKind, string> = {        // KIND_BG, dark
   stale: "#3b82f6", bitcoin_block: "#38bdf8", never_appeared: "#14b8a6", other_chain: "#8b5cf6", invalid_parent: "#f43f5e",
@@ -108,13 +108,14 @@ function Diagram({ e, m }: { e: Episode; m: CardModel }) {
   );
 }
 
-function Frame({ children }: { children: React.ReactNode }) {
+/** The card's frame: the dark page, its monospace font, and the site and section names (shared with app/providers/ogImage.tsx). */
+export function Frame({ section = "Forks", children }: { section?: string; children: React.ReactNode }) {
   return (
     <div style={{
       width: "100%", height: "100%", display: "flex", flexDirection: "column", background: BG, color: FG,
       padding: "44px 56px", fontFamily: "Mono",
     }}>
-      <div style={{ display: "flex", fontSize: 24, color: FG50 }}>{SITE_NAME} · Forks</div>
+      <div style={{ display: "flex", fontSize: 24, color: FG50 }}>{SITE_NAME} · {section}</div>
       {children}
     </div>
   );
@@ -163,7 +164,7 @@ export function forksCard(episodes: Episode[] | null) {
   );
 }
 
-const respond = async (el: React.ReactElement) =>
+export const respond = async (el: React.ReactElement) =>
   new ImageResponse(el, { ...size, fonts: await loadFonts(), headers: { "Cache-Control": `public, max-age=${CACHE_S}` } });
 
 export async function forksImage() {

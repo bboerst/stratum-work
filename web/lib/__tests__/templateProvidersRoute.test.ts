@@ -18,6 +18,7 @@ const inputs = (epochs: number): Omit<ProviderInputs, 'ownCreatorPrefixes'> => (
 
 async function load(o: { historical?: string; read?: ReturnType<typeof vi.fn> } = {}) {
   vi.resetModules();
+  delete (globalThis as { __templateProvidersSummary?: unknown }).__templateProvidersSummary;   // cold
   process.env.ENABLE_HISTORICAL_DATA = o.historical ?? 'true';
   process.env.POOL_BLACKLIST = 'feed-x';
   process.env.POOL_OWN_TEMPLATE_CREATORS = 'OWN, OTHER';

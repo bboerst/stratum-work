@@ -19,7 +19,8 @@
  *            split by creator.
  *   group    otherwise the block's pool (blocks.pool_id) goes to the group of the node paying that pool with the most
  *            sets in the block's epoch (then templates, then node key).
- *   other    "not on our feeds" when no node pays the block's pool; "unidentified" when the block's pool is.
+ *   other    "not on our feeds" when no node pays the block's pool (its `via` counts them by pool: the pools whose
+ *            templates we didn't collect in that epoch); "unidentified" when the block's pool is.
  * Columns are the epochs with counted heights plus "now" (the last 144 blocks); pies are the last 144 / 2,016 /
  * 12,096 / 52,416 blocks and all blocks from the first counted epoch, each block counted with its own epoch's groups.
  * A block above the last counted epoch (a new epoch's first blocks, before their windows close) uses the last
@@ -299,7 +300,7 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
   const addTo = (bk: Bucket, b: BlockRow, p: Place) => {
     bk.n++;
     if (p.kind === "miner") { inc(bk.creators, b.creator!); inc(bk.via, poolLabel(b)); return; }
-    if (p.kind === "other") return;
+    if (p.kind === "other") { if (b.pool_id !== null) inc(bk.via, poolLabel(b)); return; }
     inc(bk.pools, poolLabel(b));
     const g = grouping.get(p.epoch!)!.groups[p.group!];
     for (const id of g.payers) bk.payers.add(name(id));
@@ -347,7 +348,7 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
     }
     if (bk.kind === "other") {
       return { name: otherName!, n: bk.n, colour: OTHER_COLOUR, hatched: false, pools: [otherName!], payers: [], feeds: [],
-        kind: "other", creators: [], via: [] };
+        kind: "other", creators: [], via: mostCommon(bk.via) };
     }
     let pools = mostCommon(bk.pools).map(([p]) => p);
     if (bk.lead && pools.includes(bk.lead)) pools = [bk.lead, ...pools.filter(p => p !== bk.lead)];

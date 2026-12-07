@@ -39,7 +39,7 @@ interface Options {
 function parseArgs(argv: string[]): Options {
   const o: Options = {
     baseUrl: process.env.PERF_BASE_URL ?? "http://127.0.0.1:3000",
-    pages: ["/", "/timing", "/sankey", "/v/pool-clocks", "/forks", "/v"],
+    pages: ["/", "/timing", "/sankey", "/v/pool-clocks", "/forks", "/providers", "/v"],
     runs: 3,
     settleSeconds: 5,
     streamSeconds: 30,
@@ -246,6 +246,8 @@ async function measure(
       }
       case "/api/forks/timeline":
         return json(fixture.forkLanes(nowS, Number(url.searchParams.get("height"))));
+      case "/api/template-providers":
+        return json(fixture.templateProviders(nowS, url.searchParams.get("range") ?? "all"));
       case "/api/pool-addresses":
         return json(poolAddresses);
       case "/api/stream":

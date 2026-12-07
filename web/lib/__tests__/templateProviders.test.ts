@@ -112,8 +112,9 @@ describe('deriveTemplateProviders', () => {
     const c0 = byName(r.columns[0].groups);
     expect(c0['Pool A +1']).toMatchObject({ n: 3, pools: ['Pool A', 'Pool B'], payers: ['Pool A', 'Pool B'], feeds: ['feed-a', 'feed-b'], hatched: true, kind: 'producer' });
     expect(c0['Pool C']).toMatchObject({ n: 1, hatched: false, feeds: ['feed-c'] });
-    expect(c0['not on our feeds']).toMatchObject({ n: 1, kind: 'other', colour: OTHER_COLOUR, feeds: [], payers: [] });
-    expect(c0['unidentified']).toMatchObject({ n: 1, kind: 'other' });
+    // its blocks by pool (the pools whose templates we didn't collect); an unidentified block has no pool to list
+    expect(c0['not on our feeds']).toMatchObject({ n: 1, kind: 'other', colour: OTHER_COLOUR, feeds: [], payers: [], via: [['Pool Z', 1]] });
+    expect(c0['unidentified']).toMatchObject({ n: 1, kind: 'other', via: [] });
     expect(r.columns[0].tot).toBe(6);
     expect(r.columns[0].groups.slice(-2).every(g => g.kind === 'other')).toBe(true);   // other last
     const c1 = byName(r.columns[1].groups);

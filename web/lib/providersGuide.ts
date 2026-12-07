@@ -10,6 +10,7 @@
  * or who runs what. The test checks that, and the size (under about 15 KB).
  */
 import { DOCS_RAW_URL } from "./agentGuide";
+import { answerHeader } from "./llmsAnswer";
 import type { EvidenceNode, EvidencePair, ProvidersEvidence } from "./providersEvidence";
 
 /** The partial overlaps shown per epoch (the strongest), and the pairs shown per provider (the weakest). */
@@ -194,6 +195,8 @@ export function providersGuide({ origin, last, current, currentEpoch }: Provider
   else if (currentEpoch !== null) sections.push(`## Epoch ${currentEpoch} (the current epoch)\n\nNothing is counted for it yet: a height is counted two hours after its block, and the epoch has just begun. Use the last full epoch${last ? " above" : ""}.`);
 
   return `# Template providers: which feeds share one, and on what evidence
+
+${answerHeader(base, "for example blocks per template provider in each epoch", `The site's page: ${base}/providers.`)}
 
 > stratum.work records the block templates Bitcoin mining pools send their miners. This page states, for the last full difficulty epoch and the current one, which feeds one template provider serves, which pool each feed's templates pay, and how many transaction sets feeds have in common. Plain text for AI agents: every number can be quoted as written.
 

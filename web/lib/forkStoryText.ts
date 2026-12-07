@@ -11,6 +11,7 @@
  * header time (set by its miner). No cause, intent or operator is stated.
  */
 import { btc, KIND_SHORT, lasted } from "./forksGuide";
+import { answerHeader } from "./llmsAnswer";
 import type { Drill, Episode, UnknownParentTemplate } from "./unknownParents";
 
 const num = (n: number) => n.toLocaleString("en-US");
@@ -124,6 +125,7 @@ export function forkStoryText(o: ForkStoryOptions): string {
     : `templates on ${KIND_SHORT[e.kind]}`;
 
   out.push(`# Height ${num(e.height)}: ${what}, feed by feed`, "");
+  out.push(answerHeader(base, "for example each feed's time on the parent as a bar from when it switched to when it left, on a seconds axis", `Tell the turning points: who switched first, who went back, who stayed and until what. All episodes: ${base}/llms/forks.`), "");
   out.push(`> One fork episode on stratum.work, told per feed: what each feed was building on just before, when it switched, how many templates it sent, when it left and where it went. Plain text for AI agents: every number can be quoted as written. Times are as our collectors received them, to the millisecond; "+12.3 s" is after the episode's first template (${utcMs(t0)}, ${new Date(t0).toISOString().slice(0, 10)}).`, "");
   out.push(`Computed ${new Date(o.generatedAt).toISOString().slice(0, 16).replace("T", " ")} UTC${o.tipHeight !== null ? ` at tip height ${num(o.tipHeight)}` : ""}. Page (cite this): ${page} · Picture (PNG): ${page}/opengraph-image · All episodes: ${base}/llms/forks`, "");
 

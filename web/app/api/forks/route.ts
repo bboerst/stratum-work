@@ -21,6 +21,7 @@ function stripView(s: SummaryResponse) {
   return {
     enabled: s.enabled, supported: s.supported, tip_height: s.tip_height ?? null, from_height: s.from_height ?? null,
     generated_at: s.generated_at, other_chain_epochs: other,
+    fields: ["position", "height", "kind", "invalid", "key"],
     rows: rows.map(r => [r.position, r.heights[0], r.kind, r.invalid ? 1 : 0, r.key] as const),
   };
 }

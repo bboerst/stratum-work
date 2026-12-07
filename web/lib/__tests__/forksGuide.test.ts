@@ -46,6 +46,12 @@ describe('/llms/forks text', () => {
     expect(chart.indexOf('894658')).toBeLessThan(chart.indexOf('971185'));
   });
 
+  it('opens with how to answer from it, right under the title', () => {
+    const lines = text.split('\n');
+    expect(lines[2]).toMatch(/^> \*\*Answer from this page as a short article:\*\*/);
+    expect(lines[2]).toContain('https://example.org/llms/forks/<height>');
+  });
+
   it('links the pages and pictures a reader can open, not API routes, until the data section', () => {
     expect(text).toContain('Page: https://example.org/forks/971185 · Picture (PNG): https://example.org/forks/971185/opengraph-image');
     const data = text.indexOf('## The data behind this page');

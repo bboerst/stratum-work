@@ -9,7 +9,7 @@ import { GREY, MINER_COLOUR, OTHER_COLOUR, PALETTE, type TemplateGroup } from '.
 import {
   CARD_FEED_CHARS, CARD_NAME_CHARS, CARD_ROWS, PROVIDERS_DESCRIPTION, chartLegend, columnSegments, creatorList, epochColumns,
   epochDates, epochDescription, epochDetail, epochFirst, epochHeights, epochPath, epochTitle, lastFullEpoch, looksLikeAddress,
-  CARD_REST_CHARS, parseProvidersHeight, pct, poolColours, providersCard, rangeOfEpoch, UNCOLLECTED_LABEL, UNPLACED_LABEL, type EpochColumn,
+  CARD_REST_CHARS, parseProvidersHeight, pct, poolColours, rowsByShare, providersCard, rangeOfEpoch, UNCOLLECTED_LABEL, UNPLACED_LABEL, type EpochColumn,
 } from '../providersPage';
 import { ADDRESS_NAME, FIRST, TIP, summary } from './providersFixture';
 
@@ -248,6 +248,12 @@ describe('templates not collected', () => {
     expect(d.rows[4].others).toBeNull();
     expect([d.providers, d.feeds, d.shared]).toEqual([2, 2, 0]);
     expect(d.rows.reduce((s, r) => s + r.blocks, 0)).toBe(c.blocks);
+  });
+
+  it('the hover lists them by share, the pool among the providers; what is left stays last', () => {
+    expect(rowsByShare(epochDetail(c, colours).rows).map(r => [r.name, r.blocks])).toEqual([
+      ['Pool A', 50], ['Pool C', 30], ['Pool B', 20], ['not on our feeds', 10], ['unidentified', 2],
+    ]);
   });
 
   it('the card: the pool outlined in the bar and named in the rest line, not as a provider row', () => {

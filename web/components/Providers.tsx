@@ -6,7 +6,7 @@ import { fmtInt } from "@/lib/forksPath";
 import type { TemplateProviders } from "@/lib/templateProviders";
 import {
   DEFAULT_PROVIDERS_RANGE, PROVIDER_RANGES, chartLegend, columnSegments, epochColumns, epochDates, epochDetail, epochHeights,
-  epochPath, lastFullEpoch, plural, poolColours, rangeOfEpoch, type EpochColumn, type PoolColours, type ProviderRow,
+  epochPath, lastFullEpoch, plural, poolColours, rangeOfEpoch, rowsByShare, type EpochColumn, type PoolColours, type ProviderRow,
   type ProvidersRange, type SegmentKind,
 } from "@/lib/providersPage";
 
@@ -58,7 +58,7 @@ function EpochChart({ cols, legend, selected, onPick }: {
   const n = cols.length;
   const step = Math.ceil(n / 6);
   const tip = hover !== null ? cols[hover] : null;
-  const tipRows = useMemo(() => (tip ? epochDetail(tip, colours).rows : []), [tip, colours]);
+  const tipRows = useMemo(() => (tip ? rowsByShare(epochDetail(tip, colours).rows) : []), [tip, colours]);
   return (
     <section className="mb-8" aria-label="Block share per template provider, by difficulty epoch">
       <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
@@ -101,7 +101,7 @@ function EpochChart({ cols, legend, selected, onPick }: {
             {n > 0 && !cols[n - 1].complete && <span className="absolute right-0">so far</span>}
           </div>
           {tip && hover !== null && (
-            <div role="status" className="pointer-events-none absolute top-0 z-20 w-64 rounded-md border border-border bg-card p-2.5 text-xs shadow-lg"
+            <div role="status" className="pointer-events-none absolute top-0 z-20 w-80 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-card p-2.5 text-xs shadow-lg"
               style={hover < n / 2 ? { left: `calc(${((hover + 1) / n) * 100}% + 6px)` } : { right: `calc(${((n - hover) / n) * 100}% + 6px)` }}>
               <div className="font-mono font-semibold">{epochHeights(tip)}</div>
               <div className="mb-1.5 text-[11px] text-foreground/60">

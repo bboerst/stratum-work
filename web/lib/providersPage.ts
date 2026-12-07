@@ -281,6 +281,15 @@ export function epochDetail(c: EpochColumn, colours: PoolColours = new Map()): E
   };
 }
 
+/**
+ * The rows by share, most blocks first, for the chart's hover: providers, miner-built and pools whose templates we
+ * didn't collect together; "not on our feeds" and "unidentified" (what is left) last.
+ */
+export function rowsByShare(rows: readonly ProviderRow[]): ProviderRow[] {
+  const last = (r: ProviderRow) => (r.kind === "other" ? 1 : 0);
+  return [...rows].sort((a, b) => last(a) - last(b) || b.blocks - a.blocks);
+}
+
 // --- link previews --------------------------------------------------------------------------------------------------
 export const PROVIDERS_TITLE = `Template providers · ${SITE_NAME}`;
 export const PROVIDERS_DESCRIPTION =

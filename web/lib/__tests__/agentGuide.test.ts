@@ -68,7 +68,8 @@ describe('agentGuide', () => {
     expect(ex('Does Pool B build its own templates?')).toContain('1. GET https://example.org/llms/providers');
     expect(ex('Does Pool B build its own templates?')).toContain("Don't call the pool independent");
     const fork = ex('Show me the most recent fork.');
-    expect(fork).toContain('1. GET https://example.org/api/forks?view=strip');
+    expect(fork).toContain('1. GET https://example.org/llms/forks (its recent forks table, newest first) or https://example.org/api/forks?view=strip');
+    expect(ex('Show me templates that would have produced invalid blocks.')).toContain('1. GET https://example.org/llms/forks: every episode of invalid work');
     expect(fork).toContain('https://example.org/api/height-digest?height=<height>');
     expect(fork).toContain("don't say which rival block was found first");
     // the strip's columns, one block by height, arrival order, spelling

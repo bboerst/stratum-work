@@ -1,108 +1,21 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import React from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
 import { ChevronDown, LayoutGrid, Search, X } from "lucide-react";
-import { entryForPath, groupByCategory, searchCatalog, type CatalogEntry } from "@/visuals/catalog";
 import { StatusBadge } from "@/visuals/framework/StatusBadge";
+import { useVisualsMenu } from "./useVisualsMenu";
 
 // The view switcher (#338, #386): a button naming the view you're on, opening a menu with search, then every catalog
 // entry grouped by category. `/` opens it from any page; arrow keys move, Enter opens, Esc closes. On a phone it's a
-// full-screen sheet.
-
-function typingIn(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  if (!el) return false;
-  return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
-}
+// full-screen sheet. State and keys: useVisualsMenu (shared with the redesign's menu, components/redesign/).
 
 export function VisualsMenu() {
-  const pathname = usePathname();
-  const router = useRouter();
-  // The path the menu was opened on: following a link changes the path, which closes it.
-  const [openOn, setOpenOn] = useState<string | null>(null);
-  const open = openOn === pathname;
-  const [query, setQuery] = useState("");
-  const [active, setActive] = useState(-1);
-  // Where the panel starts: just below the top bar, or the top of the screen once the bar has scrolled away.
-  const [top, setTop] = useState(64);
-  // Whether opening should put the cursor in the search box: yes from `/` or with a mouse; not from a tap, where
-  // focusing it would pop up the phone's keyboard over the list
-  const focusSearch = useRef(true);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const listId = useId();
-
-  const current = entryForPath(pathname);
-
-  const groups = useMemo(() => groupByCategory(searchCatalog(query)), [query]);
-  const flat = useMemo(() => groups.flatMap((g) => g.entries), [groups]);
-
-  const show = useCallback((withKeyboard: boolean) => {
-    focusSearch.current = withKeyboard;
-    const navBottom = buttonRef.current?.closest("nav")?.getBoundingClientRect().bottom ?? 64;
-    setTop(Math.max(0, navBottom));
-    setQuery("");
-    setActive(-1);
-    setOpenOn(pathname);
-  }, [pathname]);
-  const close = useCallback((restoreFocus = true) => {
-    setOpenOn(null);
-    if (restoreFocus) buttonRef.current?.focus();
-  }, []);
-
-  // `/` opens the menu from anywhere, unless the viewer is typing somewhere
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target)) return;
-      e.preventDefault();
-      show(true);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [show]);
-
-  // Lock the page's scroll while open
-  useEffect(() => {
-    if (!open) return;
-    // without the search box focused, the dialog takes focus so arrows and Esc still work
-    (focusSearch.current ? inputRef.current : dialogRef.current)?.focus({ preventScroll: true });
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, [open]);
-
-  // Keep the keyboard selection in view
-  useEffect(() => {
-    if (active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
-  }, [active, listId]);
-
-  const go = (entry: CatalogEntry) => {
-    close(false);
-    router.push(entry.href);
-  };
-
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      close();
-    } else if (e.key === "ArrowDown") {
-      e.preventDefault();
-      setActive((i) => Math.min(flat.length - 1, i + 1));
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      setActive((i) => Math.max(0, i - 1));
-    } else if (e.key === "Enter" && flat.length > 0 && (e.target === inputRef.current || e.target === dialogRef.current)) {
-      // only from the search box or the dialog itself: a focused link or button keeps its own Enter
-      e.preventDefault();
-      go(flat[Math.max(0, active)]);
-    }
-  };
+  const {
+    open, close, query, setQuery, active, setActive, top, current, groups,
+    buttonRef, dialogRef, inputRef, listId, onKeyDown, onButtonClick,
+  } = useVisualsMenu();
 
   const ButtonIcon = current ? current.icon : LayoutGrid;
   let n = 0;
@@ -112,7 +25,7 @@ export function VisualsMenu() {
       <button
         ref={buttonRef}
         type="button"
-        onClick={(e) => (open ? close() : show(e.detail === 0 || window.matchMedia("(pointer: fine)").matches))}
+        onClick={onButtonClick}
         aria-haspopup="dialog"
         aria-expanded={open}
         title="Switch view (press /)"

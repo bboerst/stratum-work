@@ -13,7 +13,7 @@ import { VisualsMenu } from "./VisualsMenu";
 // names the view you're on, and site-wide settings. A page's own controls (pause, settings, panels) live on the page.
 
 /** Pages that don't read the pool filter, so the Feeds button would do nothing there. */
-function usesPoolFilter(pathname: string): boolean {
+export function usesPoolFilter(pathname: string): boolean {
   return !["/forks", "/providers"].some(p => pathname === p || pathname.startsWith(`${p}/`)) && pathname !== "/v";
 }
 

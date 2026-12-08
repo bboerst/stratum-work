@@ -120,6 +120,7 @@ services:
       - "3000:3000"
     environment:
       ENABLE_HISTORICAL_DATA: ${ENABLE_HISTORICAL_DATA:-true}
+      ENABLE_REDESIGN: ${ENABLE_REDESIGN:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       ALLOWED_DEV_ORIGINS: ${ALLOWED_DEV_ORIGINS:-}
       ENVIRONMENT: ${ENVIRONMENT:-development}

@@ -1,7 +1,12 @@
 "use client";
 
-import { useMemo } from "react";
-import { useTemplateBuffer } from "@/lib/DataStreamContext";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useGlobalDataStream, useTemplateBuffer } from "@/lib/DataStreamContext";
+import { StreamDataType } from "@/lib/types";
+import { fetchWithRetry } from "@/lib/fetchRetry";
+import type { Block } from "@/types/blockTypes";
+import { creditCoverage, type BlockCredit } from "@/lib/blockProviders";
+import { bucketsToFetch, mergeBlocks, tipPools, type BucketState } from "@/lib/stripBlocks";
 import { usePoolFilter } from "@/components/PoolFilterContext";
 import type { BufferedTemplate } from "@/lib/templateBuffer";
 
@@ -38,4 +43,200 @@ export function useTemplates({ heights }: { heights?: number } = {}): TemplatesV
     tipHeight,
     loading: prefill.status === "pending" || prefill.status === "loading",
   };
+}
+
+// --- blocks (the redesign's blocks strip, #441) ----------------------------------------------------------------------
+
+/** How many blocks a page of the strip reads, and how long after a failed read it tries again. */
+const BLOCKS_PAGE = 24;
+const BLOCKS_RETRY_MS = 30_000;
+
+export interface RecentBlocksView {
+  /** The active chain's blocks, height descending (one per height; `stale_siblings` lists the others). */
+  blocks: Block[];
+  loading: boolean;
+  error: string | null;
+  /** Older blocks exist below the lowest one loaded. */
+  hasOlder: boolean;
+  loadOlder: () => void;
+  /** Blocks exist above the highest one loaded (a past height's neighbourhood). */
+  hasNewer: boolean;
+  loadNewer: () => void;
+}
+
+const isBlock = (b: unknown): b is Block =>
+  !!b && typeof b === "object" && typeof (b as Block).height === "number" && typeof (b as Block).block_hash === "string";
+
+async function readBlocks(qs: string): Promise<{ blocks: Block[]; has_more: boolean }> {
+  const res = await fetchWithRetry(`/api/blocks?${qs}`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  return { blocks: (Array.isArray(data?.blocks) ? data.blocks : []).filter(isBlock), has_more: !!data?.has_more };
+}
+
+/**
+ * Recent blocks for a strip: the newest ones (`around` null), or the neighbourhood of a past height. New blocks from
+ * the stream are added on top while the newest loaded block is the tip. A failed read is retried after a pause, when
+ * the tab is shown again, or when the browser comes back online.
+ */
+export function useRecentBlocks({ around }: { around: number | null }): RecentBlocksView {
+  const { filterByType } = useGlobalDataStream();
+  const [blocks, setBlocks] = useState<Block[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [hasOlder, setHasOlder] = useState(true);
+  const [hasNewer, setHasNewer] = useState(around !== null);
+  const [attempt, setAttempt] = useState(0);
+  const busy = useRef(false);
+  const blocksRef = useRef<Block[]>([]);
+  useEffect(() => { blocksRef.current = blocks; }, [blocks]);
+
+  useEffect(() => {
+    let live = true;
+    // a new neighbourhood (or a retry) starts loading: the read below is the external system this effect follows
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLoading(true);
+    setError(null);
+    readBlocks(around === null ? `n=${BLOCKS_PAGE}` : `height=${around}&n=40`)
+      .then(r => {
+        if (!live) return;
+        setBlocks(mergeBlocks([], r.blocks));
+        setHasOlder(r.blocks.length > 0 && Math.min(...r.blocks.map(b => b.height)) > 0);
+        setHasNewer(around !== null);
+      })
+      .catch(e => { if (live) setError(`Couldn't load blocks (${e instanceof Error ? e.message : String(e)})`); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [around, attempt]);
+
+  // recover from a failed read without a page reload
+  useEffect(() => {
+    if (!error) return;
+    const retry = () => { if (document.visibilityState === "visible") setAttempt(a => a + 1); };
+    const timer = setTimeout(retry, BLOCKS_RETRY_MS);
+    document.addEventListener("visibilitychange", retry);
+    window.addEventListener("online", retry);
+    return () => { clearTimeout(timer); document.removeEventListener("visibilitychange", retry); window.removeEventListener("online", retry); };
+  }, [error]);
+
+  // new blocks from the stream, while the strip shows the newest blocks
+  const streamBlocks = filterByType(StreamDataType.BLOCK);
+  useEffect(() => {
+    if (hasNewer || streamBlocks.length === 0) return;
+    const incoming: Block[] = [];
+    for (const m of streamBlocks) {
+      const d = m.data as { hash?: string; height?: number; timestamp?: string; mining_pool?: Block["mining_pool"]; analysis?: Block["analysis"] };
+      if (typeof d.hash !== "string" || typeof d.height !== "number") continue;
+      incoming.push({ block_hash: d.hash, height: d.height, timestamp: d.timestamp ? new Date(d.timestamp).getTime() : Date.now(),
+        mining_pool: d.mining_pool, analysis: d.analysis, isRealtime: true });
+    }
+    // the stream is the external system: its block events are merged in as they arrive
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setBlocks(prev => {
+      const top = prev.length ? prev[0].height : -1;
+      return mergeBlocks(prev, incoming.filter(b => b.height >= top));
+    });
+  }, [streamBlocks, hasNewer]);
+
+  // a block the stream didn't deliver (a reconnect): the templates' tip is above the newest block loaded
+  const { tipHeight } = useTemplateBuffer();
+  const top = blocks.length ? blocks[0].height : null;
+  useEffect(() => {
+    if (hasNewer || top === null || tipHeight === null || tipHeight <= top || busy.current) return;
+    busy.current = true;
+    readBlocks(`n=${BLOCKS_PAGE}&after=${top}`)
+      .then(r => setBlocks(prev => mergeBlocks(prev, r.blocks)))
+      .catch(() => { /* the next tip change tries again */ })
+      .finally(() => { busy.current = false; });
+  }, [tipHeight, top, hasNewer]);
+
+  const loadOlder = useCallback(() => {
+    const list = blocksRef.current;
+    if (busy.current || list.length === 0 || !hasOlder) return;
+    busy.current = true;
+    const lowest = list[list.length - 1].height;
+    readBlocks(`n=${BLOCKS_PAGE}&before=${lowest - 1}`)
+      .then(r => { setBlocks(prev => mergeBlocks(prev, r.blocks)); setHasOlder(r.has_more); })
+      .catch(e => setError(`Couldn't load older blocks (${e instanceof Error ? e.message : String(e)})`))
+      .finally(() => { busy.current = false; });
+  }, [hasOlder]);
+
+  const loadNewer = useCallback(() => {
+    const list = blocksRef.current;
+    if (busy.current || list.length === 0 || !hasNewer) return;
+    busy.current = true;
+    readBlocks(`n=${BLOCKS_PAGE}&after=${list[0].height}`)
+      .then(r => { setBlocks(prev => mergeBlocks(prev, r.blocks)); if (r.blocks.length < BLOCKS_PAGE) setHasNewer(false); })
+      .catch(e => setError(`Couldn't load newer blocks (${e instanceof Error ? e.message : String(e)})`))
+      .finally(() => { busy.current = false; });
+  }, [hasNewer]);
+
+  return { blocks, loading, error, hasOlder, loadOlder, hasNewer, loadNewer };
+}
+
+/** Wait this long before asking again about a bucket that lacks a block or holds a pending one. */
+const CREDIT_RETRY_MS = 30_000;
+
+export interface BlockCreditsView {
+  /** The credit of each height asked for that has one yet. */
+  credits: ReadonlyMap<number, BlockCredit>;
+  /** Over the heights asked for that have a credit: how many blocks are in each state (coverage, on hover). */
+  coverage: ReturnType<typeof creditCoverage>;
+}
+
+/**
+ * Which template provider built each block (/api/block-providers; lib/blockProviders.ts), read in buckets of 16
+ * heights. A bucket is read again (at most every 30 s) while it lacks one of the heights or holds a pending block.
+ */
+export function useBlockCredits(heights: readonly number[]): BlockCreditsView {
+  const [buckets, setBuckets] = useState<ReadonlyMap<number, BucketState>>(new Map());
+  const inFlight = useRef(new Set<number>());
+  const [tick, setTick] = useState(0);
+  const key = heights.join(",");
+
+  useEffect(() => {
+    const todo = bucketsToFetch(heights, buckets, inFlight.current, Date.now(), CREDIT_RETRY_MS);
+    for (const b of todo) {
+      inFlight.current.add(b);
+      fetchWithRetry(`/api/block-providers?from=${b}`)
+        .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((body: { blocks?: BlockCredit[] }) => {
+          setBuckets(prev => new Map(prev).set(b, { at: Date.now(), credits: Array.isArray(body.blocks) ? body.blocks : [] }));
+        })
+        .catch(() => setBuckets(prev => new Map(prev).set(b, { at: Date.now(), credits: prev.get(b)?.credits ?? [] })))
+        .finally(() => { inFlight.current.delete(b); });
+    }
+    // check again once the retry interval has passed (a new block, a pending one)
+    const t = setTimeout(() => setTick(x => x + 1), CREDIT_RETRY_MS + 500);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, buckets, tick]);
+
+  return useMemo(() => {
+    const credits = new Map<number, BlockCredit>();
+    for (const s of buckets.values()) for (const c of s.credits) credits.set(c.height, c);
+    const asked = heights.map(h => credits.get(h)).filter((c): c is BlockCredit => !!c);
+    return { credits, coverage: creditCoverage(asked) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [buckets, key]);
+}
+
+export interface TipPoolsView {
+  /** The height being mined (the newest templates'), null before any arrive. */
+  height: number | null;
+  /** The viewer's selected pools, each with whether its latest template is for that height. */
+  pools: { pool: string; onTip: boolean }[];
+}
+
+/** Which pools are already building on the tip: per pool, its latest buffered template's height. */
+export function useTipPools(): TipPoolsView {
+  const { templates, currentHeight } = useTemplates();
+  return useMemo(() => {
+    const latest = new Map<string, number>();
+    for (const t of templates) {
+      const h = t.data.height;
+      if ((latest.get(t.data.pool_name) ?? -1) < h) latest.set(t.data.pool_name, h);
+    }
+    return { height: currentHeight, pools: tipPools(latest, currentHeight) };
+  }, [templates, currentHeight]);
 }

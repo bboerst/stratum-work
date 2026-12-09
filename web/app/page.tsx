@@ -1,7 +1,7 @@
 "use client";
 import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import Blocks from "../components/Blocks";
+import BlocksStrip from "../components/BlocksStrip";
 import RealtimeTable from "../components/RealtimeTable";
 import RealtimeTableMenu from "../components/RealtimeTableMenu";
 import { useBlocks } from "../lib/BlocksContext";
@@ -66,7 +66,7 @@ export default function HomePage() {
       {/* The block strip picks the height; this page's own controls sit beside it (below it on a phone) (#386) */}
       <header className="p-4 shrink-0 flex flex-col gap-2 md:flex-row md:items-center md:gap-4">
         <div className="min-w-0 md:flex-1">
-          <Blocks
+          <BlocksStrip
             onBlockClick={handleBlockClick}
             selectedBlockHeight={selectedBlock}
             key="blocks-home-page" // Add a key to ensure proper rendering

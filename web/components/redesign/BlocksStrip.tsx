@@ -1,0 +1,324 @@
+"use client";
+
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Block } from "@/types/blockTypes";
+import type { BlockCredit } from "@/lib/blockProviders";
+import { ageLabel } from "@/lib/stripBlocks";
+import { poolColor } from "@/visuals/framework/poolColors";
+import { useBlockCredits, useRecentBlocks, useTipPools, type BlockCreditsView, type TipPoolsView } from "@/visuals/framework/data";
+import type { BlocksStripProps } from "../BlocksStrip";
+import s from "./BlocksStrip.module.css";
+
+// The redesign's compact blocks strip (#441; mockup docs/design/redesign, "Blocks" style B), shown instead of
+// components/Blocks.tsx with ENABLE_REDESIGN on. One tile per block of our active chain: height, age, the pool's dot
+// (what its coinbase pays or names) and the template provider that built it, inferred from the block's own transaction
+// set (lib/blockProviders.ts, docs/methodology.md "A block's template provider"), never from its pool. A block without
+// a provider says why (not matched, pool not collected, …) and its top is hatched. First, a dashed tile for the height
+// being mined with one dot per pool, hollow until that pool builds on the tip. Details on hover, and on a first tap on
+// a touch screen (#349); a click (a second tap) opens the block's page.
+
+const METHODOLOGY = "https://github.com/bboerst/stratum-work/blob/main/docs/methodology.md#a-blocks-template-provider";
+
+const fmt = (n: number) => n.toLocaleString("en-US");
+const list = (xs: readonly string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/** The short mark at a tile's right: the provider swatch(es), or what's missing instead. */
+function ProviderMark({ credit }: { credit: BlockCredit | undefined }) {
+  if (!credit) return <span className={s.pvm} />;
+  switch (credit.state) {
+    case "provider":
+      return <span className={s.pvm}><i className={s.pvq} style={{ background: credit.providers[0].colour }} /></span>;
+    case "several":
+      return (
+        <span className={s.pvm}>
+          {credit.providers.slice(0, 2).map((p, i) => <i key={i} className={s.pvq} style={{ background: p.colour }} />)}
+          <b>×{credit.providers.length}</b>
+        </span>
+      );
+    case "matched": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>?</b></span>;
+    case "not_matched": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>n/m</b></span>;
+    case "not_collected": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>n/c</b></span>;
+    case "empty": return <span className={s.pvm}><b>empty</b></span>;
+    case "pending": return <span className={s.pvm}><b>…</b></span>;
+  }
+}
+
+interface TileProps {
+  block: Block;
+  credit: BlockCredit | undefined;
+  selected: boolean;
+  age: string;
+  onEnter: (key: string, el: HTMLElement) => void;
+  onLeave: () => void;
+  onActivate: (key: string, el: HTMLElement, height: number, touch: boolean) => void;
+}
+
+const BlockTile = memo(function BlockTile({ block, credit, selected, age, onEnter, onLeave, onActivate }: TileProps) {
+  const pool = block.mining_pool?.name ?? null;
+  const shown = credit?.state === "provider" || credit?.state === "several";
+  const unc = credit?.state === "not_collected";
+  const touch = useRef(false);
+  const key = String(block.height);
+  return (
+    <button
+      type="button"
+      data-block-height={block.height}
+      aria-label={`Block ${fmt(block.height)}${pool ? `, mined by ${pool}` : ""}`}
+      aria-current={selected ? "page" : undefined}
+      className={`${s.blk} ${selected ? s.sel : ""} ${credit && !shown ? s.unk : ""}`}
+      onPointerDown={e => { touch.current = e.pointerType === "touch"; }}
+      onMouseEnter={e => onEnter(key, e.currentTarget)}
+      onMouseLeave={onLeave}
+      onFocus={e => onEnter(key, e.currentTarget)}
+      onBlur={onLeave}
+      onClick={e => onActivate(key, e.currentTarget, block.height, touch.current)}
+    >
+      {(block.stale_siblings?.length ?? 0) > 0 && <span className={s.stack} aria-hidden="true" />}
+      <span className={s.h}>
+        {fmt(block.height)}
+        {(block.analysis?.flags?.length ?? 0) > 0 && <span className={s.flag} aria-label="findings">!</span>}
+      </span>
+      <span className={s.m2}>
+        <i className={`${s.pd} ${unc ? s.unc : ""}`} style={{ background: pool ? poolColor(pool) : "transparent" }} />
+        {age}
+        <ProviderMark credit={credit} />
+      </span>
+    </button>
+  );
+});
+
+function NextTile({ tip, selected, onEnter, onLeave, onActivate }: {
+  tip: TipPoolsView; selected: boolean;
+  onEnter: TileProps["onEnter"]; onLeave: TileProps["onLeave"]; onActivate: TileProps["onActivate"];
+}) {
+  const on = tip.pools.filter(p => p.onTip).length;
+  const touch = useRef(false);
+  return (
+    <button
+      type="button"
+      data-block-height={-1}
+      aria-label={tip.height ? `Block ${fmt(tip.height)}, being mined: the live templates` : "Waiting for templates"}
+      aria-current={selected ? "page" : undefined}
+      className={`${s.next} ${selected ? s.sel : ""}`}
+      onPointerDown={e => { touch.current = e.pointerType === "touch"; }}
+      onMouseEnter={e => onEnter("next", e.currentTarget)}
+      onMouseLeave={onLeave}
+      onFocus={e => onEnter("next", e.currentTarget)}
+      onBlur={onLeave}
+      onClick={e => onActivate("next", e.currentTarget, -1, touch.current)}
+    >
+      <span className={s.h}>{tip.height ? fmt(tip.height) : "…"}<small>{tip.pools.length > 0 ? `${on}/${tip.pools.length} on tip` : "being mined"}</small></span>
+      <span className={s.tipdots}>
+        {tip.pools.map(p => (
+          <i key={p.pool} className={p.onTip ? undefined : s.no} style={{ background: poolColor(p.pool) }} />
+        ))}
+      </span>
+    </button>
+  );
+}
+
+function coverageLine(c: BlockCreditsView["coverage"]): string {
+  const parts = [
+    `${fmt(c.provider)} to one template provider`,
+    c.several ? `${fmt(c.several)} to several` : "",
+    c.matched ? `${fmt(c.matched)} matched with no provider known` : "",
+    `${fmt(c.not_matched)} not matched`,
+    `${fmt(c.not_collected)} from pools not collected`,
+    c.empty ? `${fmt(c.empty)} empty` : "",
+    c.pending ? `${fmt(c.pending)} still being matched` : "",
+  ].filter(Boolean);
+  return `Of the ${fmt(c.total)} blocks in this strip: ${parts.join(", ")}.`;
+}
+
+function ProviderText({ credit, pool }: { credit: BlockCredit | undefined; pool: string | null }) {
+  if (!credit) return <p>Template provider: loading…</p>;
+  const inferred = <span className={s.inf}>inferred</span>;
+  switch (credit.state) {
+    case "provider":
+      return (
+        <p>
+          <i className={s.pvq} style={{ background: credit.providers[0].colour, marginRight: 6 }} />
+          Template provider: the one serving {list(credit.providers[0].feeds)} ({inferred}: {list(credit.feeds)}{" "}
+          received templates with exactly this block&apos;s transactions).
+        </p>
+      );
+    case "several":
+      return (
+        <p>
+          Template provider: not settled ({inferred}). Exactly this block&apos;s transactions were on the feeds of{" "}
+          {credit.providers.length} providers: {credit.providers.map(p => list(p.feeds)).join("; ")}.
+        </p>
+      );
+    case "matched":
+      return <p>Template provider: unknown. {list(credit.feeds)} received exactly this block&apos;s transactions, but no provider is counted for {credit.feeds.length === 1 ? "that feed" : "those feeds"} in this difficulty epoch.</p>;
+    case "not_matched":
+      return <p>Template provider: not matched. No feed we collect received a template with this block&apos;s transactions.</p>;
+    case "not_collected":
+      return <p>Template provider: unknown. No feed we collect received this block&apos;s transactions, and {pool === null || pool.toLowerCase() === "unknown" ? "its pool is unidentified" : <>we collect no templates that pay {pool}</>}.</p>;
+    case "empty":
+      return <p>An empty block (coinbase only): every empty template matches it, so it can&apos;t tell template providers apart.</p>;
+    case "pending":
+      return <p>Template provider: not matched yet (the block&apos;s transactions aren&apos;t stored yet).</p>;
+  }
+}
+
+/** Where to put a popover under (or over) the element: fixed coordinates, inside the window. */
+function placeUnder(el: HTMLElement): { left: number; top: number } {
+  const r = el.getBoundingClientRect();
+  const w = Math.min(340, window.innerWidth - 32);
+  const left = Math.max(16, Math.min(r.left, window.innerWidth - w - 16));
+  const below = r.bottom + 10;
+  return { left, top: below + 220 > window.innerHeight && r.top > 240 ? r.top - 230 : below };
+}
+
+export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight }: BlocksStripProps) {
+  const around = selectedBlockHeight !== null && selectedBlockHeight !== undefined && selectedBlockHeight > 0 ? selectedBlockHeight : null;
+  const { blocks, error, loading, hasOlder, loadOlder, hasNewer, loadNewer } = useRecentBlocks({ around });
+  const heights = useMemo(() => blocks.map(b => b.height), [blocks]);
+  const { credits, coverage } = useBlockCredits(heights);
+  const tip = useTipPools();
+
+  // one clock for every age label, ticking once a minute
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+
+  // details: one popover for the strip
+  const [pop, setPop] = useState<{ key: string; left: number; top: number; pinned: boolean } | null>(null);
+  const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onEnter = useCallback((key: string, el: HTMLElement) => {
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    setPop(p => (p?.pinned && p.key !== key ? p : { key, ...placeUnder(el), pinned: false }));
+  }, []);
+  const onLeave = useCallback(() => {
+    if (leaveTimer.current) clearTimeout(leaveTimer.current);
+    leaveTimer.current = setTimeout(() => setPop(p => (p?.pinned ? p : null)), 120);
+  }, []);
+  const popRef = useRef<{ key: string; pinned: boolean } | null>(null);
+  useEffect(() => { popRef.current = pop; }, [pop]);
+  const onActivate = useCallback((key: string, el: HTMLElement, height: number, touch: boolean) => {
+    // a first tap shows the details (hover-only on a touch screen otherwise, #349); a second tap opens the block
+    if (touch && !(popRef.current?.key === key && popRef.current.pinned)) {
+      setPop({ key, ...placeUnder(el), pinned: true });
+      return;
+    }
+    setPop(null);
+    onBlockClick?.(height);
+  }, [onBlockClick]);
+
+  // a pinned popover closes on a tap elsewhere, Escape, or a scroll
+  useEffect(() => {
+    if (!pop) return;
+    const close = () => setPop(null);
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest(`.${s.pop}`) || t?.closest("[data-block-height]")) return;
+      close();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, { passive: true, capture: true });
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, { capture: true });
+    };
+  }, [pop]);
+
+  // load more at either end; the selected height scrolls into view once its tile is there
+  const scroller = useRef<HTMLDivElement>(null);
+  const olderEdge = useRef<HTMLDivElement>(null);
+  const newerEdge = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = scroller.current;
+    if (!root) return;
+    const io = new IntersectionObserver(entries => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        if (e.target === olderEdge.current) loadOlder();
+        else if (e.target === newerEdge.current && root.scrollLeft > 40) loadNewer();
+      }
+    }, { root, rootMargin: "0px 300px" });
+    if (olderEdge.current) io.observe(olderEdge.current);
+    if (newerEdge.current) io.observe(newerEdge.current);
+    return () => io.disconnect();
+  }, [loadOlder, loadNewer, blocks.length]);
+  const scrolledTo = useRef<number | null>(null);
+  useEffect(() => {
+    const root = scroller.current;
+    if (!root || around === null || scrolledTo.current === around) return;
+    const el = root.querySelector<HTMLElement>(`[data-block-height="${around}"]`);
+    if (!el) return;
+    scrolledTo.current = around;
+    root.scrollLeft = Math.max(0, el.offsetLeft - root.clientWidth / 2 + el.offsetWidth / 2);
+  }, [around, blocks]);
+  useEffect(() => {
+    if (around === null && scroller.current) scroller.current.scrollLeft = 0;
+  }, [around]);
+
+  const popBlock = pop && pop.key !== "next" ? blocks.find(b => String(b.height) === pop.key) : undefined;
+  const selectedNext = selectedBlockHeight === -1;
+
+  return (
+    <div className={`${s.strip} font-ui`} data-testid="blocks-container">
+      <div ref={scroller} className={s.scroller}>
+        <div className={s.nextWrap}>
+          <NextTile tip={tip} selected={selectedNext} onEnter={onEnter} onLeave={onLeave} onActivate={onActivate} />
+          <span className={s.sep} aria-hidden="true" />
+        </div>
+        {hasNewer && <div ref={newerEdge} className={s.edge} aria-hidden="true" />}
+        {blocks.map(b => (
+          <BlockTile key={b.height} block={b} credit={credits.get(b.height)} selected={b.height === selectedBlockHeight}
+            age={ageLabel(b.timestamp, now)} onEnter={onEnter} onLeave={onLeave} onActivate={onActivate} />
+        ))}
+        {error && <span className={s.note} role="status">{error}; trying again shortly</span>}
+        {!error && loading && blocks.length === 0 && <span className={s.note}>Loading blocks…</span>}
+        {hasOlder && blocks.length > 0 && <div ref={olderEdge} className={s.edge} aria-hidden="true" />}
+      </div>
+
+      {pop && (
+        <div className={s.pop} style={{ left: pop.left, top: pop.top }} role="tooltip"
+          onMouseEnter={() => leaveTimer.current && clearTimeout(leaveTimer.current)} onMouseLeave={onLeave}>
+          {pop.key === "next" ? (
+            <>
+              <h3>{tip.height ? `${fmt(tip.height)} · being mined` : "Waiting for templates"}</h3>
+              {tip.pools.length > 0 && tip.height !== null && (
+                <p>
+                  {tip.pools.filter(p => p.onTip).length} of {tip.pools.length} pools are building on {fmt(tip.height - 1)}.
+                  {tip.pools.some(p => !p.onTip) && <> Not yet: {list(tip.pools.filter(p => !p.onTip).map(p => p.pool))}.</>}
+                </p>
+              )}
+              {pop.pinned && <p className={s.meta}><button type="button" className={s.link} onClick={() => { setPop(null); onBlockClick?.(-1); }}>Show the live templates →</button></p>}
+            </>
+          ) : popBlock ? (
+            <>
+              <h3>
+                <i className={s.pd} style={{ background: popBlock.mining_pool?.name ? poolColor(popBlock.mining_pool.name) : "transparent" }} />
+                Block {fmt(popBlock.height)}
+              </h3>
+              <p>Mined by {popBlock.mining_pool?.name ?? "an unidentified pool"}, {ageLabel(popBlock.timestamp, now) === "now" ? "just now" : `${ageLabel(popBlock.timestamp, now)} ago`}.
+                {popBlock.mining_pool?.datum_template_creator && <> Template creator (DATUM): {popBlock.mining_pool.datum_template_creator}.</>}
+                {!popBlock.mining_pool?.datum_template_creator && popBlock.mining_pool?.datum_gateway_default && <> Built by a miner (DATUM default tag &quot;{popBlock.mining_pool.datum_gateway_default}&quot;).</>}
+              </p>
+              <ProviderText credit={credits.get(popBlock.height)} pool={popBlock.mining_pool?.name ?? null} />
+              {(popBlock.analysis?.flags ?? []).map((f, i) => <p key={`${f.key}-${i}`}><span className={s.flag}>!</span> {f.icon === "fork" ? "Different previous block hash detected" : f.title ?? f.key}</p>)}
+              {(popBlock.stale_siblings ?? []).map(x => (
+                <p key={x.block_hash}>
+                  Also found at this height, now stale: {x.pool ?? "?"} <span className={s.mono}>{x.block_hash.slice(0, 4)}…{x.block_hash.slice(-8)}</span>.{" "}
+                  <button type="button" className={s.link} onClick={() => { setPop(null); onBlockClick?.(popBlock.height + 1); }}>Templates on it at {fmt(popBlock.height + 1)} →</button>
+                </p>
+              ))}
+              <p className={s.meta}>
+                {coverage.total > 0 && coverageLine(coverage)} <a href={METHODOLOGY} target="_blank" rel="noreferrer">How a block is credited</a>
+                {pop.pinned && <><br /><button type="button" className={s.link} onClick={() => { setPop(null); onBlockClick?.(popBlock.height); }}>Open block {fmt(popBlock.height)} →</button></>}
+              </p>
+            </>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,302 @@
+/* The redesign's compact blocks strip (#441), mockup style B: a slim cube per block (face, a lit top, a darker side).
+   Loaded only with ENABLE_REDESIGN on (components/BlocksStrip.tsx). No looping animation: an endless one costs every
+   page streaming CPU (#440). */
+.strip {
+  --face: #2a2a2a;
+  --top: #4a4a4a;
+  --side: #161616;
+  --ring: rgba(255, 255, 255, 0.07);
+  --ink: #f3f3f3;
+  --ink-2: rgba(255, 255, 255, 0.72);
+  --sel: #f3f3f3;
+  position: relative;
+  height: 66px;
+}
+:global(html:not(.dark)) .strip {
+  --face: #e9e9e9;
+  --top: #ffffff;
+  --side: #c9c9c9;
+  --ring: rgba(0, 0, 0, 0.1);
+  --ink: #141414;
+  --ink-2: rgba(0, 0, 0, 0.62);
+  --sel: #141414;
+}
+
+.scroller {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* room for the lit top (5px) and a selected tile's outline (5px) inside the scroll box, which clips */
+  padding: 0 6px 6px 6px;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.scroller::-webkit-scrollbar {
+  display: none;
+}
+
+/* the height being mined stays in view while the blocks scroll under it */
+.nextWrap {
+  position: sticky;
+  left: -6px;
+  z-index: 2;
+  align-self: stretch;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 0 0 -6px -6px;
+  padding: 0 10px 6px 6px;
+  background: var(--sw-bg);
+}
+.sep {
+  align-self: stretch;
+  width: 1px;
+  margin: 12px 0 4px;
+  background: var(--sw-line-2);
+}
+
+.blk {
+  position: relative;
+  flex: 0 0 104px;
+  height: 52px;
+  padding: 6px 9px 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  margin-right: 5px; /* room for the side */
+  text-align: left;
+  background: var(--face);
+  box-shadow: inset 0 0 0 1px var(--ring);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.blk:hover,
+.blk:focus-visible {
+  filter: brightness(1.12);
+}
+:global(html:not(.dark)) .blk:hover,
+:global(html:not(.dark)) .blk:focus-visible {
+  filter: brightness(0.96);
+}
+.blk:focus-visible,
+.blk.sel {
+  outline: 2px solid var(--sel);
+  outline-offset: 3px;
+}
+/* the lit top and the darker side */
+.blk::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: -5px;
+  top: -5px;
+  height: 5px;
+  background: var(--top);
+  clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+}
+.blk::after {
+  content: "";
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  bottom: 0;
+  width: 5px;
+  background: var(--side);
+  clip-path: polygon(0 5px, 100% 0, 100% calc(100% - 5px), 0 100%);
+}
+/* no template provider shown: a hatched top says so */
+.blk.unk::before {
+  background: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.2px, var(--face) 1.2px 3.4px);
+}
+/* stale blocks at the same height: a second top behind this one */
+.stack {
+  position: absolute;
+  left: 4px;
+  right: -9px;
+  top: -9px;
+  height: 4px;
+  background: var(--sw-info);
+  opacity: 0.8;
+  clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+}
+
+.h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.h small {
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--sw-muted);
+}
+.flag {
+  margin-left: auto;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--sw-warn);
+}
+.m2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.pd {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--ink-2);
+}
+.pd.unc {
+  background: transparent !important;
+}
+.pvm {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+}
+.pvm b {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.pvq {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+.pvq.hatch {
+  background: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.2px, transparent 1.2px 3px);
+  box-shadow: inset 0 0 0 1px var(--sw-hatch);
+}
+
+/* the height being mined: dashed, hatched, one dot per pool (hollow until it builds on the tip) */
+.next {
+  flex: 0 0 auto;
+  width: 148px;
+  height: 52px;
+  padding: 6px 10px 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+  font: inherit;
+  color: var(--sw-text);
+  background: repeating-linear-gradient(135deg, var(--ring) 0 1.4px, transparent 1.4px 5px);
+  outline: 1.2px dashed var(--sw-dim);
+  outline-offset: -1.2px;
+  cursor: pointer;
+}
+.next.sel {
+  outline: 2px solid var(--sel);
+  outline-offset: 3px;
+}
+.tipdots {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  gap: 2px 3px;
+  max-height: 14px; /* two rows of dots; the count is on hover */
+  overflow: hidden;
+}
+.tipdots i {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.tipdots i.no,
+.no {
+  background: transparent !important;
+  box-shadow: inset 0 0 0 1.2px var(--sw-dim);
+}
+.tipdots em {
+  margin-left: 5px;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--sw-muted);
+  white-space: nowrap;
+}
+
+.edge {
+  flex: 0 0 24px;
+  align-self: stretch;
+}
+.note {
+  align-self: center;
+  flex: none;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--sw-muted);
+  white-space: nowrap;
+}
+
+/* details on hover (and on tap) */
+.pop {
+  position: fixed;
+  z-index: 45;
+  width: min(340px, calc(100vw - 32px));
+  padding: 12px 14px;
+  background: var(--sw-card);
+  border: 1px solid var(--sw-line-2);
+  box-shadow: var(--sw-shadow);
+  color: var(--sw-text-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.pop h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--sw-text);
+}
+.pop p {
+  margin: 4px 0 0;
+}
+.pop .inf {
+  color: var(--sw-warn);
+}
+.pop .meta {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sw-line);
+  color: var(--sw-muted);
+  font-size: 12px;
+}
+.pop a,
+.pop button.link {
+  color: var(--sw-info);
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.pop .mono {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}

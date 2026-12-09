@@ -190,9 +190,9 @@
 /* the height being mined: amber outline and fill (in progress, not final); how many feeds build on the tip */
 .next {
   flex: 0 0 auto;
-  width: 148px;
+  width: 125px;
   height: 52px;
-  padding: 6px 10px 7px;
+  padding: 6px 9px 7px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -200,7 +200,7 @@
   font: inherit;
   color: var(--sw-text);
   background: var(--sw-warn-bg);
-  outline: 2px solid var(--sw-warn);
+  outline: 2px solid color-mix(in srgb, var(--sw-warn) 60%, var(--sw-bg)); /* softer than the label's amber */
   outline-offset: -2px;
   cursor: pointer;
 }

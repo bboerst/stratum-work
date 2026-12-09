@@ -351,6 +351,21 @@ export class Fixture {
     return { from, to: from + 15, blocks, generated_at: nowS * 1000 };
   }
 
+  /**
+   * /api/feed-shares: share of the last 2,016 blocks per feed (the redesign's live table, #446). Every third pool pays
+   * the pool before it (a proxy pool), one pays no identified pool, and the shares fall off with the pool's index.
+   */
+  feedShares(nowS: number) {
+    const tip = this.tipAt(nowS);
+    const n = this.opts.pools;
+    const blocksOf = (i: number) => Math.max(0, Math.round(400 / (i + 1)) - 3);
+    const feeds = this.pools.map((p, i) => {
+      const paid = i === n - 1 ? null : i % 3 === 2 ? i - 1 : i;
+      return { feed: p.name, pool: paid === null ? null : this.pools[paid].name, blocks: paid === null ? null : blocksOf(paid), paid_fraction: 1 };
+    });
+    return { from_height: tip - 2015, to_height: tip, blocks: 2016, feeds, not_collected: 120, unidentified: 7, generated_at: nowS * 1000 };
+  }
+
   /** /api/blocks?n=… : the last n blocks up to the tip. */
   blocks(nowS: number, n: number) {
     const tip = this.tipAt(nowS);

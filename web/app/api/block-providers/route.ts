@@ -4,8 +4,6 @@ import { enableHistoricalData, getHighestBlock } from "../../../lib/db/blocks";
 import { getCreditRows } from "../../../lib/db/block-providers";
 import { CREDIT_BUCKET, EPOCH_BLOCKS, creditBlocks, type BlockCredit, type EpochProviders } from "../../../lib/blockProviders";
 import { getEpochEvidence } from "../../../lib/providersEvidence";
-import { getProvidersSummary } from "../../../lib/providersSummary";
-import { GREY } from "../../../lib/templateProviders";
 import { limitPastHeight } from "../../../lib/heightRateLimit";
 
 export const dynamic = "force-dynamic";
@@ -18,8 +16,8 @@ export const dynamic = "force-dynamic";
  *       { from, to, blocks: BlockCredit[] (height descending), generated_at (ms) }
  *
  * Per block: its state (provider, several, matched, not_matched, not_collected, empty, pending), the feeds whose
- * templates carried exactly its transaction set, and those feeds' provider groups in its epoch with their colours (as
- * on the Template providers page). The pool a block pays never picks its provider. No job ids, no template bytes.
+ * templates carried exactly its transaction set, and those feeds' provider groups in its epoch, named as
+ * on the Template providers page. The pool a block pays never picks its provider. No job ids, no template bytes.
  *
  * Blocks are at or below our tip: history, so POOL_BLACKLIST pools stay in (as in /api/block-template-matches and the
  * template providers). A bucket near the tip still changes (a new block; the backend fills a block's merkle path
@@ -48,15 +46,14 @@ async function epochProviders(epoch: number): Promise<EpochProviders | null> {
 async function read(from: number): Promise<Body> {
   const to = from + CREDIT_BUCKET - 1;
   const rows = await getCreditRows(from, to);
-  // the bucket's epochs and the one before each (a new epoch's first blocks use the last counted one)
-  const wanted = new Set<number>();
-  for (const r of rows) { const e = Math.floor(r.height / EPOCH_BLOCKS); wanted.add(e); wanted.add(e - 1); }
+  // the bucket's epochs; the one before only for an epoch not counted yet (a new epoch's first blocks use the last
+  // counted one): reading it otherwise would slow a cold process's first answer for nothing
+  const own = [...new Set(rows.map(r => Math.floor(r.height / EPOCH_BLOCKS)))];
   const epochs = new Map<number, EpochProviders | null>();
-  await Promise.all([...wanted].filter(e => e >= 0).map(async e => { epochs.set(e, await epochProviders(e)); }));
-  // the colours of the Template providers page: its legend leads (pool name -> colour)
-  const { summary } = await getProvidersSummary().catch(() => ({ summary: null }));
-  const leads = new Map((summary?.legend ?? []).map(l => [l.name, l.colour] as [string, string]));
-  return { from, to, blocks: creditBlocks(rows, epochs, leads, GREY), generated_at: Date.now() };
+  await Promise.all(own.map(async e => { epochs.set(e, await epochProviders(e)); }));
+  const before = own.filter(e => !epochs.get(e) && e > 0 && !epochs.has(e - 1)).map(e => e - 1);
+  await Promise.all(before.map(async e => { epochs.set(e, await epochProviders(e)); }));
+  return { from, to, blocks: creditBlocks(rows, epochs), generated_at: Date.now() };
 }
 
 export async function GET(request: Request) {

@@ -339,12 +339,11 @@ export class Fixture {
    */
   blockProviders(nowS: number, from: number) {
     const tip = this.tipAt(nowS);
-    const PALETTE = ["#f59e0b", "#3b82f6", "#8b5cf6", "#ef4444"];
     const blocks = [];
     for (let h = Math.min(from + 15, tip); h >= from; h--) {
       const pool = this.pools[h % this.opts.pools].name;
       const k = h % 10;
-      const provider = (i: number) => ({ feeds: [this.pools[(h + i) % this.opts.pools].name], colour: PALETTE[(h + i) % PALETTE.length] });
+      const provider = (i: number) => ({ name: this.pools[(h + i) % this.opts.pools].name, feeds: [this.pools[(h + i) % this.opts.pools].name] });
       const state = k < 6 ? "provider" : k === 6 ? "several" : k < 9 ? "not_matched" : "not_collected";
       const providers = state === "provider" ? [provider(0)] : state === "several" ? [provider(0), provider(1)] : [];
       blocks.push({ height: h, hash: this.prevHash(h), pool, state, feeds: providers.flatMap(p => p.feeds), providers, epoch: Math.floor(h / 2016) });

@@ -19,8 +19,8 @@
 
 export type CreditState = 'provider' | 'several' | 'matched' | 'not_matched' | 'not_collected' | 'empty' | 'pending';
 
-/** One provider group, as the strip shows it: its name, the feeds it serves in the epoch and its colour (as on Template providers). */
-export interface CreditProvider { name: string; feeds: string[]; colour: string }
+/** One provider group, as the strip shows it: its name (as on Template providers) and the feeds it serves in the epoch. */
+export interface CreditProvider { name: string; feeds: string[] }
 
 export interface BlockCredit {
   height: number;
@@ -55,18 +55,6 @@ export const EPOCH_BLOCKS = 2016;
 const UNKNOWN_POOL = 'unknown';
 
 /**
- * A provider's colour, as its column on the Template providers page draws it: the colour of the first of its blocks'
- * pools (most blocks first) that leads a colour there; otherwise `grey` (a provider with no block that epoch too).
- */
-export function providerColour(p: EpochProviders['providers'][number], leads: ReadonlyMap<string, string>, grey: string): string {
-  for (const name of p.block_pools.map(b => b.pool)) {
-    const c = leads.get(name);
-    if (c) return c;
-  }
-  return grey;
-}
-
-/**
  * A provider's name, as the Template providers page names a group: the pool with most of its blocks that epoch, then
  * "+N" for the other pools its templates pay. A provider with no block that epoch is named by the pool its templates
  * pay, else by its first feed.
@@ -83,7 +71,6 @@ export function providerName(p: EpochProviders['providers'][number] & { feeds: s
  */
 export function creditBlocks(
   rows: readonly CreditBlockRow[], epochs: ReadonlyMap<number, EpochProviders | null>,
-  leads: ReadonlyMap<string, string>, grey: string,
 ): BlockCredit[] {
   const groupsFor = (height: number): EpochProviders | null => {
     const own = Math.floor(height / EPOCH_BLOCKS);
@@ -107,7 +94,7 @@ export function creditBlocks(
     if (!g) return { ...base, state: 'matched' as const, feeds, providers: [], epoch: null };
     const hit = new Set<number>();
     g.providers.forEach((p, i) => { if (p.feeds.some(f => feeds.includes(f))) hit.add(i); });
-    const providers = [...hit].map(i => ({ name: providerName(g.providers[i]), feeds: [...g.providers[i].feeds], colour: providerColour(g.providers[i], leads, grey) }));
+    const providers = [...hit].map(i => ({ name: providerName(g.providers[i]), feeds: [...g.providers[i].feeds] }));
     const state = providers.length === 0 ? 'matched' as const : providers.length === 1 ? 'provider' as const : 'several' as const;
     return { ...base, state, feeds, providers, epoch: g.epoch };
   });

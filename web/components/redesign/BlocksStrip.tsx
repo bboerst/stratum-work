@@ -37,15 +37,15 @@ function ProviderMark({ credit }: { credit: BlockCredit | undefined }) {
           {credit.providers.map((p, i) => (
             <span key={i} className={s.pvn}>
               {i > 0 && <span className={s.pvsep}>/</span>}
-              <i className={s.pvq} style={{ background: p.colour }} />{label(p)}
+              {label(p)}
             </span>
           ))}
         </span>
       );
     }
-    case "matched": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>no provider</b></span>;
-    case "not_matched": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>not matched</b></span>;
-    case "not_collected": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>pool not collected</b></span>;
+    case "matched": return <span className={s.pvm}><b>no provider</b></span>;
+    case "not_matched": return <span className={s.pvm}><b>not matched</b></span>;
+    case "not_collected": return <span className={s.pvm}><b>pool not collected</b></span>;
     case "empty": return <span className={s.pvm}><b>empty</b></span>;
     case "pending": return <span className={s.pvm}><b>matching…</b></span>;
   }
@@ -64,7 +64,6 @@ interface TileProps {
 const BlockTile = memo(function BlockTile({ block, credit, selected, age, onEnter, onLeave, onActivate }: TileProps) {
   const pool = block.mining_pool?.name ?? null;
   const shown = credit?.state === "provider" || credit?.state === "several";
-  const unc = credit?.state === "not_collected";
   const touch = useRef(false);
   const key = String(block.height);
   return (
@@ -85,10 +84,7 @@ const BlockTile = memo(function BlockTile({ block, credit, selected, age, onEnte
       <span className={s.h}>
         {fmt(block.height)}
         {(block.analysis?.flags?.length ?? 0) > 0 && <span className={s.flag} aria-label="findings">!</span>}
-        <small>
-          <i className={`${s.pd} ${unc ? s.unc : ""}`} style={{ background: pool ? poolColor(pool) : "transparent" }} />
-          {age}
-        </small>
+        <small>{age}</small>
       </span>
       <ProviderMark credit={credit} />
     </button>
@@ -145,7 +141,6 @@ function ProviderText({ credit, pool }: { credit: BlockCredit | undefined; pool:
     case "provider":
       return (
         <p>
-          <i className={s.pvq} style={{ background: credit.providers[0].colour, marginRight: 6 }} />
           Template provider: <b>{credit.providers[0].name}</b>, the one serving {list(credit.providers[0].feeds)} ({inferred}: {list(credit.feeds)}{" "}
           received templates with exactly this block&apos;s transactions).
         </p>
@@ -319,7 +314,6 @@ export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight }
           ) : popBlock ? (
             <>
               <h3>
-                <i className={s.pd} style={{ background: popBlock.mining_pool?.name ? poolColor(popBlock.mining_pool.name) : "transparent" }} />
                 Block {fmt(popBlock.height)}
               </h3>
               <p>Mined by {popBlock.mining_pool?.name ?? "an unidentified pool"}, {ageLabel(popBlock.timestamp, now) === "now" ? "just now" : `${ageLabel(popBlock.timestamp, now)} ago`}.

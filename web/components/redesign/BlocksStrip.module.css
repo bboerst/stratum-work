@@ -152,16 +152,6 @@
   line-height: 1;
   color: var(--sw-warn);
 }
-.pd {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1.5px var(--ink-2);
-}
-.pd.unc {
-  background: transparent !important;
-}
 .pvm {
   display: flex;
   align-items: center;
@@ -185,18 +175,6 @@
   font-size: 10.5px;
   font-weight: 500;
   color: var(--ink-2);
-}
-.pvq {
-  display: inline-block;
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 1px;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
-}
-.pvq.hatch {
-  background: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.2px, transparent 1.2px 3px);
-  box-shadow: inset 0 0 0 1px var(--sw-hatch);
 }
 
 /* the height being mined: dashed, hatched, one dot per pool (hollow until it builds on the tip) */

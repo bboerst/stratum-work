@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { bucketOf, creditBlocks, creditCoverage, providerColour, providerName, type CreditBlockRow, type EpochProviders } from '../blockProviders';
+import { bucketOf, creditBlocks, creditCoverage, providerName, type CreditBlockRow, type EpochProviders } from '../blockProviders';
 
 // Synthetic feeds and pools only (public repository).
 const E = 500;                       // the epoch of the heights below
 const H = E * 2016 + 100;
-const GREY = '#555';
-const leads = new Map([['Pool A', '#a00'], ['Pool B', '#0b0']]);
 
 const groups: EpochProviders = {
   epoch: E,
@@ -21,56 +19,48 @@ const row = (over: Partial<CreditBlockRow>): CreditBlockRow => ({ height: H, has
 
 describe('creditBlocks', () => {
   it('credits the provider group of the feeds that carried the set', () => {
-    const [c] = creditBlocks([row({ feeds: ['FeedA2'] })], epochs, leads, GREY);
+    const [c] = creditBlocks([row({ feeds: ['FeedA2'] })], epochs);
     expect(c.state).toBe('provider');
-    expect(c.providers).toEqual([{ name: 'Pool A', feeds: ['FeedA', 'FeedA2'], colour: '#a00' }]);
+    expect(c.providers).toEqual([{ name: 'Pool A', feeds: ['FeedA', 'FeedA2'] }]);
     expect(c.epoch).toBe(E);
   });
 
   it('never uses the block\'s pool to pick the provider', () => {
     // a Pool A block whose set was only on FeedB: credited to FeedB's provider, not to Pool A's
-    const [c] = creditBlocks([row({ pool: 'Pool A', feeds: ['FeedB'] })], epochs, leads, GREY);
+    const [c] = creditBlocks([row({ pool: 'Pool A', feeds: ['FeedB'] })], epochs);
     expect(c.state).toBe('provider');
     expect(c.providers[0].feeds).toEqual(['FeedB']);
   });
 
   it('lists every provider when the set was on several, and picks none', () => {
-    const [c] = creditBlocks([row({ feeds: ['FeedC', 'FeedA'] })], epochs, leads, GREY);
+    const [c] = creditBlocks([row({ feeds: ['FeedC', 'FeedA'] })], epochs);
     expect(c.state).toBe('several');
     expect(c.providers.map(p => p.feeds[0]).sort()).toEqual(['FeedA', 'FeedC']);
     expect(c.feeds).toEqual(['FeedA', 'FeedC']);
   });
 
   it('says "matched" when no matched feed has a provider in the epoch', () => {
-    expect(creditBlocks([row({ feeds: ['FeedZ'] })], epochs, leads, GREY)[0].state).toBe('matched');
-    expect(creditBlocks([row({ feeds: ['FeedA'] })], new Map(), leads, GREY)[0]).toMatchObject({ state: 'matched', epoch: null });
+    expect(creditBlocks([row({ feeds: ['FeedZ'] })], epochs)[0].state).toBe('matched');
+    expect(creditBlocks([row({ feeds: ['FeedA'] })], new Map())[0]).toMatchObject({ state: 'matched', epoch: null });
   });
 
   it('tells "not matched" from "pool not collected" by whether a feed pays the pool', () => {
-    expect(creditBlocks([row({ pool: 'Pool B' })], epochs, leads, GREY)[0].state).toBe('not_matched');
-    expect(creditBlocks([row({ pool: 'Pool M' })], epochs, leads, GREY)[0].state).toBe('not_collected');
-    expect(creditBlocks([row({ pool: 'Unknown' })], epochs, leads, GREY)[0].state).toBe('not_collected');
-    expect(creditBlocks([row({ pool: null })], epochs, leads, GREY)[0].state).toBe('not_collected');
+    expect(creditBlocks([row({ pool: 'Pool B' })], epochs)[0].state).toBe('not_matched');
+    expect(creditBlocks([row({ pool: 'Pool M' })], epochs)[0].state).toBe('not_collected');
+    expect(creditBlocks([row({ pool: 'Unknown' })], epochs)[0].state).toBe('not_collected');
+    expect(creditBlocks([row({ pool: null })], epochs)[0].state).toBe('not_collected');
     // a renamed pool: the block keeps its old name, the evidence uses the current one
-    expect(creditBlocks([row({ pool: 'Old B', pool_now: 'Pool B' })], epochs, leads, GREY)[0]).toMatchObject({ state: 'not_matched', pool: 'Old B' });
+    expect(creditBlocks([row({ pool: 'Old B', pool_now: 'Pool B' })], epochs)[0]).toMatchObject({ state: 'not_matched', pool: 'Old B' });
   });
 
   it('keeps empty and not-yet-stored blocks apart from unmatched ones', () => {
-    expect(creditBlocks([row({ branches: 0, feeds: ['FeedA'] })], epochs, leads, GREY)[0]).toMatchObject({ state: 'empty', providers: [] });
-    expect(creditBlocks([row({ branches: null })], epochs, leads, GREY)[0]).toMatchObject({ state: 'pending', providers: [] });
+    expect(creditBlocks([row({ branches: 0, feeds: ['FeedA'] })], epochs)[0]).toMatchObject({ state: 'empty', providers: [] });
+    expect(creditBlocks([row({ branches: null })], epochs)[0]).toMatchObject({ state: 'pending', providers: [] });
   });
 
   it('uses the last counted epoch for a new epoch\'s first blocks', () => {
-    const [c] = creditBlocks([row({ height: (E + 1) * 2016 + 3, feeds: ['FeedB'] })], new Map([[E + 1, null], [E, groups]]), leads, GREY);
+    const [c] = creditBlocks([row({ height: (E + 1) * 2016 + 3, feeds: ['FeedB'] })], new Map([[E + 1, null], [E, groups]]));
     expect(c).toMatchObject({ state: 'provider', epoch: E });
-  });
-});
-
-describe('providerColour', () => {
-  it('takes the first of its blocks\' pools with a colour; else grey, also when only its payer has one', () => {
-    expect(providerColour(groups.providers[0], leads, GREY)).toBe('#a00');
-    expect(providerColour(groups.providers[1], leads, GREY)).toBe(GREY);
-    expect(providerColour(groups.providers[2], leads, GREY)).toBe(GREY);
   });
 });
 
@@ -86,7 +76,7 @@ describe('providerName', () => {
 
 describe('creditCoverage and buckets', () => {
   it('counts each state', () => {
-    const cs = creditBlocks([row({ feeds: ['FeedA'] }), row({ pool: 'Pool M' }), row({ branches: null })], epochs, leads, GREY);
+    const cs = creditBlocks([row({ feeds: ['FeedA'] }), row({ pool: 'Pool M' }), row({ branches: null })], epochs);
     expect(creditCoverage(cs)).toMatchObject({ provider: 1, not_collected: 1, pending: 1, total: 3 });
   });
   it('aligns heights to buckets of 16', () => {

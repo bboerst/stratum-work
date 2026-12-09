@@ -420,10 +420,8 @@
     background-image: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.2px, transparent 1.2px 4px);
   }
 
-  .sw-conn-dot[data-state="live"] {
-    animation: sw-breathe 2.8s ease-in-out infinite;
-  }
-
+  /* Live is a steady dot: a never-ending animation costs every page 2.5-5 points of main-thread CPU in the perf
+     harness (#438). Only the transient reconnecting state blinks. */
   .sw-conn-dot[data-state="reconnecting"] {
     animation: sw-blink 1s ease-in-out infinite;
   }
@@ -433,12 +431,6 @@
       animation: none;
     }
   }
-}
-
-/* opacity only, so the browser animates it off the main thread */
-@keyframes sw-breathe {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
 }
 
 @keyframes sw-blink {

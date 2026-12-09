@@ -4,8 +4,9 @@ import React, { useEffect, useState } from "react";
 import { useStreamStatus } from "@/lib/DataStreamContext";
 import { connectionState, type ConnectionState as State } from "@/lib/connectionState";
 
-// Liveness, implied (#438): a dot in the top bar instead of a "Live" title. It breathes while templates stream in,
-// is grey while paused, and blinks amber while the stream reconnects. The words are on hover and for screen readers.
+// Liveness, implied (#438): a dot in the top bar instead of a "Live" title. Green while templates stream in (steady:
+// an endless pulse costs every page main-thread CPU), grey while paused, blinking amber while the stream reconnects.
+// The words are on hover and for screen readers.
 
 
 /** Before the first connection: how long a page may take to connect before the dot says it's trying again. */

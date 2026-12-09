@@ -301,12 +301,13 @@
   }
 }
 /* ---------------------------------------------------------------------------------------------------------------
-   Redesign (#437): token values, light by default and dark under .dark. Defined always (unused while the setting is
-   off); html[data-redesign] (set by app/layout.tsx when ENABLE_REDESIGN is on) also maps today's shared tokens onto
-   them and squares every corner, so the existing pages sit in the new style until their own slices restyle them.
+   Redesign (#437): token values, light by default and dark under .dark, on html[data-redesign] only (set by
+   app/layout.tsx when ENABLE_REDESIGN is on), so with the setting off no element inherits them. The same selector
+   maps today's shared tokens onto them and squares every corner, so the existing pages sit in the new style until
+   their own slices restyle them.
    --------------------------------------------------------------------------------------------------------------- */
 @layer base {
-  :root {
+  html[data-redesign] {
     --sw-bg: #f6f6f6;
     --sw-card: #ffffff;
     --sw-card-2: #f9f9f9;
@@ -330,7 +331,7 @@
     --sw-shadow: 0 16px 40px rgba(0, 0, 0, 0.12);
   }
 
-  .dark {
+  html[data-redesign].dark {
     --sw-bg: #141414;
     --sw-card: #1a1a1a;
     --sw-card-2: #1f1f1f;

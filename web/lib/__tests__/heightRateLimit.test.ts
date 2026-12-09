@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import {
-  clientKey, clientOf, heightLimitConfig, HeightLimiter, limitPastHeight, resetHeightLimitForTests, LIVE_ABOVE_TIP,
+  addressOf, clientIpHeader, clientKey, clientOf, heightLimitConfig, HeightLimiter, limitPastHeight, resetHeightLimitForTests, LIVE_ABOVE_TIP,
   RECENT_HEIGHTS,
 } from '../heightRateLimit';
 import { rateLimitedMessage } from '../rateLimited';
@@ -99,11 +99,54 @@ describe('clientKey', () => {
 
 describe('clientOf', () => {
   const req = (h: Record<string, string>) => new Request('http://test/', { headers: h });
-  it('prefers CF-Connecting-IP, then the first X-Forwarded-For, then X-Real-IP', () => {
-    expect(clientOf(req({ 'cf-connecting-ip': '198.51.100.1', 'x-forwarded-for': '10.0.0.1' }))).toBe('198.51.100.1');
-    expect(clientOf(req({ 'x-forwarded-for': '198.51.100.2, 10.0.0.1', 'x-real-ip': '10.0.0.2' }))).toBe('198.51.100.2');
-    expect(clientOf(req({ 'x-real-ip': '198.51.100.3' }))).toBe('198.51.100.3');
-    expect(clientOf(req({}))).toBeNull();
+  const cf = { CLIENT_IP_HEADER: 'CloudFront-Viewer-Address' };
+
+  it('reads only CF-Connecting-IP by default', () => {
+    expect(clientIpHeader({})).toBe('cf-connecting-ip');
+    expect(clientIpHeader({ CLIENT_IP_HEADER: ' ' })).toBe('cf-connecting-ip');
+    expect(clientOf(req({ 'cf-connecting-ip': '198.51.100.1', 'x-forwarded-for': '10.0.0.1' }), {})).toBe('198.51.100.1');
+    expect(clientOf(req({}), {})).toBeNull();
+  });
+
+  it('never trusts X-Forwarded-For or X-Real-IP unless configured', () => {
+    expect(clientOf(req({ 'x-forwarded-for': '198.51.100.2, 10.0.0.1' }), {})).toBeNull();
+    expect(clientOf(req({ 'x-real-ip': '198.51.100.3' }), {})).toBeNull();
+    // a forged X-Forwarded-For next to the trusted header changes nothing
+    expect(clientOf(req({ 'cloudfront-viewer-address': '198.51.100.4:1234', 'x-forwarded-for': '203.0.113.9' }), cf))
+      .toBe('198.51.100.4');
+    expect(clientOf(req({ 'x-forwarded-for': '203.0.113.9', 'cf-connecting-ip': '198.51.100.5' }), cf)).toBeNull();
+  });
+
+  it('takes the configured header, case-insensitively', () => {
+    expect(clientOf(req({ 'x-real-ip': '198.51.100.6' }), { CLIENT_IP_HEADER: 'X-Real-IP' })).toBe('198.51.100.6');
+  });
+
+  it('counts the last entry of a list: the one the nearest proxy added', () => {
+    expect(clientOf(req({ 'x-forwarded-for': '203.0.113.9, 198.51.100.7' }), { CLIENT_IP_HEADER: 'x-forwarded-for' }))
+      .toBe('198.51.100.7');
+  });
+
+  it('strips the port from CloudFront-Viewer-Address, IPv4 and IPv6, bracketed or not', () => {
+    const of = (v: string) => clientOf(req({ 'cloudfront-viewer-address': v }), cf);
+    expect(of('198.51.100.10:46532')).toBe('198.51.100.10');
+    expect(of('[2001:db8:aa:1::5]:46532')).toBe('2001:db8:aa:1::/64');
+    expect(of('2001:db8:aa:1:2:3:4:5:46532')).toBe('2001:db8:aa:1::/64');
+    // compressed with a long tail: the port taken as a group would shift the /64 (2001:db8:a:b)
+    expect(of('2001:db8::a:b:c:d:e:46532')).toBe('2001:db8:0:a::/64');
+    // the same /64 from two ports is one client
+    expect(of('2001:db8:aa:1::5:1111')).toBe(of('2001:db8:aa:1::6:2222'));
+  });
+});
+
+describe('addressOf', () => {
+  it('drops a port only where it is unambiguous, or the header always has one', () => {
+    expect(addressOf('198.51.100.1')).toBe('198.51.100.1');
+    expect(addressOf(' 198.51.100.1:80 ')).toBe('198.51.100.1');
+    expect(addressOf('[2001:db8::1]:80')).toBe('2001:db8::1');
+    expect(addressOf('[2001:db8::1]')).toBe('2001:db8::1');
+    expect(addressOf('2001:db8::1:80')).toBe('2001:db8::1:80'); // could be an address: kept
+    expect(addressOf('2001:db8::1:80', true)).toBe('2001:db8::1');
+    expect(addressOf('')).toBe('');
   });
 });
 
@@ -152,6 +195,24 @@ describe('limitPastHeight', () => {
     for (let h = 1; h <= 5; h++) expect(await limitPastHeight(new Request('http://test/'), h, readTip)).toBeNull();
     expect(warn).toHaveBeenCalledTimes(1);
     expect(readTip).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('limits by CLIENT_IP_HEADER when set, ignoring the other headers', async () => {
+    vi.stubEnv('HEIGHT_RATE_LIMIT', '1');
+    vi.stubEnv('CLIENT_IP_HEADER', 'CloudFront-Viewer-Address');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const readTip = async () => TIP;
+    // the same client on a new port with a new forged X-Forwarded-For each time: one bucket
+    const viewer = (port: number) => new Request('http://test/', {
+      headers: { 'cloudfront-viewer-address': `198.51.100.30:${port}`, 'x-forwarded-for': `203.0.113.${port % 256}` },
+    });
+    expect(await limitPastHeight(viewer(1001), 1, readTip)).toBeNull();
+    expect((await limitPastHeight(viewer(1002), 2, readTip))?.status).toBe(429);
+    // only CF-Connecting-IP, which is no longer the trusted header: not limited, and the log names the header
+    const old = new Request('http://test/', { headers: { 'cf-connecting-ip': '198.51.100.31' } });
+    for (let h = 3; h <= 5; h++) expect(await limitPastHeight(old, h, readTip)).toBeNull();
+    expect(warn.mock.calls.some(c => String(c[0]).includes('cloudfront-viewer-address header'))).toBe(true);
     warn.mockRestore();
   });
 

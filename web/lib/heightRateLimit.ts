@@ -8,10 +8,15 @@
  * asks three or four routes about the same height, and each client's recent heights are free to ask again. The tip and
  * the two heights above it (the work being handed out now) are free. Off unless HEIGHT_RATE_LIMIT is set above 0.
  *
- * The client is CF-Connecting-IP (behind Cloudflare), else the first X-Forwarded-For entry, else X-Real-IP; IPv6
- * addresses count per /64 (one connection's prefix). These headers are only trustworthy when every request reaches
- * the app through the proxy that sets them. A request with none of them isn't limited (logged once per process): a
- * missing header would otherwise put every visitor in one bucket. A client's first refusal of a lockout is logged. State is in memory, per process: N replicas allow N times the limit.
+ * The client is the address in one request header, CLIENT_IP_HEADER (default CF-Connecting-IP), set by the proxy or
+ * CDN in front of the app; IPv6 addresses count per /64 (one connection's prefix). No other header is consulted: a
+ * client can send any X-Forwarded-For it likes, and proxies append to it. The header is only trustworthy when every
+ * request reaches the app through the proxy that sets it. Its value is one address, optionally with a port
+ * (`198.51.100.10:46532`, `[2001:db8::1]:46532`); CloudFront-Viewer-Address always carries a port, also after an
+ * unbracketed IPv6 address. A list (`a, b`) counts its last entry, the one the nearest proxy added. A request without
+ * the header isn't limited (logged once per process): a missing header would otherwise put every visitor in one
+ * bucket. A client's first refusal of a lockout is logged. State is in memory, per process: N replicas allow N times
+ * the limit.
  * Clients are held in an LRU (CLIENTS), so memory stays bounded.
  */
 import { LRUCache } from "lru-cache";
@@ -93,11 +98,38 @@ export function clientKey(ip: string): string {
   return groups.slice(0, 4).map(g => (g.replace(/^0+/, "") || "0")).join(":") + "::/64";
 }
 
-/** The client a request comes from (see the header order above); null when none is set. */
-export function clientOf(request: Request): string | null {
-  const h = request.headers;
-  const ip = h.get("cf-connecting-ip") || h.get("x-forwarded-for")?.split(",")[0] || h.get("x-real-ip") || "";
-  return ip.trim() ? clientKey(ip) : null;
+/** The header that carries the client's address when CLIENT_IP_HEADER isn't set. */
+export const DEFAULT_CLIENT_IP_HEADER = "cf-connecting-ip";
+/** Headers whose value is always `address:port`, also for an unbracketed IPv6 address. */
+const HEADERS_WITH_PORT = new Set(["cloudfront-viewer-address"]);
+
+/** The trusted client-address header (lowercase), from CLIENT_IP_HEADER. Read per call: tests set it. */
+export function clientIpHeader(env: Record<string, string | undefined> = process.env): string {
+  return env.CLIENT_IP_HEADER?.trim().toLowerCase() || DEFAULT_CLIENT_IP_HEADER;
+}
+
+/**
+ * The address in a header value, without a port: `[v6]:port` and `v4:port` lose the port, a bare address stays as is.
+ * An unbracketed IPv6 address can't be told apart from one with a port appended, so its last group is only dropped
+ * when the header always carries a port (`withPort`).
+ */
+export function addressOf(value: string, withPort = false): string {
+  const v = value.trim();
+  if (v.startsWith("[")) {
+    const end = v.indexOf("]");
+    return end > 0 ? v.slice(1, end) : v.slice(1);
+  }
+  const colons = v.split(":").length - 1;
+  if (colons === 1 || (colons > 1 && withPort)) return v.slice(0, v.lastIndexOf(":"));
+  return v;
+}
+
+/** The client a request comes from (the trusted header's address, see above); null when the header isn't set. */
+export function clientOf(request: Request, env: Record<string, string | undefined> = process.env): string | null {
+  const name = clientIpHeader(env);
+  const value = request.headers.get(name)?.split(",").pop() ?? "";
+  const ip = addressOf(value, HEADERS_WITH_PORT.has(name));
+  return ip ? clientKey(ip) : null;
 }
 
 const TIP_MS = 10_000;
@@ -142,7 +174,7 @@ export async function limitPastHeight(
   if (client === null) {
     if (!store.__heightLimitNoClientLogged) {
       store.__heightLimitNoClientLogged = true;
-      console.warn("[height-limit] a request without CF-Connecting-IP, X-Forwarded-For or X-Real-IP: not limited");
+      console.warn(`[height-limit] a request without the ${clientIpHeader()} header (CLIENT_IP_HEADER): not limited`);
     }
     return null;
   }

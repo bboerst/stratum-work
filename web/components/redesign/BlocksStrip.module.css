@@ -10,7 +10,7 @@
   --ink-2: rgba(255, 255, 255, 0.72);
   --sel: #f3f3f3;
   position: relative;
-  height: 84px;
+  height: 66px;
 }
 :global(html:not(.dark)) .strip {
   --face: #e9e9e9;
@@ -62,7 +62,7 @@
   position: relative;
   flex: 0 0 auto;
   min-width: 112px;
-  height: 70px;
+  height: 52px;
   padding: 6px 9px 7px;
   display: flex;
   flex-direction: column;
@@ -172,15 +172,6 @@
   white-space: nowrap;
   color: var(--ink);
 }
-.pl {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--ink-2);
-}
 .pvn {
   display: inline-flex;
   align-items: center;
@@ -212,7 +203,7 @@
 .next {
   flex: 0 0 auto;
   width: 148px;
-  height: 70px;
+  height: 52px;
   padding: 6px 10px 7px;
   display: flex;
   flex-direction: column;

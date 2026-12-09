@@ -38,6 +38,145 @@
   display: none;
 }
 
+/* the height being mined stays in view while the blocks scroll under it */
+.nextWrap {
+  position: sticky;
+  left: -6px;
+  z-index: 2;
+  align-self: stretch;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 0 0 -6px -6px;
+  padding: 0 10px 6px 6px;
+  background: var(--sw-bg);
+}
+.sep {
+  align-self: stretch;
+  width: 1px;
+  margin: 12px 0 4px;
+  background: var(--sw-line-2);
+}
+
+.blk {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 112px;
+  height: 52px;
+  padding: 6px 9px 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  margin-right: 5px; /* room for the side */
+  text-align: left;
+  background: var(--face);
+  box-shadow: inset 0 0 0 1px var(--ring);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.blk:hover,
+.blk:focus-visible {
+  filter: brightness(1.12);
+}
+:global(html:not(.dark)) .blk:hover,
+:global(html:not(.dark)) .blk:focus-visible {
+  filter: brightness(0.96);
+}
+.blk:focus-visible,
+.blk.sel {
+  outline: 2px solid var(--sel);
+  outline-offset: 3px;
+}
+/* the lit top and the darker side */
+.blk::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: -5px;
+  top: -5px;
+  height: 5px;
+  background: var(--top);
+  clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%);
+}
+.blk::after {
+  content: "";
+  position: absolute;
+  right: -5px;
+  top: -5px;
+  bottom: 0;
+  width: 5px;
+  background: var(--side);
+  clip-path: polygon(0 5px, 100% 0, 100% calc(100% - 5px), 0 100%);
+}
+/* no template provider shown: a hatched top says so */
+.blk.unk::before {
+  background: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.2px, var(--face) 1.2px 3.4px);
+}
+/* stale blocks at the same height: a second top behind this one */
+.stack {
+  position: absolute;
+  left: 4px;
+  right: -9px;
+  top: -9px;
+  height: 4px;
+  background: var(--sw-info);
+  opacity: 0.8;
+  clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+}
+
+.h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.h small {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding-left: 4px;
+  font-size: 11px;
+  font-weight: 450;
+  color: var(--ink-2);
+}
+.flag {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--sw-warn);
+}
+.pvm {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 12px;
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.pvn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.pvsep {
+  margin-right: 1px;
+  color: var(--ink-2);
+}
+.pvm b {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
 /* the height being mined: amber outline and fill (in progress, not final); how many feeds build on the tip */
 .next {
   flex: 0 0 auto;

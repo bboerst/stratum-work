@@ -12,8 +12,8 @@ import s from "./BlocksStrip.module.css";
 // components/Blocks.tsx with ENABLE_REDESIGN on. One tile per block of our active chain: height, age, the pool's dot
 // (what its coinbase pays or names) and the template provider that built it, inferred from the block's own transaction
 // set (lib/blockProviders.ts, docs/methodology.md "A block's template provider"), never from its pool. A block without
-// a provider says why (not matched, pool not collected, …) and its top is hatched. First, a dashed tile for the height
-// being mined with one dot per pool, hollow until that pool builds on the tip. Details on hover, and on a first tap on
+// a provider says why (not matched, pool not collected, …) and its top is hatched. First, an amber "live" tile for the
+// next height: the live templates, and how many feeds build on the tip. Details on hover, and on a first tap on
 // a touch screen (#349); a click (a second tap) opens the block's page.
 
 const METHODOLOGY = "https://github.com/bboerst/stratum-work/blob/main/docs/methodology.md#a-blocks-template-provider";
@@ -100,7 +100,7 @@ function NextTile({ tip, selected, onEnter, onLeave, onActivate }: {
     <button
       type="button"
       data-block-height={-1}
-      aria-label={tip.height ? `Block ${fmt(tip.height)}, being mined: the live templates` : "Waiting for templates"}
+      aria-label={tip.height ? `Block ${fmt(tip.height)}: the live templates` : "Waiting for templates"}
       aria-current={selected ? "page" : undefined}
       className={`${s.next} ${selected ? s.sel : ""}`}
       onPointerDown={e => { touch.current = e.pointerType === "touch"; }}
@@ -110,8 +110,8 @@ function NextTile({ tip, selected, onEnter, onLeave, onActivate }: {
       onBlur={onLeave}
       onClick={e => onActivate("next", e.currentTarget, -1, touch.current)}
     >
-      <span className={s.h}>{tip.height ? fmt(tip.height) : "…"}<small className={s.kick}>mining</small></span>
-      <span className={s.cnt}>{tip.pools.length > 0 ? `${on}/${tip.pools.length} pools on tip` : "waiting for templates"}</span>
+      <span className={s.h}>{tip.height ? fmt(tip.height) : "…"}<small className={s.kick}>live</small></span>
+      <span className={s.cnt}>{tip.pools.length > 0 ? `${on}/${tip.pools.length} feeds on tip` : "waiting for templates"}</span>
     </button>
   );
 }
@@ -297,10 +297,10 @@ export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight }
           onMouseEnter={() => leaveTimer.current && clearTimeout(leaveTimer.current)} onMouseLeave={onLeave}>
           {pop.key === "next" ? (
             <>
-              <h3>{tip.height ? `${fmt(tip.height)} · being mined` : "Waiting for templates"}</h3>
+              <h3>{tip.height ? `${fmt(tip.height)} · live templates` : "Waiting for templates"}</h3>
               {tip.pools.length > 0 && tip.height !== null && (
                 <p>
-                  {tip.pools.filter(p => p.onTip).length} of {tip.pools.length} pools are building on {fmt(tip.height - 1)}.
+                  {tip.pools.filter(p => p.onTip).length} of {tip.pools.length} feeds are building on {fmt(tip.height - 1)}, the tip.
                   {tip.pools.some(p => !p.onTip) && <> Not yet: {list(tip.pools.filter(p => !p.onTip).map(p => p.pool))}.</>}
                 </p>
               )}

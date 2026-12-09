@@ -85,12 +85,13 @@ const BlockTile = memo(function BlockTile({ block, credit, selected, age, onEnte
       <span className={s.h}>
         {fmt(block.height)}
         {(block.analysis?.flags?.length ?? 0) > 0 && <span className={s.flag} aria-label="findings">!</span>}
-        <small>
-          <i className={`${s.pd} ${unc ? s.unc : ""}`} style={{ background: pool ? poolColor(pool) : "transparent" }} />
-          {age}
-        </small>
+        <small>{age}</small>
       </span>
       <ProviderMark credit={credit} />
+      <span className={s.pl}>
+        <i className={`${s.pd} ${unc ? s.unc : ""}`} style={{ background: pool ? poolColor(pool) : "transparent" }} />
+        {pool ? `mined by ${pool}` : "pool unidentified"}
+      </span>
     </button>
   );
 });

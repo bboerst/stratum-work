@@ -266,7 +266,9 @@ export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight }
     const el = root.querySelector<HTMLElement>(`[data-block-height="${around}"]`);
     if (!el) return;
     scrolledTo.current = around;
-    root.scrollLeft = Math.max(0, el.offsetLeft - root.clientWidth / 2 + el.offsetWidth / 2);
+    // centred in the room right of the sticky being-mined tile
+    const sticky = root.querySelector<HTMLElement>(`.${s.nextWrap}`)?.offsetWidth ?? 0;
+    root.scrollLeft = Math.max(0, el.offsetLeft - sticky - (root.clientWidth - sticky) / 2 + el.offsetWidth / 2);
   }, [around, blocks]);
   useEffect(() => {
     if (around === null && scroller.current) scroller.current.scrollLeft = 0;

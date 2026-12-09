@@ -51,6 +51,8 @@ describe('creditBlocks', () => {
     expect(creditBlocks([row({ pool: 'Pool M' })], epochs, leads, GREY)[0].state).toBe('not_collected');
     expect(creditBlocks([row({ pool: 'Unknown' })], epochs, leads, GREY)[0].state).toBe('not_collected');
     expect(creditBlocks([row({ pool: null })], epochs, leads, GREY)[0].state).toBe('not_collected');
+    // a renamed pool: the block keeps its old name, the evidence uses the current one
+    expect(creditBlocks([row({ pool: 'Old B', pool_now: 'Pool B' })], epochs, leads, GREY)[0]).toMatchObject({ state: 'not_matched', pool: 'Old B' });
   });
 
   it('keeps empty and not-yet-stored blocks apart from unmatched ones', () => {
@@ -65,9 +67,9 @@ describe('creditBlocks', () => {
 });
 
 describe('providerColour', () => {
-  it('takes the first of its pools with a colour, blocks first, then payers; else grey', () => {
+  it('takes the first of its blocks\' pools with a colour; else grey, also when only its payer has one', () => {
     expect(providerColour(groups.providers[0], leads, GREY)).toBe('#a00');
-    expect(providerColour(groups.providers[1], leads, GREY)).toBe('#0b0');
+    expect(providerColour(groups.providers[1], leads, GREY)).toBe(GREY);
     expect(providerColour(groups.providers[2], leads, GREY)).toBe(GREY);
   });
 });

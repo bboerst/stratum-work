@@ -37,6 +37,8 @@ export interface CreditBlockRow {
   height: number;
   hash: string;
   pool: string | null;
+  /** The block's pool by its current name (pools.name by id; null: unidentified), as the provider evidence names pools. */
+  pool_now?: string | null;
   branches: number | null;         // merkle path length; null: not stored yet
   feeds: string[];                 // feeds with a full match
 }
@@ -53,11 +55,11 @@ export const EPOCH_BLOCKS = 2016;
 const UNKNOWN_POOL = 'unknown';
 
 /**
- * A provider's colour: as on the Template providers page, the colour of the first of its pools (most blocks first,
- * then the pools its templates pay) that leads a colour there; otherwise `grey`.
+ * A provider's colour, as its column on the Template providers page draws it: the colour of the first of its blocks'
+ * pools (most blocks first) that leads a colour there; otherwise `grey` (a provider with no block that epoch too).
  */
 export function providerColour(p: EpochProviders['providers'][number], leads: ReadonlyMap<string, string>, grey: string): string {
-  for (const name of [...p.block_pools.map(b => b.pool), ...p.payers]) {
+  for (const name of p.block_pools.map(b => b.pool)) {
     const c = leads.get(name);
     if (c) return c;
   }
@@ -87,7 +89,8 @@ export function creditBlocks(
     if (r.branches === 0) return { ...base, state: 'empty' as const, feeds: [], providers: [], epoch: null };
     const g = groupsFor(r.height);
     if (feeds.length === 0) {
-      const collected = r.pool !== null && r.pool.toLowerCase() !== UNKNOWN_POOL && !!g?.paid.has(r.pool);
+      const name = r.pool_now !== undefined ? r.pool_now : r.pool;
+      const collected = name !== null && name.toLowerCase() !== UNKNOWN_POOL && !!g?.paid.has(name);
       return { ...base, state: collected ? 'not_matched' as const : 'not_collected' as const, feeds, providers: [], epoch: g?.epoch ?? null };
     }
     if (!g) return { ...base, state: 'matched' as const, feeds, providers: [], epoch: null };

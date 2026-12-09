@@ -1,6 +1,6 @@
 "use client";
 
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Block } from "@/types/blockTypes";
 import type { BlockCredit } from "@/lib/blockProviders";
 import { ageLabel } from "@/lib/stripBlocks";
@@ -246,6 +246,19 @@ export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight }
     if (newerEdge.current) io.observe(newerEdge.current);
     return () => io.disconnect();
   }, [loadOlder, loadNewer, blocks.length]);
+  // blocks added on the left (newer ones, a new block) shift the rest right: keep what the viewer looks at in place,
+  // unless they're at the start of the strip, where a new block should come into view
+  const anchor = useRef<{ top: number | null; width: number }>({ top: null, width: 0 });
+  useLayoutEffect(() => {
+    const root = scroller.current;
+    if (!root) return;
+    const top = blocks.length ? blocks[0].height : null;
+    const prev = anchor.current;
+    if (prev.top !== null && top !== null && top > prev.top && root.scrollLeft > 0) {
+      root.scrollLeft += root.scrollWidth - prev.width;
+    }
+    anchor.current = { top, width: root.scrollWidth };
+  }, [blocks]);
   const scrolledTo = useRef<number | null>(null);
   useEffect(() => {
     const root = scroller.current;

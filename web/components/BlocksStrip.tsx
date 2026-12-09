@@ -9,7 +9,7 @@ import { useRedesign } from "@/lib/RedesignContext";
 // strip (#441). The redesign's code is loaded only when it renders, so with the setting off nothing changes.
 const CompactBlocksStrip = dynamic(() => import("./redesign/BlocksStrip"), {
   // keeps the strip's height while its code loads, so the page below doesn't jump
-  loading: () => <div className="h-[66px]" aria-hidden="true" />,
+  loading: () => <div className="h-[68px]" aria-hidden="true" />,
 });
 
 export interface BlocksStripProps {

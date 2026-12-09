@@ -80,6 +80,7 @@ const BlockTile = memo(function BlockTile({ block, credit, selected, age, onEnte
       onClick={e => onActivate(key, e.currentTarget, block.height, touch.current)}
     >
       {(block.stale_siblings?.length ?? 0) > 0 && <span className={s.stack} aria-hidden="true" />}
+      {selected && <span className={s.ring} aria-hidden="true" />}
       <span className={s.h}>
         {fmt(block.height)}
         {(block.analysis?.flags?.length ?? 0) > 0 && <span className={s.flag} aria-label="findings">!</span>}

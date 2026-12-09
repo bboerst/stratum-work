@@ -22,24 +22,32 @@ const METHODOLOGY = "https://github.com/bboerst/stratum-work/blob/main/docs/meth
 const fmt = (n: number) => n.toLocaleString("en-US");
 const list = (xs: readonly string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
-/** The short mark at a tile's right: the provider swatch(es), or what's missing instead. */
+/** The tile's second line: the template provider's swatch and full name (several: each), or what's missing instead. */
 function ProviderMark({ credit }: { credit: BlockCredit | undefined }) {
   if (!credit) return <span className={s.pvm} />;
   switch (credit.state) {
     case "provider":
-      return <span className={s.pvm}><i className={s.pvq} style={{ background: credit.providers[0].colour }} /></span>;
-    case "several":
+    case "several": {
+      // two providers can share a name (the same pool has most blocks in both): their feeds tell them apart
+      const dup = (n: string) => credit.providers.filter(p => p.name === n).length > 1;
+      const label = (p: BlockCredit["providers"][number]) =>
+        dup(p.name) ? `${p.name} (${p.feeds[0]}${p.feeds.length > 1 ? ` +${p.feeds.length - 1}` : ""})` : p.name;
       return (
         <span className={s.pvm}>
-          {credit.providers.slice(0, 2).map((p, i) => <i key={i} className={s.pvq} style={{ background: p.colour }} />)}
-          <b>×{credit.providers.length}</b>
+          {credit.providers.map((p, i) => (
+            <span key={i} className={s.pvn}>
+              {i > 0 && <span className={s.pvsep}>/</span>}
+              <i className={s.pvq} style={{ background: p.colour }} />{label(p)}
+            </span>
+          ))}
         </span>
       );
-    case "matched": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>?</b></span>;
-    case "not_matched": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>n/m</b></span>;
-    case "not_collected": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>n/c</b></span>;
+    }
+    case "matched": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>no provider</b></span>;
+    case "not_matched": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>not matched</b></span>;
+    case "not_collected": return <span className={s.pvm}><i className={`${s.pvq} ${s.hatch}`} /><b>pool not collected</b></span>;
     case "empty": return <span className={s.pvm}><b>empty</b></span>;
-    case "pending": return <span className={s.pvm}><b>…</b></span>;
+    case "pending": return <span className={s.pvm}><b>matching…</b></span>;
   }
 }
 
@@ -77,12 +85,12 @@ const BlockTile = memo(function BlockTile({ block, credit, selected, age, onEnte
       <span className={s.h}>
         {fmt(block.height)}
         {(block.analysis?.flags?.length ?? 0) > 0 && <span className={s.flag} aria-label="findings">!</span>}
+        <small>
+          <i className={`${s.pd} ${unc ? s.unc : ""}`} style={{ background: pool ? poolColor(pool) : "transparent" }} />
+          {age}
+        </small>
       </span>
-      <span className={s.m2}>
-        <i className={`${s.pd} ${unc ? s.unc : ""}`} style={{ background: pool ? poolColor(pool) : "transparent" }} />
-        {age}
-        <ProviderMark credit={credit} />
-      </span>
+      <ProviderMark credit={credit} />
     </button>
   );
 });
@@ -138,7 +146,7 @@ function ProviderText({ credit, pool }: { credit: BlockCredit | undefined; pool:
       return (
         <p>
           <i className={s.pvq} style={{ background: credit.providers[0].colour, marginRight: 6 }} />
-          Template provider: the one serving {list(credit.providers[0].feeds)} ({inferred}: {list(credit.feeds)}{" "}
+          Template provider: <b>{credit.providers[0].name}</b>, the one serving {list(credit.providers[0].feeds)} ({inferred}: {list(credit.feeds)}{" "}
           received templates with exactly this block&apos;s transactions).
         </p>
       );
@@ -146,7 +154,7 @@ function ProviderText({ credit, pool }: { credit: BlockCredit | undefined; pool:
       return (
         <p>
           Template provider: not settled ({inferred}). Exactly this block&apos;s transactions were on the feeds of{" "}
-          {credit.providers.length} providers: {credit.providers.map(p => list(p.feeds)).join("; ")}.
+          {credit.providers.length} providers: {credit.providers.map(p => `${p.name} (${list(p.feeds)})`).join("; ")}.
         </p>
       );
     case "matched":

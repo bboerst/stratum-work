@@ -60,7 +60,8 @@
 
 .blk {
   position: relative;
-  flex: 0 0 104px;
+  flex: 0 0 auto;
+  min-width: 112px;
   height: 52px;
   padding: 6px 9px 7px;
   display: flex;
@@ -137,25 +138,19 @@
   font-variant-numeric: tabular-nums;
 }
 .h small {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding-left: 4px;
   font-size: 11px;
   font-weight: 450;
-  color: var(--sw-muted);
+  color: var(--ink-2);
 }
 .flag {
-  margin-left: auto;
   font-size: 10px;
   line-height: 1;
   color: var(--sw-warn);
-}
-.m2 {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  line-height: 1;
-  white-space: nowrap;
-  color: var(--ink-2);
-  font-variant-numeric: tabular-nums;
 }
 .pd {
   flex: none;
@@ -168,10 +163,23 @@
   background: transparent !important;
 }
 .pvm {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 12px;
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.pvn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  margin-left: auto;
+  gap: 4px;
+}
+.pvsep {
+  margin-right: 1px;
+  color: var(--ink-2);
 }
 .pvm b {
   font-size: 10.5px;

@@ -19,8 +19,8 @@
 
 export type CreditState = 'provider' | 'several' | 'matched' | 'not_matched' | 'not_collected' | 'empty' | 'pending';
 
-/** One provider group, as the strip shows it: the feeds it serves in the epoch and its colour (as on Template providers). */
-export interface CreditProvider { feeds: string[]; colour: string }
+/** One provider group, as the strip shows it: its name, the feeds it serves in the epoch and its colour (as on Template providers). */
+export interface CreditProvider { name: string; feeds: string[]; colour: string }
 
 export interface BlockCredit {
   height: number;
@@ -67,6 +67,17 @@ export function providerColour(p: EpochProviders['providers'][number], leads: Re
 }
 
 /**
+ * A provider's name, as the Template providers page names a group: the pool with most of its blocks that epoch, then
+ * "+N" for the other pools its templates pay. A provider with no block that epoch is named by the pool its templates
+ * pay, else by its first feed.
+ */
+export function providerName(p: EpochProviders['providers'][number] & { feeds: string[] }): string {
+  const first = p.block_pools[0]?.pool ?? p.payers[0] ?? p.feeds[0] ?? 'unnamed';
+  const extra = p.payers.length - 1;
+  return first + (extra > 0 ? ` +${extra}` : '');
+}
+
+/**
  * Credit each block. `epochs` holds the provider groups by epoch; a block whose epoch has none (a new epoch's first
  * blocks, before their heights are counted) uses the last counted epoch before it, as the Template providers page does.
  */
@@ -96,7 +107,7 @@ export function creditBlocks(
     if (!g) return { ...base, state: 'matched' as const, feeds, providers: [], epoch: null };
     const hit = new Set<number>();
     g.providers.forEach((p, i) => { if (p.feeds.some(f => feeds.includes(f))) hit.add(i); });
-    const providers = [...hit].map(i => ({ feeds: [...g.providers[i].feeds], colour: providerColour(g.providers[i], leads, grey) }));
+    const providers = [...hit].map(i => ({ name: providerName(g.providers[i]), feeds: [...g.providers[i].feeds], colour: providerColour(g.providers[i], leads, grey) }));
     const state = providers.length === 0 ? 'matched' as const : providers.length === 1 ? 'provider' as const : 'several' as const;
     return { ...base, state, feeds, providers, epoch: g.epoch };
   });

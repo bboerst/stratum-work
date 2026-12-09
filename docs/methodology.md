@@ -687,12 +687,12 @@ the block's own transaction set (`/api/block-providers`, `web/lib/blockProviders
   pool's set matches too.
 - **The provider** (**modelled**). The matched feeds' providers in the block's epoch, as listed on the Template
   providers page (a feed's provider is that of its node with the most sets; a new epoch's first blocks use the last
-  counted epoch's). One provider: the block is credited to it, drawn in that provider's colour on Template providers.
-  Several: no rule picks one (not the first to receive the set, not the block's pool), so the block shows each, marked
-  "×2", "×3". The block's pool is never used to choose: a pool's blocks are often built by another provider than the
+  counted epoch's). One provider: the block is credited to it, with that provider's name and colour as on Template
+  providers (the pool with most of its blocks that epoch, "+N" for the other pools its templates pay). Several: no rule
+  picks one (not the first to receive the set, not the block's pool), so the block names each. The block's pool is never used to choose: a pool's blocks are often built by another provider than the
   one its own feed is grouped with.
-- **No provider.** A block nobody's feed matched says why, its top hatched: **not matched** (`n/m`) when some feed's
-  templates pay the block's pool in that epoch, **pool not collected** (`n/c`) when none does or the block's pool is
+- **No provider.** A block nobody's feed matched says why, its top hatched: **not matched** when some feed's
+  templates pay the block's pool in that epoch, **pool not collected** when none does or the block's pool is
   unidentified. A matched block whose feeds have no provider that epoch (too few sets) says so. An empty block (coinbase
   only) proves nothing: every empty template matches it. A block whose merkle path isn't stored yet is shown as still
   being matched, and asked about again.

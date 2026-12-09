@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bucketOf, creditBlocks, creditCoverage, providerColour, type CreditBlockRow, type EpochProviders } from '../blockProviders';
+import { bucketOf, creditBlocks, creditCoverage, providerColour, providerName, type CreditBlockRow, type EpochProviders } from '../blockProviders';
 
 // Synthetic feeds and pools only (public repository).
 const E = 500;                       // the epoch of the heights below
@@ -23,7 +23,7 @@ describe('creditBlocks', () => {
   it('credits the provider group of the feeds that carried the set', () => {
     const [c] = creditBlocks([row({ feeds: ['FeedA2'] })], epochs, leads, GREY);
     expect(c.state).toBe('provider');
-    expect(c.providers).toEqual([{ feeds: ['FeedA', 'FeedA2'], colour: '#a00' }]);
+    expect(c.providers).toEqual([{ name: 'Pool A', feeds: ['FeedA', 'FeedA2'], colour: '#a00' }]);
     expect(c.epoch).toBe(E);
   });
 
@@ -71,6 +71,16 @@ describe('providerColour', () => {
     expect(providerColour(groups.providers[0], leads, GREY)).toBe('#a00');
     expect(providerColour(groups.providers[1], leads, GREY)).toBe(GREY);
     expect(providerColour(groups.providers[2], leads, GREY)).toBe(GREY);
+  });
+});
+
+describe('providerName', () => {
+  it('names a provider as Template providers does: its top block pool, +N other pools paid', () => {
+    expect(providerName(groups.providers[0])).toBe('Pool A');
+    expect(providerName({ feeds: ['F1'], payers: ['Pool A', 'Pool D', 'Pool E'], block_pools: [{ pool: 'Pool D', blocks: 5 }, { pool: 'Pool A', blocks: 1 }] })).toBe('Pool D +2');
+    // no block that epoch: the pool it pays, else its feed
+    expect(providerName(groups.providers[1])).toBe('Pool B');
+    expect(providerName({ feeds: ['F9'], payers: [], block_pools: [] })).toBe('F9');
   });
 });
 

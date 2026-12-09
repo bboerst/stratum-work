@@ -11,6 +11,7 @@ import { formatPrevBlockHash, formatTimeReceived } from "@/utils/formatters";
 import { childTitle, feeRateChildOf } from "@/lib/txFeeRates";
 import { setColour, setKey, txRange, txUpperBound } from "@/lib/liveTable";
 import type { PoolBurst } from "@/lib/useDataStream";
+import CoinbaseScriptMap from "./CoinbaseScriptMap";
 import { pct, paysOther, shareTitle, txBoundTitle, type ParentKind } from "./LiveTableRow";
 import s from "./LiveTable.module.css";
 
@@ -96,7 +97,7 @@ function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, poo
 
       {/* Everything a hover in the row shows, readable on a touch screen too (#349) */}
       <div className={s.sects}>
-        <details open>
+        <details>
           <summary>Share of blocks<span className={s.m}>{share?.pool ?? "–"}</span></summary>
           <div className={s.prose}>
             {shareTitle(row.pool_name, share, shareWindow)}
@@ -129,12 +130,20 @@ function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, poo
             )}
           </div>
         </details>
+        <details open>
+          <summary>Coinbase script<span className={s.m}>{row.coinbaseScriptASCII || "–"}</span></summary>
+          <CoinbaseScriptMap
+            coinbase1={row.coinbase1}
+            extranonce1={row.extranonce1}
+            extranonce2Length={row.extranonce2_length}
+            coinbase2={row.coinbase2}
+            ntime={row.ntime}
+          />
+        </details>
         <details>
-          <summary>Coinbase script<span className={s.m}>text · raw</span></summary>
+          <summary>Coinbase raw<span className={s.m}>{row.coinbaseRaw.length / 2} bytes</span></summary>
           <div className={`${s.code} ${s.wrapText}`}>
-            {row.coinbaseScriptASCII || "–"}
-            {"\n\n"}
-            <span className={s.k}>{row.coinbaseRaw}</span>
+            {row.coinbaseRaw}
             {"\n\n"}
             <span className={s.k}>The extranonce1 bytes are masked per connection (same length, not the real value).</span>
           </div>

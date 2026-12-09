@@ -1,6 +1,6 @@
 "use client";
 
-import React, { memo } from "react";
+import React, { memo, useState } from "react";
 import { Zap } from "lucide-react";
 import type { SortedRow } from "@/types/tableTypes";
 import type { FeedShare } from "@/lib/feedShares";
@@ -63,11 +63,19 @@ export interface LiveRowProps {
   onSelect: (key: string) => void;
   onHoverSet: (key: string | null) => void;
   rowKey: string;
+  /** The terminal look (an experiment): bars drawn with block characters. */
+  terminal?: boolean;
 }
+
+/** A text bar for the terminal look: `width` cells, filled in proportion. */
+const textBar = (fraction: number, width: number) => {
+  const n = Math.max(0, Math.min(width, Math.round(fraction * width)));
+  return "█".repeat(n) + "░".repeat(width - n);
+};
 
 function LiveTableRow({
   row, base, letter, burst, columns, share, shareWindow, maxShare, parent, firstMs, setFeeds, selected, highlight,
-  onSelect, onHoverSet, rowKey,
+  onSelect, onHoverSet, rowKey, terminal = false,
 }: LiveRowProps) {
   const extra = row.connection !== undefined;
   const same = (a: unknown, b: unknown) => !!base && JSON.stringify(a) === JSON.stringify(b);
@@ -78,7 +86,14 @@ function LiveTableRow({
   const ms = receivedMs(row);
   const fee = row.feeRateComputed;
   const child = typeof fee === "number" ? feeRateChildOf(row.first_transaction) : null;
-  const cls = [s.r, selected && s.sel, highlight && s.hl, parent === "prev" && s.old, extra && s.extra].filter(Boolean).join(" ");
+  // a brief background change when the pool sends a new template (the mockup's row flash). It alternates between two
+  // identical animations, so a new template restarts it without a forced reflow; none on the first render.
+  const templateId = `${row.raw_timestamp}|${row.job_id ?? ""}|${row.height}`;
+  const [seen, setSeen] = useState(templateId);
+  const [flashes, setFlashes] = useState(0);
+  if (seen !== templateId) { setSeen(templateId); setFlashes(n => n + 1); }
+  const flash = flashes === 0 ? null : flashes % 2 ? s.flashA : s.flashB;
+  const cls = [s.r, selected && s.sel, highlight && s.hl, parent === "prev" && s.old, extra && s.extra, flash].filter(Boolean).join(" ");
   const blank = <td />;
 
   return (
@@ -109,7 +124,9 @@ function LiveTableRow({
         <td title={shareTitle(row.pool_name, share, shareWindow)}>
           {share?.pool && shareWindow ? (
             <span className={s.share}>
-              <i><b style={{ width: `${maxShare ? ((share.blocks ?? 0) / maxShare) * 100 : 0}%` }} /></i>
+              {terminal
+                ? <span className={s.tbar} aria-hidden="true">{textBar(maxShare ? (share.blocks ?? 0) / maxShare : 0, 8)}</span>
+                : <i><b style={{ width: `${maxShare ? ((share.blocks ?? 0) / maxShare) * 100 : 0}%` }} /></i>}
               <span className={s.num}>{pct(share.blocks ?? 0, shareWindow.blocks)}</span>
               {paysOther(row.pool_name, share.pool) && <span className={s.via}>{share.pool}</span>}
             </span>
@@ -120,7 +137,7 @@ function LiveTableRow({
       {columns.parent && (same(row.prev_hash, base?.prev_hash) ? blank : (
         <td title={`${parent === "other" ? "Builds on a different block from the other feeds at this height: " : "Builds on "}${prevHash}`}>
           <span className={`${s.par} ${parent === "tip" ? s.tip : parent === "prev" ? s.prev : s.other}`}>
-            <i className={s.ring} aria-hidden="true" />
+            {terminal ? <span aria-hidden="true">{parent === "prev" ? "○" : "●"}</span> : <i className={s.ring} aria-hidden="true" />}
             <span className={s.mono}>{shortHash(prevHash)}</span>
           </span>
         </td>
@@ -145,7 +162,13 @@ function LiveTableRow({
           title={key ? `${setFeeds && setFeeds.length > 1 ? `Received by ${setFeeds.join(", ")}. ` : "Only this feed has this set now. "}${txBoundTitle(branches)} Same set, same colour (a similar colour can be another set).` : txBoundTitle(0)}
         >
           <span className={s.setcell}>
-            <span className={`${s.setbar} ${parent === "prev" && key ? s.none : key ? "" : s.empty}`} style={colour && parent !== "prev" ? { background: colour } : undefined} />
+            {terminal ? (
+              <span className={s.tset} aria-hidden="true" style={colour && parent !== "prev" ? { color: colour } : undefined}>
+                {key && parent !== "prev" ? "████████" : key ? "········" : "░░░░░░░░"}
+              </span>
+            ) : (
+              <span className={`${s.setbar} ${parent === "prev" && key ? s.none : key ? "" : s.empty}`} style={colour && parent !== "prev" ? { background: colour } : undefined} />
+            )}
             <span className={key ? s.num : s.dim}>{txBound(branches)}</span>
           </span>
         </td>

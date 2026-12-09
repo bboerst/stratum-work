@@ -1,0 +1,91 @@
+/* The coinbase scriptSig byte map in the redesign's detail panel (#446). One tint per kind, readable in both themes. */
+.wrap {
+  margin: 0 18px 16px;
+  --height: #1d4f73;
+  --time: #4b3a7a;
+  --tag: #1f5c43;
+  --auxpow: #6b4a12;
+  --en1: #6a2433;
+  --en2: #6b3b14;
+  --on: #f3f3f3;
+}
+:global(html:not(.dark)) .wrap {
+  --height: #cfe6f7;
+  --time: #e2d9f7;
+  --tag: #d2efe0;
+  --auxpow: #f6e2b8;
+  --en1: #f7d3da;
+  --en2: #f8dcc4;
+  --on: #141414;
+}
+.bytes {
+  padding: 12px 14px;
+  background: var(--sw-inset);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.75;
+  word-break: break-all;
+  color: var(--sw-text-2);
+}
+.seg {
+  cursor: help;
+  padding: 0 1px;
+}
+.seg.on {
+  outline: 1px solid var(--on);
+  outline-offset: -1px;
+}
+.height { background: var(--height); }
+.time { background: var(--time); }
+.tag { background: var(--tag); }
+.auxpow { background: var(--auxpow); }
+.extranonce1 { background: var(--en1); }
+.extranonce2 { background: var(--en2); }
+.push { color: var(--sw-dim); }
+.data { }
+.decoded {
+  min-height: 2.9em;
+  padding: 8px 0 0;
+  font-size: var(--text-sw-meta);
+  color: var(--sw-text-2);
+  overflow-wrap: anywhere;
+}
+.decoded b {
+  font-weight: 600;
+  color: var(--sw-text);
+  margin-right: 4px;
+}
+.dimText {
+  color: var(--sw-dim);
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 6px;
+  font-size: var(--text-sw-label);
+  color: var(--sw-muted);
+}
+.legend span {
+  cursor: help;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sw {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--sw-line-2);
+}
+.meta {
+  margin-top: 8px;
+  font-size: var(--text-sw-label);
+  color: var(--sw-muted);
+  overflow-wrap: anywhere;
+}
+.none {
+  margin: 0 18px 16px;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}

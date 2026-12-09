@@ -32,7 +32,7 @@ describe('/api/stream heartbeat', () => {
     const { GET } = await import('../../app/api/stream/route');
     const { HEARTBEAT, HEARTBEAT_MS } = await import('../streamHeartbeat');
     expect(HEARTBEAT.startsWith(':')).toBe(true); // an SSE comment: EventSource ignores it
-    expect(HEARTBEAT_MS).toBeLessThan(125_000); // under Cloudflare's origin read timeout
+    expect(HEARTBEAT_MS).toBeLessThanOrEqual(15_000); // at most half of a 30 s proxy idle timeout
 
     const abort = new AbortController();
     const reader = (await GET(new NextRequest('http://test/api/stream', { signal: abort.signal }))).body!.getReader();

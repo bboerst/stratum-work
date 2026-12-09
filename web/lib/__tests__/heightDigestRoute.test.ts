@@ -48,7 +48,7 @@ async function load({ scenario: s = scenario(), tip = H, blacklist = '', histori
   (await import('../heightRateLimit')).resetHeightLimitForTests();
   const api = await import('../../app/api/height-digest/route');
   const page = await import('../../app/llms/height/[height]/route');
-  const request = (path: string, ip?: string) => new Request(`http://internal:3000${path}`, ip ? { headers: { 'x-forwarded-for': ip } } : undefined);
+  const request = (path: string, ip?: string) => new Request(`http://internal:3000${path}`, ip ? { headers: { 'cf-connecting-ip': ip } } : undefined);
   const json = (height: number | string, ip?: string) => api.GET(request(`/api/height-digest?height=${height}`, ip));
   const text = (height: number | string, ip?: string) =>
     page.GET(request(`/llms/height/${height}`, ip), { params: Promise.resolve({ height: String(height) }) });

@@ -8,8 +8,7 @@ import { TimingDisplayProvider } from "@/components/TimingDisplayContext";
 import { HistoricalDataProvider } from "@/lib/HistoricalDataContext";
 import { SelectedTemplateProvider } from "@/lib/SelectedTemplateContext";
 import { PoolFilterProvider } from "@/components/PoolFilterContext";
-import Navigation from "@/components/Navigation";
-import TopBar from "@/components/redesign/TopBar";
+import SiteBar from "@/components/SiteBar";
 import { redesignEnabled } from "@/lib/redesign";
 
 // Prerendered pages (home, /timing, /sankey, /infra, /v/…) are shells: the data arrives over the stream and the API.
@@ -30,7 +29,6 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   // The redesign (#437), off by default: with it off, the page is exactly today's (lib/redesign.ts)
   const redesign = redesignEnabled();
-  const Bar = redesign ? TopBar : Navigation;
   return (
     <html lang="en" suppressHydrationWarning {...(redesign ? { "data-redesign": "" } : {})}>
       <head>
@@ -54,9 +52,9 @@ export default function RootLayout({
                 <SelectedTemplateProvider>
                     <VisualizationProvider>
                     <TimingDisplayProvider>
-                      <Bar>
+                      <SiteBar redesign={redesign}>
                         {children}
-                      </Bar>
+                      </SiteBar>
                     </TimingDisplayProvider>
                     </VisualizationProvider>
                 </SelectedTemplateProvider>

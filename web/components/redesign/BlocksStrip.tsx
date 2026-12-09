@@ -4,7 +4,6 @@ import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, 
 import type { Block } from "@/types/blockTypes";
 import type { BlockCredit } from "@/lib/blockProviders";
 import { ageLabel } from "@/lib/stripBlocks";
-import { poolColor } from "@/visuals/framework/poolColors";
 import { useBlockCredits, useRecentBlocks, useTipPools, type BlockCreditsView, type TipPoolsView } from "@/visuals/framework/data";
 import type { BlocksStripProps } from "../BlocksStrip";
 import s from "./BlocksStrip.module.css";
@@ -111,12 +110,8 @@ function NextTile({ tip, selected, onEnter, onLeave, onActivate }: {
       onBlur={onLeave}
       onClick={e => onActivate("next", e.currentTarget, -1, touch.current)}
     >
-      <span className={s.h}>{tip.height ? fmt(tip.height) : "…"}<small>{tip.pools.length > 0 ? `${on}/${tip.pools.length} on tip` : "being mined"}</small></span>
-      <span className={s.tipdots}>
-        {tip.pools.map(p => (
-          <i key={p.pool} className={p.onTip ? undefined : s.no} style={{ background: poolColor(p.pool) }} />
-        ))}
-      </span>
+      <span className={s.h}>{tip.height ? fmt(tip.height) : "…"}<small className={s.kick}>mining</small></span>
+      <span className={s.cnt}>{tip.pools.length > 0 ? `${on}/${tip.pools.length} pools on tip` : "waiting for templates"}</span>
     </button>
   );
 }

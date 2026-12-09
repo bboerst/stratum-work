@@ -1,0 +1,1684 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>stratum.work redesign v2</title>
+<style>
+.sw{
+  --bg:#141414; --card:#1a1a1a; --card2:#1f1f1f; --raise:#242424; --inset:#101010;
+  --line:#2a2a2a; --line2:#363636; --text:#f3f3f3; --text2:#cfcfcf; --muted:#8e8e8e; --dim:#5e5e5e;
+  --green:#4ade80; --green-bg:#13281c; --red:#f26b74; --red-bg:#2a1517; --amber:#e9a83d;
+  --blue:#4c8df6; --blue-bg:#14284a; --sel:#1f1f1f;
+  --r-wrap:24px; --r-card:24px; --r-tile:6px; --r-pill:999px; --r-btn:999px; --r-seg:999px; --r-code:14px; --r-pop:18px; --r-chip:4px; --r-bar:6px; --r-svg:1.8px; --r-svgt:4px; --gap:20px;
+  --c-prev:#5a5a5a; --c-par:#e9a83d; --c-act:#e6e6e6; --c-next:#4c8df6;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  container-type:inline-size;
+  position:relative; box-sizing:border-box; min-width:0; width:100%;
+  background:var(--bg); color:var(--text); border-radius:var(--r-wrap); padding:26px 32px 40px;
+  font:14px/1.45 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Liberation Sans","DejaVu Sans","Noto Sans",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased; font-feature-settings:"tnum" 1,"cv11" 1;
+}
+.sw *,.sw *::before,.sw *::after{box-sizing:border-box}
+.sw button{font:inherit;color:inherit;cursor:pointer}
+.sw a{color:inherit;text-decoration:none}
+.sw svg{display:block}
+.sw .ic{display:inline-flex;width:16px;height:16px;flex:none}
+.sw .ic svg{width:100%;height:100%;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.sw .mono{font-family:var(--mono);font-size:12.5px}
+.sw .muted{color:var(--muted)} .sw .dim{color:var(--dim)}
+.sw .num{font-variant-numeric:tabular-nums}
+
+/* top bar */
+.sw .topbar{display:flex;align-items:center;gap:12px 16px;flex-wrap:wrap;justify-content:space-between;margin-bottom:30px;position:relative;z-index:30}
+.sw .tl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.sw .hsep{width:1px;height:22px;background:var(--line2);margin:0 6px}
+.sw .navbtn{display:inline-flex;align-items:center;gap:8px;border:1px solid transparent;background:transparent;border-radius:var(--r-btn);padding:7px 12px;font-size:14px;color:var(--text2);white-space:nowrap}
+.sw .navbtn:hover{background:#1f1f1f;color:var(--text)}
+.sw .navbtn.on{color:var(--text);background:#232323}
+.sw .navbtn.menu{border-color:var(--line2);color:var(--text)}
+.sw .navbtn.menu[aria-expanded="true"]{background:#262626}
+.sw kbd{font:11px/1 var(--mono);color:var(--muted);border:1px solid var(--line2);border-bottom-width:2px;border-radius:var(--r-chip);padding:2px 5px;margin-left:2px}
+.sw .crumb{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted);margin-left:6px;white-space:nowrap}
+.sw .crumb a{color:var(--muted);cursor:pointer}
+.sw .crumb a:hover{color:var(--text)}
+.sw .crumb b{color:var(--text);font-weight:550}
+.sw .crumb i.s{font-style:normal;color:var(--dim)}
+/* visuals menu */
+.sw .vmenu{position:absolute;left:0;top:calc(100% + 10px);width:min(1000px,100%);background:#1b1b1b;border:1px solid #333;border-radius:var(--r-pop);box-shadow:0 22px 60px rgba(0,0,0,.6);padding:16px 18px 18px;z-index:40;outline:none}
+.sw .vmenu[hidden]{display:none}
+.sw .vsearch{display:flex;align-items:center;gap:10px;border:1px solid var(--line2);border-radius:var(--r-btn);padding:9px 14px;background:#151515;color:var(--muted)}
+.sw .vsearch input{flex:1;min-width:0;background:transparent;border:0;outline:none;color:var(--text);font:inherit;font-size:15px}
+.sw .vsearch input::-webkit-search-cancel-button{display:none}
+.sw .vgroups{max-height:560px;overflow-y:auto;margin-top:8px;scrollbar-width:thin;scrollbar-color:#333 transparent}
+.sw .vcat{color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;margin:16px 4px 8px}
+.sw .vgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.sw .ventry{display:flex;gap:12px;align-items:flex-start;text-align:left;border:1px solid transparent;background:transparent;border-radius:var(--r-card);padding:10px;min-width:0;color:var(--text)}
+.sw[data-corners="rounded"] .ventry{border-radius:14px}
+.sw .ventry:hover,.sw .ventry.act{background:#252525;border-color:#333}
+.sw .ventry.cur{box-shadow:inset 2px 0 0 #f3f3f3}
+.sw .vthumb{flex:none;width:64px;height:44px;background:#121212;border:1px solid #262626;border-radius:var(--r-chip);display:grid;place-items:center}
+.sw .vthumb svg{width:52px;height:34px}
+.sw .vtext{min-width:0;flex:1}
+.sw .vtitle{display:flex;align-items:center;gap:7px;font-weight:600;font-size:14px}
+.sw .vtitle .ic{width:15px;height:15px;color:var(--muted)}
+.sw .vdesc{color:var(--muted);font-size:12.5px;line-height:1.4;margin-top:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.sw .badge{font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;border-radius:var(--r-chip);padding:1px 6px}
+.sw .badge.beta{background:#2c2212;color:var(--amber)}
+.sw .badge.lab{background:#1d2333;color:#8fb0ec}
+.sw .vnone{color:var(--muted);padding:22px 6px}
+@container (max-width:1000px){.sw .vgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (max-width:700px){
+  .sw .vmenu{left:-16px;width:calc(100% + 32px);border-radius:0;border-left:0;border-right:0}
+  .sw .vgrid{grid-template-columns:minmax(0,1fr)}
+  .sw .vgroups{max-height:none}
+}
+.sw .toast{position:absolute;right:0;top:calc(100% + 10px);background:#262626;border:1px solid #3a3a3a;border-radius:var(--r-pop);padding:10px 14px;font-size:13.5px;color:var(--text);opacity:0;transform:translateY(-4px);transition:opacity .15s,transform .15s;pointer-events:none;z-index:45;max-width:320px}
+.sw .toast.on{opacity:1;transform:none}
+/* template providers */
+.sw .ctitle{color:var(--muted);font-size:12.5px;margin:0 0 4px}
+.sw .pvrow{display:grid;grid-template-columns:minmax(0,13rem) minmax(0,12rem) minmax(0,1fr) minmax(0,1fr);gap:6px 18px;align-items:start;padding:12px 0;border-top:1px solid var(--line);font-size:13.5px}
+.sw .pvrow.h{color:var(--muted);font-size:12px;padding:0 0 8px;border-top:0}
+.sw .pvname{display:flex;align-items:center;gap:9px;font-weight:550;min-width:0}
+.sw .pvsw{width:13px;height:13px;border-radius:var(--r-chip);flex:none}
+.sw .pvbar{height:5px;background:#262626;border-radius:var(--r-bar);margin-top:6px;position:relative;overflow:hidden}
+.sw .pvbar i{position:absolute;left:0;top:0;bottom:0;border-radius:var(--r-bar)}
+.sw .feeds{display:inline-flex;flex-wrap:wrap;gap:5px}
+.sw .feeds.box{outline:1px solid #3a3a3a;outline-offset:3px;border-radius:var(--r-chip)}
+.sw .pvhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+.sw .pvhead h2{font-size:18px}
+.sw .stepb{display:inline-grid;place-items:center;width:32px;height:32px;border:1px solid var(--line2);border-radius:var(--r-btn);background:transparent;color:var(--text2)}
+.sw .stepb[disabled]{opacity:.3;cursor:default}
+@container (max-width:900px){.sw .pvrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sw .pvrow.h{display:none}}
+.sw .brand{display:flex;align-items:center;gap:10px;font-weight:650;letter-spacing:-.01em;font-size:15px}
+.sw .brand .mark{width:26px;height:26px;border-radius:var(--r-chip);background:#f3f3f3;display:grid;place-items:center}
+.sw .brand .mark i{width:12px;height:12px;border-radius:3px;background:#141414;transform:rotate(45deg)}
+.sw .demo{display:inline-flex;align-items:center;gap:7px;color:var(--muted);font-size:12.5px;border:1px dashed var(--line2);border-radius:var(--r-pill);padding:5px 12px}
+.sw .tbr{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sw .seg .lab{color:var(--dim);font-size:12.5px;padding:0 6px 0 8px;align-self:center}
+.sw[data-corners="square"]{--r-wrap:0; --r-card:0; --r-tile:0; --r-pill:2px; --r-btn:0; --r-seg:0; --r-code:0; --r-pop:0; --r-chip:2px; --r-bar:1px; --r-svg:0; --r-svgt:1px; --gap:14px; --line:#262626}
+.sw[data-corners="square"] .card{padding:22px 24px}
+.sw[data-corners="square"] .rows{margin:0 -24px}
+.sw[data-corners="square"] .row{padding-left:24px;padding-right:24px}
+.sw[data-corners="square"] .chead h2{font-size:18px}
+.sw[data-corners="square"] .seg{padding:3px;border-color:#2a2a2a}
+
+/* segmented control */
+.sw .seg{display:inline-flex;background:#202020;border:1px solid #232323;border-radius:var(--r-seg);padding:4px;gap:2px}
+.sw .seg button{border:0;background:transparent;color:var(--muted);padding:6px 14px;border-radius:var(--r-seg);font-size:13.5px;white-space:nowrap}
+.sw .seg button:hover{color:var(--text2)}
+.sw .seg button.on{background:#323232;color:var(--text)}
+.sw .seg.lg button{padding:8px 18px;font-size:14px}
+.sw .seg.sm button{padding:4px 11px;font-size:12.5px}
+
+/* header */
+.sw .phead{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;flex-wrap:wrap}
+.sw .ptitle{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.sw h1{margin:0;font-size:40px;line-height:1.1;font-weight:700;letter-spacing:-.035em}
+.sw h2{margin:0;font-size:19px;font-weight:620;letter-spacing:-.015em}
+.sw h3{margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em}
+.sw .pill{display:inline-flex;align-items:center;gap:7px;border-radius:var(--r-pill);padding:5px 13px;font-size:13.5px;font-weight:500;white-space:nowrap}
+.sw .pill.ok{background:var(--green-bg);color:var(--green)}
+.sw .pill.live .dot{width:7px;height:7px;border-radius:50%;background:var(--green);animation:sw-pulse 2s infinite}
+@keyframes sw-pulse{0%{box-shadow:0 0 0 0 rgba(74,222,128,.45)}70%{box-shadow:0 0 0 7px rgba(74,222,128,0)}100%{box-shadow:0 0 0 0 rgba(74,222,128,0)}}
+.sw .pill.warn{background:#2c2212;color:var(--amber)}
+.sw .pill.bad{background:var(--red-bg);color:var(--red)}
+.sw .pill.soft{background:#232323;color:var(--text2)}
+.sw .meta{display:flex;flex-wrap:wrap;gap:8px 26px;color:var(--muted);margin-top:14px;font-size:14.5px}
+.sw .meta span{display:inline-flex;align-items:center;gap:8px}
+.sw .meta b{color:var(--text2);font-weight:500}
+.sw .actions{display:flex;gap:10px;flex-wrap:wrap}
+.sw .btn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);background:transparent;border-radius:var(--r-btn);padding:9px 17px;font-size:14px;color:var(--text);white-space:nowrap}
+.sw .btn:hover{background:#1f1f1f}
+.sw .btn.sm{padding:6px 12px;font-size:13px}
+.sw .btn.primary{background:#f3f3f3;color:#121212;border-color:#f3f3f3;font-weight:550}
+.sw .btn.primary:hover{background:#fff}
+.sw .btn[disabled]{opacity:.4;cursor:default}
+
+/* layout */
+.sw .g{align-items:start;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--gap);margin-top:var(--gap);position:relative}
+.sw .s4{grid-column:span 4}.sw .s5{grid-column:span 5}.sw .s7{grid-column:span 7}.sw .s8{grid-column:span 8}.sw .s12{grid-column:span 12}
+.sw .stack{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
+@container (max-width:1120px){.sw .s4,.sw .s5,.sw .s7,.sw .s8{grid-column:span 12}}
+.sw .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-card);padding:24px 26px;min-width:0}
+.sw .chead{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+.sw .chead .l{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap}
+.sw .chead .sub{color:var(--muted);font-size:13.5px}
+
+/* legend */
+.sw .legend{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;color:var(--text2);font-size:13.5px}
+.sw .legend span{display:inline-flex;align-items:center;gap:8px}
+.sw .sx{width:18px;height:11px;border-radius:var(--r-chip);display:inline-block;flex:none}
+.sw .sx.hatch{background:repeating-linear-gradient(135deg,#6a6a6a 0 1.6px,transparent 1.6px 4.2px);border:1px solid #444}
+.sw .sx.dot{width:10px;height:10px;border-radius:var(--r-chip)}
+.sw .sx.bad{background:transparent;border:2px solid var(--red)}
+
+/* stat row */
+.sw .stats{display:flex;flex-wrap:wrap;row-gap:14px}
+.sw .stat{padding:0 22px;border-left:1px solid var(--line);min-width:0}
+.sw .stat:first-child{padding-left:0;border-left:0}
+.sw .stat .k{color:var(--muted);font-size:13.5px;margin-bottom:6px;white-space:nowrap}
+.sw .stat .v{font-size:23px;font-weight:550;letter-spacing:-.02em;white-space:nowrap}
+.sw .stat .v small{font-size:14px;color:var(--muted);font-weight:450;margin-left:3px}
+
+/* stacked bar */
+.sw .sbar{display:flex;gap:4px;height:8px;margin-top:22px}
+.sw .sbar i{display:block;border-radius:var(--r-bar);height:100%}
+.sw .sbar-legend{display:flex;gap:8px 22px;flex-wrap:wrap;margin-top:14px;font-size:13.5px;color:var(--text2)}
+.sw .sbar-legend span{display:inline-flex;align-items:center;gap:8px}
+
+/* list rows */
+.sw .rows{margin:0 -26px}
+.sw .row{display:flex;align-items:center;gap:14px;padding:15px 26px;border-top:1px solid var(--line);cursor:pointer}
+.sw .row:hover{background:#1d1d1d}
+.sw .row .t{flex:1;min-width:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sw .row .m{color:var(--muted);font-size:13.5px;white-space:nowrap}
+.sw .row .m.bad{color:var(--red)} .sw .row .m.good{color:var(--green)}
+.sw .row .chev{color:var(--dim);transition:transform .15s}
+.sw .row.open .chev{transform:rotate(90deg)}
+.sw .code{background:var(--inset);border:1px solid #1e1e1e;border-radius:var(--r-code);padding:14px 16px;margin:0 26px 16px;font-family:var(--mono);font-size:12.5px;line-height:1.75;color:#bdbdbd;overflow-x:auto;white-space:pre}
+.sw .code .k{color:#7a7a7a}
+.sw .code.off,.sw .off{display:none}
+.sw .note{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:13.5px;margin-top:18px}
+.sw .note .ic{color:var(--amber)}
+
+/* pool chips */
+.sw .pp{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.sw .pd{width:9px;height:9px;border-radius:50%;display:inline-block;flex:none}
+.sw .ptag{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line2);border-radius:var(--r-pill);padding:4px 11px 4px 9px;font-size:13px;background:#1d1d1d;white-space:nowrap}
+
+/* blocks strip (one component, every page): a compact supporting row; slim block tiles, muted fee band, details on hover */
+.sw .card.stripcard,.sw[data-corners] .card.stripcard{background:transparent;border:0;padding:0;border-radius:0}
+.sw .strip{display:flex;gap:8px;overflow-x:auto;padding:5px 6px 4px 1px;scrollbar-width:thin;scrollbar-color:#333 transparent;align-items:stretch}
+.sw .blk{position:relative;flex:0 0 104px;height:46px;padding:6px 9px 8px;cursor:pointer;display:flex;flex-direction:column;justify-content:space-between;min-width:0;border-radius:var(--r-chip);
+  background:#1c1c1c;box-shadow:inset 0 0 0 1px #2c2c2c;color:var(--text2)}
+.sw .blk::before{content:"";position:absolute;left:0;right:-4px;top:-4px;height:4px;background:var(--pv);clip-path:polygon(4px 0,100% 0,calc(100% - 4px) 100%,0 100%)}
+.sw .blk.unk::before{background:repeating-linear-gradient(135deg,#8a8a8a 0 1.2px,#262626 1.2px 3.4px)}
+.sw .pvm{display:inline-flex;align-items:center;gap:4px;margin-left:auto;color:var(--text2)}
+.sw .pvm b{font-size:10.5px;font-weight:600;letter-spacing:.02em}
+.sw .pvm b.q{color:var(--dim);font-weight:500}
+.sw .pvq{display:inline-block;width:7px;height:7px;border-radius:1px;flex:none}
+.sw .pvq.big{width:9px;height:9px}
+.sw .pvq.unk{background:repeating-linear-gradient(135deg,#9a9a9a 0 1.2px,#262626 1.2px 3px);box-shadow:inset 0 0 0 1px #555}
+.sw .pd.unc{background:transparent!important;box-shadow:inset 0 0 0 1.5px #7a7a7a}
+.sw .blk::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--f);border-radius:0 0 var(--r-chip) var(--r-chip)}
+.sw .blk:hover{background:#222;color:var(--text)}
+.sw .blk.sel{box-shadow:inset 0 0 0 1px #cfcfcf;background:#232323;color:var(--text)}
+.sw .blk.sel::before{height:5px;top:-5px}
+.sw .blk .h{font-size:13px;font-weight:600;letter-spacing:-.01em;line-height:1.1;white-space:nowrap}
+.sw .blk .m2{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);white-space:nowrap;line-height:1}
+.sw .blk .m2 .pd{width:7px;height:7px}
+.sw .blk.next{flex-basis:auto;padding:6px 10px 7px;background:repeating-linear-gradient(135deg,rgba(255,255,255,.05) 0 1.4px,transparent 1.4px 5px);box-shadow:none;outline:1.2px dashed #5e5e5e;outline-offset:-1.2px;color:var(--text)}
+.sw .blk.next::before,.sw .blk.next::after{display:none}
+.sw .blk.next .h{display:flex;align-items:baseline;gap:8px}
+.sw .blk.next .h small{font-size:11px;font-weight:450;color:var(--muted)}
+.sw .blk .tipdots{display:flex;gap:3px;align-items:center}
+.sw .blk .tipdots i{width:6px;height:6px;border-radius:50%;display:block}
+.sw .blk .tipdots i.no{background:transparent!important;border:1.2px solid #666}
+.sw .blk .tipdots em{font-style:normal;font-size:11px;color:var(--muted);margin-left:5px;white-space:nowrap}
+.sw .stripsep{flex:0 0 1px;background:var(--line2);margin:6px 2px}
+/* three block-tile styles to compare (Blocks: A | B | C); all compact, all distinct from the cards around them */
+.sw[data-blocks] .blk{height:52px}
+.sw[data-blocks] .blk:not(.next)::before,.sw[data-blocks] .blk:not(.next)::after{display:none}
+.sw[data-blocks] .blk:not(.next) .m2,.sw[data-blocks] .blk:not(.next) .pvm{color:rgba(255,255,255,.82)}
+.sw[data-blocks] .blk:not(.next) .pvm b.q{color:rgba(255,255,255,.6)}
+.sw[data-blocks] .blk:not(.next) .m2 .pd{box-shadow:0 0 0 1.5px rgba(255,255,255,.85)}
+.sw[data-blocks] .blk:not(.next) .m2 .pd.unc{box-shadow:inset 0 0 0 1.5px #ddd}
+.sw[data-blocks] .blk:not(.next) .pvq{box-shadow:0 0 0 1px rgba(0,0,0,.45)}
+.sw[data-blocks] .blk.sel{outline:2px solid #f3f3f3;outline-offset:3px}
+.sw[data-blocks] .blk:not(.next):hover{filter:brightness(1.15)}
+/* A: solid face, crisp border */
+.sw[data-blocks="a"] .blk:not(.next){background:var(--fa);box-shadow:inset 0 0 0 1px var(--fab);color:#fff}
+/* B: small cube: face, a lit top and a darker side */
+.sw[data-blocks="b"] .strip{gap:12px;padding-top:7px}
+.sw[data-blocks="b"] .blk:not(.next){background:var(--fbf);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);color:#fff}
+.sw[data-blocks="b"] .blk:not(.next)::before{display:block;content:"";position:absolute;left:0;right:-5px;top:-5px;height:5px;background:var(--fbt);clip-path:polygon(5px 0,100% 0,calc(100% - 5px) 100%,0 100%)}
+.sw[data-blocks="b"] .blk:not(.next)::after{display:block;content:"";position:absolute;left:auto;right:-5px;top:-5px;bottom:0;width:5px;height:auto;border-radius:0;background:var(--fbs);clip-path:polygon(0 5px,100% 0,100% calc(100% - 5px),0 100%)}
+/* C: neutral, brighter face with a fullness fill tinted by fee rate */
+.sw[data-blocks="c"] .blk:not(.next){background:linear-gradient(to top,var(--fc) 0 var(--full),#333 var(--full) 100%);box-shadow:inset 0 0 0 1px #555;color:#f3f3f3}
+/* home: no big title; a quiet summary line under the top bar */
+.sw .summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;color:var(--muted);font-size:13.5px;margin:-12px 0 4px}
+.sw .summary b{color:var(--text2);font-weight:500}
+.sw .summary i.s{font-style:normal;color:var(--dim)}
+/* connection indicator: implied liveness */
+.sw .conn{display:inline-grid;place-items:center;width:22px;height:22px;margin-left:2px;cursor:default}
+.sw .conn i{width:8px;height:8px;border-radius:50%;background:var(--green);display:block}
+.sw .conn[data-state="live"] i{animation:sw-breathe 2.8s ease-in-out infinite}
+.sw .conn[data-state="paused"] i{background:#6a6a6a}
+.sw .conn[data-state="reconnecting"] i{background:var(--amber);animation:sw-blink 1s ease-in-out infinite}
+@keyframes sw-breathe{0%,100%{box-shadow:0 0 0 0 rgba(74,222,128,.35);opacity:1}50%{box-shadow:0 0 0 5px rgba(74,222,128,0);opacity:.7}}
+@keyframes sw-blink{0%,100%{opacity:1}50%{opacity:.35}}
+/* demo controls behind the Illustrative-data badge */
+.sw .demowrap{position:relative}
+.sw button.demo{background:transparent;cursor:pointer}
+.sw button.demo .ic:last-child{width:14px;height:14px;margin-left:2px}
+.sw .demomenu{position:absolute;right:0;top:calc(100% + 6px);background:#1e1e1e;border:1px solid #363636;border-radius:var(--r-pop);padding:6px;z-index:46;display:flex;flex-direction:column;min-width:210px;box-shadow:0 14px 40px rgba(0,0,0,.5)}
+.sw .demomenu[hidden]{display:none}
+.sw .demomenu button{border:0;background:transparent;text-align:left;padding:8px 10px;border-radius:var(--r-chip);color:var(--text2);font-size:13.5px}
+.sw .demomenu button:hover{background:#2a2a2a;color:var(--text)}
+/* a new block slides into the strip */
+.sw .blk.arrive{animation:sw-arrive .55s cubic-bezier(.2,.8,.2,1)}
+.sw .blk.arrive.glow{outline:2px solid #f3f3f3;outline-offset:3px;transition:outline-color 1.4s ease}
+.sw .blk.arrive.glow.fade{outline-color:transparent}
+@keyframes sw-arrive{from{transform:translateX(-36px);opacity:0}to{transform:none;opacity:1}}
+.sw .striplab{flex:none;align-self:center;font-size:11.5px;color:var(--dim);white-space:nowrap;margin-right:2px}
+
+/* table */
+.sw .tblwrap{overflow-x:auto;margin:0 -26px;padding:0 26px;scrollbar-width:thin;scrollbar-color:#333 transparent}
+.sw table.tbl{border-collapse:collapse;width:max-content;min-width:100%;font-size:13px}
+.sw .tbl th{color:var(--muted);font-weight:450;text-align:left;padding:0 14px 12px 0;white-space:nowrap;font-size:12.5px}
+.sw .tbl td{padding:11px 14px 11px 0;border-top:1px solid var(--line);white-space:nowrap;vertical-align:middle}
+.sw .tbl tr.r{cursor:pointer}
+.sw .tbl tr.r:hover td{background:#1e1e1e}
+.sw .tbl tr.sel td{background:var(--sel)}
+.sw .tbl td:first-child,.sw .tbl th:first-child{padding-left:10px}
+.sw .tbl tr.sel td:first-child{box-shadow:inset 2px 0 0 #f3f3f3}
+.sw .tbl tr.flash td{animation:sw-flash 1.6s ease-out}
+@keyframes sw-flash{0%{background:#2c2f36}100%{background:transparent}}
+.sw .tbl .old td{color:var(--muted)}
+.sw .chips{display:inline-flex;gap:3px;align-items:center}
+.sw .chips i{width:9px;height:15px;border-radius:var(--r-chip);display:inline-block}
+.sw .chips em{font-style:normal;color:var(--dim);font-size:12px;margin-left:4px}
+.sw .par{display:inline-flex;align-items:center;gap:7px}
+.sw .par .o{width:9px;height:9px;border-radius:50%;border:2px solid currentColor}
+.sw .par.tip{color:#f3f3f3}.sw .par.prev{color:#7a7a7a}
+.sw .etag{display:inline-block;border-radius:var(--r-chip);padding:1px 7px;font-size:12px;font-style:normal}
+.sw .etag.empty{background:repeating-linear-gradient(135deg,#333 0 1.5px,#222 1.5px 4px);color:var(--text2)}
+.sw .share{display:inline-flex;align-items:center;gap:8px}
+.sw .share i{display:block;width:44px;height:5px;border-radius:var(--r-bar);background:#2a2a2a;position:relative;overflow:hidden}
+.sw .share i b{position:absolute;left:0;top:0;bottom:0;background:#9a9a9a;border-radius:var(--r-bar)}
+
+/* cooperate grid */
+.sw .coop{display:flex;gap:30px;align-items:flex-start}
+.sw .coop .side{flex:0 0 210px;min-width:0}
+.sw .coop .big{font-size:64px;line-height:1;font-weight:720;letter-spacing:-.05em}
+.sw .coop .big small{font-size:24px;font-weight:550;letter-spacing:-.02em;margin-left:8px;color:var(--text2)}
+.sw .coop .bigsub{color:var(--muted);font-size:14.5px;margin-top:8px}
+.sw .coop .gridbox{flex:1;min-width:0;position:relative;padding-top:24px}
+.sw .coop .gridbox svg{width:100%;height:auto;overflow:visible}
+.sw .coop .thrlab{position:absolute;top:0;left:50%;transform:translateX(-50%);font-size:11.5px;font-weight:550;color:var(--amber);white-space:nowrap}
+.sw .wsvg g.f{opacity:.16}
+.sw .wsvg rect{rx:var(--r-svg)}
+.sw #seqbox rect{rx:var(--r-svgt)}
+.sw .wleg{display:flex;flex-direction:column;gap:11px;font-size:13.5px;margin-top:22px}
+.sw .wleg div{display:flex;align-items:center;gap:10px;cursor:default}
+.sw .wleg div span:nth-child(2){flex:1;color:var(--text2)}
+.sw .wleg div span:last-child{color:var(--muted);font-variant-numeric:tabular-nums}
+.sw .wleg .sx.dot{width:11px;height:11px}
+.sw .wleg hr{border:0;border-top:1px solid var(--line);margin:1px 0;width:100%}
+@container (max-width:900px){
+  .sw .coop{flex-direction:column;gap:6px}
+  .sw .coop .side{flex:none;width:100%}
+  .sw .coop .gridbox{width:100%}
+  .sw .wleg{flex-direction:row;flex-wrap:wrap;gap:8px 18px;margin-top:16px}
+  .sw .wleg hr{display:none}
+}
+
+/* time to first template (one component) */
+.sw .tf{display:grid;grid-template-columns:70px minmax(0,1fr) 128px;column-gap:14px;align-items:center;font-size:13.5px}
+.sw .tf.compact{grid-template-columns:64px minmax(0,1fr) 66px}
+.sw .tf .lab{white-space:nowrap}
+.sw .tf .trk{position:relative;height:28px}
+.sw .tf .gl{position:absolute;top:0;bottom:0;width:1px;background:#222}
+.sw .tf .base{position:absolute;left:0;top:8px;height:12px;border-radius:var(--r-bar);min-width:4px}
+.sw .tf .gap{position:absolute;top:9px;height:10px;border-radius:var(--r-bar)}
+.sw .tf .wait{position:absolute;left:0;top:13.5px;height:0;border-top:1.5px dashed #4a4a4a}
+.sw .tf .mk{position:absolute;top:8px;width:12px;height:12px;border-radius:50%;margin-left:-6px}
+.sw .tf .mk.e{background:var(--card);border:2.5px solid}
+.sw .tf .nowl{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--blue)}
+.sw .tf .v{text-align:right;color:var(--text2);font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13px}
+.sw .tf .v small{color:var(--dim);font-size:12px}
+.sw .tf .v.pend{color:var(--dim)}
+.sw .tfax{display:grid;grid-template-columns:70px minmax(0,1fr) 128px;column-gap:14px;margin-top:6px;color:var(--dim);font-size:12px}
+.sw .tfax.compact{grid-template-columns:64px minmax(0,1fr) 66px}
+.sw .tfax .ticks{position:relative;height:18px}
+.sw .tfax .ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.sw .tfax .ticks span.now{background:var(--blue-bg);color:#8fbcff;font-weight:600;border-radius:var(--r-chip);padding:0 7px;top:-1px}
+.sw .mkleg{display:inline-block;width:11px;height:11px;border-radius:50%}
+
+/* tx sets */
+.sw .sets{display:flex;flex-direction:column}
+.sw .set{display:flex;align-items:center;gap:14px;padding:13px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.sw .set:first-child{border-top:0;padding-top:4px}
+.sw .set .who{display:flex;gap:8px;flex-wrap:wrap;flex:1;min-width:0}
+.sw .set .m{color:var(--muted);font-size:13px;white-space:nowrap}
+.sw .set .lbl{color:var(--muted);font-size:13px;width:86px;flex:none}
+
+/* forks */
+.sw #fk-list.scroll{max-height:760px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#333 transparent}
+.sw .chipsrow{display:flex;gap:8px;flex-wrap:wrap}
+.sw .fchip{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);border-radius:var(--r-pill);padding:6px 13px 6px 11px;font-size:13px;background:transparent;color:var(--text2)}
+.sw .fchip.off{opacity:.38}
+.sw .fchip b{font-weight:500;color:var(--muted)}
+.sw .sect{margin-top:28px}
+.sw .sect h3{margin-bottom:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.sw .sect h3 .sub{font-weight:400;color:var(--muted);font-size:13.5px}
+/* B's chevron rows */
+.sw .chev{display:flex;align-items:center;height:34px}
+.sw .chev > span{flex:0 0 84px;color:var(--text2);font-size:13px}
+.sw .chev > div{flex:1;display:flex;min-width:0}
+.sw .chev b{height:24px;font-size:12px;font-weight:550;line-height:24px;padding:0 8px 0 18px;margin-left:-8px;overflow:hidden;white-space:nowrap;text-overflow:clip;
+  clip-path:polygon(0 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,0 100%,10px 50%);min-width:30px;cursor:default}
+.sw .chev b:first-child{margin-left:0;padding-left:10px;border-radius:var(--r-chip) 0 0 var(--r-chip);clip-path:polygon(0 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,0 100%)}
+.sw .seqbox{position:relative;width:100%}
+.sw .seqbox text{font-family:inherit}
+
+/* transaction set bar: one wide unlabelled bar per set, colour hashed from its merkle branches */
+.sw .setbar{display:inline-block;width:64px;height:16px;border-radius:var(--r-chip);flex:none;cursor:default;box-shadow:inset 0 0 0 1px rgba(0,0,0,.25)}
+.sw .setbar.lg{width:96px;height:24px}
+.sw .setbar.empty{background:repeating-linear-gradient(135deg,#4a4a4a 0 1.5px,#222 1.5px 4.5px);box-shadow:inset 0 0 0 1px #444}
+.sw .setbar.none{background:#262626}
+.sw .setbar:hover{box-shadow:0 0 0 2px #f3f3f3}
+.sw .setcell{display:inline-flex;align-items:center;gap:10px}
+.sw .txb{color:var(--text2);border-bottom:1px dotted #555;cursor:help;white-space:nowrap}
+.sw .tbl tr.same td{background:#202329}
+.sw .tbl td.chg{background:rgba(233,168,61,.12);box-shadow:inset 0 -2px 0 rgba(233,168,61,.55)}
+.sw .tctl{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;margin:-4px 0 16px}
+.sw .tctl .pchips{display:flex;gap:6px;flex-wrap:wrap;flex:1;min-width:0}
+.sw .pchip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line2);border-radius:var(--r-pill);padding:3px 10px 3px 8px;font-size:12.5px;background:transparent;color:var(--text2)}
+.sw .pchip.off{opacity:.35}
+.sw .tblwrap.scroll{max-height:620px;overflow-y:auto}
+.sw .tblwrap.scroll thead th{position:sticky;top:0;background:var(--card);z-index:1;padding-top:4px}
+.sw .tcount{color:var(--muted);font-size:13px;white-space:nowrap}
+.sw .efv{margin:0 26px 18px}
+/* same transactions: compact, and as tall as the cooperate card beside it */
+.sw #setscard{display:flex;flex-direction:column}
+.sw #setscard .chead{margin-bottom:14px}
+.sw #setscard .stats{margin-bottom:10px}
+.sw #setscard .stat .k{font-size:12.5px;margin-bottom:2px}
+.sw #setscard .stat .v{font-size:19px}
+.sw #setscard .sets{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#333 transparent}
+.sw #setscard .sets.fade{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 26px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 26px),transparent)}
+.sw #setscard .set{padding:6px 0;gap:10px;flex-wrap:nowrap}
+.sw #setscard .set:first-child{padding-top:6px;border-top:1px solid var(--line)}
+.sw #setscard .set .who{gap:5px}
+.sw #setscard .ptag{padding:2px 9px 2px 7px;font-size:12.5px}
+.sw #setscard .setbar{height:14px}
+.sw #setscard .set.rest{color:var(--muted);font-size:12.5px;flex-wrap:wrap;row-gap:6px}
+.sw #setscard .set.rest .setbar{width:22px}
+.sw #setscard .set.rest .grp{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+/* forks: list on the left, the selected row opens into the detail panel */
+.sw #fk-list > .row.open{background:var(--sel);box-shadow:inset 2px 0 0 #f3f3f3}
+.sw .wedge .wf{fill:var(--sel)}
+.sw .wedge .we{stroke:var(--line2)}
+.sw #fk-detail{background:var(--sel);border-color:var(--line2)}
+.sw #fk-detail.joined{border-top-left-radius:0;border-bottom-left-radius:0}
+.sw #fk-detail.inline{margin:0 14px 14px;border-radius:var(--r-card);padding:20px 18px}
+.sw #fk-detail.inline .rows{margin:0 -18px}
+.sw .wedge{position:absolute;top:0;left:0;pointer-events:none;overflow:visible;z-index:2;display:none}
+.sw .wedge path{transition:d .32s ease}
+/* home: the selected template row opens into the detail panel */
+.sw #detail{background:var(--sel);border-color:var(--line2)}
+.sw #detail.joined{border-top-left-radius:0;border-bottom-left-radius:0}
+.sw tr.dtr td{padding:0 0 14px;border-top:0;background:transparent!important;white-space:normal}
+.sw .tbl tr.dtr td{padding:0 0 14px!important}
+.sw .dwrap{position:relative}
+.sw #detail.inline{padding:20px 18px}
+.sw #detail.inline .rows{margin:0 -18px}
+.sw #fk-list.scroll{max-height:760px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#333 transparent}
+/* popover */
+.sw .pop{position:absolute;z-index:20;width:330px;background:#1c1c1c;border:1px solid #333;border-radius:var(--r-pop);padding:16px 18px;pointer-events:none;opacity:0;transform:translateY(4px);transition:opacity .12s,transform .12s;box-shadow:0 14px 40px rgba(0,0,0,.45)}
+.sw .pop.on{opacity:1;transform:none}
+.sw .pop .ph{display:flex;align-items:center;gap:10px;margin-bottom:9px}
+.sw .pop .ph b{font-weight:600;font-size:14.5px;flex:1}
+.sw .pop .ph .act{color:var(--muted);font-size:13px;display:inline-flex;gap:5px;align-items:center}
+.sw .pop p{margin:0;color:var(--text2);font-size:13.5px;line-height:1.5}
+.sw .pop .pm{display:flex;gap:6px 16px;margin-top:11px;color:var(--muted);font-size:12.5px;flex-wrap:wrap}
+.sw .pop .inf{color:var(--amber)}
+
+.sw .page{display:none}
+.sw .page.on{display:block}
+.sw .svgbox{position:relative;width:100%}
+.sw .svgbox text{font-family:inherit}
+.sw .foot{margin-top:28px;color:var(--dim);font-size:12.5px;display:flex;gap:18px;flex-wrap:wrap}
+@container (max-width:900px){
+  .sw h1{font-size:32px}
+  .sw .stat{padding:0 16px}
+  .sw .stat .v{font-size:20px}
+}
+</style>
+</head>
+<body>
+<div class="sw" id="sw" data-corners="square" data-blocks="b">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="pdefs"></defs></svg>
+
+<div class="topbar">
+  <div class="tl">
+    <a class="brand" data-go="home" href="#home"><span class="mark"><i></i></span>stratum.work</a>
+    <span class="hsep"></span>
+    <button class="navbtn" id="nb-home" data-go="home">Home</button>
+    <button class="navbtn menu" id="vbtn" aria-haspopup="dialog" aria-expanded="false" title="Visuals (press /)"><i class="ic" data-ic="grid"></i>Visuals<kbd>/</kbd></button>
+    <span class="conn" id="conn" data-state="live" data-tip="conn" role="status" aria-label="Streaming templates from 12 feeds"><i></i></span>
+    <nav class="crumb" id="crumb" aria-label="Where you are"></nav>
+  </div>
+  <div class="vmenu" id="vmenu" role="dialog" aria-label="Visuals" hidden tabindex="-1">
+    <div class="vsearch"><i class="ic" data-ic="search"></i><input id="vq" type="search" placeholder="Search visuals" autocomplete="off" aria-label="Search visuals"><kbd>Esc</kbd></div>
+    <div class="vgroups" id="vlist" role="listbox"></div>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <div class="tbr"><div class="demowrap"><button class="demo" id="demobtn" aria-haspopup="menu" aria-expanded="false"><i class="ic" data-ic="info"></i>Illustrative data<i class="ic" data-ic="dots"></i></button><div class="demomenu" id="demomenu" role="menu" hidden><button role="menuitem" data-sim="block">Simulate new block</button><button role="menuitem" data-sim="reconnect">Simulate reconnecting</button></div></div><div class="seg sm" id="corners"><span class="lab">Corners</span><button data-c="square" class="on">Square</button><button data-c="rounded">Rounded</button></div><div class="seg sm" id="blockstyle"><span class="lab">Blocks</span><button data-b="a" title="Solid face">A</button><button data-b="b" class="on" title="Small cube">B</button><button data-b="c" title="Block plus fullness">C</button></div></div>
+</div>
+
+<!-- ============ PAGE: HOME ============ -->
+<section class="page" id="p-home">
+  <div class="summary">
+    <span><b>22</b> template providers</span><i class="s">·</i>
+    <span><b>12</b> feeds</span><i class="s">·</i>
+    <span data-tip="cov">not collected <b>6.0%</b></span>
+  </div>
+
+  <div class="g">
+    <div class="card stripcard s12"><div class="strip" data-strip="home"></div></div>
+
+    <div class="card s8" id="tplcard">
+      <div class="chead">
+        <div class="l"><h2>Templates for 979,215</h2><span class="sub">live · one row per pool</span></div>
+        <div class="legend">
+          <span class="par tip"><i class="o"></i>On 979,214</span>
+          <span class="par prev"><i class="o"></i>On 979,213</span>
+          <button class="btn sm" id="pausebtn" title="Pause the stream"><i class="ic" data-ic="pause"></i>Pause</button><div class="seg sm" id="sortseg"><button data-s="share" class="on">Share of blocks</button><button data-s="set">Set</button><button data-s="recv">Received</button><button data-s="pool">Pool</button></div>
+        </div>
+      </div>
+      <div class="tblwrap" id="homewrap"><table class="tbl" id="tbl-home"></table></div>
+    </div>
+    <div class="card s4" id="detail"></div>
+    <svg class="wedge" id="tp-wedge" aria-hidden="true"><path class="wf"/><path class="we" fill="none"/></svg>
+
+    <div class="card s7" id="coopcard">
+      <div class="chead">
+        <div class="l"><h2>Who would have to cooperate</h2></div>
+        <button class="btn sm" data-go="providers">Template providers<i class="ic" data-ic="chev"></i></button>
+      </div>
+      <div class="coop">
+        <div class="side">
+          <div class="big" data-tip="need">3<small>providers</small></div>
+          <div class="bigsub">together built 51% of the last 2,016 blocks</div>
+          <div class="wleg" id="wleg"></div>
+        </div>
+        <div class="gridbox"><div class="ctitle">Providers needed for 50%, by epoch</div><div class="svgbox" id="coopchart"></div></div>
+      </div>
+      <div class="note"><i class="ic" data-ic="info"></i>A template provider is seen as feeds receiving identical transaction sets; who runs it isn't known.</div>
+    </div>
+
+    <div class="card s5" id="setscard">
+      <div class="chead">
+        <div class="l"><h2>Same transactions, right now</h2></div>
+        <span class="sub">979,215</span>
+      </div>
+      <div class="stats" id="set-stats"></div>
+      <div class="sets" id="sets"></div>
+    </div>
+
+    <div class="card s12">
+      <div class="chead">
+        <div class="l"><h2>Time to first template</h2><span class="sub">after block 979,214 · per pool</span></div>
+        <div class="legend" data-ttfleg></div>
+      </div>
+      <div data-ttf="live"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PAGE: BLOCK ============ -->
+<section class="page" id="p-block">
+  <div class="phead">
+    <div>
+      <div class="ptitle"><h1>Block 979,214</h1><span class="pill ok"><i class="ic" data-ic="check"></i>On active chain</span></div>
+      <div class="meta">
+        <span><i class="ic" data-ic="pick"></i>Mined by <span class="pp" style="color:var(--text2)"><i class="pd" data-pc="C"></i>Pool C</span><span class="pp" style="color:var(--text2)" data-tip="blkprov:C">· built by <i class="pvq big" style="background:#7f97b8"></i>Provider 2</span></span>
+        <span><i class="ic" data-ic="list"></i><b>3,412</b> transactions</span>
+        <span><i class="ic" data-ic="coin"></i><b>0.084</b> BTC fees</span>
+        <span data-tip="blocktime"><i class="ic" data-ic="clock"></i><b>9 m 41 s</b> after 979,213</span>
+        <span><i class="ic" data-ic="layers"></i>Epoch 485 · block <b>1,455</b> of 2,016</span>
+      </div>
+    </div>
+  </div>
+  <div class="g">
+    <div class="card stripcard s12"><div class="strip" data-strip="block"></div></div>
+
+    <div class="card s5">
+      <div class="chead"><div class="l"><h2>Findings</h2></div><span class="pill ok"><i class="ic" data-ic="check"></i>None found</span></div>
+      <div class="rows">
+        <div class="row" data-toggle="c-cb"><div class="t"><i class="ic" data-ic="coin"></i>Invalid coinbase</div><span class="m good">None · 12 feeds checked</span><i class="ic chev" data-ic="chev"></i></div>
+        <div class="code off" id="c-cb"><span class="k">checked</span>   1,284 templates from 12 feeds
+<span class="k">rule</span>      coinbase pays ≤ subsidy + fees of its transactions
+<span class="k">result</span>    0 templates over</div>
+        <div class="row" data-toggle="c-fk"><div class="t"><i class="ic" data-ic="fork"></i>Fork at this height</div><span class="m">None · all feeds on 979,213</span><i class="ic chev" data-ic="chev"></i></div>
+        <div class="code off" id="c-fk"><span class="k">parents seen</span>   1   (979,213 on the active chain)
+<span class="k">feeds</span>          12 of 12</div>
+        <div class="row open" data-toggle="c-empty"><div class="t"><i class="ic" data-ic="square"></i>Empty templates first</div><span class="m">4 pools · up to 3.21 s</span><i class="ic chev" data-ic="chev"></i></div>
+        <div class="efv" id="c-empty"></div>
+        <div class="row" data-toggle="c-cov"><div class="t"><i class="ic" data-ic="eyeoff"></i>Coverage</div><span class="m">Mined by a pool we collect</span><i class="ic chev" data-ic="chev"></i></div>
+        <div class="code off" id="c-cov"><span class="k">miner</span>     Pool C (feed collected)
+<span class="k">feeds</span>     12 of 12 sent templates for this height</div>
+      </div>
+    </div>
+
+    <div class="card s7">
+      <div class="chead">
+        <div class="l"><span class="pd" data-pc="C" style="width:12px;height:12px"></span><h2>Template that became the block</h2></div>
+        <span class="sub">Pool C · template provider 2</span>
+      </div>
+      <div class="stats">
+        <div class="stat"><div class="k">Matching template</div><div class="v">−18.6<small>s</small></div></div>
+        <div class="stat"><div class="k">Transactions</div><div class="v">3,412</div></div>
+        <div class="stat" data-tip="sharedprov"><div class="k">Same set at</div><div class="v">2<small>feeds</small></div></div>
+        <div class="stat"><div class="k">Fees</div><div class="v">0.084<small>BTC</small></div></div>
+      </div>
+      <div class="sbar"><i style="flex:3388;background:#e4e4e4"></i><i style="flex:24;background:#4c8df6;min-width:6px"></i><i style="flex:17;background:#6b6b6b;min-width:6px"></i></div>
+      <div class="sbar-legend">
+        <span><i class="sx dot" style="background:#e4e4e4"></i>In block and Pool C's last template <b class="num" style="font-weight:500">3,388</b></span>
+        <span><i class="sx dot" style="background:#4c8df6"></i>Only in block <b class="num" style="font-weight:500">24</b></span>
+        <span><i class="sx dot" style="background:#6b6b6b"></i>Only in last template <b class="num" style="font-weight:500">17</b></span>
+      </div>
+      <div class="note"><i class="ic" data-ic="info"></i>The block matches a template received 18.6 s before it; the last one we saw differs by 41 transactions.</div>
+    </div>
+
+    <div class="card s12">
+      <div class="chead">
+        <div class="l"><h2>Time to first template</h2><span class="sub">after block 979,213 · per pool</span></div>
+        <div class="legend" data-ttfleg></div>
+      </div>
+      <div data-ttf="block"></div>
+    </div>
+
+    <div class="card s12">
+      <div class="chead">
+        <div class="l"><h2>Templates for 979,214</h2><span class="sub" id="blk-tsub">first per pool</span></div>
+        <div class="seg" id="blkseg"><button class="on" data-v="first">First per pool</button><button data-v="last">Last per pool</button><button data-v="all">All</button></div>
+      </div>
+      <div class="tctl">
+        <div class="pchips" id="blkpools"></div>
+        <div class="seg sm" id="blksort"><button class="on" data-v="asc">Oldest first</button><button data-v="desc">Newest first</button></div>
+        <span class="tcount" id="blkcount"></span>
+      </div>
+      <div class="tblwrap"><table class="tbl" id="tbl-block"></table></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PAGE: TEMPLATE PROVIDERS ============ -->
+<section class="page" id="p-providers">
+  <div class="phead">
+    <div>
+      <div class="ptitle"><h1>Template providers</h1><span class="pill warn">beta</span></div>
+      <div class="meta">
+        <span><i class="ic" data-ic="layers"></i>Block share per template provider, by difficulty epoch</span>
+        <span data-tip="provinf"><i class="ic" data-ic="info"></i>Inferred from identical transaction sets</span>
+        <span data-tip="cov"><i class="ic" data-ic="eyeoff"></i>Not collected: <b id="pv-unc">6.0%</b></span>
+      </div>
+    </div>
+    <div class="actions">
+      <div class="seg lg" id="pv-seg"><button data-r="6">Last 6 epochs</button><button data-r="26">26 epochs</button><button data-r="all" class="on">All</button></div>
+    </div>
+  </div>
+  <div class="g">
+    <div class="card s12">
+      <div class="chead">
+        <div class="l"><h2>Block share by epoch</h2><span class="sub">one column per 2,016 blocks · number = providers needed for 50%</span></div>
+        <div class="legend" id="pv-leg"></div>
+      </div>
+      <div class="svgbox" id="pvchart"></div>
+    </div>
+    <div class="card s12" id="pvdetail"></div>
+  </div>
+</section>
+
+<!-- ============ PAGE: FORKS ============ -->
+<section class="page" id="p-forks">
+  <div class="phead">
+    <div>
+      <div class="ptitle"><h1>Forks</h1><span class="pill soft" id="fk-count">episodes</span></div>
+      <div class="meta">
+        <span><i class="ic" data-ic="layers"></i><b id="fk-range">Last 6 epochs</b></span>
+        <span><i class="ic" data-ic="feed"></i><b>12</b> feeds</span>
+        <span data-tip="fkcov"><i class="ic" data-ic="eyeoff"></i>Forks only show at pools we collect</span>
+      </div>
+    </div>
+    <div class="actions">
+      <div class="seg lg" id="fk-seg"><button data-r="6" class="on">Last 6 epochs</button><button data-r="26">26 epochs</button><button data-r="all">All</button></div>
+    </div>
+  </div>
+  <div class="g">
+    <div class="card s12">
+      <div class="chead">
+        <div class="chipsrow" id="fk-chips"></div>
+        <span class="sub">one mark per episode · rows are pools</span>
+      </div>
+      <div class="svgbox" id="forktl"></div>
+    </div>
+    <div class="card s4" id="fk-listcard">
+      <div class="chead"><div class="l"><h2>Episodes</h2></div><span class="sub" id="fk-listsub"></span></div>
+      <div class="rows" id="fk-list"></div>
+    </div>
+    <div class="card s8" id="fk-detail"></div>
+    <svg class="wedge" id="fk-wedge" aria-hidden="true"><path class="wf"/><path class="we" fill="none"/></svg>
+  </div>
+</section>
+
+<div class="foot"><span>stratum.work · redesign mockup v10</span><span>Illustrative data: invented pools, heights and values</span></div>
+<div class="pop" id="pop"></div>
+</div>
+<script>
+(function(){
+"use strict";
+var SW = document.getElementById('sw');
+function $(s, r){ return (r||SW).querySelector(s); }
+function $$(s, r){ return Array.prototype.slice.call((r||SW).querySelectorAll(s)); }
+function fmt(n){ return n.toLocaleString('en-US'); }
+function rng(seed){ return function(){ seed |= 0; seed = seed + 0x6D2B79F5 | 0; var t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function fmtT(t){ if (t < 1) return Math.round(t*1000) + ' ms'; if (t < 60) return t.toFixed(t < 10 ? 2 : 1) + ' s'; var m = Math.floor(t/60); return m + ' m ' + Math.round(t - m*60) + ' s'; }
+function fmtS(t){ return (t < 10 ? t.toFixed(2) : t.toFixed(1)) + ' s'; }
+function pct(n, d){ return (n/2016*100).toFixed(d == null ? 1 : d) + '%'; }
+
+/* ---------- icons ---------- */
+var IC = {
+  check:'<path d="M3 8.5l3 3 7-7"/>',
+  info:'<circle cx="8" cy="8" r="6.2"/><path d="M8 7.3v3.8M8 5.1v.1"/>',
+  play:'<path d="M5 3.3v9.4l7.3-4.7z"/>',
+  pause:'<path d="M5.5 3.5v9M10.5 3.5v9"/>',
+  clock:'<circle cx="8" cy="8" r="6.2"/><path d="M8 4.6V8l2.3 1.6"/>',
+  cube:'<path d="M8 1.6l5.6 3.1v6.6L8 14.4l-5.6-3.1V4.7z"/><path d="M2.4 4.7L8 7.8l5.6-3.1M8 7.8v6.6"/>',
+  feed:'<circle cx="8" cy="8" r="1.4"/><path d="M5 5a4.3 4.3 0 000 6M11 5a4.3 4.3 0 010 6M3 3a7.1 7.1 0 000 10M13 3a7.1 7.1 0 010 10"/>',
+  layers:'<path d="M8 2l6 3.1-6 3.1-6-3.1z"/><path d="M2 8.1l6 3.1 6-3.1"/><path d="M2 11l6 3 6-3" opacity=".6"/>',
+  eyeoff:'<path d="M2 8s2.2-4.3 6-4.3S14 8 14 8s-2.2 4.3-6 4.3S2 8 2 8z"/><circle cx="8" cy="8" r="1.8"/><path d="M2.5 13.5l11-11"/>',
+  chev:'<path d="M6 3.5L10.5 8 6 12.5"/>',
+  chevl:'<path d="M10 3.5L5.5 8l4.5 4.5"/>',
+  pick:'<path d="M3 13l6-6M8 3.5c2.5-.8 4.4.2 4.5 1 .1.8-1.4.4-2.4 1.4s-.6 2.5-1.4 2.4c-.8-.1-1.8-2-1-4.5z"/>',
+  list:'<path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.1M2.5 8h.1M2.5 12h.1"/>',
+  coin:'<circle cx="8" cy="8" r="6.2"/><path d="M6 5.6h3a1.3 1.3 0 010 2.6H6h3.4a1.3 1.3 0 010 2.6H6zM7 4.4v1.2M7 10.8V12"/>',
+  fork:'<circle cx="4" cy="3.5" r="1.5"/><circle cx="12" cy="3.5" r="1.5"/><circle cx="8" cy="12.5" r="1.5"/><path d="M4 5v1.5c0 1.5 4 2 4 4.5M12 5v1.5c0 1.5-4 2-4 4.5"/>',
+  square:'<rect x="2.8" y="2.8" width="10.4" height="10.4" rx="2.5"/><path d="M2.8 9.5l6.7-6.7M6.5 13.2l6.7-6.7"/>',
+  open:'<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M12 9.5v3.5H3V4h3.5"/>',
+  x:'<path d="M4 4l8 8M12 4l-8 8"/>',
+  grid:'<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/>',
+  search:'<circle cx="7" cy="7" r="4.6"/><path d="M10.5 10.5l3.5 3.5"/>',
+  dots:'<circle cx="3.5" cy="8" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="12.5" cy="8" r=".8"/>'
+};
+function icon(n, cls){ return '<i class="ic' + (cls ? ' ' + cls : '') + '"><svg viewBox="0 0 16 16">' + IC[n] + '</svg></i>'; }
+$$('i[data-ic]').forEach(function(el){ el.innerHTML = '<svg viewBox="0 0 16 16">' + IC[el.getAttribute('data-ic')] + '</svg>'; });
+
+/* ---------- data (invented) ---------- */
+// blocks: this pool's blocks in the last 2,016 (with 121 from pools we don't collect, they sum to 2,016)
+var POOLS = [
+  {id:'A', c:'#5b9cf6', set:1, blocks:210},
+  {id:'B', c:'#c45ad6', set:3, blocks:178},
+  {id:'C', c:'#f29a2e', set:2, blocks:234},
+  {id:'D', c:'#1fb98a', set:4, blocks:211},
+  {id:'E', c:'#36c5d0', set:3, blocks:121},
+  {id:'F', c:'#a48cf5', set:1, blocks:146},
+  {id:'G', c:'#e3c64a', set:5, blocks:182},
+  {id:'H', c:'#f2789f', set:6, blocks:145},
+  {id:'I', c:'#8ccf55', set:7, blocks:115},
+  {id:'J', c:'#ef7a56', set:1, blocks:110},
+  {id:'K', c:'#7fa6c9', set:2, blocks:140},
+  {id:'L', c:'#d4a27c', set:8, blocks:103}
+];
+var P = {}; POOLS.forEach(function(p){ p.name = 'Pool ' + p.id; P[p.id] = p; });
+$$('[data-pc]').forEach(function(el){ el.style.background = P[el.getAttribute('data-pc')].c; });
+function shade(hex, k){ var n = parseInt(hex.slice(1),16), r=n>>16, g=n>>8&255, b=n&255; function f(v){ return Math.round(v*k).toString(16).padStart(2,'0'); } return '#'+f(r)+f(g)+f(b); }
+// b = merkle branches: a template only says its tx count (coinbase included) is 2^(b-1)+1 .. 2^b
+var SETS = {1:{b:12,fee:0.092,rate:12.1},2:{b:12,fee:0.089,rate:11.8},3:{b:12,fee:0.087,rate:11.6},4:{b:12,fee:0.094,rate:12.4},5:{b:11,fee:0.061,rate:10.9},6:{b:12,fee:0.091,rate:12.0},7:{b:12,fee:0.074,rate:10.2},8:{b:12,fee:0.088,rate:11.7}};
+function txb(b){ return '<span class="txb" data-tip="txb:'+b+'">≤ '+fmt(Math.pow(2,b))+' tx</span>'; }
+function txbT(b){ return '≤ ' + fmt(Math.pow(2,b)) + ' tx'; }
+var HASHPAL = ['#6f809c','#8d6f9c','#9c856f','#6f9c8c','#9c746f','#7f9c6f','#6f949c','#979c6f','#9c7083','#7672a3','#a3918a','#5f8a7a'];
+function branches(setId, n){ var r = rng(setId*977), out=[]; for (var i=0;i<(n||12);i++) out.push(HASHPAL[Math.floor(r()*HASHPAL.length)]); return out; }
+function chips(setId, n){ var b = branches(setId); n = n||8; return '<span class="chips">' + b.slice(0,n).map(function(c){ return '<i style="background:'+c+'"></i>'; }).join('') + (b.length>n ? '<em>+' + (b.length-n) + '</em>' : '') + '</span>'; }
+
+/* timing, ms after the block: [first template, first template with transactions (null = first was full)] */
+var BT = {A:[92,null],B:[140,2940],C:[118,null],D:[260,null],E:[410,3620],F:[85,null],G:[1240,null],H:[530,1900],I:[2650,null],J:[175,null],K:[330,null],L:[1810,4400]};  // after 979,213 (block page)
+var LT = {A:[110,null],B:[150,2250],C:[96,null],D:[240,null],E:[380,2720],F:[88,null],G:[1310,null],H:[560,3900],I:[3350,null],J:[205,null],K:[290,null],L:[1650,null]}; // after 979,214 (live)
+var NOW = 2800; // the live snapshot: ms after 979,214
+function liveState(id){ var t = LT[id]; return t[0] > NOW ? 'old' : (t[1] && t[1] > NOW ? 'empty' : 'full'); }
+
+var BLOCKS = [
+  {h:979214,p:'C',tx:3412,fee:0.084,med:11,lo:2,hi:86,full:97,age:'just now'},
+  {h:979213,p:'A',tx:2871,fee:0.061,med:9,lo:1,hi:64,full:88,age:'10 min ago'},
+  {h:979212,p:'F',tx:4105,fee:0.127,med:21,lo:3,hi:140,full:99,age:'14 min ago'},
+  {h:979211,p:'B',tx:3019,fee:0.072,med:10,lo:2,hi:71,full:93,age:'29 min ago'},
+  {h:979210,p:'J',tx:2244,fee:0.038,med:3,lo:1,hi:40,full:64,age:'33 min ago'},
+  {h:979209,p:'D',tx:3688,fee:0.093,med:12,lo:2,hi:95,full:96,age:'46 min ago'},
+  {h:979208,p:'A',tx:4390,fee:0.148,med:28,lo:4,hi:180,full:99,age:'1 h ago'},
+  {h:979207,p:'M',tx:2603,fee:0.054,med:5,lo:1,hi:55,full:81,age:'1 h ago'},
+  {h:979206,p:'K',tx:3154,fee:0.069,med:8,lo:2,hi:70,full:94,age:'1 h ago'},
+  {h:979205,p:'G',tx:3870,fee:0.104,med:13,lo:2,hi:110,full:98,age:'1 h ago'},
+  {h:979204,p:'C',tx:2950,fee:0.066,med:9,lo:1,hi:62,full:90,age:'1 h ago'},
+  {h:979203,p:'A',tx:3320,fee:0.081,med:11,lo:2,hi:88,full:95,age:'2 h ago'},
+  {h:979202,p:'H',tx:2710,fee:0.049,med:6,lo:1,hi:44,full:78,age:'2 h ago'},
+  {h:979201,p:'N',tx:4012,fee:0.121,med:19,lo:3,hi:150,full:99,age:'2 h ago'},
+  {h:979200,p:'D',tx:3105,fee:0.071,med:10,lo:2,hi:73,full:93,age:'2 h ago'},
+  {h:979199,p:'F',tx:2488,fee:0.042,med:4,lo:1,hi:38,full:70,age:'2 h ago'},
+  {h:979198,p:'E',tx:3540,fee:0.090,med:12,lo:2,hi:96,full:96,age:'2 h ago'}
+];
+var HASH = {979214:'0000…3a7f2c', 979213:'0000…91be04'};
+
+/* hatch patterns: one per pool, one per parent role (Forks) */
+var PC = {prev:'#4f4f4f', par:'#e9a83d', act:'#e6e6e6', next:'#4c8df6'};
+(function(){
+  var d = '';
+  POOLS.forEach(function(p){ d += '<pattern id="h-'+p.id+'" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="'+p.c+'" fill-opacity=".14"/><rect width="1.7" height="5" fill="'+p.c+'" fill-opacity=".85"/></pattern>'; });
+  Object.keys(PC).forEach(function(k){ d += '<pattern id="hp-'+k+'" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="'+PC[k]+'" fill-opacity=".13"/><rect width="1.7" height="5" fill="'+PC[k]+'" fill-opacity=".9"/></pattern>'; });
+  d += '<pattern id="h-unc" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" fill="#1f1f1f"/><rect width="1.4" height="4" fill="#6a6a6a"/></pattern>';
+  document.getElementById('pdefs').innerHTML = d;
+})();
+
+/* ---------- popover ---------- */
+var pop = document.getElementById('pop'), TIPS = {};
+function tipHTML(o){
+  return '<div class="ph">' + (o.dot ? '<i class="pd" style="background:'+o.dot+';width:11px;height:11px"></i>' : (o.icon ? icon(o.icon) : '')) +
+    '<b>' + o.title + '</b>' + (o.act ? '<span class="act">' + icon(o.actIcon || 'open') + o.act + '</span>' : '') + '</div>' +
+    '<p>' + o.text + '</p>' + (o.meta ? '<div class="pm">' + o.meta.map(function(m){ return '<span>'+m+'</span>'; }).join('') + '</div>' : '');
+}
+TIPS.cov = function(){ return {icon:'eyeoff', title:'Coverage', text:'121 of the last 2,016 blocks were mined by pools whose templates we don\'t collect, so their template provider is unknown. They are the hatched squares.', meta:['121 blocks','6.0%','12 feeds collected']}; };
+TIPS.need = function(){ return {icon:'layers', title:'Fewest providers past 50%', text:'Ranked by blocks built, the three largest template providers together built 1,034 of the last 2,016 blocks. <span class="inf">Inferred</span> from identical transaction sets.', meta:['1,034 blocks','51.3%','blocks 977,199 – 979,214']}; };
+TIPS.blocktime = function(){ return {icon:'clock', title:'Block 979,214', text:'Arrived 9 m 41 s after 979,213 at our node.', meta:['Dec 8, 2026 · 14:02:11 PT']}; };
+TIPS.sharedprov = function(){ return {icon:'layers', title:'Template provider 2', text:'Pool C and Pool K received identical transaction sets for this height. Sharing a provider says nothing about who runs it.', meta:['Pool C','Pool K']}; };
+TIPS.fkcov = function(){ return {icon:'eyeoff', title:'What we can\'t see', text:'A fork shows only if a feed we collect builds on the other parent. Pools we don\'t collect mined 6.0% of recent blocks.', meta:['12 feeds']}; };
+var activeTip = null;
+SW.addEventListener('mousemove', function(e){
+  var t = e.target.closest ? e.target.closest('[data-tip]') : null;
+  if (!t || !SW.contains(t)) { pop.classList.remove('on'); activeTip = null; return; }
+  var key = t.getAttribute('data-tip');
+  if (key !== activeTip) {
+    var parts = key.split(':'), f = TIPS[parts[0]];
+    if (!f) return;
+    pop.innerHTML = tipHTML(f(parts[1], parts[2], parts[3]));
+    activeTip = key;
+  }
+  var R = SW.getBoundingClientRect(), x = e.clientX - R.left + 16, y = e.clientY - R.top + 18;
+  var w = pop.offsetWidth, h = pop.offsetHeight;
+  if (x + w > R.width - 8) x = e.clientX - R.left - w - 16;
+  if (e.clientY + 18 + h > window.innerHeight && y - h - 30 > 0) y = e.clientY - R.top - h - 14;
+  pop.style.left = Math.max(8, x) + 'px'; pop.style.top = y + 'px';
+  pop.classList.add('on');
+});
+SW.addEventListener('mouseleave', function(){ pop.classList.remove('on'); activeTip = null; });
+
+/* ---------- blocks strip (one component on every page) ---------- */
+function rgb(h){ var n = parseInt(h.slice(1),16); return [n>>16, n>>8&255, n&255]; }
+function hexc(a){ return '#' + a.map(function(v){ return Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,'0'); }).join(''); }
+function mix(a, b, k){ a = rgb(a); b = rgb(b); return hexc(a.map(function(v,i){ return v + (b[i]-v)*k; })); }
+// median fee rate -> face colour (teal at ~1 sat/vB, through blue, to violet at 25+ sat/vB)
+function feeCol(m){ var t = Math.min(1, Math.max(0, Math.log(m)/Math.log(25))); return t < .5 ? mix('#1c6a5f', '#2f5ea8', t*2) : mix('#2f5ea8', '#7444c4', (t-.5)*2); }
+/* the pool that mined a block (Pool M and Pool N are pools whose templates we don't collect) and the template provider that built it */
+var XPOOLS = {M:{id:'M', name:'Pool M', c:'#6a6a6a', unc:true}, N:{id:'N', name:'Pool N', c:'#6a6a6a', unc:true}};
+function poolOf(id){ return P[id] || XPOOLS[id]; }
+var POOLPROV = {A:0, F:0, J:0, C:1, K:1, B:2, E:2, D:3, G:4, H:5, I:6, L:7};
+function provOfPool(id){ return id in POOLPROV ? POOLPROV[id] : -1; }
+function provSwatch(k, big){ return k < 0 ? '<i class="pvq unk' + (big ? ' big' : '') + '"></i>' : '<i class="pvq' + (big ? ' big' : '') + '" style="background:' + provColor(k) + '"></i>'; }
+function provLine(id){
+  var k = provOfPool(id);
+  if (k < 0) return 'Template provider: unknown (no feed sent this transaction set; ' + poolOf(id).name + '\'s templates aren\'t collected).';
+  return 'Template provider: Provider ' + (k+1) + ' (<span class="inf">inferred</span>: identical transaction set from ' + PFEEDS[k].map(function(f){ return P[f].name; }).join(', ') + ').';
+}
+TIPS.blk = function(h){
+  var b = BLOCKS.filter(function(x){ return x.h == h; })[0], p = poolOf(b.p), k = provOfPool(b.p);
+  return {dot:p.c, title:'Block ' + fmt(b.h), act:'Open', text:'Mined by ' + p.name + '. ' + provLine(b.p) + '<br>' + fmt(b.tx) + ' transactions, ' + b.fee.toFixed(3) + ' BTC in fees plus the 3.125 BTC subsidy. Fee rate: median ' + b.med + ' sat/vB, range ' + b.lo + '–' + b.hi + ' (the band\'s tint).', meta:[b.age, k < 0 ? 'provider unknown' : 'P' + (k+1), fmt(b.tx) + ' tx', b.fee.toFixed(3) + ' BTC', b.med + ' sat/vB', b.full + '% full']};
+};
+TIPS.blkprov = function(id){ var k = provOfPool(id); return {icon:'layers', title:k < 0 ? 'Template provider unknown' : 'Template provider ' + (k+1), text:provLine(id), meta:k < 0 ? ['not collected'] : [pct(PROV[k] || 0) + ' of the last 2,016 blocks']}; };
+/* the block being mined: which feeds already build on the tip (live snapshot, or a simulated new block filling in) */
+var NEXT = {h:979215, sim:false, on:{}};
+function nextOn(id){ return NEXT.sim ? !!NEXT.on[id] : liveState(id) !== 'old'; }
+TIPS.next = function(){
+  var on = POOLS.filter(function(p){ return nextOn(p.id); }), off = POOLS.filter(function(p){ return !nextOn(p.id); });
+  return {icon:'cube', title:fmt(NEXT.h) + ' · being mined', text:on.length + ' of 12 feeds are building on ' + fmt(NEXT.h - 1) + '. Not yet switched: ' + (off.map(function(p){ return p.name; }).join(', ') || 'none') + '. Click to jump to the templates.', meta:[on.length + ' / 12 on tip', 'best ≤ 4,096 tx']};
+};
+function nextTileHTML(){
+  var on = POOLS.filter(function(p){ return nextOn(p.id); }).length;
+  return '<div class="blk next" data-tip="next" data-go="templates"><div class="h">' + fmt(NEXT.h) + '<small>being mined' + (NEXT.sim ? '' : ' · +' + fmtT(NOW/1000)) + '</small></div>' +
+    '<div class="tipdots">' + POOLS.map(function(p){ return '<i' + (nextOn(p.id) ? '' : ' class="no"') + ' style="background:'+p.c+';border-color:'+p.c+'"></i>'; }).join('') + '<em>' + on + '/12 on tip</em></div></div>';
+}
+function blockTileHTML(b, sel){
+  var c = feeCol(b.med), p = poolOf(b.p), k = provOfPool(b.p);
+  return '<div class="blk' + (b.h === sel ? ' sel' : '') + (k < 0 ? ' unk' : '') + '" data-tip="blk:'+b.h+'" data-h="'+b.h+'" data-go="block" style="--f:'+mix(c,'#1c1c1c',.35)+';--fa:'+mix(c,'#1f1f1f',.38)+';--fab:'+mix(c,'#ffffff',.28)+';--fbf:'+mix(c,'#1f1f1f',.42)+';--fbt:'+mix(c,'#ffffff',.32)+';--fbs:'+mix(c,'#000000',.5)+';--fc:'+mix(c,'#3a3a3a',.5)+';--full:'+b.full+'%;--pv:'+(k < 0 ? '#555' : provColor(k))+'">' +
+    '<div class="h">' + fmt(b.h) + '</div><div class="m2"><i class="pd' + (p.unc ? ' unc' : '') + '" style="background:'+p.c+'"></i>' + b.age.replace(' ago','').replace('just now','now') +
+    '<span class="pvm">' + provSwatch(k) + (k < 0 ? '<b class="q">n/c</b>' : '<b>P' + (k+1) + '</b>') + '</span></div></div>';
+}
+function strip(el, sel){ el.innerHTML = nextTileHTML() + '<span class="stripsep"></span>' + BLOCKS.map(function(b){ return blockTileHTML(b, sel); }).join(''); }
+function stripSel(el){ return el.getAttribute('data-strip') === 'block' ? 979214 : null; }
+/* a new block: the strip re-renders, the old tiles glide right (FLIP) and the new tip slides in with a brief highlight */
+function simulateBlock(){
+  var rng2 = rng(NEXT.h), pick = POOLS[Math.floor(rng2()*POOLS.length)].id, med = 4 + Math.floor(rng2()*20);
+  BLOCKS.forEach(function(b){ if (b.age === 'just now') b.age = '1 min ago'; });
+  BLOCKS.unshift({h:NEXT.h, p:pick, tx:2400 + Math.floor(rng2()*1800), fee:+(0.04 + rng2()*0.09).toFixed(3), med:med, lo:1 + Math.floor(rng2()*3), hi:med*7, full:80 + Math.floor(rng2()*19), age:'just now'});
+  NEXT.h += 1; NEXT.sim = true; NEXT.on = {};
+  $$('[data-strip]').forEach(function(el){
+    var before = {}; $$('.blk[data-h]', el).forEach(function(t){ before[t.getAttribute('data-h')] = t.getBoundingClientRect().left; });
+    strip(el, stripSel(el));
+    $$('.blk[data-h]', el).forEach(function(t){
+      var h = t.getAttribute('data-h');
+      if (h in before) { var dx = before[h] - t.getBoundingClientRect().left; if (dx) { t.style.transform = 'translateX(' + dx + 'px)'; t.style.transition = 'none'; requestAnimationFrame(function(){ requestAnimationFrame(function(){ t.style.transition = 'transform .5s cubic-bezier(.2,.8,.2,1)'; t.style.transform = ''; }); }); } }
+      else { t.classList.add('arrive', 'glow'); setTimeout(function(){ t.classList.add('fade'); }, 900); setTimeout(function(){ t.classList.remove('arrive', 'glow', 'fade'); }, 2400); }
+    });
+    el.scrollLeft = 0;
+  });
+  // feeds switch to the new tip one by one, as their first templates arrive
+  POOLS.slice().sort(function(a, b){ return LT[a.id][0] - LT[b.id][0]; }).forEach(function(p, i){
+    setTimeout(function(){ NEXT.on[p.id] = true; $$('[data-strip]').forEach(function(el){ var n = $('.blk.next', el); if (n) n.outerHTML = nextTileHTML(); }); }, 500 + LT[p.id][0] * 1.4);
+  });
+}
+/* the connection dot: streaming, paused or reconnecting */
+TIPS.conn = function(){ var st = $('#conn').getAttribute('data-state'); return {icon:'feed', title:st === 'live' ? 'Streaming templates from 12 feeds' : st === 'paused' ? 'Paused' : 'Reconnecting…', text:st === 'live' ? 'New templates appear in the table as they arrive.' : st === 'paused' ? 'The table is frozen; templates keep arriving in the background.' : 'The connection dropped; the table resumes when it is back.', meta:[]}; };
+function setConn(st){ var c = $('#conn'); c.setAttribute('data-state', st); c.setAttribute('aria-label', st === 'live' ? 'Streaming templates from 12 feeds' : st === 'paused' ? 'Paused' : 'Reconnecting…'); }
+
+/* ---------- time to first template (one component: New home, Home, Block) ---------- */
+var TLO = 60, THI = 6000;
+function tX(ms){ return Math.min(100, Math.max(0, (Math.log10(ms) - Math.log10(TLO)) / (Math.log10(THI) - Math.log10(TLO)) * 100)); }
+TIPS.ttf = function(id, mode){
+  var p = P[id], live = mode !== 'block', t = (live ? LT : BT)[id], after = live ? '979,214' : '979,213';
+  if (live && t[0] > NOW) return {dot:p.c, title:p.name + ' · still on 979,213', text:'No template for the new height yet, ' + fmtT(NOW/1000) + ' after block ' + after + '. Its miners are still working on the block before.', meta:['now +' + fmtT(NOW/1000)]};
+  if (t[1] && live && t[1] > NOW) return {dot:p.c, title:p.name, text:'First template after ' + after + ' was empty (coinbase only); none with transactions yet. <span class="inf">Inferred:</span> mining on the new block before validating it.', meta:['empty +' + fmtT(t[0]/1000), 'now +' + fmtT(NOW/1000)]};
+  if (t[1]) return {dot:p.c, title:p.name, text:'First template after ' + after + ' was empty (coinbase only); the first with transactions came ' + fmtT((t[1]-t[0])/1000) + ' later. <span class="inf">Inferred:</span> mining before validating.', meta:['empty +' + fmtT(t[0]/1000), 'with transactions +' + fmtT(t[1]/1000)]};
+  return {dot:p.c, title:p.name, text:'Its first template after ' + after + ' already carried transactions.', meta:['+' + fmtT(t[0]/1000), txbT(SETS[p.set].b)]};
+};
+function ttf(el){
+  var mode = el.getAttribute('data-ttf'), live = mode !== 'block', compact = mode === 'live-compact', T = live ? LT : BT, now = live ? NOW : null;
+  var ticks = [100, 300, 1000, 3000], tickLab = {100:'100 ms', 300:'300 ms', 1000:'1 s', 3000:'3 s'};
+  var rows = POOLS.slice().sort(function(a,b){ return T[a.id][0] - T[b.id][0]; });
+  var gl = ticks.map(function(v){ return '<i class="gl" style="left:'+tX(v)+'%"></i>'; }).join('');
+  var h = '<div class="tf' + (compact ? ' compact' : '') + '">' + rows.map(function(p){
+    var f = T[p.id][0], u = T[p.id][1], tr = gl, v;
+    if (now !== null && f > now) {
+      tr += '<span class="wait" style="width:'+tX(now)+'%"></span>';
+      v = '<span class="v pend">' + (compact ? 'not yet' : 'no template yet') + '</span>';
+    } else {
+      tr += '<span class="base" style="width:'+tX(f)+'%;background:'+p.c+'40"></span>';
+      if (u) {
+        var end = now !== null && u > now ? now : u;
+        tr += '<span class="gap" style="left:'+tX(f)+'%;width:'+(tX(end)-tX(f))+'%;background:repeating-linear-gradient(135deg,'+p.c+' 0 1.6px,'+p.c+'22 1.6px 4.2px);box-shadow:inset 0 0 0 1px '+p.c+'77"></span>';
+        tr += '<span class="mk e" style="left:'+tX(f)+'%;border-color:'+p.c+'"></span>';
+        if (end === u) tr += '<span class="mk" style="left:'+tX(u)+'%;background:'+p.c+'"></span>';
+      } else tr += '<span class="mk" style="left:'+tX(f)+'%;background:'+p.c+'"></span>';
+      v = '<span class="v">' + fmtT(f/1000) + (u && !compact ? ' <small>→ ' + (now !== null && u > now ? '…' : fmtT(u/1000)) + '</small>' : '') + '</span>';
+    }
+    if (now !== null) tr += '<i class="nowl" style="left:'+tX(now)+'%"></i>';
+    return '<span class="pp lab" data-tip="ttf:'+p.id+':'+mode+'"><i class="pd" style="background:'+p.c+'"></i>' + (compact ? p.id : p.name) + '</span><div class="trk" data-tip="ttf:'+p.id+':'+mode+'">' + tr + '</div>' + v;
+  }).join('') + '</div>';
+  var lab = ticks.filter(function(v){ return now === null || Math.abs(tX(v) - tX(now)) > 9; }).map(function(v){ return '<span style="left:'+tX(v)+'%">'+tickLab[v]+'</span>'; }).join('');
+  if (now !== null) lab += '<span class="now" style="left:'+tX(now)+'%">' + (compact ? 'now' : 'now +' + fmtT(now/1000)) + '</span>';
+  h += '<div class="tfax' + (compact ? ' compact' : '') + '"><span></span><div class="ticks">' + lab + '</div><span></span></div>';
+  el.innerHTML = h;
+}
+$$('[data-ttf]').forEach(ttf);
+$$('[data-ttfleg]').forEach(function(el){
+  var live = !!el.parentNode.parentNode.querySelector('[data-ttf^="live"]') || !!el.parentNode.querySelector('[data-ttf^="live"]');
+  el.innerHTML = '<span><i class="mkleg" style="border:2.5px solid #bdbdbd"></i>Empty</span><span><i class="sx hatch"></i>Until one with transactions</span><span><i class="mkleg" style="background:#d6d6d6"></i>With transactions</span>' +
+    (live ? '<span><i style="width:2px;height:14px;background:var(--blue);display:inline-block"></i>Now</span>' : '') + '<span class="dim">log time</span>';
+});
+
+/* ---------- templates: plain objects, one row renderer (Home and Block) ---------- */
+TIPS.txb = function(b){ b = +b; return {icon:'list', title:'≤ ' + fmt(Math.pow(2,b)) + ' transactions', text:b + ' merkle branches: ' + fmt(Math.pow(2,b-1)+1) + '–' + fmt(Math.pow(2,b)) + ' transactions (coinbase included); the exact count isn\'t in the template.', meta:[b + ' merkle branches']}; };
+function mkLabeler(){ var m = {}, n = 0; return function(id){ if (!(id in m)) m[id] = n++; return m[id]; }; }
+function setInfo(id){ if (id < 100) return SETS[id % 20] || SETS[1]; var r = rng(id*131); return {b:12, fee:+(0.05 + (SET_T[id]||0)/581000*0.034 + r()*0.006).toFixed(4), rate:+(9 + r()*4).toFixed(1)}; }
+var SET_T = {};
+/* a set's colour is hashed from its merkle branches (as the live site colours merkle branches), so it is stable across pages and over time */
+var BRANCH_CACHE = {};
+function branchList(set, b){ var k = set + ':' + b; if (BRANCH_CACHE[k]) return BRANCH_CACHE[k]; var out = []; for (var i = 0; i < b; i++) { var r = rng(set*7919 + i*104729 + 17), h = ''; for (var j = 0; j < 64; j++) h += '0123456789abcdef'[Math.floor(r()*16)]; out.push(h); } return (BRANCH_CACHE[k] = out); }
+function hashStr(str){ var h = 5381; for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return h >>> 0; }
+function setColor(set){ var s = setInfo(set), h = hashStr(branchList(set, s.b).join('')); return 'hsl(' + (h % 360) + ',62%,' + (56 + (h >>> 9) % 18) + '%)'; }
+var SAMES = {home:{}, block:{}};
+function swHTML(t, ctx, lg){
+  if (t.old) return '<span class="setbar none' + (lg ? ' lg' : '') + '" data-tip="swold"></span>';
+  if (t.empty) return '<span class="setbar empty' + (lg ? ' lg' : '') + '" data-tip="swempty"></span>';
+  return '<span class="setbar' + (lg ? ' lg' : '') + '" data-set="'+t.set+'" data-tip="sw:'+t.set+':'+(ctx||'home')+'" style="background:'+setColor(t.set)+'"></span>';
+}
+TIPS.sw = function(id, ctx){
+  id = +id; var s = setInfo(id), pools = (SAMES[ctx] || {})[id] || [];
+  return {icon:'layers', title:'Transaction set', text:(pools.length ? 'Received by ' + pools.map(function(x){ return '<span class="pp"><i class="pd" style="background:'+P[x].c+'"></i>' + P[x].name + '</span>'; }).join(', ') + '. ' : '') + s.b + ' merkle branches: ≤ ' + fmt(Math.pow(2, s.b)) + ' transactions (coinbase included). Same colour, same set; hovering highlights every row with it.', meta:['<span class="mono">' + branchList(id, s.b)[0].slice(0, 16) + '…</span>', 'first branch']};
+};
+TIPS.swempty = function(){ return {icon:'square', title:'Empty template', text:'Coinbase only: no transaction set to compare. <span class="inf">Inferred:</span> mining before validating the new block.', meta:['0 merkle branches']}; };
+TIPS.swold = function(){ return {icon:'clock', title:'Previous height', text:'This feed is still on 979,213, so its set is for another height and isn\'t compared.', meta:[]}; };
+function verOf(id){ return (id < 'G' ? '2000' : '2fff') + (id.charCodeAt(0) % 3 ? 'e000' : '0000'); }
+function fillSet(t){ if (t.empty) { t.fee = 0; t.b = 0; return t; } var s = setInfo(t.set); t.fee = s.fee; t.b = s.b; t.rate = s.rate; t.firstTx = ((t.set*7919 + 4099) % 65536).toString(16).padStart(4,'0'); return t; }
+function liveTpl(p){
+  var st = liveState(p.id), L = LT[p.id], t = {id:p.id, h:979215, par:HASH[979214], parOld:false, clean:true, ver:verOf(p.id), script:'/' + p.name + '/', ntime:(0x6939b2c1 + p.blocks % 37).toString(16)};
+  if (st === 'old') { t.h = 979214; t.par = HASH[979213]; t.parOld = true; t.old = true; t.set = p.set + 20; t.clean = false; t.recvMs = -1; t.recv = '−' + (2 + (p.blocks * 0.37) % 9).toFixed(1) + ' s'; }
+  else if (st === 'empty') { t.empty = true; t.recvMs = L[0]; t.recv = '+' + fmtT(L[0]/1000); }
+  else { t.set = p.set; t.recvMs = L[1] || L[0]; t.recv = '+' + fmtT(t.recvMs/1000); t.clean = !L[1]; }
+  return fillSet(t);
+}
+var TPL = [];
+function rowHTML(t, o){
+  var p = P[t.id], c = o.chg || {}; t._ctx = o.ctx; var k = TPL.push(t) - 1;
+  function td(key, html, extra){ return '<td' + (c[key] ? ' class="chg"' : '') + (extra || '') + '>' + html + '</td>'; }
+  var hx = t.h.toString(16), le = (hx.length % 2 ? '0'+hx : hx).match(/../g).reverse().join('');
+  return '<tr class="r' + (t.old ? ' old' : '') + '" data-pool="'+t.id+'" data-set="'+(t.empty || t.old ? '' : t.set)+'" data-tip="tpl:'+k+'">' +
+    '<td><span class="pp"><i class="pd" style="background:'+p.c+'"></i>' + p.name + '</span></td>' +
+    (o.share ? '<td><span class="share"><i><b style="width:'+(p.blocks/234*100)+'%"></b></i><span class="num">' + pct(p.blocks) + '</span></span></td>' : '') +
+    '<td class="num">' + fmt(t.h) + '</td>' +
+    td('par', '<span class="par ' + (t.parOld ? 'prev' : 'tip') + '"><i class="o"></i><span class="mono">' + t.par + '</span></span>') +
+    td('script', '<span class="mono"><span class="dim">03' + le + '…</span> ' + t.script + '</span>') +
+    td('out', '<span class="num">' + (3.125 + t.fee).toFixed(4) + '</span>') +
+    td('clean', t.clean ? '<span style="color:var(--green)">' + icon('check') + '</span>' : '<span class="dim">–</span>') +
+    td('set', '<span class="setcell">' + swHTML(t, o.ctx) + (t.empty ? '<span class="dim">coinbase only</span>' : txb(t.b)) + '</span>') +
+    td('first', t.empty ? '<span class="dim">none</span>' : '<span class="mono dim">' + t.firstTx + '…</span> <span class="num">' + t.rate.toFixed(1) + '</span> <span class="dim">sat/vB</span>') +
+    td('ver', '<span class="mono dim">' + t.ver + '</span>') +
+    '<td class="mono dim">17023a15</td>' +
+    '<td class="mono dim">' + t.ntime + '</td>' +
+    '<td class="num" style="text-align:right">' + t.recv + '</td></tr>';
+}
+function thead(share){ return '<tr><th>Pool</th>' + (share ? '<th>Share · 2,016 blocks</th>' : '') + '<th>Height</th><th>Parent</th><th>Coinbase script</th><th>Output BTC</th><th>Clean</th><th>Transaction set</th><th>First tx · fee rate</th><th>Version</th><th>nBits</th><th>nTime</th><th style="text-align:right">Received</th></tr>'; }
+TIPS.tpl = function(k){
+  var t = TPL[+k], p = P[t.id], same = ((SAMES[t._ctx] || {})[t.set] || []).filter(function(id){ return id !== t.id; });
+  if (t.old) return {dot:p.c, title:p.name + ' · on 979,213', act:'Details', text:'No template on the new tip yet at this moment. Its first one arrives ' + fmtT(LT[t.id][0]/1000) + ' after the block.', meta:['now +' + fmtT(NOW/1000), 'share ' + pct(p.blocks)]};
+  if (t.empty) return {dot:p.c, title:p.name + ' · empty template', act:'Details', text:'Only the coinbase. <span class="inf">Inferred:</span> the pool mines on the new block before validating it.', meta:[t.recv, '0 merkle branches']};
+  return {dot:p.c, title:p.name + ' · template', act:'Details', text:'Builds on ' + (t.h === 979215 ? '979,214' : '979,213') + '. Same transaction set as ' + (same.map(function(id){ return P[id].name; }).join(', ') || 'no other feed in this view') + '.', meta:[t.recv, txbT(t.b), (3.125 + t.fee).toFixed(4) + ' BTC out']};
+};
+function indexSame(list, ctx){ var M = SAMES[ctx] = {}; list.forEach(function(t){ if (t.empty || t.old) return; var a = M[t.set] = M[t.set] || []; if (a.indexOf(t.id) < 0) a.push(t.id); }); }
+/* live set order for the Set sort: most shared set first */
+var LIVELAB = mkLabeler();
+POOLS.filter(function(p){ return liveState(p.id) === 'full'; }).map(function(p){ return p.set; })
+  .filter(function(v, i, a){ return a.indexOf(v) === i; })
+  .sort(function(a, b){ function n(s){ return POOLS.filter(function(p){ return p.set === s && liveState(p.id) === 'full'; }).length; } return n(b) - n(a) || a - b; })
+  .forEach(LIVELAB);
+
+var SORT = 'share', selPool = 'C';
+function renderHomeTable(){
+  if ($('#detail') && $('#detail').closest('#tbl-home')) detachTpl();
+  var list = POOLS.map(liveTpl);
+  indexSame(list, 'home');
+  list.sort(function(a,b){ var pa = P[a.id], pb = P[b.id]; return SORT === 'share' ? pb.blocks - pa.blocks : SORT === 'recv' ? a.recvMs - b.recvMs : SORT === 'set' ? ((a.empty||a.old) - (b.empty||b.old) || LIVELAB(a.set) - LIVELAB(b.set) || pb.blocks - pa.blocks) : a.id < b.id ? -1 : 1; });
+  $('#tbl-home').innerHTML = '<thead>' + thead(true) + '</thead><tbody>' + list.map(function(t){ return rowHTML(t, {share:true, ctx:'home'}); }).join('') + '</tbody>';
+  var tr = $('#tbl-home tr[data-pool="'+selPool+'"]'); if (tr) tr.classList.add('sel');
+}
+renderHomeTable();
+
+/* block 979,214: first per pool, last per pool, or every template */
+var ALLT = (function(){
+  var groups = [['A','F','J'],['C','K'],['B','E'],['D'],['G'],['H'],['I'],['L']], out = [], sid = 100, r = rng(2140);
+  groups.forEach(function(g){
+    var t0 = Math.min.apply(0, g.map(function(id){ return BT[id][1] || BT[id][0]; })), evs = [{t:t0, set:sid++}], t = t0;
+    SET_T[evs[0].set] = t0;
+    while (true) { t += 21000 + r()*27000; if (t > 576000) break; var ns = r() < .64; evs.push({t:t, set: ns ? sid++ : evs[evs.length-1].set}); if (ns) SET_T[sid-1] = t; }
+    g.forEach(function(id, k){
+      var f = BT[id][0], u = BT[id][1], off = k*70 + Math.floor(r()*60);
+      function mk(tm, set, empty, clean){ return fillSet({id:id, h:979214, par:HASH[979213], parOld:false, script:(id === 'G' && tm > 300000) ? '/Pool G/m2/' : '/' + P[id].name + '/', set:set, empty:empty, clean:clean, ver:verOf(id), ntime:(0x6939b2c1 + Math.floor(tm/1000)).toString(16), recvMs:tm, recv:'+' + fmtT(tm/1000)}); }
+      if (u) out.push(mk(f, null, true, true));
+      evs.forEach(function(ev, ei){ var tm = ei === 0 ? (u || f) : ev.t + off; out.push(mk(tm, ev.set, false, ei === 0 && !u)); });
+    });
+  });
+  return out;
+})();
+function firstTpl(p){ return ALLT.filter(function(t){ return t.id === p.id; }).sort(function(a,b){ return a.recvMs - b.recvMs; })[0]; }
+function lastTpl(p){ var a = ALLT.filter(function(t){ return t.id === p.id; }).sort(function(a,b){ return a.recvMs - b.recvMs; }); return a[a.length-1]; }
+var BLK = {mode:'first', sort:'asc', pools:{}};
+POOLS.forEach(function(p){ BLK.pools[p.id] = true; });
+function renderBlockTable(){
+  var list = BLK.mode === 'all' ? ALLT.slice() : POOLS.map(BLK.mode === 'first' ? firstTpl : lastTpl);
+  var chg = new Map();
+  if (BLK.mode === 'all') {
+    var prev = {};
+    ALLT.slice().sort(function(a,b){ return a.recvMs - b.recvMs; }).forEach(function(t){
+      var q = prev[t.id], c = {};
+      if (q) { if (q.par !== t.par) c.par = 1; if (q.script !== t.script) c.script = 1; if (q.fee !== t.fee) c.out = 1; if (q.clean !== t.clean) c.clean = 1; if (q.empty !== t.empty || q.set !== t.set) { c.set = 1; c.first = 1; } if (q.ver !== t.ver) c.ver = 1; }
+      chg.set(t, c); prev[t.id] = t;
+    });
+  }
+  list = list.filter(function(t){ return BLK.pools[t.id]; }).sort(function(a,b){ return BLK.sort === 'asc' ? a.recvMs - b.recvMs : b.recvMs - a.recvMs; });
+  indexSame(list, 'block');
+  $('#tbl-block').innerHTML = '<thead>' + thead(false) + '</thead><tbody>' + list.map(function(t){ return rowHTML(t, {ctx:'block', chg:chg.get(t)}); }).join('') + '</tbody>';
+  $('#tbl-block').parentNode.classList.toggle('scroll', list.length > 14);
+  $('#blk-tsub').textContent = BLK.mode === 'first' ? 'first per pool, after 979,213' : BLK.mode === 'last' ? 'last per pool before the block' : 'every template · tinted cells changed from that pool\'s previous template';
+  $('#blkcount').textContent = list.length + ' template' + (list.length === 1 ? '' : 's');
+  $('#blkpools').innerHTML = '<button class="pchip" data-pool="*">' + (POOLS.every(function(p){ return BLK.pools[p.id]; }) ? 'None' : 'All pools') + '</button>' + POOLS.map(function(p){ return '<button class="pchip' + (BLK.pools[p.id] ? '' : ' off') + '" data-pool="'+p.id+'"><i class="pd" style="background:'+p.c+'"></i>' + p.id + '</button>'; }).join('');
+}
+renderBlockTable();
+$$('#blkseg button').forEach(function(b){ b.addEventListener('click', function(){ $$('#blkseg button').forEach(function(x){ x.classList.toggle('on', x === b); }); BLK.mode = b.getAttribute('data-v'); renderBlockTable(); }); });
+$$('#blksort button').forEach(function(b){ b.addEventListener('click', function(){ $$('#blksort button').forEach(function(x){ x.classList.toggle('on', x === b); }); BLK.sort = b.getAttribute('data-v'); renderBlockTable(); }); });
+$('#blkpools').addEventListener('click', function(e){
+  var c = e.target.closest('.pchip'); if (!c) return;
+  var id = c.getAttribute('data-pool');
+  if (id === '*') { var all = POOLS.every(function(p){ return BLK.pools[p.id]; }); POOLS.forEach(function(p){ BLK.pools[p.id] = !all; }); }
+  else BLK.pools[id] = !BLK.pools[id];
+  renderBlockTable();
+});
+/* hovering a set swatch highlights every row with the same set */
+SW.addEventListener('mouseover', function(e){
+  var s = e.target.closest && e.target.closest('.tbl .setbar[data-set]');
+  $$('.tbl tr.same').forEach(function(x){ x.classList.remove('same'); });
+  if (!s) return;
+  var tb = s.closest('tbody'), id = s.getAttribute('data-set');
+  $$('tr[data-set="'+id+'"]', tb).forEach(function(x){ x.classList.add('same'); });
+});
+
+/* ---------- empty templates first (Block findings): per-pool bars ---------- */
+TIPS.ef = function(id){ var t = BT[id], n = ALLT.filter(function(x){ return x.id === id && x.empty; }).length; return {dot:P[id].c, title:P[id].name + ' · empty for ' + fmtT((t[1]-t[0])/1000), text:'First template ' + fmtT(t[0]/1000) + ' after 979,213 was empty (coinbase only); the first with transactions came at +' + fmtT(t[1]/1000) + '. <span class="inf">Inferred:</span> mining before validating.', meta:['empty +' + fmtT(t[0]/1000), 'with transactions +' + fmtT(t[1]/1000), n + ' empty template' + (n > 1 ? 's' : '')]}; };
+(function(){
+  var ids = POOLS.filter(function(p){ return BT[p.id][1]; }).sort(function(a,b){ return BT[a.id][0] - BT[b.id][0]; }), max = 5000;
+  function X(ms){ return ms / max * 100; }
+  var gl = [1000,2000,3000,4000].map(function(v){ return '<i class="gl" style="left:'+X(v)+'%"></i>'; }).join('');
+  var h = '<div class="tf compact" style="grid-template-columns:64px minmax(0,1fr) 58px">' + ids.map(function(p){
+    var f = BT[p.id][0], u = BT[p.id][1];
+    return '<span class="pp lab" data-tip="ef:'+p.id+'"><i class="pd" style="background:'+p.c+'"></i>' + p.id + '</span><div class="trk" data-tip="ef:'+p.id+'">' + gl +
+      '<span class="base" style="width:'+X(f)+'%;background:'+p.c+'40"></span>' +
+      '<span class="gap" style="left:'+X(f)+'%;width:'+(X(u)-X(f))+'%;background:repeating-linear-gradient(135deg,'+p.c+' 0 1.6px,'+p.c+'22 1.6px 4.2px);box-shadow:inset 0 0 0 1px '+p.c+'77"></span>' +
+      '<span class="mk e" style="left:'+X(f)+'%;border-color:'+p.c+'"></span><span class="mk" style="left:'+X(u)+'%;background:'+p.c+'"></span></div>' +
+      '<span class="v">' + fmtS((u-f)/1000) + '</span>';
+  }).join('') + '</div><div class="tfax compact" style="grid-template-columns:64px minmax(0,1fr) 58px"><span></span><div class="ticks">' + [0,1000,2000,3000,4000,5000].map(function(v){ return '<span style="left:'+X(v)+'%;' + (v === 0 ? 'transform:none' : v === 5000 ? 'transform:translateX(-100%)' : '') + '">' + v/1000 + ' s</span>'; }).join('') + '</div><span style="text-align:right">empty for</span></div>';
+  $('#c-empty').innerHTML = h;
+})();
+
+/* ---------- detail panel (home) ---------- */
+function detail(id){
+  var p = P[id], st = liveState(id), t = liveTpl(p), same = POOLS.filter(function(q){ return q.set === p.set && q !== p && liveState(q.id) === 'full'; });
+  var head = '<div class="chead"><div class="l"><i class="pd" style="background:'+p.c+';width:12px;height:12px"></i><h2>' + p.name + '</h2><span class="sub">' + (st === 'old' ? 'still on 979,213' : st === 'empty' ? 'empty template' : 'latest template') + '</span></div></div>';
+  if (st !== 'full') {
+    $('#detail').innerHTML = head +
+      '<div class="stats"><div class="stat"><div class="k">Transactions</div><div class="v">' + (st === 'old' ? '–' : '1') + '</div></div><div class="stat"><div class="k">Output</div><div class="v">3.125<small>BTC</small></div></div><div class="stat"><div class="k">Share</div><div class="v">' + pct(p.blocks) + '</div></div></div>' +
+      '<div class="note"><i class="ic"><svg viewBox="0 0 16 16">' + IC.info + '</svg></i>' + (st === 'old' ? 'No template for 979,215 yet; first one at +' + fmtT(LT[id][0]/1000) + '.' : 'Coinbase only; transactions follow at +' + fmtT(LT[id][1]/1000) + '.') + '</div>';
+    return;
+  }
+  $('#detail').innerHTML = head +
+    '<div class="stats"><div class="stat"><div class="k">Transactions</div><div class="v"><span class="txb" data-tip="txb:'+t.b+'" style="color:inherit">≤ ' + fmt(Math.pow(2,t.b)) + '</span></div></div><div class="stat" data-tip="feeinf"><div class="k">Fees</div><div class="v">' + t.fee.toFixed(3) + '<small>BTC</small></div></div><div class="stat"><div class="k">Share</div><div class="v">' + pct(p.blocks) + '</div></div></div>' +
+    '<div style="margin-top:22px;display:flex;align-items:center;gap:14px;flex-wrap:wrap">' + swHTML(t, 'home', true) + '<span class="muted">' + (same.length ? 'same set as ' + same.map(function(q){ return '<span class="pp" style="color:var(--text2)"><i class="pd" style="background:'+q.c+'"></i>' + q.name + '</span>'; }).join(' ') : 'no other feed has this set') + '</span></div>' +
+    '<div class="rows" style="margin-top:20px">' +
+      '<div class="row open" data-toggle="c-out"><div class="t">Coinbase outputs</div><span class="m">3</span>' + icon('chev','chev') + '</div>' +
+      '<div class="code" id="c-out"><span class="k">0</span>  payout           ' + (3.125 + t.fee).toFixed(8) + ' BTC\n<span class="k">1</span>  OP_RETURN aa21a9ed…  witness commitment\n<span class="k">2</span>  OP_RETURN 52534b42…  merge-mining</div>' +
+      '<div class="row" data-toggle="c-mm"><div class="t">Merge-mining commitments</div><span class="m">2 chains</span>' + icon('chev','chev') + '</div>' +
+      '<div class="code off" id="c-mm"><span class="k">aux</span>  fabe6d6d 4f1c…e2a0  size 1\n<span class="k">rsk</span>  52534b424c4f434b3a 9d03…77b1</div>' +
+      '<div class="row" data-toggle="c-hd"><div class="t">Header fields</div><span class="m">version · nBits · nTime</span>' + icon('chev','chev') + '</div>' +
+      '<div class="code off" id="c-hd"><span class="k">version</span>  ' + t.ver + '\n<span class="k">nBits</span>    17023a15\n<span class="k">nTime</span>    ' + t.ntime + '</div>' +
+      '<div class="row" data-toggle="c-mk"><div class="t">Merkle branches</div><span class="m">' + t.b + ' hashes</span>' + icon('chev','chev') + '</div>' +
+      '<div class="code off" id="c-mk">' + branchList(t.set, t.b).map(function(h, i){ return '<span class="k">' + String(i).padStart(2,'0') + '</span>  ' + h.slice(0, 16) + '…' + h.slice(-4); }).join('\n') + '</div>' +
+    '</div>';
+}
+TIPS.feeinf = function(){ return {icon:'coin', title:'Fees from the coinbase', text:'The coinbase output minus the 3.125 BTC subsidy: what this template would collect in fees.', meta:[]}; };
+detail(selPool);
+var paused = false;
+$('#pausebtn').addEventListener('click', function(){ paused = !paused; this.innerHTML = paused ? icon('play') + 'Resume' : icon('pause') + 'Pause'; setConn(paused ? 'paused' : 'live'); });
+$$('#sortseg button').forEach(function(b){ b.addEventListener('click', function(){ $$('#sortseg button').forEach(function(x){ x.classList.toggle('on', x === b); }); SORT = b.getAttribute('data-s'); detachTpl(); renderHomeTable(); homeBlowout(); }); });
+setInterval(function(){
+  if (paused || !$('#p-home').classList.contains('on')) return;
+  var rows = $$('#tbl-home tr.r:not(.old)'), r = rows[Math.floor(Math.random()*rows.length)];
+  if (!r) return;
+  r.classList.remove('flash'); void r.offsetWidth; r.classList.add('flash');
+}, 1300);
+
+
+/* ---------- template providers: per-epoch block share (Home card and the Template providers page) ---------- */
+var PROV = [431,339,264,171,147,115,85,73,58,48,38,30,22,18,14,11,9,7,6,4,3,2]; // last 2,016 blocks: 22 providers; + 121 blocks from pools we don't collect = 2,016
+var UNC = 121;
+// providers get a fixed, calm palette (muted, low saturation: unlike pool colours and the hash-coloured set bars); the rest are grey
+var PVCOL = ['#b9a777','#7f97b8','#8aab84','#b38a9e','#7eaaa5','#9a8fbb'];
+var PV_OTHER = '#4a4a4a';
+var PFEEDS = {0:['A','F','J'],1:['C','K'],2:['B','E'],3:['D'],4:['G'],5:['H'],6:['I'],7:['L']};
+var SMALLP = ['D','G','H','I','L','A','C','B','E','K','J','F','D','G'];
+function provColor(i){ return i < PVCOL.length ? PVCOL[i] : PV_OTHER; }
+TIPS.provinf = function(){ return {icon:'info', title:'Inferred', text:'A template provider is inferred from identical transaction sets across feeds within an epoch. Its name is a label, not who runs it.', meta:['see methodology']}; };
+TIPS.prov = function(i){
+  i = +i;
+  if (i < 0) return {icon:'eyeoff', title:'Pools we don\'t collect', text:'121 blocks were mined by pools whose templates we don\'t receive, so we can\'t say who built them.', meta:['121 blocks','6.0%','coverage gap']};
+  if (i >= 3) return {icon:'layers', title:'19 other template providers', text:'Each built 8.5% of the last 2,016 blocks or less. <span class="inf">Inferred</span> from identical transaction sets.', meta:[fmt(PROV.slice(3).reduce(function(a,b){ return a+b; }, 0)) + ' blocks', pct(PROV.slice(3).reduce(function(a,b){ return a+b; }, 0))]};
+  var cum = PROV.slice(0, i+1).reduce(function(a,b){ return a+b; }, 0);
+  var feeds = PFEEDS[i].map(function(id){ return '<span class="pp"><i class="pd" style="background:'+P[id].c+'"></i>'+P[id].name+'</span>'; }).join(', ');
+  return {icon:'layers', title:'Template provider ' + (i+1), text:'Feeds receiving its transaction sets: ' + feeds + '. <span class="inf">Inferred</span> from identical transaction sets; who runs it is not known.', meta:[fmt(PROV[i]) + ' blocks', pct(PROV[i]), 'top ' + (i+1) + ': ' + pct(cum)]};
+};
+/* epochs 446..485: blocks per provider 1..8, then the 14 smaller providers together, then blocks from pools we don't collect */
+var EPOCHS = (function(){
+  var out = [], r = rng(486);
+  for (var ep = 446; ep <= 485; ep++) {
+    var t = (ep - 446) / 39, n = ep === 485 ? 1455 : 2016, w;
+    if (ep === 485) w = [431,339,264,171,147,115,85,73, 270, 121].map(function(v){ return v / 2016; });
+    else {
+      w = [.150 + .062*t, .205 - .035*t, .095 + .036*t, .105 - .02*t, .085 - .005*t, .07 - .012*t, .06, .05];
+      w = w.map(function(v){ return Math.max(.01, v + (r() - .5) * .014); });
+      var unc = .10 - .04*t + (r() - .5) * .01, used = w.reduce(function(a,b){ return a+b; }, 0) + unc;
+      w.push(1 - used); w.push(unc);
+    }
+    var cnt = w.map(function(v){ return Math.round(v * n); }), diff = n - cnt.reduce(function(a,b){ return a+b; }, 0);
+    cnt[8] += diff;
+    var sorted = cnt.slice(0, 8).sort(function(a,b){ return b - a; }), acc = 0, need = 0;
+    for (var i = 0; i < sorted.length; i++) { acc += sorted[i]; if (acc > n/2) { need = i + 1; break; } }
+    if (!need) need = 9;
+    out.push({ep:ep, first:ep*2016, n:n, complete:ep < 485, cnt:cnt, need:need});
+  }
+  return out;
+})();
+var PV_ORDER_HOME = [[0],[1],[2],[3,4,5,6,7,8],[9]];       // Home: top 3, the rest grey, not collected
+var PV_ORDER_PAGE = [[0],[1],[2],[3],[4],[5],[6,7,8],[9]]; // providers page: top 6, the rest grey, not collected
+function segColor(grp){ return grp[0] === 9 ? 'url(#h-unc)' : grp.length > 1 ? PV_OTHER : provColor(grp[0]); }
+function segLabel(grp){ return grp[0] === 9 ? 'Not collected' : grp.length > 1 ? (grp.length === 4 ? 'Other providers' : 'Other providers') : 'Provider ' + (grp[0] + 1); }
+TIPS.pvs = function(ei, gi, which){
+  var E = EPOCHS[+ei], grp = (which === 'h' ? PV_ORDER_HOME : PV_ORDER_PAGE)[+gi], b = grp.reduce(function(a, k){ return a + E.cnt[k]; }, 0);
+  var cov = ((1 - E.cnt[9]/E.n) * 100).toFixed(1) + '% of blocks collected';
+  var head = 'Epoch ' + E.ep + ' · blocks ' + fmt(E.first) + '–' + fmt(E.complete ? E.first + 2015 : 979214) + (E.complete ? '' : ' so far');
+  if (grp[0] === 9) return {icon:'eyeoff', title:'Not collected · ' + (b/E.n*100).toFixed(1) + '%', text:head + '. Mined by pools whose templates we don\'t collect: their template provider is unknown.', meta:[fmt(b) + ' blocks', cov]};
+  var who = grp.length > 1 ? (grp.length === 3 ? '16' : '19') + ' smaller providers together' : 'Feeds: ' + PFEEDS[grp[0]].map(function(id){ return P[id].name; }).join(', ');
+  return {icon:'layers', title:segLabel(grp) + ' · ' + (b/E.n*100).toFixed(1) + '%', text:head + '. ' + who + '. <span class="inf">Inferred</span> from identical transaction sets.', meta:[fmt(b) + ' of ' + fmt(E.n) + ' blocks', cov, E.need + ' providers for 50%']};
+};
+TIPS.pvneed = function(ei){ var E = EPOCHS[+ei], prev = EPOCHS[+ei - 1]; return {icon:'layers', title:E.need + ' providers for 50% · epoch ' + E.ep, text:'The fewest template providers that together built more than half of this epoch\'s ' + (E.complete ? '' : 'blocks so far (') + fmt(E.n) + (E.complete ? ' blocks' : ' of 2,016)') + '.' + (prev && prev.need !== E.need ? ' Changed from ' + prev.need + ' in the epoch before.' : '') + ' <span class="inf">Inferred</span> from identical transaction sets.', meta:['blocks ' + fmt(E.first) + '–' + fmt(E.complete ? E.first + 2015 : 979214)]}; };
+/* one stacked column per epoch; the count above each is the providers needed for 50% */
+function epochBars(el, eps, order, o){
+  var W = Math.max(280, el.clientWidth || 600), top = 30, H = o.h, axL = o.axis ? 40 : 0, bot = 24, x0 = axL, x1 = W - 2, n = eps.length;
+  var gap = n > 30 ? 2 : n > 14 ? 3 : 6, cw = (x1 - x0 - gap*(n-1)) / n;
+  function Y(f){ return top + H * (1 - f); }
+  var s = '<svg width="'+W+'" height="'+(top+H+bot)+'" role="img" aria-label="Block share per template provider, one column per difficulty epoch"><desc>Each column is one 2,016-block epoch, stacked by template provider; the number above is the fewest providers that built more than half of its blocks; the dashed line is 50%.</desc>';
+  if (o.axis) [0, .5, 1].forEach(function(f){ s += '<text x="'+(axL-8)+'" y="'+(Y(f)+4)+'" font-size="11.5" fill="#6a6a6a" text-anchor="end">'+(f*100)+'%</text>'; });
+  var step = Math.ceil(n / Math.max(4, Math.floor((x1 - x0) / 56)));
+  eps.forEach(function(E, i){
+    var x = x0 + i*(cw + gap), y = 0, ei = EPOCHS.indexOf(E), sel = o.sel === ei;
+    s += '<g data-pvcol="'+ei+'"' + (E.complete ? '' : ' opacity=".62"') + '>';
+    order.forEach(function(grp, gi){
+      var b = grp.reduce(function(a, k){ return a + E.cnt[k]; }, 0), f = b / E.n, ya = Y(y + f), yb = Y(y);
+      s += '<rect data-tip="pvs:'+ei+':'+gi+':'+o.which+'" x="'+x.toFixed(1)+'" y="'+ya.toFixed(1)+'" width="'+cw.toFixed(1)+'" height="'+Math.max(0, yb - ya - (cw > 8 ? 1 : 0)).toFixed(1)+'" fill="'+segColor(grp)+'"' + (grp[0] === 9 ? ' stroke="#555" stroke-width=".6"' : '') + '/>';
+      y += f;
+    });
+    s += '</g>';
+    if (!E.complete) s += '<rect x="'+(x-1.5).toFixed(1)+'" y="'+(Y(1)-1.5)+'" width="'+(cw+3).toFixed(1)+'" height="'+(H+3)+'" fill="none" stroke="#8a8a8a" stroke-dasharray="3 3" pointer-events="none"/>';
+    if (sel) s += '<rect x="'+(x-3).toFixed(1)+'" y="'+(Y(1)-3)+'" width="'+(cw+6).toFixed(1)+'" height="'+(H+6)+'" fill="none" stroke="#f3f3f3" stroke-width="1.6" pointer-events="none"/>';
+    var prev = eps[i-1], changed = prev && prev.need !== E.need;
+    if (cw >= 11) s += '<text data-tip="pvneed:'+ei+'" x="'+(x + cw/2).toFixed(1)+'" y="'+(top - 10)+'" font-size="'+(cw >= 22 ? 13 : 11)+'" font-weight="'+(changed ? 700 : 500)+'" fill="'+(changed ? '#f3f3f3' : '#9a9a9a')+'" text-anchor="middle">'+E.need+'</text>';
+    if ((i % step === 0 && n - 1 - i >= Math.max(2, step * .6)) || i === n - 1) s += '<text x="'+(i === n - 1 ? x1 : x + cw/2).toFixed(1)+'" y="'+(top+H+17)+'" font-size="11.5" fill="'+(E.complete ? '#6a6a6a' : '#b0b0b0')+'" text-anchor="'+(i === n - 1 ? 'end' : 'middle')+'">'+(E.complete ? E.ep : E.ep + ' so far')+'</text>';
+  });
+  s += '<line x1="'+x0+'" x2="'+x1+'" y1="'+Y(.5)+'" y2="'+Y(.5)+'" stroke="#e9a83d" stroke-width="1.4" stroke-dasharray="4 3" pointer-events="none"/>';
+  if (!o.axis) s += '<rect x="'+x0+'" y="'+(Y(.5)-8)+'" width="28" height="16" fill="#1a1a1a" pointer-events="none"/><text x="'+(x0+3)+'" y="'+(Y(.5)+4)+'" font-size="11" font-weight="600" fill="#e9a83d" pointer-events="none">50%</text>';
+  el.innerHTML = s + '</svg>';
+}
+function drawCoop(){ epochBars($('#coopchart'), EPOCHS.slice(-12), PV_ORDER_HOME, {h:170, which:'h', axis:false, sel:null}); }
+(function(){
+  var rest = PROV.slice(3).reduce(function(a,b){ return a+b; }, 0), L = '';
+  for (var i=0;i<3;i++) L += '<div data-tip="prov:'+i+'"><i class="sx dot" style="background:'+PVCOL[i]+'"></i><span>Provider '+(i+1)+'</span><span>'+pct(PROV[i])+'</span></div>';
+  L += '<hr><div data-tip="prov:3"><i class="sx dot" style="background:'+PV_OTHER+'"></i><span>19 other providers</span><span>'+pct(rest)+'</span></div>';
+  L += '<div data-tip="prov:-1"><i class="sx dot" style="background:repeating-linear-gradient(135deg,#8a8a8a 0 1.2px,#222 1.2px 3px)"></i><span>Not collected</span><span>6.0%</span></div>';
+  $('#wleg').innerHTML = L;
+})();
+
+/* ---------- same transactions, right now ---------- */
+TIPS.set = function(id){ var s = SETS[id], mem = POOLS.filter(function(p){ return p.set === +id && liveState(p.id) === 'full'; }); return {icon:'layers', title:'Transaction set', text:(mem.length > 1 ? mem.length + ' feeds received exactly these transactions for 979,215. That marks a shared template provider, not shared ownership.' : 'Only ' + mem[0].name + ' received this set.'), meta:[txbT(s.b), (3.125 + s.fee).toFixed(4) + ' BTC out', s.rate.toFixed(1) + ' sat/vB first tx']}; };
+TIPS.nost = function(k){ return k === 'empty' ? {icon:'square', title:'Empty template', text:'Coinbase only, so no transaction set to compare yet. <span class="inf">Inferred:</span> mining before validating 979,214.', meta:['now +' + fmtT(NOW/1000)]} : {icon:'clock', title:'Still on 979,213', text:'No template for 979,215 yet, so it is not compared.', meta:['now +' + fmtT(NOW/1000)]}; };
+(function(){
+  var full = POOLS.filter(function(p){ return liveState(p.id) === 'full'; }), h = '', ids = {};
+  full.forEach(function(p){ (ids[p.set] = ids[p.set] || []).push(p); });
+  var order = Object.keys(ids).sort(function(a,b){ return LIVELAB(+a) - LIVELAB(+b); });
+  order.forEach(function(id){
+    h += '<div class="set" data-tip="set:'+id+'">' + swHTML({set:+id}, 'home') + '<div class="who">' + ids[id].map(function(p){ return '<span class="ptag"><i class="pd" style="background:'+p.c+'"></i>'+p.name+'</span>'; }).join('') + '</div>' + txb(SETS[id].b) + '</div>';
+  });
+  var emp = POOLS.filter(function(p){ return liveState(p.id) === 'empty'; }), old = POOLS.filter(function(p){ return liveState(p.id) === 'old'; });
+  if (emp.length || old.length) h += '<div class="set rest">' +
+    (emp.length ? '<span class="grp" data-tip="nost:empty"><span class="setbar empty"></span>' + emp.map(function(p){ return '<span class="ptag"><i class="pd" style="background:'+p.c+'"></i>'+p.name+'</span>'; }).join('') + 'empty</span>' : '') +
+    (old.length ? '<span class="grp" data-tip="nost:old"><span class="setbar none"></span>' + old.map(function(p){ return '<span class="ptag" style="color:var(--muted)"><i class="pd" style="background:'+p.c+'"></i>'+p.name+'</span>'; }).join('') + 'on 979,213</span>' : '') + '</div>';
+  $('#sets').innerHTML = h;
+  var largest = Math.max.apply(0, Object.keys(ids).map(function(k){ return ids[k].length; }));
+  $('#set-stats').innerHTML = '<div class="stat"><div class="k">On 979,214</div><div class="v">' + (12 - old.length) + '<small>of 12</small></div></div><div class="stat"><div class="k">Transaction sets</div><div class="v">' + Object.keys(ids).length + '</div></div><div class="stat"><div class="k">Largest</div><div class="v">' + largest + '<small>feeds</small></div></div>';
+})();
+
+/* ---------- corners: square (default) or rounded ---------- */
+$$('#corners button').forEach(function(b){ b.addEventListener('click', function(){
+  $$('#corners button').forEach(function(x){ x.classList.toggle('on', x === b); });
+  SW.setAttribute('data-corners', b.getAttribute('data-c'));
+  setTimeout(function(){ if (window.__swRender) window.__swRender(); }, 30);
+}); });
+
+/* blocks strips: drawn last, once pools and provider colours exist */
+$$('[data-strip]').forEach(function(el){ strip(el, stripSel(el)); });
+
+/* ---------- forks ---------- */
+var KINDS = {
+  race:   {label:'Race', c:'#e9a83d'},
+  unrec:  {label:'Unrecorded block', c:'#c3cad4', inferred:true},
+  never:  {label:'Never appeared', c:'#8f98a5', inferred:true},
+  other:  {label:'Other chain', c:'#7b8089', inferred:true},
+  invalid:{label:'Invalid parent', c:'#f26b74', inferred:true}
+};
+var KORDER = ['race','unrec','never','other','invalid'];
+function markSVG(kind, x, y, r, extra){
+  var c = KINDS[kind].c; extra = extra || '';
+  if (kind === 'race') return '<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+c+'"'+extra+'/>';
+  if (kind === 'unrec') return '<circle cx="'+x+'" cy="'+y+'" r="'+(r-1)+'" fill="#1a1a1a" stroke="'+c+'" stroke-width="2.2"'+extra+'/>';
+  if (kind === 'never') return '<circle cx="'+x+'" cy="'+y+'" r="'+(r-1)+'" fill="#1a1a1a" stroke="'+c+'" stroke-width="1.8" stroke-dasharray="2.2 2"'+extra+'/>';
+  if (kind === 'other') return '<rect x="'+(x-r+1)+'" y="'+(y-r+1)+'" width="'+(2*r-2)+'" height="'+(2*r-2)+'" rx="2.5" fill="'+c+'"'+extra+'/>';
+  return '<g'+extra+'><rect x="'+(x-r)+'" y="'+(y-r)+'" width="'+(2*r)+'" height="'+(2*r)+'" fill="transparent"/><path d="M'+(x-r+2)+' '+(y-r+2)+'L'+(x+r-2)+' '+(y+r-2)+'M'+(x+r-2)+' '+(y-r+2)+'L'+(x-r+2)+' '+(y+r-2)+'" stroke="'+c+'" stroke-width="2.4" stroke-linecap="round"/></g>';
+}
+function swatch(kind, sz){ sz = sz || 14; return '<svg width="'+sz+'" height="'+sz+'" style="display:inline-block;flex:none">' + markSVG(kind, sz/2, sz/2, sz/2 - 1) + '</svg>'; }
+function dateOf(h){ var d = new Date(Date.UTC(2026,11,8,22,2) - (979214 - h) * 600000); return d.toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric', timeZone:'America/Los_Angeles'}); }
+function backKind(k){ return k === 'never' || k === 'invalid' || k === 'other'; }
+function hexOf(n){ return ((n * 2654435761) >>> 0).toString(16).padStart(8,'0').slice(0,6); }
+
+/* parent roles: prev = the block everyone was on, par = this episode's parent, act = active chain block, next = next block */
+function LBL(e, p){
+  var h = e.h, back = backKind(e.kind);
+  if (p === 'par') return e.kind === 'race' ? 'Stale ' + fmt(h-1) : e.kind === 'unrec' ? 'Unrecorded ' + fmt(h-1) : KINDS[e.kind].label;
+  if (p === 'prev') return fmt(h-2);
+  if (p === 'act') return back ? fmt(h-2) : fmt(h-1);
+  return back ? fmt(h-1) : fmt(h);
+}
+function LONG(e, p){
+  if (p === 'par') return LBL(e,'par') + ' (this episode)';
+  if (p === 'prev') return 'Previous block ' + LBL(e,'prev');
+  if (p === 'act') return 'Active chain ' + LBL(e,'act');
+  return 'Next block ' + LBL(e,'next');
+}
+function run(p, k, a, b, n, inv){ return {p:p, k:k, a:a, b:b, n:n, inv:!!inv}; }
+function nOf(d, per){ return Math.max(1, Math.round(d / per)); }
+
+/* each pool's templates over time, grouped into runs of the same parent and kind */
+function genSeq(e){
+  var r = rng(e.h * 31 + 7), back = backKind(e.kind), rows = {}, maxB = 0, pre = back ? 'act' : 'prev';
+  e.pools.forEach(function(id, k){
+    var a = k === 0 ? 0 : 0.12 + r()*1.6, runs = [];
+    if (a > 0) runs.push(run(pre, 'full', 0, a, 1));
+    var onPar = e.kind === 'other' ? 40 + r()*200 : back ? 0.8 + r()*3.5 : 2 + r()*16, b = a + onPar;
+    var ee = (back && e.kind !== 'other') || e.kind === 'never' ? b : (r() < .55 ? Math.min(b, a + .4 + r()*2.6) : a);
+    if (ee > a) runs.push(run('par', 'empty', a, ee, nOf(ee - a, 1.1)));
+    if (b > ee) runs.push(run('par', 'full', ee, b, nOf(b - ee, 5)));
+    rows[id] = runs; maxB = Math.max(maxB, b);
+  });
+  var tNext = e.kind === 'other' ? null : maxB + 2 + r()*10, T = tNext ? tNext + 4 : maxB * 1.08;
+  e.pools.forEach(function(id){
+    var runs = rows[id], last = runs[runs.length-1], b = last.b;
+    if (tNext) {
+      var d = tNext + .1 + r()*.6;
+      if (!back && r() < .5) { last.b = d; last.n += nOf(d - b, 5) - 1; }
+      else runs.push(run('act', 'full', b, d, nOf(d - b, 5)));
+      runs.push(run('next', r() < .4 ? 'empty' : 'full', d, T, 1));
+    } else runs.push(run('act', 'full', b, T, nOf(T - b, 30)));
+  });
+  if (e.cb) {
+    var rs = rows[e.pools[0]];
+    for (var i=0;i<rs.length;i++) if (rs[i].p === 'par') { var x = rs[i], dt = (x.b - x.a) / x.n; rs.splice(i, 0, run('par', x.k, x.a, x.a + dt, 1, true)); x.a += dt; x.n -= 1; if (x.n < 1) rs.splice(i+1, 1); break; }
+  }
+  var others = POOLS.filter(function(p){ return e.pools.indexOf(p.id) < 0; }).map(function(p){ return p.id; });
+  others.forEach(function(id){
+    var runs = [];
+    if (tNext) {
+      var d = tNext + .1 + r()*.6;
+      if (back) runs.push(run('act', 'full', 0, d, nOf(d, 5)));
+      else { var s = 0.9 + r()*1.4; runs.push(run('prev', 'full', 0, s, 1)); runs.push(run('act', 'full', s, d, nOf(d - s, 5))); }
+      runs.push(run('next', 'full', d, T, 1));
+    } else runs.push(run('act', 'full', 0, T, nOf(T, 30)));
+    rows[id] = runs;
+  });
+  return {rows:rows, T:T, tNext:tNext, others:others};
+}
+/* the featured race: the brief's story in Pool B's row (empty, invalid, back to the active chain, next block) */
+function featuredSeq(){
+  var R = {
+    H:[run('par','full',0,21.95,5), run('next','empty',21.95,22.6,1), run('next','full',22.6,26,1)],
+    B:[run('prev','full',0,0.14,1), run('par','empty',0.14,2.94,3), run('par','full',2.94,4.10,1,true), run('act','full',4.10,21.98,4), run('next','full',21.98,26,1)],
+    E:[run('prev','full',0,0.41,1), run('par','empty',0.41,3.62,2), run('par','full',3.62,11.8,2), run('act','full',11.8,22.2,2), run('next','empty',22.2,22.9,1), run('next','full',22.9,26,1)],
+    L:[run('prev','full',0,1.81,1), run('par','empty',1.81,4.40,2), run('act','full',4.40,22.5,4), run('next','full',22.5,26,1)]
+  };
+  var st = {A:1.00,C:1.02,D:1.16,F:0.99,G:2.10,I:3.50,J:1.08,K:1.20}, nx = {A:21.9,C:21.95,D:22.05,F:21.92,G:22.8,I:23.6,J:22.0,K:22.1};
+  Object.keys(st).forEach(function(id){ R[id] = [run('prev','full',0,st[id],1), run('act','full',st[id],nx[id],4), run(id === 'D' ? 'next' : 'next', id === 'D' ? 'empty' : 'full', nx[id], id === 'D' ? 22.4 : 26, 1)].concat(id === 'D' ? [run('next','full',22.4,26,1)] : []); });
+  return {rows:R, T:26, tNext:21.8, actAt:0.9, others:['A','C','D','F','G','I','J','K']};
+}
+
+var EP = [];
+(function(){
+  var r = rng(4851), h = 897200;
+  while (h < 979150) {
+    h += Math.floor(120 + r()*560);
+    var x = r(), kind = x < .44 ? 'race' : x < .72 ? 'unrec' : x < .8 ? 'never' : x < .94 ? 'other' : 'invalid';
+    var np = kind === 'other' ? 1 : 1 + Math.floor(r()*r()*6), pools = [];
+    while (pools.length < np) { var p = POOLS[Math.floor(r()*12)].id; if (pools.indexOf(p) < 0) pools.push(p); }
+    var miner = POOLS[Math.floor(r()*12)].id;
+    EP.push({h:h, kind:kind, pools:pools, cb: r() < .05, miner: miner});
+  }
+  EP = EP.filter(function(e){ return Math.abs(e.h - 978902) > 300 && Math.abs(e.h - 978611) > 150 && Math.abs(e.h - 978170) > 150 && e.h < 979150; });
+  EP.push({h:978902, kind:'race', pools:['H','B','E','L'], cb:true, miner:'H', featured:true});
+  EP.push({h:978611, kind:'unrec', pools:['G','I'], cb:false, miner:'G'});
+  EP.push({h:978170, kind:'race', pools:['D'], cb:false, miner:'D'});
+  EP.sort(function(a,b){ return a.h - b.h; });
+  EP.forEach(function(e){
+    e.seq = e.featured ? featuredSeq() : genSeq(e);
+    e.dur = 0; e.tpl = 0;
+    e.pools.forEach(function(id){ var d = 0; e.seq.rows[id].forEach(function(x){ if (x.p === 'par') { d += x.b - x.a; e.tpl += x.n; } }); e.dur = Math.max(e.dur, d); });
+  });
+})();
+var FK = {range:'6', kinds:{race:1,unrec:1,never:1,other:1,invalid:1}, cbOnly:false, sel:null, all:false, listAll:false, raw:false};
+function domain(){ var tip = 979214; return FK.range === '6' ? [967680, tip] : FK.range === '26' ? [927360, tip] : [897120, tip]; }
+function visibleEps(d){ return EP.filter(function(e){ return e.h >= d[0] && e.h <= d[1] && FK.kinds[e.kind] && (!FK.cbOnly || e.cb); }); }
+TIPS.ep = function(i){
+  var e = EP[+i], K = KINDS[e.kind];
+  var par = e.kind === 'race' ? 'a stale block at ' + fmt(e.h-1) + ' (mined by ' + P[e.miner].name + ')' : e.kind === 'other' ? 'a block of another chain mined on the same endpoint' : e.kind === 'invalid' ? 'a hash that can\'t be a valid Bitcoin block' : e.kind === 'never' ? 'a block at ' + fmt(e.h-1) + ' that never appeared' : 'a block at ' + fmt(e.h-1) + ' our node never recorded';
+  return {dot:K.c, title:K.label + ' · ' + fmt(e.h), act:'Open', text:e.pools.length + (e.pools.length > 1 ? ' feeds' : ' feed') + ' built on ' + par + '.' + (K.inferred ? ' <span class="inf">Kind inferred.</span>' : '') + (e.cb ? ' Invalid coinbase found.' : ''), meta:[fmtT(e.dur) + ' longest', e.tpl + ' templates', dateOf(e.h)]};
+};
+function forkTimeline(){
+  var el = $('#forktl'), d = domain(), W = Math.max(360, el.clientWidth || 1000), labW = 78, top = 30, laneH = 25, n = POOLS.length, H = top + n*laneH + 34;
+  var x0 = labW, x1 = W - 14; function X(h){ return x0 + (x1 - x0) * (h - d[0]) / (d[1] - d[0]); }
+  var eps = visibleEps(d), s = '<svg width="'+W+'" height="'+H+'" role="img" aria-label="Fork episodes by pool over block height"><desc>Rows are pools, x is block height, marks are fork episodes by kind.</desc>';
+  var step = FK.range === '6' ? 1 : FK.range === '26' ? 4 : 8, minGap = W < 800 ? 90 : 60, lastX = -999;
+  for (var ep = Math.ceil(d[0]/2016); ep*2016 <= d[1]; ep++) {
+    var x = X(ep*2016), lab = ((ep % step === 0) || FK.range === '6') && x - lastX >= minGap;
+    if (lab) lastX = x;
+    s += '<line x1="'+x+'" x2="'+x+'" y1="'+(top-10)+'" y2="'+(top+n*laneH)+'" stroke="'+(lab ? '#262626' : '#1e1e1e')+'"/>';
+    if (lab) s += (x1 - x > 120 ? '<text x="'+(x+5)+'" y="'+(top-14)+'" font-size="11.5" fill="#5e5e5e">epoch '+ep+'</text>' : '') + (x1 - x > 40 ? '<text x="'+x+'" y="'+(H-10)+'" font-size="12" fill="#707070" text-anchor="middle">'+fmt(ep*2016)+'</text>' : '');
+  }
+  POOLS.forEach(function(p, i){ var y = top + i*laneH + laneH/2; s += '<line x1="'+x0+'" x2="'+x1+'" y1="'+y+'" y2="'+y+'" stroke="#1f1f1f"/><circle cx="6" cy="'+y+'" r="4.5" fill="'+p.c+'"/><text x="18" y="'+(y+4.5)+'" font-size="13" fill="#cfcfcf">'+p.name+'</text>'; });
+  s += '<line x1="'+x1+'" x2="'+x1+'" y1="'+(top-10)+'" y2="'+(top+n*laneH)+'" stroke="#4c8df6" stroke-width="1.5"/><text x="'+(x1-4)+'" y="'+(top-14)+'" font-size="11.5" fill="#6ea6ff" text-anchor="end">tip 979,214</text>';
+  var rr = FK.range === 'all' ? 4.6 : 5.6;
+  eps.forEach(function(e){
+    var i = EP.indexOf(e), x = X(e.h), sel = FK.sel === i;
+    if (e.pools.length > 1) { var ys = e.pools.map(function(id){ return top + POOLS.indexOf(P[id])*laneH + laneH/2; }); s += '<line x1="'+x+'" x2="'+x+'" y1="'+Math.min.apply(0,ys)+'" y2="'+Math.max.apply(0,ys)+'" stroke="'+KINDS[e.kind].c+'" stroke-opacity="'+(sel ? .9 : .28)+'" stroke-width="1.2" stroke-dasharray="2 3"/>'; }
+    e.pools.forEach(function(id){
+      var y = top + POOLS.indexOf(P[id])*laneH + laneH/2;
+      if (sel) s += '<circle cx="'+x+'" cy="'+y+'" r="'+(rr+4.5)+'" fill="none" stroke="#f3f3f3" stroke-width="1.5"/>';
+      s += markSVG(e.kind, x, y, rr, ' data-tip="ep:'+i+'" data-ep="'+i+'" style="cursor:pointer"');
+      if (e.cb) s += '<circle cx="'+(x+rr)+'" cy="'+(y-rr)+'" r="2.8" fill="#f26b74" stroke="#1a1a1a" stroke-width="1.2" pointer-events="none"/>';
+    });
+  });
+  s += '</svg>';
+  el.innerHTML = s;
+  var all = EP.filter(function(e){ return e.h >= d[0] && e.h <= d[1]; });
+  $('#fk-count').textContent = eps.length + ' episodes';
+  $('#fk-range').textContent = (FK.range === 'all' ? 'All history' : 'Last ' + FK.range + ' epochs') + ' · ' + fmt(d[1] - d[0] + 1) + ' blocks';
+  $('#fk-chips').innerHTML = KORDER.map(function(k){ var n = all.filter(function(e){ return e.kind === k; }).length; return '<button class="fchip' + (FK.kinds[k] ? '' : ' off') + '" data-k="'+k+'">' + swatch(k) + KINDS[k].label + ' <b>' + n + '</b></button>'; }).join('') +
+    '<button class="fchip' + (FK.cbOnly ? '' : ' off') + '" data-k="cb"><svg width="14" height="14"><circle cx="7" cy="7" r="4" fill="#f26b74"/></svg>Invalid coinbase <b>' + all.filter(function(e){ return e.cb; }).length + '</b></button>';
+  detachDetail();
+  var list = eps.slice().reverse();
+  if (!FK.listAll && list.slice(0, 9).indexOf(EP[FK.sel]) < 0 && list.indexOf(EP[FK.sel]) >= 0) FK.listAll = true;
+  var shown = FK.listAll ? list : list.slice(0, 9);
+  $('#fk-listsub').textContent = shown.length + ' of ' + eps.length + ', newest first';
+  $('#fk-list').classList.toggle('scroll', FK.listAll);
+  $('#fk-list').innerHTML = shown.map(function(e){ var i = EP.indexOf(e); return '<div class="row' + (FK.sel === i ? ' open' : '') + '" data-ep="'+i+'"><div class="t">' + swatch(e.kind) + '<span>' + KINDS[e.kind].label + '</span><span class="muted num">' + fmt(e.h) + '</span>' + (e.cb ? '<span class="pill bad" style="padding:2px 9px;font-size:12px">invalid coinbase</span>' : '') + '</div><span class="m">' + e.pools.length + (e.pools.length > 1 ? ' feeds' : ' feed') + ' · ' + fmtT(e.dur) + '</span>' + icon('chev','chev') + '</div>'; }).join('') +
+    (list.length > 9 ? '<div class="row" id="fk-more" style="justify-content:center;color:var(--muted)">' + (FK.listAll ? 'Show 9' : 'Show all ' + eps.length) + '</div>' : '');
+  var lr = $('#fk-list'), sr = $('#fk-list > .row.open');
+  if (FK.listAll && sr) { var ot = sr.getBoundingClientRect().top - lr.getBoundingClientRect().top + lr.scrollTop; if (ot < lr.scrollTop || ot > lr.scrollTop + lr.clientHeight - 60) lr.scrollTop = ot - 120; }
+}
+/* the selected row opens into the detail panel: a wedge when side by side, inline under the row when stacked */
+function sideBySide(){ var lc = $('#fk-listcard'); return lc.getBoundingClientRect().width < lc.parentNode.getBoundingClientRect().width * .6; }
+function detachDetail(){ var d = $('#fk-detail'), lc = $('#fk-listcard'); if (d.parentNode !== lc.parentNode) lc.parentNode.insertBefore(d, lc.nextSibling); d.classList.remove('inline'); }
+function placeDetail(){
+  var d = $('#fk-detail'); detachDetail();
+  if (sideBySide()) { d.classList.add('joined'); return; }
+  d.classList.remove('joined');
+  var row = $('#fk-list > .row.open'); if (row) { row.parentNode.insertBefore(d, row.nextSibling); d.classList.add('inline'); }
+}
+/* the curved wedge that joins a selected row to its detail panel (Forks and Home) */
+function drawWedge(w, lc, row, d, clampEl){
+  if (!row) { w.style.display = 'none'; return; }
+  var G = lc.parentNode.getBoundingClientRect(), L = lc.getBoundingClientRect(), D = d.getBoundingClientRect(), R = row.getBoundingClientRect(), V = clampEl.getBoundingClientRect();
+  var rt = Math.max(R.top, V.top) - G.top, rb = Math.min(R.bottom, V.bottom) - G.top;
+  if (rb - rt < 4) { w.style.display = 'none'; return; }
+  var x0 = L.right - G.left - 1, wd = D.left - G.left + 1 - x0, dt = D.top - G.top + 1, db = D.bottom - G.top - 1, a = (wd*.6).toFixed(1), b = (wd*.4).toFixed(1);
+  w.style.display = 'block'; w.style.left = x0 + 'px'; w.style.width = wd + 'px'; w.style.height = G.height + 'px';
+  w.querySelector('.wf').style.d = 'path("M0 '+rt+' C'+a+' '+rt+' '+b+' '+dt+' '+wd+' '+dt+' L'+wd+' '+db+' C'+b+' '+db+' '+a+' '+rb+' 0 '+rb+' Z")';
+  w.querySelector('.we').style.d = 'path("M0 '+rt+' C'+a+' '+rt+' '+b+' '+dt+' '+wd+' '+dt+' M'+wd+' '+db+' C'+b+' '+db+' '+a+' '+rb+' 0 '+rb+'")';
+}
+function updateWedge(){
+  var w = $('#fk-wedge'), d = $('#fk-detail'), lc = $('#fk-listcard'), row = $('#fk-list > .row.open');
+  if (!$('#p-forks').classList.contains('on') || d.classList.contains('inline') || !row || !sideBySide()) { w.style.display = 'none'; return; }
+  drawWedge(w, lc, row, d, $('#fk-list'));
+}
+/* home: the selected template row opens into the detail panel (wedge when side by side, inline row when stacked) */
+function tplSide(){ var c = $('#tplcard'); return c.getBoundingClientRect().width < c.parentNode.getBoundingClientRect().width * .75; }
+function detachTpl(){ var d = $('#detail'), c = $('#tplcard'); if (d.parentNode !== c.parentNode) c.parentNode.insertBefore(d, c.nextSibling); d.classList.remove('inline'); $$('#tbl-home tr.dtr').forEach(function(x){ x.remove(); }); }
+function homeBlowout(){
+  var d = $('#detail'), w = $('#tp-wedge'), row = $('#tbl-home tr.sel');
+  detachTpl();
+  if (!$('#p-home').classList.contains('on')) { w.style.display = 'none'; return; }
+  if (tplSide()) { d.classList.add('joined'); drawWedge(w, $('#tplcard'), row, d, $('#homewrap')); return; }
+  d.classList.remove('joined'); w.style.display = 'none';
+  if (!row) return;
+  var tr = document.createElement('tr'); tr.className = 'dtr'; tr.innerHTML = '<td colspan="' + row.children.length + '"><div class="dwrap"></div></td>';
+  row.parentNode.insertBefore(tr, row.nextSibling);
+  var dw = tr.querySelector('.dwrap'); dw.style.width = ($('#homewrap').clientWidth - 52) + 'px'; dw.appendChild(d); d.classList.add('inline'); pinInline();
+}
+/* keep the inline detail in view while the wide table scrolls sideways */
+function pinInline(){ var dw = $('#tbl-home .dwrap'); if (dw) dw.style.transform = 'translateX(' + $('#homewrap').scrollLeft + 'px)'; }
+$('#homewrap').addEventListener('scroll', function(){ if (tplSide()) homeBlowout(); else pinInline(); });
+
+/* ---------- episode detail: chevrons (which pools moved) + templates over time ---------- */
+TIPS.run = function(i, id, ri){
+  var e = EP[+i], x = e.seq.rows[id][+ri], p = P[id];
+  var what = x.inv ? 'Invalid coinbase: pays more than the block can.' : x.k === 'empty' ? (x.n > 1 ? x.n + ' empty templates' : 'An empty template') + ' (coinbase only).' : (x.n > 1 ? x.n + ' templates' : 'A template') + ' with transactions (12 merkle branches: ≤ 4,096 tx each; the exact count isn\'t in a template).';
+  return {dot:p.c, title:p.name + ' · ' + LBL(e, x.p), text:what + ' Built on ' + LONG(e, x.p).replace(' (this episode)', ', this episode\'s parent') + '.', meta:['+' + fmtS(x.a) + ' → +' + fmtS(x.b), x.n + (x.n > 1 ? ' templates' : ' template'), x.inv ? 'invalid' : x.k]};
+};
+TIPS.chv = function(i, id, p){
+  var e = EP[+i], rs = e.seq.rows[id].filter(function(x){ return x.p === p; }), a = rs[0].a, b = rs[rs.length-1].b, n = rs.reduce(function(s,x){ return s + x.n; }, 0);
+  return {dot:P[id].c, title:P[id].name + ' · ' + LBL(e, p), text:'On ' + LONG(e, p).replace(' (this episode)', ', this episode\'s parent') + ' from +' + fmtS(a) + ' to +' + fmtS(b) + ' after the episode began.', meta:[fmtT(b - a), n + (n > 1 ? ' templates' : ' template')]};
+};
+TIPS.evt = function(i, k){ var e = EP[+i]; return k === 'next' ? {icon:'cube', title:'Block ' + LBL(e,'next') + ' seen', text:'The next block on the active chain reached our node; every pool moved on to it.', meta:['+' + fmtS(e.seq.tNext)]} : {icon:'cube', title:'Block ' + LBL(e,'act') + ' seen', text:'The other block at this height (now on the active chain) reached our node.', meta:['+' + fmtS(e.seq.actAt)]}; };
+function chevrons(e, i){
+  return e.pools.map(function(id){
+    var segs = [];
+    e.seq.rows[id].forEach(function(x){ var l = segs[segs.length-1]; if (l && l.p === x.p) l.b = x.b; else segs.push({p:x.p, a:x.a, b:x.b}); });
+    return '<div class="chev"><span class="pp"><i class="pd" style="background:'+P[id].c+'"></i>' + P[id].name + '</span><div>' + segs.map(function(g){
+      var dur = g.b - g.a, lab = LBL(e, g.p) + (g.p === 'par' ? ' · ' + fmtT(dur) : '');
+      return '<b data-tip="chv:'+i+':'+id+':'+g.p+'" style="flex:'+Math.max(dur, e.seq.T*.09).toFixed(2)+';background:'+PC[g.p]+';color:'+(g.p === 'prev' ? '#e0e0e0' : '#121212')+'">' + lab + '</b>';
+    }).join('') + '</div></div>';
+  }).join('');
+}
+function seqSVG(e, i, W){
+  var S = e.seq, ids = e.pools.concat(FK.all ? S.others : []), labW = 84, laneH = 30, top = 26, sepH = FK.all ? 24 : 0, n = ids.length;
+  var H = top + n*laneH + sepH + 30, x0 = labW, x1 = W - 6;
+  function X(t){ return x0 + (x1 - x0) * t / S.T; }
+  var steps = [0.5,1,2,5,10,20,30,60,120], step = steps.filter(function(s){ return S.T / s <= (W < 600 ? 5 : 8); })[0] || 300;
+  var s = '<svg width="'+W+'" height="'+H+'" role="img" aria-label="Each pool\'s templates over time, coloured by parent"><desc>One row per pool; tiles are templates in time order, coloured by the parent they build on; hatched tiles are empty templates; a red outline marks an invalid coinbase.</desc>';
+  for (var t = 0; t <= S.T + 1e-9; t += step) { var x = X(t); s += '<line x1="'+x+'" x2="'+x+'" y1="'+(top-6)+'" y2="'+(H-28)+'" stroke="#232323"/><text x="'+x+'" y="'+(H-9)+'" font-size="12" fill="#6a6a6a" text-anchor="'+(t === 0 ? 'start' : 'middle')+'">'+(t === 0 ? '0' : (step < 1 ? t.toFixed(1) : Math.round(t)) + ' s')+'</text>'; }
+  function laneY(j){ return top + j*laneH + (j >= e.pools.length ? sepH : 0); }
+  if (FK.all && S.others.length) s += '<text x="0" y="'+(laneY(e.pools.length) - 8)+'" font-size="11.5" fill="#6a6a6a">Did not build on this parent</text>';
+  ids.forEach(function(id, j){
+    var p = P[id], y = laneY(j), dim = j >= e.pools.length;
+    s += '<circle cx="6" cy="'+(y+laneH/2)+'" r="4.5" fill="'+p.c+'"/><text x="18" y="'+(y+laneH/2+4.5)+'" font-size="13" fill="'+(dim ? '#8e8e8e' : '#cfcfcf')+'">'+p.name+'</text>';
+    S.rows[id].forEach(function(x, ri){
+      var xa = X(x.a) + 1, xb = X(x.b) - 1, w = Math.max(2, xb - xa), cnt = x.n, tw = (w - (cnt-1)*2) / cnt;
+      if (tw < 4) { cnt = 1; tw = w; }
+      var fill = x.k === 'empty' ? 'url(#hp-'+x.p+')' : PC[x.p], stroke = x.inv ? ' stroke="#f26b74" stroke-width="2"' : x.k === 'empty' ? ' stroke="'+PC[x.p]+'" stroke-opacity=".55"' : '';
+      for (var c = 0; c < cnt; c++) s += '<rect data-tip="run:'+i+':'+id+':'+ri+'" x="'+(xa + c*(tw+2)).toFixed(1)+'" y="'+(y+7)+'" width="'+Math.max(1.5, tw).toFixed(1)+'" height="'+(laneH-14)+'" rx="4" fill="'+fill+'"'+stroke+(dim ? ' opacity=".55"' : '')+'/>';
+    });
+  });
+  if (S.actAt != null) { var ax = X(S.actAt); s += '<line x1="'+ax+'" x2="'+ax+'" y1="'+(top-10)+'" y2="'+(H-28)+'" stroke="#e6e6e6" stroke-opacity=".5" stroke-dasharray="2 3"/><circle data-tip="evt:'+i+':act" cx="'+ax+'" cy="'+(top-10)+'" r="5" fill="#e6e6e6"/>'; }
+  if (S.tNext != null) { var nx = X(S.tNext); s += '<line x1="'+nx+'" x2="'+nx+'" y1="'+(top-10)+'" y2="'+(H-28)+'" stroke="#4c8df6" stroke-width="1.6"/><circle data-tip="evt:'+i+':next" cx="'+nx+'" cy="'+(top-10)+'" r="5" fill="#4c8df6"/><text x="'+(nx-9)+'" y="'+(top-6)+'" font-size="11.5" font-weight="600" fill="#8fbcff" text-anchor="end">'+LBL(e,'next')+' seen</text>'; }
+  return s + '</svg>';
+}
+function rawList(e){
+  var lines = [];
+  e.pools.forEach(function(id){ e.seq.rows[id].forEach(function(x){ if (x.p !== 'par') return; for (var c = 0; c < x.n; c++) lines.push({t:x.a + (x.b - x.a) * c / x.n, id:id, k:x.inv && c === 0 ? 'invalid' : x.k}); }); });
+  lines.sort(function(a,b){ return a.t - b.t; });
+  var parHash = '0000…' + hexOf(e.h);
+  var out = '<span class="k">received   pool     parent          template</span>\n' + lines.slice(0, 14).map(function(l){ return ('+' + fmtS(l.t)).padEnd(11) + P[l.id].name.padEnd(9) + parHash.padEnd(16) + (l.k === 'invalid' ? 'invalid coinbase' : l.k === 'full' ? 'full, ≤ 4,096 tx' : l.k); }).join('\n');
+  if (lines.length > 14) out += '\n<span class="k">… ' + (lines.length - 14) + ' more</span>';
+  return {n:lines.length, html:out};
+}
+function forkDetail(i){
+  var e = EP[i], K = KINDS[e.kind], el = $('#fk-detail');
+  placeDetail();
+  var h = '<div class="chead"><div class="l">' + swatch(e.kind, 16) + '<h2>' + K.label + ' at ' + fmt(e.h) + '</h2>' + (K.inferred ? '<span class="pill warn" data-tip="inf:'+i+'">inferred</span>' : '<span class="pill soft">recorded</span>') + (e.cb ? '<span class="pill bad">' + icon('x') + 'Invalid coinbase</span>' : '') + '</div><button class="btn sm" data-go="block">' + icon('open') + 'Height ' + fmt(e.h) + '</button></div>';
+  h += '<div class="stats"><div class="stat"><div class="k">Feeds on this parent</div><div class="v">' + e.pools.length + '<small>of 12</small></div></div><div class="stat"><div class="k">Longest</div><div class="v">' + fmtT(e.dur) + '</div></div><div class="stat"><div class="k">Templates</div><div class="v">' + e.tpl + '</div></div>' + (e.kind === 'race' ? '<div class="stat"><div class="k">Stale block by</div><div class="v" style="font-size:18px;padding-top:4px"><span class="pp"><i class="pd" style="background:'+P[e.miner].c+'"></i>' + P[e.miner].name + '</span></div></div>' : '') + '</div>';
+  var roles = (backKind(e.kind) ? ['act','par','next'] : ['prev','par','act','next']).filter(function(p){ return p !== 'next' || e.seq.tNext != null; });
+  h += '<div class="legend" style="margin-top:24px;font-size:13px">' + roles.map(function(p){ return '<span><i class="sx dot" style="background:'+PC[p]+'"></i>' + LONG(e, p) + '</span>'; }).join('') + '<span><i class="sx hatch"></i>Empty</span><span><i class="sx bad"></i>Invalid</span></div>';
+  h += '<div class="sect"><h3>Which pools moved, from which parent to which</h3>' + chevrons(e, i) + '</div>';
+  h += '<div class="sect"><h3>Templates over time <span class="sub">s since the episode began</span><span class="seg sm" id="seqseg" style="margin-left:auto"><button data-a="0"' + (FK.all ? '' : ' class="on"') + '>On this parent</button><button data-a="1"' + (FK.all ? ' class="on"' : '') + '>All 12 pools</button></span></h3><div class="seqbox" id="seqbox"></div></div>';
+  var raw = rawList(e);
+  h += '<div class="rows" style="margin-top:22px;margin-bottom:-24px"><div class="row' + (FK.raw ? ' open' : '') + '" id="fk-raw"><div class="t">' + icon('list') + 'Templates on this parent</div><span class="m">' + raw.n + '</span>' + icon('chev','chev') + '</div><div class="code' + (FK.raw ? '' : ' off') + '" style="margin-top:0">' + raw.html + '</div></div>';
+  el.innerHTML = h;
+  var box = $('#seqbox'); box.innerHTML = seqSVG(e, i, Math.max(300, box.clientWidth || 700));
+  updateWedge();
+}
+$('#fk-list').addEventListener('scroll', updateWedge);
+TIPS.inf = function(i){ var e = EP[+i]; return {icon:'info', title:'Inferred kind', text:'This parent is not in our node. The kind "' + KINDS[e.kind].label.toLowerCase() + '" is worked out from what pools built on it, not observed directly.', meta:['see methodology']}; };
+SW.addEventListener('click', function(e){
+  var ch = e.target.closest('#fk-chips .fchip');
+  if (ch) { var k = ch.getAttribute('data-k'); if (k === 'cb') FK.cbOnly = !FK.cbOnly; else FK.kinds[k] = !FK.kinds[k]; forkTimeline(); forkDetail(FK.sel); return; }
+  if (e.target.closest('#fk-more')) { FK.listAll = !FK.listAll; forkTimeline(); forkDetail(FK.sel); return; }
+  if (e.target.closest('#fk-raw')) { FK.raw = !FK.raw; forkDetail(FK.sel); return; }
+  var sb = e.target.closest('#seqseg button');
+  if (sb) { FK.all = sb.getAttribute('data-a') === '1'; forkDetail(FK.sel); return; }
+  var m = e.target.closest('[data-ep]');
+  if (m && SW.contains(m)) { FK.sel = +m.getAttribute('data-ep'); forkTimeline(); forkDetail(FK.sel); return; }
+  var rb = e.target.closest('#fk-seg button');
+  if (rb) { $$('#fk-seg button').forEach(function(x){ x.classList.remove('on'); }); rb.classList.add('on'); FK.range = rb.getAttribute('data-r'); forkTimeline(); forkDetail(FK.sel); }
+});
+FK.sel = EP.indexOf(EP.filter(function(e){ return e.featured; })[0]);
+
+/* ---------- clicks shared by pages ---------- */
+SW.addEventListener('click', function(e){
+  var tr = e.target.closest('#tbl-home tr.r');
+  if (tr) { $$('#tbl-home tr.sel').forEach(function(x){ x.classList.remove('sel'); }); tr.classList.add('sel'); selPool = tr.getAttribute('data-pool'); detail(selPool); homeBlowout(); return; }
+  var tg = e.target.closest('[data-toggle]');
+  if (tg) { var c = document.getElementById(tg.getAttribute('data-toggle')); if (c) { c.classList.toggle('off'); tg.classList.toggle('open'); } return; }
+  var go = e.target.closest('[data-go]');
+  if (go && go.getAttribute('data-go') === 'templates') { if (location.hash !== '#home' && location.hash !== '') location.hash = '#home'; setTimeout(function(){ var c = $('#tplcard'); c.scrollIntoView({block:'start', behavior:'smooth'}); c.animate([{boxShadow:'0 0 0 2px #f3f3f3'},{boxShadow:'0 0 0 0 transparent'}], {duration:1200}); }, 60); return; }
+  if (go) { location.hash = '#' + go.getAttribute('data-go'); window.scrollTo(0, 0); }
+});
+
+/* ---------- template providers page ---------- */
+var PV = {range:'all', sel:EPOCHS.length - 2};
+function pvEpochs(){ return PV.range === 'all' ? EPOCHS : EPOCHS.slice(-(+PV.range)); }
+function drawPv(){
+  var eps = pvEpochs();
+  if (eps.indexOf(EPOCHS[PV.sel]) < 0) PV.sel = EPOCHS.indexOf(eps[eps.length - 2] || eps[eps.length - 1]);
+  epochBars($('#pvchart'), eps, PV_ORDER_PAGE, {h:280, which:'p', axis:true, sel:PV.sel});
+  $('#pv-leg').innerHTML = PV_ORDER_PAGE.map(function(grp){ return '<span><i class="sx dot" style="background:' + (grp[0] === 9 ? 'repeating-linear-gradient(135deg,#8a8a8a 0 1.2px,#222 1.2px 3px)' : segColor(grp)) + '"></i>' + segLabel(grp) + '</span>'; }).join('') + '<span><i style="width:16px;border-top:1.5px dashed var(--amber);display:inline-block"></i>50%</span>';
+  pvDetail();
+}
+TIPS.pvrow = function(k){ return k === 'unc' ? {icon:'eyeoff', title:'Not collected', text:'Blocks from pools whose templates we don\'t collect: their template provider is unknown.', meta:[]} : {icon:'layers', title:'Template provider', text:'Inferred from identical transaction sets. The name is a label, not who runs it.', meta:['see methodology']}; };
+function pvDetail(){
+  var E = EPOCHS[PV.sel], i = PV.sel, max = Math.max.apply(0, E.cnt);
+  var rows = [0,1,2,3,4,5,6,7].map(function(k){ return {k:k, n:E.cnt[k]}; }).sort(function(a,b){ return b.n - a.n; });
+  var shared = rows.filter(function(r){ return PFEEDS[r.k].length > 1; }).length;
+  function bar(n, c){ return '<div><b class="num">' + (n/E.n*100).toFixed(1) + '%</b> <span class="muted num">' + fmt(n) + ' blocks</span><div class="pvbar"><i style="width:'+(n/max*100)+'%;background:'+c+'"></i></div></div>'; }
+  var h = '<div class="pvhead"><button class="stepb" data-pvstep="-1"' + (i > 0 ? '' : ' disabled') + ' aria-label="The epoch before">' + icon('chevl') + '</button><button class="stepb" data-pvstep="1"' + (i < EPOCHS.length - 1 ? '' : ' disabled') + ' aria-label="The next epoch">' + icon('chev') + '</button>' +
+    '<h2>Epoch ' + E.ep + ' · blocks ' + fmt(E.first) + '–' + fmt(E.complete ? E.first + 2015 : 979214) + '</h2><span class="sub muted">' + (E.complete ? (i === EPOCHS.length - 2 ? 'last full epoch' : '') : fmt(E.n) + ' of 2,016 blocks so far') + '</span></div>' +
+    '<p class="muted" style="margin:0 0 16px;font-size:13.5px">22 template providers with blocks · 12 feeds · ' + shared + ' serve more than one feed · <b style="color:var(--text)">' + E.need + '</b> needed for 50%</p>' +
+    '<div class="pvrow h"><span>Template provider</span><span>Blocks</span><span>Feeds it serves</span><span>Pools its templates pay</span></div>';
+  rows.forEach(function(r){
+    var f = PFEEDS[r.k];
+    h += '<div class="pvrow"><div class="pvname" data-tip="pvrow:p"><i class="pvsw" style="background:' + (r.k < PVCOL.length ? PVCOL[r.k] : PV_OTHER) + '"></i>Provider ' + (r.k + 1) + '</div>' + bar(r.n, r.k < PVCOL.length ? PVCOL[r.k] : '#777') +
+      '<div><span class="feeds' + (f.length > 1 ? ' box' : '') + '"' + (f.length > 1 ? ' title="One template provider serves these feeds"' : '') + '>' + f.map(function(id){ return '<span class="ptag"><i class="pd" style="background:'+P[id].c+'"></i>'+P[id].name+'</span>'; }).join('') + '</span></div>' +
+      '<div class="muted">' + f.map(function(id){ return P[id].name; }).join(', ') + '</div></div>';
+  });
+  h += '<div class="pvrow"><div class="pvname"><i class="pvsw" style="background:' + PV_OTHER + '"></i>14 smaller providers</div>' + bar(E.cnt[8], '#777') + '<div class="muted">feeds listed under their largest provider</div><div class="muted">—</div></div>';
+  h += '<div class="pvrow"><div class="pvname" data-tip="pvrow:unc"><i class="pvsw" style="background:repeating-linear-gradient(135deg,#8a8a8a 0 1.2px,#222 1.2px 3px)"></i>Not collected</div>' + bar(E.cnt[9], '#777') + '<div class="muted">pools we didn\'t collect templates from</div><div class="muted">template provider unknown</div></div>';
+  $('#pvdetail').innerHTML = h;
+}
+$$('#pv-seg button').forEach(function(b){ b.addEventListener('click', function(){ $$('#pv-seg button').forEach(function(x){ x.classList.toggle('on', x === b); }); PV.range = b.getAttribute('data-r'); drawPv(); }); });
+SW.addEventListener('click', function(e){
+  var c = e.target.closest('#pvchart [data-pvcol]');
+  if (c) { PV.sel = +c.getAttribute('data-pvcol'); drawPv(); return; }
+  var st = e.target.closest('[data-pvstep]');
+  if (st && !st.disabled) { PV.sel = Math.max(0, Math.min(EPOCHS.length - 1, PV.sel + +st.getAttribute('data-pvstep'))); if (pvEpochs().indexOf(EPOCHS[PV.sel]) < 0) { PV.range = 'all'; $$('#pv-seg button').forEach(function(x){ x.classList.toggle('on', x.getAttribute('data-r') === 'all'); }); } drawPv(); }
+});
+SW.addEventListener('click', function(e){ if (e.target.closest('#coopchart [data-pvcol]')) { PV.sel = +e.target.closest('[data-pvcol]').getAttribute('data-pvcol'); location.hash = '#providers'; } });
+
+/* ---------- the Visuals menu ---------- */
+var G = {
+  table:'<rect x="4" y="5" width="44" height="3" rx="1" fill="#555"/><rect x="4" y="12" width="44" height="3" rx="1" fill="#3e3e3e"/><rect x="4" y="19" width="44" height="3" rx="1" fill="#3e3e3e"/><rect x="4" y="26" width="44" height="3" rx="1" fill="#3e3e3e"/><rect x="34" y="12" width="12" height="3" fill="#8fb0ec"/><rect x="34" y="19" width="12" height="3" fill="#8fb0ec"/><rect x="34" y="26" width="12" height="3" fill="#d6b06a"/>',
+  timing:'<path d="M4 30h44" stroke="#444"/><circle cx="9" cy="24" r="2" fill="#8fb0ec"/><circle cx="14" cy="18" r="2" fill="#bbb"/><circle cx="19" cy="21" r="2" fill="#8fb0ec"/><circle cx="25" cy="12" r="2" fill="#bbb"/><circle cx="31" cy="15" r="2" fill="#d6b06a"/><circle cx="37" cy="8" r="2" fill="#bbb"/><circle cx="43" cy="11" r="2" fill="#8fb0ec"/>',
+  sankey:'<path d="M5 6 C26 6 26 14 47 14 L47 20 C26 20 26 12 5 12Z" fill="#8fb0ec" opacity=".7"/><path d="M5 16 C26 16 26 24 47 24 L47 30 C26 30 26 22 5 22Z" fill="#d6b06a" opacity=".7"/><path d="M5 25 C26 25 26 6 47 6 L47 10 C26 10 26 29 5 29Z" fill="#bbb" opacity=".45"/>',
+  providers:'<g fill="#7f97b8"><rect x="6" y="16" width="7" height="14"/><rect x="16" y="14" width="7" height="16"/><rect x="26" y="12" width="7" height="18"/><rect x="36" y="11" width="7" height="19"/></g><g fill="#b9a777"><rect x="6" y="8" width="7" height="8"/><rect x="16" y="7" width="7" height="7"/><rect x="26" y="5" width="7" height="7"/><rect x="36" y="4" width="7" height="7"/></g><path d="M3 17h44" stroke="#e9a83d" stroke-dasharray="2 2"/>',
+  clocks:'<circle cx="17" cy="17" r="11" fill="none" stroke="#666" stroke-width="1.5"/><path d="M17 10v7l5 3" stroke="#bbb" stroke-width="1.5" fill="none"/><path d="M33 24h14M33 18h10M33 12h12" stroke="#8fb0ec" stroke-width="2"/>',
+  forks:'<path d="M4 20h44" stroke="#555"/><circle cx="12" cy="20" r="3" fill="#e9a83d"/><circle cx="24" cy="20" r="3" fill="none" stroke="#c3cad4" stroke-width="1.5"/><circle cx="38" cy="20" r="3" fill="#e9a83d"/><path d="M38 20 L44 10" stroke="#e9a83d"/><circle cx="44" cy="10" r="2" fill="#e9a83d"/>',
+  empty:'<rect x="4" y="7" width="12" height="5" fill="#555"/><rect x="16" y="7" width="22" height="5" fill="url(#hp-prev)"/><rect x="4" y="16" width="8" height="5" fill="#555"/><rect x="12" y="16" width="14" height="5" fill="url(#hp-prev)"/><rect x="4" y="25" width="18" height="5" fill="#555"/><rect x="22" y="25" width="26" height="5" fill="url(#hp-prev)"/>',
+  setchanges:'<g fill="#8fb0ec"><rect x="6" y="6" width="2" height="6"/><rect x="16" y="6" width="2" height="6"/><rect x="29" y="6" width="2" height="6"/><rect x="40" y="6" width="2" height="6"/></g><g fill="#d6b06a"><rect x="9" y="15" width="2" height="6"/><rect x="25" y="15" width="2" height="6"/><rect x="44" y="15" width="2" height="6"/></g><g fill="#bbb"><rect x="12" y="24" width="2" height="6"/><rect x="20" y="24" width="2" height="6"/><rect x="27" y="24" width="2" height="6"/><rect x="34" y="24" width="2" height="6"/><rect x="41" y="24" width="2" height="6"/></g>',
+  tags:'<rect x="4" y="6" width="22" height="7" rx="3" fill="#3e3e3e"/><rect x="29" y="6" width="17" height="7" rx="3" fill="#555"/><rect x="4" y="16" width="14" height="7" rx="3" fill="#555"/><rect x="21" y="16" width="25" height="7" rx="3" fill="#3e3e3e"/><rect x="4" y="26" width="30" height="5" rx="2.5" fill="#3e3e3e"/>',
+  mm:'<rect x="5" y="6" width="42" height="6" fill="#3e3e3e"/><rect x="5" y="6" width="14" height="6" fill="#8fb0ec"/><rect x="5" y="15" width="42" height="6" fill="#3e3e3e"/><rect x="5" y="15" width="26" height="6" fill="#8fb0ec"/><rect x="5" y="24" width="42" height="6" fill="#3e3e3e"/><rect x="5" y="24" width="8" height="6" fill="#8fb0ec"/>',
+  reorg:'<path d="M4 24h20 L30 14 h16" stroke="#bbb" stroke-width="2" fill="none"/><path d="M24 24 h22" stroke="#666" stroke-width="2" stroke-dasharray="3 2"/><circle cx="24" cy="24" r="2.5" fill="#e9a83d"/>'
+};
+var CATS = [{id:'live', label:'Live'}, {id:'pools', label:'Pools & operators'}, {id:'chain', label:'Chain & forks'}];
+var CATALOG = [
+  {id:'home', title:'Home', icon:'list', glyph:'table', status:'stable', cat:'live', page:'home', desc:'Every template as it arrives, who would have to cooperate, and the switch to each new block.'},
+  {id:'timing', title:'Timing', icon:'clock', glyph:'timing', status:'stable', cat:'live', desc:'When each pool sent each template, full screen.'},
+  {id:'sankey', title:'Sankey', icon:'layers', glyph:'sankey', status:'stable', cat:'live', desc:'Pools linked by the merkle branches their current templates share.'},
+  {id:'providers', title:'Template providers', icon:'layers', glyph:'providers', status:'beta', cat:'pools', page:'providers', desc:'Who builds the templates: block share per template provider by epoch, and the feeds each serves.'},
+  {id:'pool-clocks', title:'Pool clocks', icon:'clock', glyph:'clocks', status:'lab', cat:'pools', desc:'The time some pools write into their coinbase, compared with the header\'s ntime or our receive time.'},
+  {id:'empty', title:'Empty templates', icon:'square', glyph:'empty', status:'lab', cat:'pools', desc:'How long each pool mines empty templates after a block, per pool over many blocks.'},
+  {id:'setchanges', title:'Transaction set changes', icon:'list', glyph:'setchanges', status:'lab', cat:'pools', desc:'How often each pool\'s transaction set changes within a height.'},
+  {id:'tags', title:'Coinbase tags', icon:'coin', glyph:'tags', status:'lab', cat:'pools', desc:'The tags pools write into the coinbase, and when they change.'},
+  {id:'mm', title:'Merge-mining commitments', icon:'layers', glyph:'mm', status:'lab', cat:'pools', desc:'Which other chains each pool\'s templates commit to, over time.'},
+  {id:'forks', title:'Forks', icon:'fork', glyph:'forks', status:'stable', cat:'chain', page:'forks', desc:'Templates built on a block other than our best one, as episodes, with what each parent is.'},
+  {id:'reorgs', title:'Reorgs', icon:'fork', glyph:'reorg', status:'lab', cat:'chain', desc:'Our node switching its active chain, and how fast each feed followed.'}
+];
+var MENU = {open:false, act:-1, flat:[]};
+function catLabel(id){ return CATS.filter(function(c){ return c.id === id; })[0].label; }
+function searchCat(q){ var w = q.toLowerCase().split(/\s+/).filter(Boolean); return CATALOG.filter(function(e){ var t = (e.title + ' ' + e.desc + ' ' + catLabel(e.cat)).toLowerCase(); return w.every(function(x){ return t.indexOf(x) >= 0; }); }); }
+function renderMenu(){
+  var list = searchCat($('#vq').value), h = '', n = 0, cur = currentPage();
+  MENU.flat = [];
+  CATS.forEach(function(c){
+    var es = list.filter(function(e){ return e.cat === c.id; });
+    if (!es.length) return;
+    h += '<div class="vcat">' + c.label + '</div><div class="vgrid">';
+    es.forEach(function(e){
+      var i = n++; MENU.flat.push(e);
+      h += '<button class="ventry' + (i === MENU.act ? ' act' : '') + (e.page === cur ? ' cur' : '') + '" role="option" data-vi="'+i+'" id="ve-'+i+'"><span class="vthumb"><svg viewBox="0 0 52 34" aria-hidden="true">' + G[e.glyph] + '</svg></span><span class="vtext"><span class="vtitle">' + icon(e.icon) + e.title + (e.status !== 'stable' ? '<span class="badge ' + e.status + '">' + e.status + '</span>' : '') + '</span><span class="vdesc">' + e.desc + '</span></span></button>';
+    });
+    h += '</div>';
+  });
+  $('#vlist').innerHTML = h || '<div class="vnone">No visual matches "' + $('#vq').value.replace(/[<&"]/g, '') + '".</div>';
+}
+function openMenu(focus){
+  MENU.open = true; MENU.act = -1; $('#vq').value = ''; renderMenu();
+  $('#vmenu').hidden = false; $('#vbtn').setAttribute('aria-expanded', 'true');
+  pop.classList.remove('on');
+  if (focus !== false) $('#vq').focus({preventScroll:true}); else $('#vmenu').focus({preventScroll:true});
+}
+function closeMenu(restore){ if (!MENU.open) return; MENU.open = false; $('#vmenu').hidden = true; $('#vbtn').setAttribute('aria-expanded', 'false'); if (restore !== false) $('#vbtn').focus({preventScroll:true}); }
+var toastT;
+function toast(msg){ var t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(function(){ t.classList.remove('on'); }, 2400); }
+function pick(e){
+  closeMenu(false);
+  if (e.page) { location.hash = '#' + e.page; window.scrollTo(0, 0); }
+  else toast(e.title + ' isn\'t mocked here: it opens its own page on the site.');
+}
+$('#vbtn').addEventListener('click', function(e){ if (MENU.open) closeMenu(); else openMenu(e.detail === 0 || !window.matchMedia || window.matchMedia('(pointer: fine)').matches); });
+$('#vq').addEventListener('input', function(){ MENU.act = searchCat(this.value).length ? 0 : -1; renderMenu(); });
+$('#vlist').addEventListener('click', function(e){ var b = e.target.closest('[data-vi]'); if (b) pick(MENU.flat[+b.getAttribute('data-vi')]); });
+$('#vlist').addEventListener('mousemove', function(e){ var b = e.target.closest('[data-vi]'); if (b && +b.getAttribute('data-vi') !== MENU.act) { MENU.act = +b.getAttribute('data-vi'); $$('#vlist .ventry').forEach(function(x){ x.classList.toggle('act', +x.getAttribute('data-vi') === MENU.act); }); } });
+function typingIn(t){ return t && (t.isContentEditable || ['INPUT','TEXTAREA','SELECT'].indexOf(t.tagName) >= 0); }
+document.addEventListener('keydown', function(e){
+  if (!MENU.open) { if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !typingIn(e.target)) { e.preventDefault(); openMenu(true); } return; }
+  if (e.key === 'Escape') { e.preventDefault(); closeMenu(); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    MENU.act = e.key === 'ArrowDown' ? Math.min(MENU.flat.length - 1, MENU.act + 1) : Math.max(0, MENU.act - 1);
+    $$('#vlist .ventry').forEach(function(x){ x.classList.toggle('act', +x.getAttribute('data-vi') === MENU.act); });
+    var a = document.getElementById('ve-' + MENU.act); if (a) a.scrollIntoView({block:'nearest'});
+  } else if (e.key === 'Enter' && (e.target === $('#vq') || e.target === $('#vmenu')) && MENU.flat.length) { e.preventDefault(); pick(MENU.flat[Math.max(0, MENU.act)]); }
+});
+document.addEventListener('mousedown', function(e){ if (MENU.open && !e.target.closest('#vmenu') && !e.target.closest('#vbtn')) closeMenu(false); });
+
+/* ---------- breadcrumb ---------- */
+function crumb(pg){
+  $('#nb-home').classList.toggle('on', pg === 'home');
+  var h = pg === 'forks' ? '<a data-crumb="menu">Visuals</a><i class="s">/</i><b>Forks</b>' : pg === 'providers' ? '<a data-crumb="menu">Visuals</a><i class="s">/</i><b>Template providers</b>' : pg === 'block' ? '<a data-go="home">Blocks</a><i class="s">/</i><b>979,214</b>' : '';
+  $('#crumb').innerHTML = h;
+}
+$('#crumb').addEventListener('click', function(e){ if (e.target.closest('[data-crumb="menu"]')) { e.stopPropagation(); openMenu(true); } });
+
+/* Same transactions matches the cooperate card's height when they sit side by side; its list scrolls, with a fade, if needed */
+function fitSets(){
+  var s = $('#setscard'), c = $('#coopcard'), l = $('#sets');
+  s.style.height = ''; l.classList.remove('fade');
+  if (Math.abs(s.getBoundingClientRect().top - c.getBoundingClientRect().top) > 2) return;
+  s.style.height = c.offsetHeight + 'px';
+  l.classList.toggle('fade', l.scrollHeight > l.clientHeight + 1);
+}
+$('#sets').addEventListener('scroll', function(){ this.classList.toggle('fade', this.scrollTop + this.clientHeight < this.scrollHeight - 2); });
+
+$$('#blockstyle button').forEach(function(b){ b.addEventListener('click', function(){ $$('#blockstyle button').forEach(function(x){ x.classList.toggle('on', x === b); }); SW.setAttribute('data-blocks', b.getAttribute('data-b')); }); });
+
+/* demo controls: simulate a new block or a reconnect */
+$('#demobtn').addEventListener('click', function(e){ e.stopPropagation(); var m = $('#demomenu'); m.hidden = !m.hidden; this.setAttribute('aria-expanded', String(!m.hidden)); });
+$('#demomenu').addEventListener('click', function(e){
+  var b = e.target.closest('[data-sim]'); if (!b) return;
+  $('#demomenu').hidden = true; $('#demobtn').setAttribute('aria-expanded', 'false');
+  if (b.getAttribute('data-sim') === 'block') simulateBlock();
+  else { setConn('reconnecting'); setTimeout(function(){ setConn(paused ? 'paused' : 'live'); }, 3200); }
+});
+document.addEventListener('mousedown', function(e){ if (!e.target.closest('.demowrap')) { $('#demomenu').hidden = true; $('#demobtn').setAttribute('aria-expanded', 'false'); } });
+
+/* ---------- routing + resize ---------- */
+var PAGES = ['home','block','forks','providers'];
+function currentPage(){ var h = (location.hash || '').replace('#',''); return PAGES.indexOf(h) >= 0 ? h : 'home'; }
+function renderVisible(){ if (currentPage() === 'forks') { forkTimeline(); forkDetail(FK.sel); } if (currentPage() === 'home') { drawCoop(); homeBlowout(); fitSets(); } if (currentPage() === 'providers') drawPv(); }
+window.__swRender = renderVisible;
+function route(){
+  if (location.hash === '#new-home') { try { history.replaceState(null, '', '#home'); } catch (err) { location.hash = '#home'; } }
+  var cur = currentPage();
+  PAGES.forEach(function(p){ $('#p-' + p).classList.toggle('on', p === cur); });
+  $$('#nav button').forEach(function(b){ b.classList.toggle('on', b.getAttribute('data-p') === cur); });
+  pop.classList.remove('on'); activeTip = null;
+  closeMenu(false); crumb(cur);
+  renderVisible();
+}
+$$('#nav button').forEach(function(b){ b.addEventListener('click', function(){ location.hash = '#' + b.getAttribute('data-p'); }); });
+window.addEventListener('hashchange', route);
+var lastW = 0, rT;
+if (window.ResizeObserver) new ResizeObserver(function(){ var w = SW.clientWidth; if (Math.abs(w - lastW) < 4) return; lastW = w; clearTimeout(rT); rT = setTimeout(renderVisible, 120); }).observe(SW);
+route();
+})();
+</script>
+</body>
+</html>

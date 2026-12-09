@@ -8,7 +8,8 @@ import { TimingDisplayProvider } from "@/components/TimingDisplayContext";
 import { HistoricalDataProvider } from "@/lib/HistoricalDataContext";
 import { SelectedTemplateProvider } from "@/lib/SelectedTemplateContext";
 import { PoolFilterProvider } from "@/components/PoolFilterContext";
-import Navigation from "@/components/Navigation";
+import SiteBar from "@/components/SiteBar";
+import { redesignEnabled } from "@/lib/redesign";
 
 // Prerendered pages (home, /timing, /sankey, /infra, /v/…) are shells: the data arrives over the stream and the API.
 // A short revalidate makes Next send `s-maxage=60, stale-while-revalidate=…` (see expireTime in next.config.mjs)
@@ -26,8 +27,10 @@ export const metadata: Metadata = {
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  // The redesign (#437), off by default: with it off, the page is exactly today's (lib/redesign.ts)
+  const redesign = redesignEnabled();
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning {...(redesign ? { "data-redesign": "" } : {})}>
       <head>
         {/* For clients that don't run JavaScript (AI agents, scripts): where the data and its rules are described. */}
         <link rel="alternate" type="text/plain" href="/llms.txt" title="stratum.work for AI agents and scripts" />
@@ -49,9 +52,9 @@ export default function RootLayout({
                 <SelectedTemplateProvider>
                     <VisualizationProvider>
                     <TimingDisplayProvider>
-                      <Navigation>
+                      <SiteBar redesign={redesign}>
                         {children}
-                      </Navigation>
+                      </SiteBar>
                     </TimingDisplayProvider>
                     </VisualizationProvider>
                 </SelectedTemplateProvider>

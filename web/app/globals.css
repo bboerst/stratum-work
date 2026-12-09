@@ -2,6 +2,51 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Redesign (#437) design tokens: Tailwind names for the --sw-* variables defined further down (bg-sw-card,
+   border-sw-line, text-sw-muted, font-ui, text-sw-label, rounded-chip …). The values switch with the theme; they
+   are used only by the redesign's components, which render only with ENABLE_REDESIGN on (lib/redesign.ts). */
+@theme inline {
+  --color-sw-bg: var(--sw-bg);
+  --color-sw-card: var(--sw-card);
+  --color-sw-card-2: var(--sw-card-2);
+  --color-sw-raise: var(--sw-raise);
+  --color-sw-inset: var(--sw-inset);
+  --color-sw-line: var(--sw-line);
+  --color-sw-line-2: var(--sw-line-2);
+  --color-sw-text: var(--sw-text);
+  --color-sw-text-2: var(--sw-text-2);
+  --color-sw-muted: var(--sw-muted);
+  --color-sw-dim: var(--sw-dim);
+  --color-sw-ok: var(--sw-ok);
+  --color-sw-ok-bg: var(--sw-ok-bg);
+  --color-sw-bad: var(--sw-bad);
+  --color-sw-bad-bg: var(--sw-bad-bg);
+  --color-sw-warn: var(--sw-warn);
+  --color-sw-warn-bg: var(--sw-warn-bg);
+  --color-sw-info: var(--sw-info);
+  --color-sw-info-bg: var(--sw-info-bg);
+}
+
+@theme {
+  /* Sans-serif for UI; monospace (--font-mono) only for hashes and raw data. System fonts: no web font to load. */
+  --font-ui:
+    Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Liberation Sans",
+    "Noto Sans", system-ui, sans-serif;
+  /* Square corners: 0 everywhere (rounded-none); at most 2px on small chips (badges, swatches, kbd). */
+  --radius-chip: 2px;
+  /* Type scale: small muted labels over large numbers */
+  --text-sw-label: 12px;
+  --text-sw-label--line-height: 1.35;
+  --text-sw-meta: 12.5px;
+  --text-sw-meta--line-height: 1.4;
+  --text-sw-body: 14px;
+  --text-sw-body--line-height: 1.45;
+  --text-sw-title: 18px;
+  --text-sw-title--line-height: 1.25;
+  --text-sw-figure: 32px;
+  --text-sw-figure--line-height: 1.1;
+}
+
 @theme {
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
@@ -254,4 +299,142 @@
     color: var(--nav-active-color);
     box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
   }
+}
+/* ---------------------------------------------------------------------------------------------------------------
+   Redesign (#437): token values, light by default and dark under .dark, on html[data-redesign] only (set by
+   app/layout.tsx when ENABLE_REDESIGN is on), so with the setting off no element inherits them. The same selector
+   maps today's shared tokens onto them and squares every corner, so the existing pages sit in the new style until
+   their own slices restyle them.
+   --------------------------------------------------------------------------------------------------------------- */
+@layer base {
+  html[data-redesign] {
+    --sw-bg: #f6f6f6;
+    --sw-card: #ffffff;
+    --sw-card-2: #f9f9f9;
+    --sw-raise: #ededed;
+    --sw-inset: #f1f1f1;
+    --sw-line: #e3e3e3;
+    --sw-line-2: #d2d2d2;
+    --sw-text: #141414;
+    --sw-text-2: #333333;
+    --sw-muted: #696969;
+    --sw-dim: #9a9a9a;
+    --sw-ok: #15803d;
+    --sw-ok-bg: #dcf5e4;
+    --sw-bad: #c2323c;
+    --sw-bad-bg: #fbe5e7;
+    --sw-warn: #a86400;
+    --sw-warn-bg: #fbefd9;
+    --sw-info: #2563eb;
+    --sw-info-bg: #dde8fd;
+    --sw-hatch: #b5b5b5;
+    --sw-shadow: 0 16px 40px rgba(0, 0, 0, 0.12);
+  }
+
+  html[data-redesign].dark {
+    --sw-bg: #141414;
+    --sw-card: #1a1a1a;
+    --sw-card-2: #1f1f1f;
+    --sw-raise: #242424;
+    --sw-inset: #101010;
+    --sw-line: #262626;
+    --sw-line-2: #363636;
+    --sw-text: #f3f3f3;
+    --sw-text-2: #cfcfcf;
+    --sw-muted: #8e8e8e;
+    --sw-dim: #5e5e5e;
+    --sw-ok: #4ade80;
+    --sw-ok-bg: #13281c;
+    --sw-bad: #f26b74;
+    --sw-bad-bg: #2a1517;
+    --sw-warn: #e9a83d;
+    --sw-warn-bg: #2c2212;
+    --sw-info: #4c8df6;
+    --sw-info-bg: #14284a;
+    --sw-hatch: #5a5a5a;
+    --sw-shadow: 0 22px 60px rgba(0, 0, 0, 0.6);
+  }
+
+  /* Today's shared tokens (hsl triplets, read as hsl(var(--x))) on the redesign's palette */
+  html[data-redesign] {
+    --background: 0 0% 96.5%;
+    --foreground: 0 0% 7.8%;
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 7.8%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 7.8%;
+    --muted: 0 0% 92.9%;
+    --muted-foreground: 0 0% 41.2%;
+    --accent: 0 0% 92.9%;
+    --accent-foreground: 0 0% 7.8%;
+    --secondary: 0 0% 92.9%;
+    --secondary-foreground: 0 0% 7.8%;
+    --border: 0 0% 89%;
+    --input: 0 0% 82.4%;
+    --ring: 0 0% 41.2%;
+    --table-row-border-color: #e3e3e3;
+    --nav-active-bg: #e6e6e6;
+    --nav-active-color: #141414;
+
+    /* Square corners: every rounded-* (sm … 4xl, and the shadcn --radius) is 0, xs keeps 2px for chips.
+       rounded-full (dots, pills drawn as circles) is untouched. */
+    --radius: 0;
+    --radius-xs: 2px;
+    --radius-sm: 0;
+    --radius-md: 0;
+    --radius-lg: 0;
+    --radius-xl: 0;
+    --radius-2xl: 0;
+    --radius-3xl: 0;
+    --radius-4xl: 0;
+  }
+
+  html[data-redesign].dark {
+    --background: 0 0% 7.8%;
+    --foreground: 0 0% 95.3%;
+    --card: 0 0% 10.2%;
+    --card-foreground: 0 0% 95.3%;
+    --popover: 0 0% 10.6%;
+    --popover-foreground: 0 0% 95.3%;
+    --muted: 0 0% 14.1%;
+    --muted-foreground: 0 0% 55.7%;
+    --accent: 0 0% 14.1%;
+    --accent-foreground: 0 0% 95.3%;
+    --secondary: 0 0% 14.1%;
+    --secondary-foreground: 0 0% 95.3%;
+    --border: 0 0% 14.9%;
+    --input: 0 0% 21.2%;
+    --ring: 0 0% 55.7%;
+    --table-row-border-color: #262626;
+    --nav-active-bg: #262626;
+    --nav-active-color: #f3f3f3;
+  }
+
+  html[data-redesign] body {
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* Redesign helpers for the slices: hatched marks for "waiting / empty / not collected", and the connection dot. */
+@layer components {
+  .sw-hatch {
+    background-image: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.2px, transparent 1.2px 4px);
+  }
+
+  /* Live is a steady dot: a never-ending animation costs every page 2.5-5 points of main-thread CPU in the perf
+     harness (#438). Only the transient reconnecting state blinks. */
+  .sw-conn-dot[data-state="reconnecting"] {
+    animation: sw-blink 1s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .sw-conn-dot[data-state] {
+      animation: none;
+    }
+  }
+}
+
+@keyframes sw-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
 }

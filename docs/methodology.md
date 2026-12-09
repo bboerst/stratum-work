@@ -315,8 +315,9 @@ That feeds received the same set **right now** says nothing on its own about a s
 
 A row is a feed; blocks are credited to pools ([Blocks](#blocks)). The share joins them by what the feed's templates
 pay: the pool its templates paid in the most transaction sets over the last 2,016 blocks of our active chain (the
-backend's per-height counts, identified as in [Who a template pays](#who-a-template-pays)), and that pool's blocks in the
-same 2,016 (**inferred**: both rest on pool identification from coinbase addresses and tags). A proxy pool's row, or a
+backend's per-height counts, each template's pool identified like a block's: its output addresses, else its coinbase
+tags, as in [Blocks](#blocks)), and that pool's blocks in the same 2,016 (**inferred**: both rest on that
+identification). A proxy pool's row, or a
 second feed of one pool, shows the paid pool's share with its name beside it, so shares of different rows can be the
 same blocks and don't add up to 100%. A feed whose templates pay no identified pool, or with no counted sets yet, shows
 "–". The column's hover and the detail panel give the coverage: blocks of pools none of our feeds pay, and of
@@ -326,7 +327,8 @@ the answer but still count as collecting the pool they pay.
 ### Parent and received
 
 The parent ring is white for the block most feeds at the current height build on, grey for a row still on the previous
-height, amber for a different block at the same height (a [fork](#forks) in progress, or a stale parent).
+height, amber for a different block at the same height than most feeds build on (observed; what that block is, the
+[Forks](#forks) page judges).
 **Received** is the row's receive time relative to the first template we received for its height from the pools the
 viewer selected (latency adjusted when that setting is on; the clock time is on hover).
 

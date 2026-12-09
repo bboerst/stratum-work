@@ -254,7 +254,7 @@ export interface LiveTemplateRowsView {
   /** One row per pool the viewer selected (its latest template), plus, with Connections: All, a row for each other
    *  connection whose latest work matches no other connection's (#321). Same derived fields as today's table. */
   rows: SortedRow[];
-  /** The height of the newest templates (the one being worked on). */
+  /** The height of the newest row shown (the one being worked on; held while paused). */
   height: number | null;
   /** True until the history prefill has finished: "no rows yet" isn't "no templates". */
   loading: boolean;
@@ -290,21 +290,28 @@ export function useLiveTemplateRows({ paused }: { paused: boolean }): LiveTempla
   }, [entries, isPoolVisible, connectionRows, extraData]);
   const { rows } = useTableData(input, paused, undefined, "table");
   const [latencyAdjusted] = useLatencyAdjusted("table");
+  const visible = useMemo(() => rows.filter(r => isPoolVisible(r.pool_name)), [rows, isPoolVisible]);
+  // the height of the rows shown, not of the buffer: while paused the rows (and so the title, rings and times) stay
+  // on the height they were frozen at, even when a block arrives underneath
+  const height = useMemo(() => {
+    let h: number | null = null;
+    for (const r of visible) if (!r.connection && (h === null || r.height > h)) h = r.height;
+    return h ?? currentHeight;
+  }, [visible, currentHeight]);
   const firstAtHeight = useMemo(() => {
     let first: number | null = null;
     for (const e of entries) {
-      if (e.data.height !== currentHeight || !isPoolVisible(e.data.pool_name)) continue;
+      if (e.data.height !== height || !isPoolVisible(e.data.pool_name)) continue;
       const t = templateTimeMs(effectiveTimestamp(e.data, latencyAdjusted));
       if (t !== undefined && (first === null || t < first)) first = t;
     }
     return first;
-  }, [entries, currentHeight, isPoolVisible, latencyAdjusted]);
-  const visible = useMemo(() => rows.filter(r => isPoolVisible(r.pool_name)), [rows, isPoolVisible]);
+  }, [entries, height, isPoolVisible, latencyAdjusted]);
   const letterOf = useCallback(
     (pool: string, site?: string, replica?: string) => connectionRows.letterOf(pool, site, replica) ?? undefined,
     [connectionRows],
   );
-  return { rows: visible, height: currentHeight, loading: prefill.status === "pending" || prefill.status === "loading", firstAtHeight, letterOf };
+  return { rows: visible, height, loading: prefill.status === "pending" || prefill.status === "loading", firstAtHeight, letterOf };
 }
 
 /** Re-read the shares this often: a new block moves a share by at most one block in 2,016. */

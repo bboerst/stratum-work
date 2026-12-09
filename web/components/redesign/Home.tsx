@@ -138,6 +138,7 @@ export default function RedesignHome() {
   const [selected, setSelected] = useState<string | null>(null);
   const [hoverSet, setHoverSet] = useState<string | null>(null);
   const select = useCallback((k: string) => setSelected(prev => (prev === k ? null : k)), []);
+  const closePanel = useCallback(() => setSelected(null), []);
   const selRow = selected ? sorted.find(r => rowKeyOf(r) === selected) ?? null : null;
 
   const visibleColumns = COLUMNS.filter(c => columns[c.key]);
@@ -203,7 +204,8 @@ export default function RedesignHome() {
       shareWindow={shareWindow}
       setFeeds={sets.get(setKey(selRow.merkle_branches))}
       poolAddresses={poolAddresses}
-      onClose={() => setSelected(null)}
+      burst={selRow.connection ? undefined : burstsByPool?.[selRow.pool_name]}
+      onClose={closePanel}
     />
   );
   const legend = useMemo(() => {

@@ -10,6 +10,7 @@ import { EMPTY_TEMPLATE } from "@/utils/bitcoinUtils";
 import { formatPrevBlockHash, formatTimeReceived } from "@/utils/formatters";
 import { childTitle, feeRateChildOf } from "@/lib/txFeeRates";
 import { setColour, setKey, txRange, txUpperBound } from "@/lib/liveTable";
+import type { PoolBurst } from "@/lib/useDataStream";
 import { pct, paysOther, shareTitle, txBoundTitle, type ParentKind } from "./LiveTableRow";
 import s from "./LiveTable.module.css";
 
@@ -24,6 +25,7 @@ export interface TemplateDetailProps {
   shareWindow: { blocks: number; from: number; to: number; notCollected: number; unidentified: number } | null;
   setFeeds: readonly string[] | undefined;
   poolAddresses: PoolAddressMap | null;
+  burst?: PoolBurst;
   onClose: () => void;
 }
 
@@ -31,7 +33,7 @@ export interface TemplateDetailProps {
  * The selected row's template, beside the table (or under its row on a narrow screen): what the row shows in short,
  * in full, and the hovers' details for touch screens (#349). Follows the pool's latest template as it changes.
  */
-export default function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, poolAddresses, onClose }: TemplateDetailProps) {
+function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, poolAddresses, burst, onClose }: TemplateDetailProps) {
   const branches = row.merkle_branches?.length ?? 0;
   const key = setKey(row.merkle_branches);
   const colour = parent === "prev" ? null : setColour(key);
@@ -74,6 +76,11 @@ export default function TemplateDetail({ row, height, parent, share, shareWindow
         </div>
       </div>
 
+      {burst && (
+        <div className={`${s.sub} ${s.inferred}`} style={{ marginTop: 14, whiteSpace: "normal" }}>
+          Burst: {fmt(burst.suppressed)} templates since {new Date(burst.firstMs).toLocaleTimeString()} came faster than the live display shows them; all are stored.
+        </div>
+      )}
       <div className={s.sameset}>
         <span
           className={`${s.setbar} ${s.lg} ${colour ? "" : key ? s.none : s.empty}`}
@@ -167,3 +174,6 @@ export default function TemplateDetail({ row, height, parent, share, shareWindow
     </div>
   );
 }
+
+// Memoized: while a row is selected, the panel re-renders only when its row (or its set's feeds) changes.
+export default React.memo(TemplateDetail);

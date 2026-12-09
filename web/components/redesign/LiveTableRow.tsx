@@ -41,7 +41,7 @@ export function shareTitle(feed: string, share: FeedShare | undefined, window: {
   if (!share) return `${feed}: no transaction sets counted for it in blocks ${range}, so no share yet.`;
   if (!share.pool) return `${feed}'s templates pay no identified pool, so its blocks can't be counted.`;
   const paid = share.paid_fraction < 0.995 ? ` (in ${Math.round(share.paid_fraction * 100)}% of its transaction sets)` : "";
-  return `${feed}'s templates pay ${share.pool}${paid}. ${share.pool} mined ${fmt(share.blocks ?? 0)} of the last ${fmt(window.blocks)} blocks (${range}).`;
+  return `${feed}'s templates pay ${share.pool}${paid}. ${share.pool} mined ${fmt(share.blocks ?? 0)} of the last ${fmt(window.blocks)} blocks (${range}). Inferred: the feed is joined to that pool by what its templates pay; both pools are identified from coinbase addresses and tags.`;
 }
 
 export interface LiveRowProps {
@@ -142,7 +142,7 @@ function LiveTableRow({
         <td
           onMouseEnter={key ? () => onHoverSet(key) : undefined}
           onMouseLeave={key ? () => onHoverSet(null) : undefined}
-          title={key ? `${setFeeds && setFeeds.length > 1 ? `Received by ${setFeeds.join(", ")}. ` : "Only this feed has this set now. "}${txBoundTitle(branches)} Same colour, same transactions.` : txBoundTitle(0)}
+          title={key ? `${setFeeds && setFeeds.length > 1 ? `Received by ${setFeeds.join(", ")}. ` : "Only this feed has this set now. "}${txBoundTitle(branches)} Same set, same colour (a similar colour can be another set).` : txBoundTitle(0)}
         >
           <span className={s.setcell}>
             <span className={`${s.setbar} ${parent === "prev" && key ? s.none : key ? "" : s.empty}`} style={colour && parent !== "prev" ? { background: colour } : undefined} />

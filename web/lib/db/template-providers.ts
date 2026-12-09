@@ -50,7 +50,8 @@ export interface EpochEvidenceInputs {
  * names. null: the epoch has no counted heights.
  */
 export async function getEpochEvidenceInputs(epoch: number, excluded: string[]): Promise<EpochEvidenceInputs | null> {
-  const rows = (await readEpochRows(excluded)).get(epoch);
+  // just this epoch: a cold process would otherwise sum every epoch's rows first (#441: the blocks strip's first read)
+  const rows = (await readEpochRows(excluded, [epoch])).get(epoch);
   if (!rows || rows.heights === 0) return null;
   const [blocks, poolNames] = await Promise.all([readBlocks(epoch * EPOCH_BLOCKS, (epoch + 1) * EPOCH_BLOCKS), readPoolNames()]);
   return { heights: rows.heights, nodes: rows.nodes, pairs: rows.pairs, blocks, poolNames };
@@ -116,7 +117,8 @@ interface EpochCache {
   scope: string | null;                              // the exclusion the rows were read with (names and pool ids)
   names: string | null;                              // its names alone: a failed refresh may serve the rows for them
   epochs: Map<number, EpochRows>;
-  inflight: { names: string; promise: Promise<Map<number, EpochRows>> } | null;
+  inflight: { names: string; promise: Promise<Map<number, EpochRows>> } | null;   // a full refresh
+  partial: Map<string, Promise<Map<number, EpochRows>>>;                           // reads of some epochs, by names|epochs
 }
 // On globalThis: Next.js bundles each route separately, each with its own copy of this module, and one read per process
 // is the point. Tests delete it to start cold.
@@ -124,24 +126,39 @@ const store = globalThis as { __templateSetEpochs?: Map<string, EpochCache> };
 function cache(names: string): EpochCache {
   const all = (store.__templateSetEpochs ??= new Map());
   let c = all.get(names);
-  if (!c) all.set(names, (c = { scope: null, names: null, epochs: new Map(), inflight: null }));
+  if (!c) all.set(names, (c = { scope: null, names: null, epochs: new Map(), inflight: null, partial: new Map() }));
   return c;
 }
 
 /**
  * Each counted epoch's rows, excluded names dropped (see above). Concurrent callers share one refresh. A failed
  * refresh serves the last good rows for the same names (logged; the next read tries again), or throws without any.
+ * With `only`, just those epochs (the ones counted): only they are checked and read if changed, and kept in the same
+ * cache, so a later full read reuses them. It shares a full refresh already under way.
  */
-export function readEpochRows(excluded: string[]): Promise<Map<number, EpochRows>> {
+export function readEpochRows(excluded: string[], only?: readonly number[]): Promise<Map<number, EpochRows>> {
   const names = JSON.stringify(excluded);
   const c = cache(names);
+  if (only) {
+    const want = [...new Set(only)].sort((a, b) => a - b);
+    if (c.inflight?.names === names) return c.inflight.promise.then(m => pick(m, want));
+    const key = want.join(',');
+    const running = c.partial.get(key);
+    if (running) return running;
+    const promise = refreshEpochRows(c, excluded, want).finally(() => { if (c.partial.get(key) === promise) c.partial.delete(key); });
+    c.partial.set(key, promise);
+    return promise;
+  }
   if (c.inflight?.names === names) return c.inflight.promise;
   const promise = refreshEpochRows(c, excluded).finally(() => { if (c.inflight?.promise === promise) c.inflight = null; });
   c.inflight = { names, promise };
   return promise;
 }
 
-async function refreshEpochRows(c: EpochCache, excluded: string[]): Promise<Map<number, EpochRows>> {
+const pick = (m: Map<number, EpochRows>, want: readonly number[]) =>
+  new Map(want.filter(e => m.has(e)).map(e => [e, m.get(e)!] as [number, EpochRows]));
+
+async function refreshEpochRows(c: EpochCache, excluded: string[], only?: readonly number[]): Promise<Map<number, EpochRows>> {
   const names = JSON.stringify(excluded);
   try {
     const started = Date.now();
@@ -156,7 +173,7 @@ async function refreshEpochRows(c: EpochCache, excluded: string[]): Promise<Map<
     const scope = JSON.stringify([excluded, ids.rows.map(r => Number(r.id))]);
     const prev = c.scope === scope ? c.epochs : new Map<number, EpochRows>();
     const counted = fp.rows.map(r => ({ epoch: Number(r.epoch), heights: Number(r.heights), fingerprint: `${r.heights}@${r.filled}` }));
-    const changed = counted.filter(e => prev.get(e.epoch)?.fingerprint !== e.fingerprint).map(e => e.epoch);
+    const changed = counted.filter(e => (!only || only.includes(e.epoch)) && prev.get(e.epoch)?.fingerprint !== e.fingerprint).map(e => e.epoch);
     const fresh = new Map<number, { nodes: NodeRow[]; pairs: PairRow[] }>();
     for (const [lo, hi] of runsOf(changed)) {
       const { nodes, pairs } = await nodesAndPairs(excluded, lo * EPOCH_BLOCKS, (hi + 1) * EPOCH_BLOCKS);
@@ -166,18 +183,31 @@ async function refreshEpochRows(c: EpochCache, excluded: string[]): Promise<Map<
     }
     const epochs = new Map<number, EpochRows>();
     for (const e of counted) {
+      if (only && !only.includes(e.epoch)) continue;
       const rows = fresh.get(e.epoch) ?? prev.get(e.epoch)!;
       epochs.set(e.epoch, { fingerprint: e.fingerprint, heights: e.heights, nodes: rows.nodes, pairs: rows.pairs });
     }
-    Object.assign(c, { scope, names, epochs });
+    if (only) {
+      // merged into the cache (a new map: callers may hold the old one); another exclusion starts it afresh
+      const kept = c.scope === scope ? new Map(c.epochs) : new Map<number, EpochRows>();
+      for (const [e, r] of epochs) kept.set(e, r);
+      Object.assign(c, { scope, names, epochs: kept });
+    } else {
+      Object.assign(c, { scope, names, epochs });
+    }
     if (changed.length > 0) {
-      const which = changed.length === counted.length ? 'all' : changed.join(', ');
+      const which = !only && changed.length === counted.length ? 'all' : changed.join(', ');
       console.info(`Template sets: read ${changed.length} of ${counted.length} epochs (${which}) in ${Date.now() - started} ms`);
     }
     return epochs;
   } catch (error) {
     if (c.names !== names) throw error;
     console.error('Template sets: refresh failed, serving the last good rows:', error);
+    if (only) {
+      const kept = pick(c.epochs, only);
+      if (kept.size === 0) throw error;
+      return kept;
+    }
     return c.epochs;
   }
 }

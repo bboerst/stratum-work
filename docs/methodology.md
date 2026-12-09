@@ -676,6 +676,36 @@ page and the image show no payout address or script.
   to anything from 2 to 20 changed no block.
 - **Timing isn't part of the rule.** Matching sets are counted whenever they arrived within the height.
 
+### A block's template provider
+
+The redesign's blocks strip (behind `ENABLE_REDESIGN`) shows, per block, the template provider that built it, from
+the block's own transaction set (`/api/block-providers`, `web/lib/blockProviders.ts`):
+
+- **Matched feeds** (**observed**). A feed matched a block when one of its stored templates for that height, received
+  in the height's window, has exactly the block's merkle branches: the same transactions, in the same order, as for the
+  height page's winning template ([Blocks](#blocks)). The coinbase isn't compared, so a feed that passed on another
+  pool's set matches too.
+- **The provider** (**modelled**). The matched feeds' providers in the block's epoch, as listed on the Template
+  providers page (a feed's provider is that of its node with the most sets; a new epoch's first blocks use the last
+  counted epoch's). One provider: the block is credited to it, named as on Template providers (the pool with most of
+  its blocks that epoch, "+N" for the other pools its templates pay; two providers with the same name add their feeds).
+  Several: no rule picks one (not the first to receive the set, not the block's pool), so the block names each. The block's pool is never used to choose: a pool's blocks are often built by another provider than the
+  one its own feed is grouped with.
+- **No provider.** A block nobody's feed matched says why, its top hatched: **not matched** when some feed's
+  templates pay the block's pool in that epoch, **pool not collected** when none does or the block's pool is
+  unidentified. A matched block whose feeds have no provider that epoch (too few sets) says so. An empty block (coinbase
+  only) proves nothing: every empty template matches it. A block whose merkle path isn't stored yet is shown as still
+  being matched, and asked about again.
+- **Coverage** (**observed**, 1,008 blocks, heights 978,354 to 979,361, read 2026-12-09, not pre-registered): about
+  68% of blocks matched one provider, 7% several, 21% matched none while a feed paying their pool was collected, 4%
+  came from pools we don't collect, and one was empty. The strip's hover gives the same split for the blocks it shows.
+- **It can disagree with the Template providers page.** That page still counts a block for the provider of its pool's
+  largest node ("Which blocks count for a provider", above); this rule is meant to replace it once tested on the same
+  blocks. Until then a block's provider in the strip and the provider its block counts for on that page can differ.
+- **Limits.** Matching uses every connection's templates, so work only one connection received still counts. Our
+  feeds are the only witnesses: a set built by a provider we don't collect and also sent to one of our feeds credits
+  the provider of that feed.
+
 ## Template positions 1-15
 
 A template's merkle branches commit to its transactions without listing them. Branch 0 is the txid at position 1

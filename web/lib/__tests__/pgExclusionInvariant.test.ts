@@ -157,6 +157,13 @@ function cases(): Record<string, Case[]> {
       ] },
     ],
     // the tip B(H)'s merkle path is both feeds' set at H: a mined height, so its matches are analysis and keep the pool
+    // a block's template provider, from the feeds that carried its transaction set (#441): history at mined heights
+    'block-providers': [{ qs: `from=${Math.floor(H / 16) * 16}`, allow: [
+      { path: '$.blocks[*].pool', why: 'a block names the pool that mined it, like /api/blocks (blocks strip)' },
+      { path: '$.blocks[*].feeds[*]',
+        why: 'which feeds carried a mined block\'s transaction set is analysis at a height at or below our tip, as in /api/block-template-matches' },
+      { path: '$.blocks[*].providers[*].feeds[*]', why: PROVIDERS_HISTORY },
+    ] }],
     'block-template-matches': [{ qs: `height=${H}`, allow: [{ path: '$.blocks[*].matches[*].pool',
       why: 'which stored templates a mined block was built from is analysis at a height at or below our tip (filterBlacklistedAboveTip)' }] }],
     'block-pool-first-seen': [{ qs: `height=${H}`, allow: [{ path: '$[*].poolName', why: LIVE_ONLY }] }, { qs: `height=${H + 1}` }],
@@ -316,7 +323,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',

@@ -333,6 +333,24 @@ export class Fixture {
     };
   }
 
+  /**
+   * /api/block-providers?from=…: the template provider of each block in a bucket of 16 heights (the redesign's blocks
+   * strip, #441), a mix of the states: most blocks credited to one provider, some to several, some not matched.
+   */
+  blockProviders(nowS: number, from: number) {
+    const tip = this.tipAt(nowS);
+    const blocks = [];
+    for (let h = Math.min(from + 15, tip); h >= from; h--) {
+      const pool = this.pools[h % this.opts.pools].name;
+      const k = h % 10;
+      const provider = (i: number) => ({ name: this.pools[(h + i) % this.opts.pools].name, feeds: [this.pools[(h + i) % this.opts.pools].name] });
+      const state = k < 6 ? "provider" : k === 6 ? "several" : k < 9 ? "not_matched" : "not_collected";
+      const providers = state === "provider" ? [provider(0)] : state === "several" ? [provider(0), provider(1)] : [];
+      blocks.push({ height: h, hash: this.prevHash(h), pool, state, feeds: providers.flatMap(p => p.feeds), providers, epoch: Math.floor(h / 2016) });
+    }
+    return { from, to: from + 15, blocks, generated_at: nowS * 1000 };
+  }
+
   /** /api/blocks?n=… : the last n blocks up to the tip. */
   blocks(nowS: number, n: number) {
     const tip = this.tipAt(nowS);

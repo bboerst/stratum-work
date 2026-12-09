@@ -2,7 +2,7 @@
 import React, { useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import RealtimeTable from "@/components/RealtimeTable";
-import Blocks from "@/components/Blocks";
+import BlocksStrip from "@/components/BlocksStrip";
 import RealtimeTableMenu from "@/components/RealtimeTableMenu";
 import { useBlocks } from "@/lib/BlocksContext";
 import { useSelectedTemplate } from "@/lib/SelectedTemplateContext";
@@ -51,7 +51,7 @@ export default function HeightPage() {
       {/* The block strip picks the height; this page's own controls sit beside it (below it on a phone) (#386) */}
       <header className="p-4 shrink-0 flex flex-col gap-2 md:flex-row md:items-center md:gap-4">
         <div className="min-w-0 md:flex-1">
-          <Blocks
+          <BlocksStrip
             onBlockClick={handleBlockClick}
             selectedBlockHeight={blockHeight}
             key={`blocks-with-height-${blockHeight}`} // Add a key to force re-render when height changes

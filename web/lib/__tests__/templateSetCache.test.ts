@@ -103,6 +103,46 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('readEpochRows, some epochs', () => {
+  it('reads only the asked epochs cold, and a later full read reuses them', async () => {
+    const m = await load();
+    const one = await m.readEpochRows([], [E + 1]);
+    expect([...one.keys()]).toEqual([E + 1]);
+    expect(db.reads).toEqual([[(E + 1) * EB, (E + 2) * EB]]);
+    db.reads = [];
+    expect(view(await m.readEpochRows([], [E + 1]))).toEqual(view(one));
+    expect(db.reads).toEqual([]);                                   // unchanged: not read again
+    const all = await m.readEpochRows([]);
+    expect([...all.keys()]).toEqual([E, E + 1, E + 2]);
+    expect(db.reads).toEqual([[E * EB, (E + 1) * EB], [(E + 2) * EB, (E + 3) * EB]]);
+    expect(all.get(E + 1)!.nodes).toBe(one.get(E + 1)!.nodes);
+  });
+
+  it('re-reads an asked epoch whose fingerprint changed, leaves out epochs not counted, and shares a full refresh', async () => {
+    const m = await load();
+    await m.readEpochRows([], [E]);
+    fill(E * EB + 5);
+    db.reads = [];
+    const next = await m.readEpochRows([], [E, E + 9]);
+    expect([...next.keys()]).toEqual([E]);
+    expect(next.get(E)!.heights).toBe(4);
+    expect(db.reads).toEqual([[E * EB, (E + 1) * EB]]);
+    db.reads = [];
+    delete (globalThis as { __templateSetEpochs?: unknown }).__templateSetEpochs;
+    const [full, part] = await Promise.all([m.readEpochRows([]), m.readEpochRows([], [E + 2])]);
+    expect(db.reads).toEqual([[E * EB, (E + 3) * EB]]);             // one read for both
+    expect(part.get(E + 2)).toBe(full.get(E + 2));
+  });
+
+  it('serves the last good rows of the asked epochs when a refresh fails, and throws without any', async () => {
+    const m = await load();
+    const good = await m.readEpochRows([], [E]);
+    db.fail = true;
+    expect(view(await m.readEpochRows([], [E]))).toEqual(view(good));
+    await expect(m.readEpochRows([], [E + 1])).rejects.toThrow('timeout');
+  });
+});
+
 describe('readEpochRows', () => {
   it('reads every epoch cold, in one range read, then reuses the ones whose fingerprint is unchanged', async () => {
     const m = await load();

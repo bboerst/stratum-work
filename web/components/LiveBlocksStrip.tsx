@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import Blocks from "./Blocks";
+import BlocksStrip from "./BlocksStrip";
 import { useBlocks } from "@/lib/BlocksContext";
 
 /**
@@ -28,5 +28,5 @@ export default function LiveBlocksStrip() {
     if (height > 0) router.push(`/height/${height}`);
   }, [router]);
 
-  return <Blocks onBlockClick={onBlockClick} selectedBlockHeight={-1} />;
+  return <BlocksStrip onBlockClick={onBlockClick} selectedBlockHeight={-1} />;
 }

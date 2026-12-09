@@ -12,18 +12,10 @@ import { Breadcrumb } from "./Breadcrumb";
 import { ConnectionDot } from "./ConnectionDot";
 import { RedesignVisualsMenu } from "./VisualsMenu";
 
-// The redesign's top bar (#438), shown instead of components/Navigation.tsx when ENABLE_REDESIGN is on: logo, Home,
+// The redesign's top bar (#438), shown instead of components/Navigation.tsx when ENABLE_REDESIGN is on: the name, Home,
 // the Visuals menu, the connection dot and, off Home, a breadcrumb. At the right, as in today's header: the Feeds
-// filter (on pages that read it), the theme switch and the source link; on a phone the theme switch folds into "…"
-// and the breadcrumb moves to a second line. A page's own controls (pause, settings) stay on the page (#386).
-
-function Logo() {
-  return (
-    <span aria-hidden="true" className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-chip bg-sw-text">
-      <i className="block h-3 w-3 rotate-45 bg-sw-bg" />
-    </span>
-  );
-}
+// filter (on pages that read it), the theme switch and the source link; on a phone the name alone links Home, the
+// theme switch folds into "…" and the breadcrumb moves to a second line. A page's own controls (pause, settings) stay on the page (#386).
 
 export default function TopBar({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -38,14 +30,13 @@ export default function TopBar({ children }: { children: React.ReactNode }) {
         <div className="flex h-14 items-center gap-2 px-3 sm:gap-3 sm:px-5">
           <nav aria-label="Main" className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <Link href="/" aria-label="stratum.work home" className="flex shrink-0 items-center gap-2.5 pr-1 text-[15px] font-[650] tracking-[-0.01em]">
-              <Logo />
-              <span className="hidden sm:inline">stratum.work</span>
+              stratum.work
             </Link>
-            <span aria-hidden="true" className="mx-1 h-[22px] w-px shrink-0 bg-sw-line-2 sm:mx-1.5" />
+            <span aria-hidden="true" className="mx-1 hidden h-[22px] w-px shrink-0 bg-sw-line-2 sm:mx-1.5 sm:block" />
             <Link
               href="/"
               aria-current={home ? "page" : undefined}
-              className={`shrink-0 px-2.5 py-[7px] transition-colors sm:px-3 ${
+              className={`hidden shrink-0 px-2.5 py-[7px] transition-colors sm:block sm:px-3 ${
                 home ? "bg-sw-raise text-sw-text" : "text-sw-text-2 hover:bg-sw-card-2 hover:text-sw-text"
               }`}
             >

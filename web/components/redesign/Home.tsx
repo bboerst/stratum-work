@@ -227,9 +227,9 @@ export default function RedesignHome() {
     />
   );
   const legend = useMemo(() => {
-    let prev = false, other = false;
-    for (const k of kinds.values()) { if (k === "prev") prev = true; if (k === "other") other = true; }
-    return { prev, other };
+    let other = false;
+    for (const k of kinds.values()) if (k === "other") other = true;
+    return { other };
   }, [kinds]);
 
   const empty = sorted.length === 0;
@@ -244,19 +244,8 @@ export default function RedesignHome() {
           <div className={s.chead}>
             <div className={s.title}>
               <h2>{height !== null ? `Templates for ${fmt(height)}` : "Templates"}</h2>
-              <span className={s.sub}>one row per pool</span>
             </div>
             <div className={s.controls}>
-              {height !== null && (
-                <span className={s.legend} title={`Builds on the block at ${fmt(height - 1)} that most feeds build on`}>
-                  <i className={s.ring} aria-hidden="true" />On {fmt(height - 1)}
-                </span>
-              )}
-              {legend.prev && height !== null && (
-                <span className={`${s.legend} ${s.prev}`} title="No template for the new height yet">
-                  <i className={s.ring} aria-hidden="true" />On {fmt(height - 2)}
-                </span>
-              )}
               {legend.other && (
                 <span className={`${s.legend} ${s.other}`} title="Builds on a different block at the same height from the other feeds">
                   <i className={s.ring} aria-hidden="true" />Other parent

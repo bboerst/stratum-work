@@ -109,9 +109,6 @@
   color: var(--sw-text-2);
   white-space: nowrap;
 }
-.legend.prev {
-  color: var(--sw-muted);
-}
 .legend.other {
   color: var(--sw-warn);
 }

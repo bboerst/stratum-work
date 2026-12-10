@@ -112,7 +112,7 @@ function NextTile({ tip, selected, onEnter, onLeave, onActivate }: {
       onClick={e => onActivate("next", e.currentTarget, -1, touch.current)}
     >
       <span className={s.h}>{tip.height ? fmt(tip.height) : "…"}<small className={s.kick}>live</small></span>
-      <span className={s.cnt}>{tip.pools.length > 0 ? `${on}/${tip.pools.length} feeds on tip` : "waiting for templates"}</span>
+      <span className={s.cnt}>{tip.pools.length > 0 ? `${on}/${tip.pools.length} feeds on tip` : "no templates yet"}</span>
     </button>
   );
 }

@@ -222,9 +222,11 @@
   background: var(--sw-warn);
 }
 .cnt {
-  font-size: 11.5px;
+  font-size: 11px;
   line-height: 1;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }

@@ -13,12 +13,16 @@ import { LIVE_SORTS, assignSetSlots, feedsBySet, setKey, sortLiveRows, type Live
 import type { SortedRow } from "@/types/tableTypes";
 import LiveTableRow, { type ParentKind } from "./LiveTableRow";
 import TemplateDetail from "./TemplateDetail";
+import CooperateCard from "./CooperateCard";
+import SameSetsCard from "./SameSetsCard";
+import { sameSets } from "@/lib/sameSets";
+import c from "./HomeCards.module.css";
 import { COLUMNS, COLUMNS_STORAGE_KEY, readColumns, DEFAULT_COLUMNS, type ColumnKey } from "./liveColumns";
 import s from "./LiveTable.module.css";
 
 // The redesign's Home (#446; mockup docs/design/redesign, Home), shown instead of today's with ENABLE_REDESIGN on
 // (app/page.tsx): the blocks strip, then the live templates table, one row per pool, with the selected row's template
-// in a panel beside it (under the row on a narrow screen). Data only through visuals/framework/data.ts.
+// in a panel beside it (under the row on a narrow screen), then the summary cards (#454). Data only through visuals/framework/data.ts.
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 /** Side by side from this width; below it the panel opens under its row. */
@@ -137,6 +141,19 @@ export default function RedesignHome() {
     slotState.set("last", next);
     return next.slots;
   }, [sets, slotState]);
+  // the "Same transactions" card: the same rows, sets and colour slots as the table
+  // kept as the same object while what it shows is unchanged, so the card skips most updates (a new template
+  // usually doesn't change which feeds share a set)
+  const [sameSetsPrev] = useState(() => new Map<string, ReturnType<typeof sameSets>>());
+  const sameSetsData = useMemo(() => {
+    const next = sameSets(rows, height, sets, slots);
+    const sig = JSON.stringify(next);
+    const old = sameSetsPrev.get(sig);
+    if (old) return old;
+    sameSetsPrev.clear();
+    sameSetsPrev.set(sig, next);
+    return next;
+  }, [rows, height, sets, slots, sameSetsPrev]);
   const maxShare = useMemo(() => Math.max(0, ...rows.map(r => shareOf(r.pool_name) ?? 0)), [rows, shareOf]);
   const shareWindow = useMemo(() => (shares
     ? { blocks: shares.blocks, from: shares.from_height, to: shares.to_height, notCollected: shares.not_collected, unidentified: shares.unidentified }
@@ -371,6 +388,11 @@ export default function RedesignHome() {
           <path data-f="" className={s.wf} />
           <path data-e="" className={s.we} />
         </svg>
+      </div>
+
+      <div className={c.row}>
+        <CooperateCard />
+        <SameSetsCard data={sameSetsData} hoverSet={hoverSet} onHoverSet={setHoverSet} />
       </div>
     </main>
   );

@@ -348,6 +348,39 @@ height, amber for a different block at the same height than most feeds build on 
 **Received** is the row's receive time relative to the first template we received for its height from the pools the
 viewer selected (latency adjusted when that setting is on; the clock time is on hover).
 
+### Same transactions, right now
+
+The card under the table groups the same rows by transaction set (**observed**, exact match, as in [Transaction set
+colour](#transaction-set-colour)): one line per set that two or more feeds' latest templates for the current height
+carry, most feeds first, in the table's colour; then the sets only one feed carries, the feeds whose latest template is
+empty, and the feeds with no template for the height yet. A pool's other connections add the sets they carry; a pool
+counts once per set. The counts above the list (feeds on the height, distinct sets, the most feeds on one set) are of
+the feeds shown, so the Feeds filter applies, and the card freezes with the table's Pause. As in the table, feeds
+carrying the same set right now is not on its own a shared template provider.
+
+### Who would have to cooperate
+
+The card beside it counts, per difficulty epoch, the fewest units that together built **more than half** of the
+epoch's blocks (1,008 of 2,016 is not enough; the current epoch counts its blocks so far and is drawn as provisional).
+It reads the [Template providers](#template-providers) columns, so it agrees with that page:
+
+- **Units.** Each template provider. Miner-built blocks one unit per template creator. Blocks "not on our feeds" one
+  unit per pool (we didn't collect its templates, so its provider is unknown), and every unidentified block a unit of
+  its own.
+- **The count** (**inferred**): providers credited by the [Template providers rule](#template-providers) ("Which blocks
+  count for a provider": by the pool the block pays), largest first. The headline is the last full epoch; one stacked
+  column per epoch shows the last 12 and the current one, with the count above each.
+- **The range** (**modelled**). The blocks we can't place (pools none of our feeds pay, unidentified pools) are moved
+  to the least concentrated place they could belong (each its own unit) and to the most concentrated (all with the
+  largest unit, or all one hidden unit). When that changes the count the card shows the range, "2–3"; otherwise one
+  number. In a pre-registered check over epochs 472–483 these blocks never moved the count at one half.
+- **What the range does not cover.** A block counts for a provider by the pool it pays, not by its own transaction
+  set. The same check (epochs 478–483) found 39–43% of blocks proven by a matching set on the credited provider's
+  feeds, and moving the unproven ones could give anything from 1 to over 100, so the count rests on that crediting rule ([A block's template
+  provider](#a-blocks-template-provider) is the rule meant to replace it). Providers that share part of their work are
+  counted apart: whether some are one decision-maker is being tested. A provider is never an operator: it is feeds
+  receiving identical transaction sets.
+
 ## Pools excluded from the live site
 
 A pool can be excluded from the live site (`POOL_BLACKLIST`): its live work is not served. That is the realtime stream,

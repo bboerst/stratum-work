@@ -36,6 +36,11 @@ describe("visual folders", () => {
     expect(v.description.replace(/\b(e\.g|i\.e|vs)\./g, "").split(/[.!?](\s|$)/).filter((s) => s && s.trim()).length).toBeLessThanOrEqual(1);
   });
 
+  it.each(visuals.map((v) => [v.id] as const))("%s is linked from docs/methodology.md (how it's measured)", (id) => {
+    const methodology = readFileSync(join(root, "..", "..", "docs", "methodology.md"), "utf8");
+    expect(methodology.includes(`/v/${id}`), `add a [/v/${id}] link to its section in docs/methodology.md`).toBe(true);
+  });
+
   it("no visual source or test names a real pool", () => {
     const hits = sources(root)
       .filter((p) => !p.includes(`${join(root, "framework")}`))

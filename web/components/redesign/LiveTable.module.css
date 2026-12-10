@@ -5,7 +5,7 @@
   --hover: #1e1e1e;
   --tip: #f3f3f3;
   --hl: rgba(255, 255, 255, 0.06);
-  --flash: #2c2f36;
+  --flash: rgba(120, 150, 210, 0.16);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -16,7 +16,7 @@
   --hover: #f5f5f5;
   --tip: #141414;
   --hl: rgba(0, 0, 0, 0.05);
-  --flash: #e3e8f0;
+  --flash: rgba(60, 100, 170, 0.1);
 }
 
 .card {
@@ -529,24 +529,34 @@
   white-space: pre-wrap;
 }
 
-/* a new template: the row's background eases back from a slight tint (once, 1.6 s; no loop) */
-.tbl .r.flashA td {
+/* a new template: a tint over the row fades out (once, 1.6 s; no loop). One overlay per row animating only its opacity,
+   so the browser composites it instead of repainting every cell (a background animation on the cells cost the perf
+   harness 33 CPU points). Two identical animations alternate, so a new template restarts it without a reflow. */
+.tbl .r::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--flash);
+  opacity: 0;
+  pointer-events: none;
+}
+.tbl .r.flashA::after {
   animation: swFlashA 1.6s ease-out;
 }
-.tbl .r.flashB td {
+.tbl .r.flashB::after {
   animation: swFlashB 1.6s ease-out;
 }
 @keyframes swFlashA {
-  from { background: var(--flash); }
-  to { background: transparent; }
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 @keyframes swFlashB {
-  from { background: var(--flash); }
-  to { background: transparent; }
+  from { opacity: 1; }
+  to { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tbl .r.flashA td,
-  .tbl .r.flashB td {
+  .tbl .r.flashA::after,
+  .tbl .r.flashB::after {
     animation: none;
   }
 }

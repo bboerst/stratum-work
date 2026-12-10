@@ -34,7 +34,7 @@ function ProviderMark({ credit }: { credit: BlockCredit | undefined }) {
       return (
         <span className={s.pvm}>
           {credit.providers.map((p, i) => (
-            <span key={i} className={s.pvn}>
+            <span key={i}>
               {i > 0 && <span className={s.pvsep}>/</span>}
               {label(p)}
             </span>

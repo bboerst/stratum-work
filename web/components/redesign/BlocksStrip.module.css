@@ -163,10 +163,9 @@
   line-height: 1;
   color: var(--sw-warn);
 }
+/* one line of text, so a name too long for a capped tile ends in an ellipsis (#447) */
 .pvm {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  display: block;
   min-height: 12px;
   font-size: 11px;
   line-height: 1;
@@ -175,13 +174,8 @@
   text-overflow: ellipsis;
   color: var(--ink);
 }
-.pvn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
 .pvsep {
-  margin-right: 1px;
+  margin: 0 5px;
   color: var(--ink-2);
 }
 .pvm b {

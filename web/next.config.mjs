@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 /** @type {import('next').NextConfig} */
 
 const nextConfig = {
@@ -11,11 +13,10 @@ const nextConfig = {
   // Prerendered pages revalidate every 60 s (app/layout.tsx). A shared cache may serve a page past that while it
   // fetches a new one, for up to expireTime - revalidate = 300 s (stale-while-revalidate=300), instead of a year.
   expireTime: 360,
-  experimental: {
-    // Keep regenerated pages in memory only: the build output stays as built, and an app run with a read-only
-    // filesystem doesn't try to write into .next.
-    isrFlushToDisk: false,
-  },
+  // Rendered pages are cached in memory only, starting empty, so a server never serves the pages prerendered at build
+  // time (rendered with ENABLE_REDESIGN off, #443) and never writes into .next (the filesystem may be read-only).
+  cacheHandler: fileURLToPath(new URL("./cache-handler.mjs", import.meta.url)),
+  cacheMaxMemorySize: 0,
   // The Other chains page became Unknown parents (episodes per unknown parent), which became Forks (every parent other
   // than our best block). Redirects keep the query string (?range=…&parent=…).
   async redirects() {

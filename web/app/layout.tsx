@@ -14,7 +14,8 @@ import { redesignEnabled } from "@/lib/redesign";
 // Prerendered pages (home, /timing, /sankey, /infra, /v/…) are shells: the data arrives over the stream and the API.
 // A short revalidate makes Next send `s-maxage=60, stale-while-revalidate=…` (see expireTime in next.config.mjs)
 // instead of its year-long default, so a shared cache in front of the app may hold a shell for a minute, and a new
-// deploy's shell replaces it within a minute or so. Request-dependent pages (force-dynamic) stay uncached.
+// deploy's shell replaces it within a minute or so. Request-dependent pages (force-dynamic) stay uncached. A server
+// doesn't serve the build's prerendered shells (cache-handler.mjs): they were rendered with ENABLE_REDESIGN off.
 export const revalidate = 60;
 
 export const metadata: Metadata = {

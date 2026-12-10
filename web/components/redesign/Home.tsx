@@ -142,7 +142,18 @@ export default function RedesignHome() {
     return next.slots;
   }, [sets, slotState]);
   // the "Same transactions" card: the same rows, sets and colour slots as the table
-  const sameSetsData = useMemo(() => sameSets(rows, height, sets, slots), [rows, height, sets, slots]);
+  // kept as the same object while what it shows is unchanged, so the card skips most updates (a new template
+  // usually doesn't change which feeds share a set)
+  const [sameSetsPrev] = useState(() => new Map<string, ReturnType<typeof sameSets>>());
+  const sameSetsData = useMemo(() => {
+    const next = sameSets(rows, height, sets, slots);
+    const sig = JSON.stringify(next);
+    const old = sameSetsPrev.get(sig);
+    if (old) return old;
+    sameSetsPrev.clear();
+    sameSetsPrev.set(sig, next);
+    return next;
+  }, [rows, height, sets, slots, sameSetsPrev]);
   const maxShare = useMemo(() => Math.max(0, ...rows.map(r => shareOf(r.pool_name) ?? 0)), [rows, shareOf]);
   const shareWindow = useMemo(() => (shares
     ? { blocks: shares.blocks, from: shares.from_height, to: shares.to_height, notCollected: shares.not_collected, unidentified: shares.unidentified }

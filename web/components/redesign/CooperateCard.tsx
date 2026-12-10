@@ -115,7 +115,7 @@ function EpochChart({ eps }: { eps: readonly Epoch[] }) {
   );
 }
 
-export default function CooperateCard() {
+function CooperateCard() {
   const { columns, error } = useEpochProviders({ epochs: EPOCHS });
   const eps = useMemo(() => (columns ?? []).map(col => ({ col, c: coalition(col), bands: columnBands(col, NAMED, GREY) })), [columns]);
   const last = useMemo(() => [...eps].reverse().find(e => isComplete(e.col)) ?? null, [eps]);
@@ -158,3 +158,6 @@ export default function CooperateCard() {
     </section>
   );
 }
+
+// no props: Home re-renders on every template, this card only when its own data does
+export default React.memo(CooperateCard);

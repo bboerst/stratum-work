@@ -575,3 +575,9 @@
   outline: 1px solid var(--sw-line-2);
   outline-offset: -1px;
 }
+
+/* the Block page's All list (#459): a cell that differs from the pool's previous template */
+.tbl td.chg {
+  background: var(--hl);
+  box-shadow: inset 2px 0 0 var(--sw-info);
+}

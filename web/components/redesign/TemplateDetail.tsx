@@ -30,13 +30,17 @@ export interface TemplateDetailProps {
   poolAddresses: PoolAddressMap | null;
   burst?: PoolBurst;
   onClose: () => void;
+  /** "block": a past height's template on the Block page (#459): no share of the last 2,016 blocks (that is today's,
+   *  not the block's) and no link to the pool's live template page. */
+  context?: "live" | "block";
 }
 
 /**
  * The selected row's template, beside the table (or under its row on a narrow screen): what the row shows in short,
  * in full, and the hovers' details for touch screens (#349). Follows the pool's latest template as it changes.
  */
-function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, setSlot, poolAddresses, burst, onClose }: TemplateDetailProps) {
+function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, setSlot, poolAddresses, burst, onClose, context = "live" }: TemplateDetailProps) {
+  const live = context === "live";
   const branches = row.merkle_branches?.length ?? 0;
   const key = setKey(row.merkle_branches);
   const colour = parent === "prev" ? null : slotColour(setSlot);
@@ -47,7 +51,7 @@ function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, set
   const outputs = row.coinbase_outputs ?? [];
   const sub = parent === "prev" && height !== null ? `still on ${fmt(height - 1)}`
     : parent === "other" ? "builds on a different block from the other feeds"
-    : branches === 0 ? "empty template" : row.connection ? `connection ${row.connection}` : "latest template";
+    : branches === 0 ? "empty template" : row.connection ? `connection ${row.connection}` : live ? "latest template" : "template";
 
   return (
     <div className={s.detail} aria-label={`Template details: ${row.pool_name}`}>
@@ -69,14 +73,14 @@ function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, set
           <div className={s.k}>Output</div>
           <div className={s.v}>{isNaN(row.coinbaseOutputValue) ? "–" : (row.coinbaseOutputValue / 1e8).toFixed(4)}<small>BTC</small></div>
         </div>
-        <div className={s.stat} title={shareTitle(row.pool_name, share, shareWindow)}>
+        {live && <div className={s.stat} title={shareTitle(row.pool_name, share, shareWindow)}>
           <div className={s.k}>Share</div>
           <div className={s.v}>{share?.pool && shareWindow ? pct(share.blocks ?? 0, shareWindow.blocks) : "–"}</div>
           <div className={s.s}>
             {!shareWindow ? "loading" : !share ? "no sets counted yet" : !share.pool ? "pays no identified pool"
               : paysOther(row.pool_name, share.pool) ? `pays ${share.pool}` : "last 2,016 blocks"}
           </div>
-        </div>
+        </div>}
       </div>
 
       {burst && (
@@ -93,20 +97,20 @@ function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, set
         <span>
           {!key ? "Coinbase only: no transaction set to compare."
             : parent === "prev" ? "A set for the previous height, not compared."
-            : others.length ? <>Same set as <b>{others.join(", ")}</b>{!colour && (setFeeds?.length ?? 0) > 1 && ` (no colour: more than ${SET_COLOURS} sets are shared now)`}</>
-            : "No other feed has this set now, so it has no colour."}
+            : others.length ? <>{live ? "Same set as" : "Same set at this height as"} <b>{others.join(", ")}</b>{!colour && (setFeeds?.length ?? 0) > 1 && ` (no colour: more than ${SET_COLOURS} sets are shared now)`}</>
+            : live ? "No other feed has this set now, so it has no colour." : "No other feed had this set at this height."}
         </span>
       </div>
 
       {/* Everything a hover in the row shows, readable on a touch screen too (#349) */}
       <div className={s.sects}>
-        <details>
+        {live && <details>
           <summary>Share of blocks<span className={s.m}>{share?.pool ?? "–"}</span></summary>
           <div className={s.prose}>
             {shareTitle(row.pool_name, share, shareWindow)}
             {shareWindow && `\n\nOf those ${fmt(shareWindow.blocks)} blocks, ${fmt(shareWindow.notCollected)} were mined by pools none of our feeds pay, and ${fmt(shareWindow.unidentified)} by unidentified pools.`}
           </div>
-        </details>
+        </details>}
         <details>
           <summary>Coinbase outputs<span className={s.m}>{outputs.length}</span></summary>
           <div className={s.code}>
@@ -178,7 +182,7 @@ function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, set
           </div>
         </details>
       </div>
-      {!row.connection && (
+      {live && !row.connection && (
         <Link className={s.dlink} href={`/template/${encodeURIComponent(row.pool_name)}`}>
           Full template page →
         </Link>

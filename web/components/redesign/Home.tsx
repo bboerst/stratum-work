@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Pause, Play, Settings2 } from "lucide-react";
+import { Pause, Play } from "lucide-react";
 import BlocksStrip from "../BlocksStrip";
 import { useStreamStatus } from "@/lib/DataStreamContext";
 import { useLatencyAdjusted } from "../TimingDisplayContext";
@@ -13,6 +13,7 @@ import { LIVE_SORTS, assignSetSlots, feedsBySet, setKey, sortLiveRows, type Live
 import type { SortedRow } from "@/types/tableTypes";
 import LiveTableRow, { type ParentKind } from "./LiveTableRow";
 import TemplateDetail from "./TemplateDetail";
+import ColumnsMenu from "./ColumnsMenu";
 import CooperateCard from "./CooperateCard";
 import SameSetsCard from "./SameSetsCard";
 import { sameSets } from "@/lib/sameSets";
@@ -87,33 +88,6 @@ export default function RedesignHome() {
     writeStorage(COLUMNS_STORAGE_KEY, JSON.stringify(next));
     return next;
   });
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menuOpen) return;
-    const close = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
-  }, [menuOpen]);
-  // Keep the open menu on screen: it hangs left from its button, which on a phone sits at the left edge.
-  const menuBoxRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const m = menuBoxRef.current;
-    if (!menuOpen || !m) return;
-    const place = () => {
-      m.style.transform = "";
-      const r = m.getBoundingClientRect();
-      const vw = document.documentElement.clientWidth;
-      const dx = r.left < 8 ? 8 - r.left : r.right > vw - 8 ? vw - 8 - r.right : 0;
-      if (dx) m.style.transform = `translateX(${dx}px)`;
-    };
-    place();
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [menuOpen]);
-
   // --- derived per update (rows change at most every 150 ms) ---
   const shareOf = useCallback((feed: string) => {
     const f = byFeed?.get(feed);
@@ -287,31 +261,15 @@ export default function RedesignHome() {
                   <button key={o.value} type="button" aria-pressed={sort === o.value} onClick={() => chooseSort(o.value)}>{o.label}</button>
                 ))}
               </div>
-              <div className={s.menuWrap} ref={menuRef}>
-                <button type="button" className={s.btn} aria-expanded={menuOpen} aria-haspopup="true" onClick={() => setMenuOpen(o => !o)} title="Columns and settings">
-                  <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />Columns
-                </button>
-                {menuOpen && (
-                  <div className={s.menu} ref={menuBoxRef} role="group" aria-label="Columns and settings">
-                    <label title="Subtract each pool's measured network latency (RTT/2) from the receive time">
-                      <input type="checkbox" checked={latencyAdjusted} onChange={() => setLatencyAdjusted(!latencyAdjusted)} />
-                      Latency adjusted
-                    </label>
-                    <label title="A row below a pool's row for each of its other connections while that connection's latest work matches no other connection's (only the cells that differ)">
-                      <input type="checkbox" checked={allConnections} onChange={() => setAllConnections(!allConnections)} />
-                      Every connection
-                    </label>
-                    <hr />
-                    <h3>Columns</h3>
-                    {COLUMNS.map(c => (
-                      <label key={c.key} title={c.title}>
-                        <input type="checkbox" checked={columns[c.key]} onChange={() => toggleColumn(c.key)} />
-                        {c.label}
-                      </label>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <ColumnsMenu
+                latencyAdjusted={latencyAdjusted}
+                onLatencyAdjusted={setLatencyAdjusted}
+                allConnections={allConnections}
+                onAllConnections={setAllConnections}
+                allConnectionsTitle="A row below a pool's row for each of its other connections while that connection's latest work matches no other connection's (only the cells that differ)"
+                columns={columns}
+                onToggleColumn={toggleColumn}
+              />
             </div>
           </div>
 

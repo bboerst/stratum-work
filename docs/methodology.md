@@ -381,6 +381,38 @@ It reads the [Template providers](#template-providers) columns, so it agrees wit
   counted apart: whether some are one decision-maker is being tested. A provider is never an operator: it is feeds
   receiving identical transaction sets.
 
+## The Block page (redesigned)
+
+With the redesign on, `/height/H` shows one block height. Its numbers are the [height digest](#height-digest)'s,
+counted over every connection of each feed from the templates received inside the height's window; nothing new is
+measured.
+
+- **Time to first template:** per feed, its first template for H and its first template with transactions, both
+  after the earliest *reliable* feed's first template (**observed** receive times, not latency adjusted: the zero is
+  our own collectors' receive time, not the block's arrival at our node). A feed is reliable when we also hold a
+  template from it at H − 1, so our collector was connected before H began; any other feed's first template is only
+  an upper bound, so it is listed apart and not placed. The axis is logarithmic from 10 ms: two of our machines'
+  clocks can differ by about that much ([Clocks](#clocks)), so anything closer to the earliest feed is drawn at the
+  left edge. The dashed tick is the feed's median over the 20 heights before.
+- **Empty templates first:** for the reliable feeds whose first template for H was empty (the coinbase alone), how
+  long until their first with transactions; feeds that sent only empty templates are named. This is what we received,
+  nothing more: why a pool sends empty work first (for example, mining on a new block before it has validated it) is
+  not established by our data.
+- **Findings:** the block's stored findings, the parents the height's templates build on, and the digest's
+  departures from the 20 heights before (**modelled** thresholds, as in the [height digest](#height-digest)). Coverage
+  states how many feeds sent templates, how many are reliable, and which usual feeds sent none (a gap in our
+  collection looks the same).
+- **The template that became the block:** the feeds whose stored templates carried exactly its transaction set
+  (**verified**, as in [Blocks](#blocks)), each with how long before the block reached our node it first received the
+  set (two machines' clocks), and its template provider as in [A block's template provider](#a-blocks-template-provider).
+- **The template list:** the height's templates as the live table shows them ([above](#the-live-templates-table-redesigned-home)),
+  without the share of blocks (that is today's, not the block's). *First per pool* is each pool's earliest template,
+  *Last per pool* its latest received before the block reached our node (every template when that time is unknown),
+  *All* every template, with each cell that differs from the same pool and connection's previous template at H tinted
+  (nTime and the receive time always differ, so they are never tinted). Transaction set colours mark sets two or more
+  feeds carry among the templates listed. **Received** is relative to the earliest template for H from the pools the
+  viewer selected (latency adjusted when that setting is on).
+
 ## Pools excluded from the live site
 
 A pool can be excluded from the live site (`POOL_BLACKLIST`): its live work is not served. That is the realtime stream,

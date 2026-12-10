@@ -1,0 +1,363 @@
+/* The redesign's Block page (#459; mockup docs/design/redesign, Block). Loaded only with ENABLE_REDESIGN on
+   (app/height/[height]/page.tsx). Square corners, terminal look (#448), no animation. The card frame, heading, buttons,
+   segmented control, table and detail panel come from LiveTable.module.css. */
+
+/* the page heading */
+.head {
+  padding: 4px 2px 0;
+}
+.head h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin-top: 8px;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+.meta b {
+  color: var(--sw-text-2);
+  font-weight: 500;
+}
+.meta a {
+  color: var(--sw-text-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* findings beside the template that became the block; stacked when narrow */
+.pair {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+.findings {
+  flex: 5 1 0;
+  min-width: 0;
+  padding: 14px 0 0;
+}
+.winner {
+  flex: 7 1 0;
+  min-width: 0;
+  padding: 14px 0 12px;
+}
+@media (max-width: 1120px) {
+  .pair {
+    flex-direction: column;
+  }
+  .findings,
+  .winner {
+    flex: none;
+  }
+}
+.cardPad {
+  padding: 14px 0 12px;
+}
+.body {
+  padding: 0 18px;
+}
+.msg {
+  margin: 4px 18px 8px;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-body);
+}
+
+/* the findings: one row per check, opened for its details */
+.rows details {
+  border-top: 1px dotted var(--sw-line-2);
+}
+.rows summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 18px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--text-sw-body);
+}
+.rows summary::-webkit-details-marker {
+  display: none;
+}
+.rows summary > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.rows summary .m {
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+  text-align: right;
+}
+.rows summary .m.bad {
+  color: var(--sw-bad);
+}
+.rows summary .m.warn {
+  color: var(--sw-warn);
+}
+.rows summary::after {
+  content: "›";
+  color: var(--sw-muted);
+  transition: transform 0.12s;
+}
+.rows details[open] summary::after {
+  transform: rotate(90deg);
+}
+.open {
+  padding: 2px 18px 14px;
+  font-size: var(--text-sw-meta);
+  color: var(--sw-text-2);
+}
+.open p {
+  margin: 0 0 8px;
+}
+.open ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.open li {
+  padding: 3px 0;
+}
+.open li + li {
+  border-top: 1px dotted var(--sw-line);
+}
+.open a {
+  color: var(--sw-text-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.dim {
+  color: var(--sw-dim);
+}
+
+/* time to first template: label | track | value, and the empty-first bars */
+.tf {
+  display: grid;
+  grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) 150px;
+  column-gap: 14px;
+  align-items: center;
+  font-size: var(--text-sw-meta);
+}
+.tf.narrowV {
+  grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) 70px;
+}
+.lab {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sw-text-2);
+}
+.trk {
+  position: relative;
+  height: 22px;
+}
+.gl {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--sw-line);
+}
+.base {
+  position: absolute;
+  left: 0;
+  top: 9px;
+  height: 4px;
+  background: var(--sw-raise);
+  box-shadow: inset 0 0 0 1px var(--sw-line-2);
+}
+.gap {
+  position: absolute;
+  top: 6px;
+  height: 10px;
+  background: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.5px, transparent 1.5px 4px);
+  box-shadow: inset 0 0 0 1px var(--sw-line-2);
+}
+.mk {
+  position: absolute;
+  top: 6px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  background: var(--sw-text);
+}
+.mk.e {
+  background: var(--sw-card);
+  box-shadow: inset 0 0 0 2px var(--sw-text);
+}
+.usual {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 0;
+  border-left: 1px dashed var(--sw-muted);
+}
+.v {
+  text-align: right;
+  color: var(--sw-text-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.v small {
+  color: var(--sw-dim);
+  font-size: var(--text-sw-label);
+}
+.axis {
+  display: grid;
+  grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) 150px;
+  column-gap: 14px;
+  margin-top: 4px;
+  color: var(--sw-dim);
+  font-size: var(--text-sw-label);
+}
+.axis.narrowV {
+  grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) 70px;
+}
+.ticks {
+  position: relative;
+  height: 16px;
+}
+.ticks span {
+  position: absolute;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.ticks span:first-child {
+  transform: none;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  font-size: var(--text-sw-meta);
+  color: var(--sw-text-2);
+}
+.legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.lmk {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  background: var(--sw-text);
+}
+.lmk.e {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--sw-text);
+}
+.lhatch {
+  display: inline-block;
+  width: 18px;
+  height: 10px;
+  background: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.5px, transparent 1.5px 4px);
+  box-shadow: inset 0 0 0 1px var(--sw-line-2);
+}
+.lusual {
+  display: inline-block;
+  width: 0;
+  height: 12px;
+  border-left: 1px dashed var(--sw-muted);
+}
+.mid {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--sw-line-2);
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+
+/* the template list's controls */
+.tctl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin: 0 18px 10px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.chip {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--sw-line-2);
+  background: transparent;
+  color: var(--sw-text-2);
+  font-size: var(--text-sw-label);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chip[aria-pressed="false"] {
+  color: var(--sw-dim);
+  border-style: dashed;
+}
+.chip:hover {
+  background: var(--sw-raise);
+}
+.count {
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+  white-space: nowrap;
+}
+.more {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  padding: 10px 18px 4px;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+
+/* the timing plots, kept from today's height page, open on demand */
+.plots summary {
+  padding: 2px 18px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+.plots summary::-webkit-details-marker {
+  display: none;
+}
+.plots summary h2 {
+  display: inline;
+  margin: 0;
+  font-size: var(--text-sw-title);
+  font-weight: 600;
+}
+.plotBox {
+  height: 210px;
+  padding: 0 18px;
+}
+@media (max-width: 640px) {
+  .tf,
+  .axis {
+    grid-template-columns: 72px minmax(0, 1fr) 96px;
+    column-gap: 8px;
+  }
+  .tf.narrowV,
+  .axis.narrowV {
+    grid-template-columns: 72px minmax(0, 1fr) 58px;
+  }
+}
+/* a card's sub-heading may wrap under its title on a narrow screen */
+.wrapSub {
+  white-space: normal;
+}
+@media (max-width: 640px) {
+  .chips {
+    flex: 1 1 100%;
+  }
+  .ticks span.minor {
+    display: none;
+  }
+}

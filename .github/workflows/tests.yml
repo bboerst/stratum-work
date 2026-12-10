@@ -2,16 +2,17 @@
 #   web           vitest, tsc --noEmit, eslint (Postgres-backed web tests skip without PG_TEST_*; web-db.yml runs them)
 #   collector-go  gofmt, go vet, go test (the golden test against the frozen Python collector fixture included; the
 #                 Postgres sink test runs in db.yml)
+#   env           every env var the services read is documented in .env.example (scripts/check_env_documented.py)
 #   backend       backend unit tests (pytest; Postgres-backed tests skip without PG_TEST_*, db.yml runs them)
 # Each job runs in the same pinned image as the component's Dockerfile, so CI matches what ships.
 name: tests
 
 on:
   pull_request:
-    paths: ["web/**", "collector-go/**", "backend/**", "testdata/**", ".github/workflows/tests.yml"]
+    paths: ["web/**", "collector-go/**", "backend/**", "mempool-recorder/**", "testdata/**", "scripts/**", ".env.example", ".github/workflows/tests.yml"]
   push:
     branches: [main]
-    paths: ["web/**", "collector-go/**", "backend/**", "testdata/**", ".github/workflows/tests.yml"]
+    paths: ["web/**", "collector-go/**", "backend/**", "mempool-recorder/**", "testdata/**", "scripts/**", ".env.example", ".github/workflows/tests.yml"]
 
 permissions:
   contents: read
@@ -44,6 +45,14 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - run: go test ./...
+
+  env:
+    runs-on: ubuntu-24.04
+    container:
+      image: python:3.13.18-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 scripts/check_env_documented.py
 
   backend:
     runs-on: ubuntu-24.04

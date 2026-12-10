@@ -120,7 +120,8 @@ export default function RedesignHome() {
   // per set, the feeds carrying it; an unchanged list keeps its array, so memoized rows don't re-render for it
   const [interned] = useState(() => new Map<string, string[]>());
   const sets = useMemo(() => {
-    const next = feedsBySet(rows, height);
+    // every connection counts: one pool's other connection can share a set with another pool's feed
+    const next = feedsBySet(rows, height, true);
     if (interned.size > 500) interned.clear();
     for (const [k, list] of next) {
       const j = `${k}|${list.join("\0")}`;

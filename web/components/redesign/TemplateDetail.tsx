@@ -93,7 +93,7 @@ function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, set
         <span>
           {!key ? "Coinbase only: no transaction set to compare."
             : parent === "prev" ? "A set for the previous height, not compared."
-            : others.length ? <>Same set as <b>{others.join(", ")}</b>{!colour && ` (no colour: more than ${SET_COLOURS} sets are shared now)`}</>
+            : others.length ? <>Same set as <b>{others.join(", ")}</b>{!colour && (setFeeds?.length ?? 0) > 1 && ` (no colour: more than ${SET_COLOURS} sets are shared now)`}</>
             : "No other feed has this set now, so it has no colour."}
         </span>
       </div>

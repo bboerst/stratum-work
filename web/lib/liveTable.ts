@@ -30,11 +30,14 @@ export function setKey(branches: readonly string[] | undefined | null): string {
   return branches && branches.length ? branches.join(",") : "";
 }
 
-/** Per set at the current height: the feeds whose latest template carries it (another connection's rows left out). */
-export function feedsBySet(rows: readonly SortedRow[], height: number | null): Map<string, string[]> {
+/**
+ * Per set at the current height: the feeds whose latest template carries it. Another connection's rows are left out
+ * unless `connections` (a pool's other connection can carry a set another pool's feed has); a pool counts once.
+ */
+export function feedsBySet(rows: readonly SortedRow[], height: number | null, connections = false): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const r of rows) {
-    if (r.connection || r.height !== height) continue;
+    if ((r.connection && !connections) || r.height !== height) continue;
     const k = setKey(r.merkle_branches);
     if (!k) continue;
     const list = out.get(k);
@@ -53,6 +56,15 @@ export interface SetSlots {
   slots: ReadonlyMap<string, number>;
   freedAt: readonly number[];
   tick: number;
+}
+
+/** The set cell's hover, before the transaction bound: who carries the set, and why it has its colour or none. */
+export function setNote(setFeeds: readonly string[] | undefined, coloured: boolean, previousHeight = false): string {
+  if (previousHeight) return "A set for the previous height, not compared.";
+  if (!setFeeds || setFeeds.length < 2) return "Only this feed has this set now, so it has no colour.";
+  return `Received by ${setFeeds.join(", ")}. ${coloured
+    ? "Each colour is one exact set, shared by two or more feeds right now."
+    : `More than ${SET_COLOURS} sets are shared right now, so this one has no colour.`}`;
 }
 
 /**

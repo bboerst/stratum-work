@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SortedRow } from "@/types/tableTypes";
-import { SET_COLOURS, assignSetSlots, feedsBySet, setKey, slotColour, sinceFirst, sortLiveRows, txRange, txUpperBound } from "../liveTable";
+import { SET_COLOURS, assignSetSlots, feedsBySet, setKey, setNote, slotColour, sinceFirst, sortLiveRows, txRange, txUpperBound } from "../liveTable";
 
 // synthetic rows only (public repository): pools P1…, made-up branches
 const ns = (ms: number) => (BigInt(ms) * BigInt(1_000_000)).toString(16);
@@ -44,6 +44,18 @@ describe("transaction sets", () => {
     expect(m.get("b1,b2")).toEqual(["P1", "P2"]);
     expect(m.get("c")).toEqual(["P3"]);
     expect(m.size).toBe(2);
+  });
+  it("with connections: another connection's row counts for its pool, a pool once", () => {
+    const rows = [row("P1", { merkle_branches: ["x"] }), row("P1", { connection: "b" }), row("P2"), row("P2", { connection: "b" })];
+    expect(feedsBySet(rows, 100).get("b1,b2")).toEqual(["P2"]);
+    expect(feedsBySet(rows, 100, true).get("b1,b2")).toEqual(["P1", "P2"]);
+  });
+  it("hover: why a set has its colour or none", () => {
+    expect(setNote(["P1"], false, true)).toBe("A set for the previous height, not compared.");
+    expect(setNote(undefined, false)).toMatch(/^Only this feed has this set now/);
+    expect(setNote(["P1"], false)).toMatch(/^Only this feed/);
+    expect(setNote(["P1", "P2"], true)).toBe("Received by P1, P2. Each colour is one exact set, shared by two or more feeds right now.");
+    expect(setNote(["P1", "P2"], false)).toMatch(new RegExp(`^Received by P1, P2\\. More than ${SET_COLOURS} sets are shared`));
   });
 });
 

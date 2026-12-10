@@ -8,7 +8,7 @@ import { EMPTY_TEMPLATE } from "@/utils/bitcoinUtils";
 import { formatPrevBlockHash, formatTimeReceived } from "@/utils/formatters";
 import { childTitle, feeRateChildOf } from "@/lib/txFeeRates";
 import type { PoolBurst } from "@/lib/useDataStream";
-import { SET_COLOURS, receivedMs, setKey, sinceFirst, slotColour, txRange, txUpperBound } from "@/lib/liveTable";
+import { receivedMs, setKey, setNote, sinceFirst, slotColour, txRange, txUpperBound } from "@/lib/liveTable";
 import type { ColumnKey } from "./liveColumns";
 import s from "./LiveTable.module.css";
 
@@ -33,16 +33,6 @@ export function txBoundTitle(branches: number): string {
   if (branches <= 0) return "Empty template: the coinbase alone, no transactions to compare.";
   const [lo, hi] = txRange(branches);
   return `${branches} merkle branches: ${fmt(lo)} to ${fmt(hi)} transactions, coinbase included. A template doesn't carry the exact count.`;
-}
-
-/** The set cell's hover: who carries the set, its transaction bound, and why it has its colour or none. */
-export function setTitle(key: string, branches: number, setFeeds: readonly string[] | undefined, coloured: boolean): string {
-  if (!key) return txBoundTitle(0);
-  const bound = txBoundTitle(branches);
-  if (!setFeeds || setFeeds.length < 2) return `Only this feed has this set now, so it has no colour. ${bound}`;
-  return `Received by ${setFeeds.join(", ")}. ${bound} ${coloured
-    ? "Each colour is one exact set, shared by two or more feeds right now."
-    : `More than ${SET_COLOURS} sets are shared right now, so this one has no colour.`}`;
 }
 
 export function shareTitle(feed: string, share: FeedShare | undefined, window: { blocks: number; from: number; to: number } | null): string {
@@ -167,7 +157,7 @@ function LiveTableRow({
         <td
           onMouseEnter={key ? () => onHoverSet(key) : undefined}
           onMouseLeave={key ? () => onHoverSet(null) : undefined}
-          title={setTitle(key, branches, setFeeds, !!colour)}
+          title={key ? `${setNote(setFeeds, !!colour, parent === "prev")} ${txBoundTitle(branches)}` : txBoundTitle(0)}
         >
           <span className={s.setcell}>
             <span className={s.tset} aria-hidden="true" style={colour && parent !== "prev" ? { color: colour } : undefined}>

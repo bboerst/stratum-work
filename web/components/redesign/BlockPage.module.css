@@ -350,8 +350,9 @@
   }
 }
 /* a card's sub-heading may wrap under its title on a narrow screen */
-.wrapSub {
+.wrapSub.wrapSub {
   white-space: normal;
+  min-width: 0;
 }
 @media (max-width: 640px) {
   .chips {

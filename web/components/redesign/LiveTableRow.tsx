@@ -131,7 +131,7 @@ function LiveTableRow({
       ))}
       {columns.height && (same(row.height, base?.height) ? blank : <td className={s.num}>{fmt(row.height)}</td>)}
       {columns.parent && (same(row.prev_hash, base?.prev_hash) ? blank : (
-        <td title={`${parent === "other" ? "Builds on a different block from the other feeds at this height: " : "Builds on "}${prevHash}`}>
+        <td title={`${parent === "other" ? "Builds on a different block from the other feeds at this height: " : parent === "prev" ? "No template for the new height yet; builds on " : "Builds on "}${prevHash}`}>
           <span className={`${s.par} ${parent === "tip" ? s.tip : parent === "prev" ? s.prev : s.other}`}>
             <span aria-hidden="true">{parent === "prev" ? "○" : "●"}</span>
             <span className={s.mono}>{shortHash(prevHash)}</span>

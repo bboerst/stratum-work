@@ -98,6 +98,22 @@ export default function RedesignHome() {
     document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
   }, [menuOpen]);
+  // Keep the open menu on screen: it hangs left from its button, which on a phone sits at the left edge.
+  const menuBoxRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const m = menuBoxRef.current;
+    if (!menuOpen || !m) return;
+    const place = () => {
+      m.style.transform = "";
+      const r = m.getBoundingClientRect();
+      const vw = document.documentElement.clientWidth;
+      const dx = r.left < 8 ? 8 - r.left : r.right > vw - 8 ? vw - 8 - r.right : 0;
+      if (dx) m.style.transform = `translateX(${dx}px)`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [menuOpen]);
 
   // --- derived per update (rows change at most every 150 ms) ---
   const shareOf = useCallback((feed: string) => {
@@ -266,7 +282,7 @@ export default function RedesignHome() {
                   <Settings2 className="h-3.5 w-3.5" aria-hidden="true" />Columns
                 </button>
                 {menuOpen && (
-                  <div className={s.menu} role="group" aria-label="Columns and settings">
+                  <div className={s.menu} ref={menuBoxRef} role="group" aria-label="Columns and settings">
                     <h3>Look</h3>
                     <div className={s.lookSeg} role="group" aria-label="Table look">
                       <button type="button" aria-pressed={!terminal} onClick={() => chooseLook(false)}>Clean</button>

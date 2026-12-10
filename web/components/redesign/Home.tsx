@@ -9,7 +9,7 @@ import { useLatencyAdjusted } from "../TimingDisplayContext";
 import { compareLetters } from "@/lib/connectionRows";
 import { usePoolFilter } from "../PoolFilterContext";
 import { useFeedShares, useLiveTemplateRows, usePoolAddresses } from "@/visuals/framework/data";
-import { LIVE_SORTS, feedsBySet, setKey, sortLiveRows, type LiveSort } from "@/lib/liveTable";
+import { LIVE_SORTS, assignSetSlots, feedsBySet, setKey, sortLiveRows, type LiveSort, type SetSlots } from "@/lib/liveTable";
 import type { SortedRow } from "@/types/tableTypes";
 import LiveTableRow, { type ParentKind } from "./LiveTableRow";
 import TemplateDetail from "./TemplateDetail";
@@ -129,6 +129,13 @@ export default function RedesignHome() {
     }
     return next;
   }, [rows, height, interned]);
+  // each shared set's colour slot, kept from update to update while the set stays shared
+  const [slotState] = useState(() => new Map<"last", SetSlots>());
+  const slots = useMemo(() => {
+    const next = assignSetSlots(slotState.get("last") ?? null, sets);
+    slotState.set("last", next);
+    return next.slots;
+  }, [sets, slotState]);
   const maxShare = useMemo(() => Math.max(0, ...rows.map(r => shareOf(r.pool_name) ?? 0)), [rows, shareOf]);
   const shareWindow = useMemo(() => (shares
     ? { blocks: shares.blocks, from: shares.from_height, to: shares.to_height, notCollected: shares.not_collected, unidentified: shares.unidentified }
@@ -221,6 +228,7 @@ export default function RedesignHome() {
       share={byFeed?.get(selRow.pool_name)}
       shareWindow={shareWindow}
       setFeeds={sets.get(setKey(selRow.merkle_branches))}
+      setSlot={slots.get(setKey(selRow.merkle_branches))}
       poolAddresses={poolAddresses}
       burst={selRow.connection ? undefined : burstsByPool?.[selRow.pool_name]}
       onClose={closePanel}
@@ -323,6 +331,7 @@ export default function RedesignHome() {
                         parent={kind}
                         firstMs={firstMs}
                         setFeeds={kind === "prev" ? undefined : sets.get(setK)}
+                        setSlot={kind === "prev" ? undefined : slots.get(setK)}
                         selected={selected === k}
                         highlight={!!hoverSet && hoverSet === setK && kind !== "prev"}
                         onSelect={select}

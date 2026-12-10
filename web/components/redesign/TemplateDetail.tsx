@@ -9,7 +9,7 @@ import { poolLine, poolForAddress } from "@/lib/poolAddresses";
 import { EMPTY_TEMPLATE } from "@/utils/bitcoinUtils";
 import { formatPrevBlockHash, formatTimeReceived } from "@/utils/formatters";
 import { childTitle, feeRateChildOf } from "@/lib/txFeeRates";
-import { setColour, setKey, txRange, txUpperBound } from "@/lib/liveTable";
+import { SET_COLOURS, setKey, slotColour, txRange, txUpperBound } from "@/lib/liveTable";
 import type { PoolBurst } from "@/lib/useDataStream";
 import CoinbaseScriptMap from "./CoinbaseScriptMap";
 import { pct, paysOther, shareTitle, txBoundTitle, type ParentKind } from "./LiveTableRow";
@@ -25,6 +25,8 @@ export interface TemplateDetailProps {
   share: FeedShare | undefined;
   shareWindow: { blocks: number; from: number; to: number; notCollected: number; unidentified: number } | null;
   setFeeds: readonly string[] | undefined;
+  /** The set's colour slot, as in the table's row. */
+  setSlot?: number;
   poolAddresses: PoolAddressMap | null;
   burst?: PoolBurst;
   onClose: () => void;
@@ -34,10 +36,10 @@ export interface TemplateDetailProps {
  * The selected row's template, beside the table (or under its row on a narrow screen): what the row shows in short,
  * in full, and the hovers' details for touch screens (#349). Follows the pool's latest template as it changes.
  */
-function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, poolAddresses, burst, onClose }: TemplateDetailProps) {
+function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, setSlot, poolAddresses, burst, onClose }: TemplateDetailProps) {
   const branches = row.merkle_branches?.length ?? 0;
   const key = setKey(row.merkle_branches);
-  const colour = parent === "prev" ? null : setColour(key);
+  const colour = parent === "prev" ? null : slotColour(setSlot);
   const others = (setFeeds ?? []).filter(f => f !== row.pool_name);
   const prevHash = formatPrevBlockHash(row.prev_hash);
   const fee = row.feeRateComputed;
@@ -84,14 +86,15 @@ function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, poo
       )}
       <div className={s.sameset}>
         <span
-          className={`${s.setbar} ${s.lg} ${colour ? "" : key ? s.none : s.empty}`}
+          className={`${s.setbar} ${s.lg} ${colour ? "" : !key ? s.empty : parent === "prev" ? s.none : s.solo}`}
           style={colour ? { background: colour } : undefined}
           aria-hidden="true"
         />
         <span>
           {!key ? "Coinbase only: no transaction set to compare."
             : parent === "prev" ? "A set for the previous height, not compared."
-            : others.length ? <>Same set as <b>{others.join(", ")}</b></> : "No other feed has this set now."}
+            : others.length ? <>Same set as <b>{others.join(", ")}</b>{!colour && ` (no colour: more than ${SET_COLOURS} sets are shared now)`}</>
+            : "No other feed has this set now, so it has no colour."}
         </span>
       </div>
 

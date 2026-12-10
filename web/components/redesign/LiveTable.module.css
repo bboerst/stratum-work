@@ -569,3 +569,9 @@
   letter-spacing: -0.08em;
   color: var(--sw-dim);
 }
+
+/* a set no other feed shares (or past the colour slots, #450): an outline, no colour */
+.setbar.solo {
+  outline: 1px solid var(--sw-line-2);
+  outline-offset: -1px;
+}

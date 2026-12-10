@@ -8,7 +8,7 @@ import { EMPTY_TEMPLATE } from "@/utils/bitcoinUtils";
 import { formatPrevBlockHash, formatTimeReceived } from "@/utils/formatters";
 import { childTitle, feeRateChildOf } from "@/lib/txFeeRates";
 import type { PoolBurst } from "@/lib/useDataStream";
-import { receivedMs, setColour, setKey, sinceFirst, txRange, txUpperBound } from "@/lib/liveTable";
+import { SET_COLOURS, receivedMs, setKey, sinceFirst, slotColour, txRange, txUpperBound } from "@/lib/liveTable";
 import type { ColumnKey } from "./liveColumns";
 import s from "./LiveTable.module.css";
 
@@ -35,6 +35,16 @@ export function txBoundTitle(branches: number): string {
   return `${branches} merkle branches: ${fmt(lo)} to ${fmt(hi)} transactions, coinbase included. A template doesn't carry the exact count.`;
 }
 
+/** The set cell's hover: who carries the set, its transaction bound, and why it has its colour or none. */
+export function setTitle(key: string, branches: number, setFeeds: readonly string[] | undefined, coloured: boolean): string {
+  if (!key) return txBoundTitle(0);
+  const bound = txBoundTitle(branches);
+  if (!setFeeds || setFeeds.length < 2) return `Only this feed has this set now, so it has no colour. ${bound}`;
+  return `Received by ${setFeeds.join(", ")}. ${bound} ${coloured
+    ? "Each colour is one exact set, shared by two or more feeds right now."
+    : `More than ${SET_COLOURS} sets are shared right now, so this one has no colour.`}`;
+}
+
 export function shareTitle(feed: string, share: FeedShare | undefined, window: { blocks: number; from: number; to: number } | null): string {
   if (!window) return "Share of the last 2,016 blocks: loading";
   const range = `${fmt(window.from)}–${fmt(window.to)}`;
@@ -58,6 +68,8 @@ export interface LiveRowProps {
   firstMs: number | null;
   /** Feeds whose current template has this row's set (this one included). */
   setFeeds: readonly string[] | undefined;
+  /** The set's colour slot (assignSetSlots); none for a set only one feed carries, or past the slots. */
+  setSlot?: number;
   selected: boolean;
   highlight: boolean;
   onSelect: (key: string) => void;
@@ -72,14 +84,14 @@ const textBar = (fraction: number, width: number) => {
 };
 
 function LiveTableRow({
-  row, base, letter, burst, columns, share, shareWindow, maxShare, parent, firstMs, setFeeds, selected, highlight,
+  row, base, letter, burst, columns, share, shareWindow, maxShare, parent, firstMs, setFeeds, setSlot, selected, highlight,
   onSelect, onHoverSet, rowKey,
 }: LiveRowProps) {
   const extra = row.connection !== undefined;
   const same = (a: unknown, b: unknown) => !!base && JSON.stringify(a) === JSON.stringify(b);
   const branches = row.merkle_branches?.length ?? 0;
   const key = setKey(row.merkle_branches);
-  const colour = setColour(key);
+  const colour = slotColour(setSlot);
   const prevHash = formatPrevBlockHash(row.prev_hash);
   const ms = receivedMs(row);
   const fee = row.feeRateComputed;
@@ -155,11 +167,11 @@ function LiveTableRow({
         <td
           onMouseEnter={key ? () => onHoverSet(key) : undefined}
           onMouseLeave={key ? () => onHoverSet(null) : undefined}
-          title={key ? `${setFeeds && setFeeds.length > 1 ? `Received by ${setFeeds.join(", ")}. ` : "Only this feed has this set now. "}${txBoundTitle(branches)} Same set, same colour (a similar colour can be another set).` : txBoundTitle(0)}
+          title={setTitle(key, branches, setFeeds, !!colour)}
         >
           <span className={s.setcell}>
             <span className={s.tset} aria-hidden="true" style={colour && parent !== "prev" ? { color: colour } : undefined}>
-              {key && parent !== "prev" ? "████████" : key ? "········" : "░░░░░░░░"}
+              {key && parent !== "prev" ? (colour ? "████████" : "▁▁▁▁▁▁▁▁") : key ? "········" : "░░░░░░░░"}
             </span>
             <span className={key ? s.num : s.dim}>{txBound(branches)}</span>
           </span>

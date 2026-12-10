@@ -5,8 +5,11 @@
  *                       2^(b-1)+1 to 2^b transactions, coinbase included (b = 0: the coinbase alone, an empty
  *                       template). Shown as "≤ 2^b" (docs/methodology.md, "Transactions in a template").
  *   transaction set     the exact merkle branches (docs/glossary.md): equal branches, the same transactions in the same
- *                       order. A set's colour is hashed from its branches, so it is the same on every page and over
- *                       time, and needs no label.
+ *                       order.
+ *   set colour          only a set two or more feeds carry at the current height gets a colour, one of SET_COLOURS
+ *                       well-separated slots (--sw-set-1…6, both themes), kept while the set stays shared; a set only
+ *                       one feed carries, or one past the slots, gets a neutral mark. So two colours on screen are
+ *                       always two sets, and equal colours always one. Colours mean nothing across heights or visits.
  *   sorts               share of blocks, set, received, pool; another connection's row (#321) stays under its pool's.
  */
 import type { SortedRow } from "@/types/tableTypes";
@@ -27,28 +30,6 @@ export function setKey(branches: readonly string[] | undefined | null): string {
   return branches && branches.length ? branches.join(",") : "";
 }
 
-// djb2 over the whole string: every branch moves the colour (a sum of char codes, as getMerkleColor uses, would give
-// two sets of the same characters the same colour)
-function hash(s: string): number {
-  let h = 5381;
-  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
-  return h >>> 0;
-}
-
-const colours = new Map<string, string>();
-/** A set's colour, hashed from its branches; null for an empty template. */
-export function setColour(key: string): string | null {
-  if (!key) return null;
-  let c = colours.get(key);
-  if (!c) {
-    const h = hash(key);
-    c = `hsl(${h % 360}, 62%, ${52 + ((h >>> 9) % 16)}%)`;
-    if (colours.size > 2000) colours.clear();
-    colours.set(key, c);
-  }
-  return c;
-}
-
 /** Per set at the current height: the feeds whose latest template carries it (another connection's rows left out). */
 export function feedsBySet(rows: readonly SortedRow[], height: number | null): Map<string, string[]> {
   const out = new Map<string, string[]>();
@@ -60,6 +41,45 @@ export function feedsBySet(rows: readonly SortedRow[], height: number | null): M
     if (list) { if (!list.includes(r.pool_name)) list.push(r.pool_name); } else out.set(k, [r.pool_name]);
   }
   return out;
+}
+
+/** How many sets can have a colour at once: the palette's slots (--sw-set-1…6 in globals.css). */
+export const SET_COLOURS = 6;
+/** The colour of a set's slot (a theme variable), or null: no slot. */
+export const slotColour = (slot: number | undefined): string | null => (slot === undefined ? null : `var(--sw-set-${slot + 1})`);
+
+/** Which slot each shared set holds, and when each slot was last given up (so the longest-free one is reused first). */
+export interface SetSlots {
+  slots: ReadonlyMap<string, number>;
+  freedAt: readonly number[];
+  tick: number;
+}
+
+/**
+ * The colour slots after an update. `sets` is feedsBySet's result: a set two or more feeds carry keeps its slot, or
+ * takes the slot free the longest (most feeds first, then by key); a set no longer shared gives its slot up. Sets past
+ * the `size` slots get none. Pure: the previous state is not changed.
+ */
+export function assignSetSlots(prev: SetSlots | null, sets: ReadonlyMap<string, readonly string[]>, size = SET_COLOURS): SetSlots {
+  const tick = (prev?.tick ?? 0) + 1;
+  const freedAt = prev ? [...prev.freedAt] : Array.from({ length: size }, () => 0);
+  const slots = new Map<string, number>();
+  const used = new Set<number>();
+  for (const [k, slot] of prev?.slots ?? []) {
+    if ((sets.get(k)?.length ?? 0) > 1 && slot < size) { slots.set(k, slot); used.add(slot); } else freedAt[slot] = tick;
+  }
+  const fresh = [...sets].filter(([k, feeds]) => feeds.length > 1 && !slots.has(k))
+    .sort(([ka, a], [kb, b]) => b.length - a.length || (ka < kb ? -1 : ka > kb ? 1 : 0));
+  for (const [k] of fresh) {
+    let best = -1;
+    for (let i = 0; i < size; i++) if (!used.has(i) && (best < 0 || freedAt[i] < freedAt[best])) best = i;
+    if (best < 0) break;
+    slots.set(k, best);
+    used.add(best);
+  }
+  // unchanged: keep the old object, so nothing downstream re-renders for it
+  if (prev && slots.size === prev.slots.size && [...slots].every(([k, v]) => prev.slots.get(k) === v)) return prev;
+  return { slots, freedAt, tick };
 }
 
 export type LiveSort = "share" | "set" | "received" | "pool";

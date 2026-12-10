@@ -289,6 +289,49 @@ address and value.
 The server rebuilds the list at most every 10 minutes; the browser fetches it once per page load (`/api/pool-addresses`) and labels outputs from it in memory
 (`web/lib/poolAddresses.ts`).
 
+## The live templates table (redesigned Home)
+
+With the redesign on, Home shows one row per pool: its latest template. What its columns derive, and from what:
+
+### Transactions in a template
+
+A template doesn't say how many transactions it holds. Its merkle branches bound the count: with *b* branches the
+merkle tree has more than 2^(b−1) and at most 2^b leaves, so the template holds 2^(b−1)+1 to 2^b transactions, the
+coinbase included (**observed** bound, exact count unknown). The table shows the upper bound, "≤ 4,096 tx" for 12
+branches; hover for the range. No branches means an empty template: the coinbase alone.
+
+### Transaction set colour
+
+A transaction set is a template's exact merkle branches, as [above](#template-providers): the same branches, the same
+transactions in the same order. Each set gets a colour hashed from its branches, so a set has the same colour on every
+row, page and visit, with no label. Two different sets can get similar colours; equal colours are a hint, and the
+hover lists the feeds whose latest template for the current height carries exactly that set (**observed**). A row
+still on the previous height, or with an empty template, has no set to compare.
+
+That feeds received the same set **right now** says nothing on its own about a shared template provider: the
+[provider](#template-providers) rule needs most of a feed's sets over a difficulty epoch.
+
+### Share of blocks
+
+A row is a feed; blocks are credited to pools ([Blocks](#blocks)). The share joins them by what the feed's templates
+pay: the pool its templates paid in the most transaction sets over the last 2,016 blocks of our active chain (the
+backend's per-height counts, each template's pool identified like a block's: its output addresses, else its coinbase
+tags, as in [Blocks](#blocks)), and that pool's blocks in the same 2,016 (**inferred**: both rest on that
+identification). A proxy pool's row, or a
+second feed of one pool, shows the paid pool's share with its name beside it, so shares of different rows can be the
+same blocks and don't add up to 100%. A feed whose templates pay no identified pool, or with no counted sets yet, shows
+"–". The column's hover and the detail panel give the coverage: blocks of pools none of our feeds pay, and of
+unidentified pools. Read once per 5 minutes on the server (`/api/feed-shares`); excluded pools' feeds are left out of
+the answer but still count as collecting the pool they pay.
+
+### Parent and received
+
+The parent ring is white for the block most feeds at the current height build on, grey for a row still on the previous
+height, amber for a different block at the same height than most feeds build on (observed; what that block is, the
+[Forks](#forks) page judges).
+**Received** is the row's receive time relative to the first template we received for its height from the pools the
+viewer selected (latency adjusted when that setting is on; the clock time is on hover).
+
 ## Pools excluded from the live site
 
 A pool can be excluded from the live site (`POOL_BLACKLIST`): its live work is not served. That is the realtime stream,

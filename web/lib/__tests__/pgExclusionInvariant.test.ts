@@ -208,6 +208,9 @@ function cases(): Record<string, Case[]> {
         ...b.feeds.filter(f => f.feed === EXCLUDED), ...b.parents.filter(p => p.names.includes(EXCLUDED)),
         ...(b.forks?.episodes ?? []).filter(e => e.feeds.includes(EXCLUDED))] },
     ],
+    // share of blocks per feed (#446): the live table's feeds only, so an excluded feed is left out of `feeds`; the pools
+    // a feed's templates pay are named, like the blocks they mined
+    'feed-shares': [{}],
     // the height page's template table: full templates, so the excluded pool is left out at every height (#301)
     'mining-notify': [{ qs: `height=${H}` }, { qs: `height=${H + 1}` }, { qs: `height=${H}&connections=all` }],
     // the coinbase output labels' address map (#344): an excluded pool's name never labels live work
@@ -323,7 +326,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',

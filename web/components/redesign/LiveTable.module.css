@@ -1,0 +1,624 @@
+/* The redesign's live templates table and its detail panel (#446; mockup docs/design/redesign, Home). Loaded only
+   with ENABLE_REDESIGN on (app/page.tsx). Square corners; no looping animation (#440). */
+.page {
+  --sel: #232323;
+  --hover: #1e1e1e;
+  --tip: #f3f3f3;
+  --hl: rgba(255, 255, 255, 0.06);
+  --flash: rgba(120, 150, 210, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+}
+:global(html:not(.dark)) .page {
+  --sel: #eeeeee;
+  --hover: #f5f5f5;
+  --tip: #141414;
+  --hl: rgba(0, 0, 0, 0.05);
+  --flash: rgba(60, 100, 170, 0.1);
+}
+
+.card {
+  background: var(--sw-card);
+  border: 1px solid var(--sw-line);
+  min-width: 0;
+}
+.stripCard {
+  padding: 10px 12px;
+}
+
+/* the table card and the detail panel: side by side when wide, the panel inline under its row otherwise */
+.grid {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+.tableCard {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 18px 0 6px;
+}
+.side {
+  flex: 0 0 400px;
+  width: 400px;
+  position: sticky;
+  top: 12px;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  background: var(--sel);
+  border-color: var(--sw-line-2);
+}
+.wedge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 2;
+}
+.wedge .wf {
+  fill: var(--sel);
+}
+.wedge .we {
+  stroke: var(--sw-line-2);
+  fill: none;
+}
+
+.chead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 0 18px 14px;
+}
+.title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.title h2 {
+  margin: 0;
+  font-size: var(--text-sw-title);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.sub {
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+  white-space: nowrap;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-sw-meta);
+  color: var(--sw-text-2);
+  white-space: nowrap;
+}
+.legend.prev {
+  color: var(--sw-muted);
+}
+.legend.other {
+  color: var(--sw-warn);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--sw-line-2);
+  background: transparent;
+  color: var(--sw-text);
+  font-size: var(--text-sw-meta);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover {
+  background: var(--sw-card-2);
+}
+.btn[aria-pressed="true"] {
+  background: var(--sw-raise);
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--sw-line-2);
+  height: 30px;
+}
+.seg button {
+  padding: 0 11px;
+  font-size: var(--text-sw-meta);
+  color: var(--sw-muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg button[aria-pressed="true"] {
+  background: var(--sw-raise);
+  color: var(--sw-text);
+}
+
+/* columns menu */
+.menuWrap {
+  position: relative;
+}
+.menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: 250px;
+  max-width: calc(100vw - 16px);
+  background: var(--sw-card);
+  border: 1px solid var(--sw-line-2);
+  box-shadow: var(--sw-shadow);
+  padding: 8px 0;
+  font-size: var(--text-sw-meta);
+}
+.menu h3 {
+  margin: 6px 14px 4px;
+  font-size: var(--text-sw-label);
+  font-weight: 500;
+  color: var(--sw-muted);
+}
+.menu label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 14px;
+  cursor: pointer;
+}
+.menu label:hover {
+  background: var(--sw-card-2);
+}
+.menu hr {
+  border: 0;
+  border-top: 1px solid var(--sw-line);
+  margin: 6px 0;
+}
+
+.wrap {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  /* rows re-sort live: no scroll anchoring, so an update never moves the page (#391) */
+  overflow-anchor: none;
+}
+.tbl {
+  border-collapse: collapse;
+  width: max-content;
+  min-width: 100%;
+  font-size: 13px;
+}
+.tbl th {
+  color: var(--sw-muted);
+  font-weight: 450;
+  text-align: left;
+  padding: 0 14px 10px 0;
+  white-space: nowrap;
+  font-size: var(--text-sw-meta);
+}
+.tbl td {
+  padding: 10px 14px 10px 0;
+  border-top: 1px solid var(--sw-line);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.tbl td:first-child,
+.tbl th:first-child {
+  padding-left: 18px;
+}
+.tbl .r {
+  cursor: pointer;
+  /* each row its own stacking context: a changed row repaints alone (as today's table) */
+  position: relative;
+  z-index: 0;
+}
+.tbl .r:hover td {
+  background: var(--hover);
+}
+.tbl .r:focus-visible {
+  outline: 2px solid var(--sw-info);
+  outline-offset: -2px;
+}
+.tbl .r.hl td {
+  background: var(--hl);
+}
+.tbl .r.sel td {
+  background: var(--sel);
+}
+.tbl .r.sel td:first-child {
+  box-shadow: inset 2px 0 0 var(--tip);
+}
+.tbl .r.old td {
+  color: var(--sw-muted);
+}
+.tbl .r.extra td:first-child {
+  padding-left: 30px;
+  color: var(--sw-muted);
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.right {
+  text-align: right;
+}
+.mono {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+}
+.dim {
+  color: var(--sw-muted);
+}
+.letter {
+  margin-left: 6px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  border: 1px solid var(--sw-line-2);
+  border-radius: var(--radius-chip);
+  color: var(--sw-text-2);
+}
+.burst {
+  margin-left: 6px;
+  color: var(--sw-warn);
+  vertical-align: -1px;
+}
+
+.share {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.share i {
+  display: block;
+  width: 44px;
+  height: 5px;
+  background: var(--sw-raise);
+  position: relative;
+  overflow: hidden;
+}
+.share i b {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--sw-muted);
+}
+.via {
+  color: var(--sw-muted);
+  font-size: 12px;
+}
+
+.par {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.ring {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  flex: none;
+}
+.par.tip {
+  color: var(--tip);
+}
+.par.prev {
+  color: var(--sw-muted);
+}
+.par.other {
+  color: var(--sw-warn);
+}
+
+.setcell {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.setbar {
+  display: inline-block;
+  width: 64px;
+  height: 14px;
+  flex: none;
+}
+.setbar.lg {
+  width: 96px;
+  height: 22px;
+}
+.setbar.empty {
+  background: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.5px, transparent 1.5px 4px);
+  outline: 1px solid var(--sw-line-2);
+  outline-offset: -1px;
+}
+.setbar.none {
+  background: var(--sw-raise);
+}
+.ok {
+  color: var(--sw-ok);
+}
+
+.empty {
+  padding: 60px 18px;
+  text-align: center;
+  color: var(--sw-muted);
+}
+.empty b {
+  display: block;
+  color: var(--sw-text);
+  font-size: 15px;
+  font-weight: 550;
+  margin-bottom: 4px;
+}
+.note {
+  padding: 10px 18px 4px;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-label);
+}
+
+/* the detail panel */
+.detail {
+  padding: 18px;
+}
+.inlineRow td {
+  padding: 0 0 14px !important;
+  border-top: 0 !important;
+  background: transparent !important;
+  white-space: normal;
+}
+.inlineBox {
+  position: sticky;
+  left: 0;
+  background: var(--sel);
+  border: 1px solid var(--sw-line-2);
+}
+.dhead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.dhead h2 {
+  margin: 0;
+  font-size: var(--text-sw-title);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.close {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  color: var(--sw-muted);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font-size: 20px;
+  line-height: 1;
+}
+.close:hover {
+  color: var(--sw-text);
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 18px 0 0;
+}
+.stat {
+  padding: 0 14px;
+  border-left: 1px solid var(--sw-line-2);
+  min-width: 0;
+}
+.stat:first-child {
+  padding-left: 0;
+  border-left: 0;
+}
+.stat .k {
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+  margin-bottom: 6px;
+}
+.stat .v {
+  font-size: clamp(17px, 5vw, 22px);
+  white-space: nowrap;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.stat .v small {
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--sw-muted);
+  margin-left: 4px;
+}
+.stat .s {
+  color: var(--sw-muted);
+  font-size: var(--text-sw-label);
+  margin-top: 4px;
+}
+.sameset {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 20px;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+.sameset span b {
+  color: var(--sw-text-2);
+  font-weight: 500;
+}
+.sects {
+  margin: 18px -18px 0;
+}
+.sects details {
+  border-top: 1px solid var(--sw-line-2);
+}
+.sects summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--text-sw-body);
+}
+.sects summary::-webkit-details-marker {
+  display: none;
+}
+.sects summary .m {
+  margin-left: auto;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+.sects summary::after {
+  content: "›";
+  color: var(--sw-muted);
+  transition: transform 0.12s;
+}
+.sects details[open] summary::after {
+  transform: rotate(90deg);
+}
+.code {
+  margin: 0 18px 16px;
+  padding: 12px 14px;
+  background: var(--sw-inset);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.7;
+  overflow-x: auto;
+  white-space: pre;
+}
+.code .k {
+  color: var(--sw-dim);
+}
+.code a {
+  color: var(--sw-info);
+  text-decoration: underline;
+}
+.wrapText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dlink {
+  display: inline-block;
+  margin-top: 16px;
+  color: var(--sw-text-2);
+  font-size: var(--text-sw-meta);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.inferred {
+  color: var(--sw-warn);
+}
+.prose {
+  margin: 0 18px 16px;
+  color: var(--sw-text-2);
+  font-size: var(--text-sw-meta);
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+/* a new template: a tint over the row fades out (once, 1.6 s; no loop). One overlay per row animating only its opacity,
+   so the browser composites it instead of repainting every cell (a background animation on the cells cost the perf
+   harness 33 CPU points). Two identical animations alternate, so a new template restarts it without a reflow. */
+.tbl .r::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--flash);
+  opacity: 0;
+  pointer-events: none;
+}
+.tbl .r.flashA::after {
+  animation: swFlashA 1.6s ease-out;
+}
+.tbl .r.flashB::after {
+  animation: swFlashB 1.6s ease-out;
+}
+@keyframes swFlashA {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes swFlashB {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tbl .r.flashA::after,
+  .tbl .r.flashB::after {
+    animation: none;
+  }
+}
+
+.lookSeg {
+  display: flex;
+  margin: 4px 14px 6px;
+  border: 1px solid var(--sw-line-2);
+}
+.lookSeg button {
+  flex: 1;
+  padding: 5px 0;
+  background: transparent;
+  border: 0;
+  color: var(--sw-muted);
+  cursor: pointer;
+  font-size: var(--text-sw-meta);
+}
+.lookSeg button[aria-pressed="true"] {
+  background: var(--sw-raise);
+  color: var(--sw-text);
+}
+
+/* The terminal look (an experiment): the raw, monospace feel of today's table. Ruled columns, tight rows, plain
+   headers, bars as block characters. */
+.tbl.term {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  letter-spacing: -0.01em;
+}
+.tbl.term th {
+  font-size: 11.5px;
+  text-transform: lowercase;
+  color: var(--sw-dim);
+  padding: 0 10px 6px;
+  border-bottom: 1px dashed var(--sw-line-2);
+}
+.tbl.term td {
+  padding: 5px 10px;
+  border-top: 0;
+  border-bottom: 1px dotted var(--sw-line);
+}
+.tbl.term td + td,
+.tbl.term th + th {
+  border-left: 1px solid var(--sw-line);
+}
+.tbl.term td:first-child,
+.tbl.term th:first-child {
+  padding-left: 18px;
+}
+.tbl.term .mono {
+  font-size: inherit;
+}
+.tbl.term .via {
+  font-size: inherit;
+}
+.tbar {
+  color: var(--sw-muted);
+  letter-spacing: -0.05em;
+}
+.tset {
+  letter-spacing: -0.08em;
+  color: var(--sw-dim);
+}

@@ -11,8 +11,18 @@ import VisualizationPanel from "../components/VisualizationPanel";
 import PanelTab from "../components/PanelTab";
 import BlockTemplateCard from "../components/BlockTemplateCard";
 import { showDetailsOnPhone } from "@/lib/showDetailsOnPhone";
+import dynamic from "next/dynamic";
+import { useRedesign } from "@/lib/RedesignContext";
+
+// With ENABLE_REDESIGN on, the redesign's Home (#446): the live templates table with the detail panel beside it. Its
+// code loads only when it renders, so with the setting off nothing changes (ClassicHome, below, is today's page).
+const RedesignHome = dynamic(() => import("../components/redesign/Home"));
 
 export default function HomePage() {
+  return useRedesign() ? <RedesignHome /> : <ClassicHome />;
+}
+
+function ClassicHome() {
   const router = useRouter();
   const [selectedBlock, setSelectedBlock] = useState<number | null>(-1);
   const [paused, setPaused] = useState(false);

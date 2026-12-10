@@ -237,6 +237,8 @@ async function measure(
         return json(history(nowS, url.searchParams.get("connections") === "all"));
       case "/api/blocks":
         return json(fixture.blocks(nowS, Math.min(Number(url.searchParams.get("n") ?? 20), 50)));
+      case "/api/feed-shares":
+        return json(fixture.feedShares(nowS));
       case "/api/block-providers":
         return json(fixture.blockProviders(nowS, Number(url.searchParams.get("from") ?? 0)));
       case "/api/analysis-data":

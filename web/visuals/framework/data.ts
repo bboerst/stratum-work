@@ -1,14 +1,21 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useGlobalDataStream, useTemplateBuffer } from "@/lib/DataStreamContext";
-import { StreamDataType } from "@/lib/types";
+import { useConnectionRows, useGlobalDataStream, useTemplateBuffer } from "@/lib/DataStreamContext";
+import { StreamDataType, type StratumV1Data } from "@/lib/types";
 import { fetchWithRetry } from "@/lib/fetchRetry";
 import type { Block } from "@/types/blockTypes";
 import { creditCoverage, type BlockCredit } from "@/lib/blockProviders";
 import { bucketsToFetch, mergeBlocks, tipPools, type BucketState } from "@/lib/stripBlocks";
 import { usePoolFilter } from "@/components/PoolFilterContext";
-import type { BufferedTemplate } from "@/lib/templateBuffer";
+import { latestPerPool, type BufferedTemplate } from "@/lib/templateBuffer";
+import type { ConnectionRow } from "@/lib/connectionRows";
+import type { SortedRow } from "@/types/tableTypes";
+import { useTableData } from "@/hooks/useTableData";
+import { useLatencyAdjusted } from "@/components/TimingDisplayContext";
+import { effectiveTimestamp } from "@/utils/latency";
+import { templateTimeMs } from "@/lib/txFeeRates";
+import type { FeedShare, FeedShares } from "@/lib/feedShares";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -240,3 +247,105 @@ export function useTipPools(): TipPoolsView {
     return { height: currentHeight, pools: tipPools(latest, currentHeight) };
   }, [templates, currentHeight]);
 }
+
+// --- the live templates table (the redesign's Home, #446) ------------------------------------------------------------
+
+export interface LiveTemplateRowsView {
+  /** One row per pool the viewer selected (its latest template), plus, with Connections: All, a row for each other
+   *  connection whose latest work matches no other connection's (#321). Same derived fields as today's table. */
+  rows: SortedRow[];
+  /** The height of the newest row shown (the one being worked on; held while paused). */
+  height: number | null;
+  /** True until the history prefill has finished: "no rows yet" isn't "no templates". */
+  loading: boolean;
+  /** When we received the first template for `height` from the selected pools (ms; latency adjusted when the
+   *  viewer chose that, like the rows' times); null before any. */
+  firstAtHeight: number | null;
+  /** A connection's letter (#321), for a pool's own row while another connection's row is below it. */
+  letterOf: (pool: string, site?: string, replica?: string) => string | undefined;
+}
+
+/**
+ * The live table's rows: the latest template per pool (and per extra connection), with the derived fields today's
+ * table shows (coinbase outputs and value, ASCII tag, first transaction and its fee rate, merge mining, latency
+ * adjustment). `paused` freezes the rows; the stream keeps buffering underneath (Home's own pause, as today).
+ */
+export function useLiveTemplateRows({ paused }: { paused: boolean }): LiveTemplateRowsView {
+  const { entries, currentHeight, prefill } = useTemplateBuffer();
+  const { isPoolVisible } = usePoolFilter();
+  const connectionRows = useConnectionRows();
+  const [extraData] = useState(() => new WeakMap<ConnectionRow, StratumV1Data>());
+  const input = useMemo(() => {
+    const main = latestPerPool(entries, { isPoolVisible }).map(e => e.data);
+    const extra: StratumV1Data[] = [];
+    for (const [pool, list] of connectionRows.byPool) {
+      if (!isPoolVisible(pool)) continue;
+      for (const r of list) {
+        let d = extraData.get(r);
+        if (!d) extraData.set(r, (d = { ...r.data, connection: r.connection }));
+        extra.push(d);
+      }
+    }
+    return extra.length ? [...main, ...extra] : main;
+  }, [entries, isPoolVisible, connectionRows, extraData]);
+  const { rows } = useTableData(input, paused, undefined, "table");
+  const [latencyAdjusted] = useLatencyAdjusted("table");
+  const visible = useMemo(() => rows.filter(r => isPoolVisible(r.pool_name)), [rows, isPoolVisible]);
+  // the height of the rows shown, not of the buffer: while paused the rows (and so the title, rings and times) stay
+  // on the height they were frozen at, even when a block arrives underneath
+  const height = useMemo(() => {
+    let h: number | null = null;
+    for (const r of visible) if (!r.connection && (h === null || r.height > h)) h = r.height;
+    return h ?? currentHeight;
+  }, [visible, currentHeight]);
+  const firstAtHeight = useMemo(() => {
+    let first: number | null = null;
+    for (const e of entries) {
+      if (e.data.height !== height || !isPoolVisible(e.data.pool_name)) continue;
+      const t = templateTimeMs(effectiveTimestamp(e.data, latencyAdjusted));
+      if (t !== undefined && (first === null || t < first)) first = t;
+    }
+    return first;
+  }, [entries, height, isPoolVisible, latencyAdjusted]);
+  const letterOf = useCallback(
+    (pool: string, site?: string, replica?: string) => connectionRows.letterOf(pool, site, replica) ?? undefined,
+    [connectionRows],
+  );
+  return { rows: visible, height, loading: prefill.status === "pending" || prefill.status === "loading", firstAtHeight, letterOf };
+}
+
+/** Re-read the shares this often: a new block moves a share by at most one block in 2,016. */
+const SHARES_REFRESH_MS = 10 * 60_000;
+
+export interface FeedSharesView {
+  shares: FeedShares | null;
+  /** Each feed's share entry (null: no shares read yet). */
+  byFeed: ReadonlyMap<string, FeedShare> | null;
+  error: string | null;
+}
+
+/** Share of blocks per feed (/api/feed-shares; lib/feedShares.ts): the pool its templates pay, over the last 2,016 blocks. */
+export function useFeedShares(): FeedSharesView {
+  const [shares, setShares] = useState<FeedShares | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => fetchWithRetry("/api/feed-shares")
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((b: FeedShares & { enabled?: boolean }) => {
+        if (!live) return;
+        if (b.enabled === false || !Array.isArray(b.feeds)) { setError("Share of blocks isn't available here"); return; }
+        setShares(b);
+        setError(null);
+      })
+      .catch(e => { if (live) setError(`Couldn't load the share of blocks (${e instanceof Error ? e.message : String(e)})`); });
+    read();
+    const t = setInterval(read, SHARES_REFRESH_MS);
+    return () => { live = false; clearInterval(t); };
+  }, []);
+  const byFeed = useMemo(() => (shares ? new Map(shares.feeds.map(f => [f.feed, f])) : null), [shares]);
+  return { shares, byFeed, error };
+}
+
+/** The address → pool map for labelling coinbase outputs (#344); null until loaded. */
+export { usePoolAddresses } from "@/lib/usePoolAddresses";

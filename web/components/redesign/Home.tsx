@@ -24,7 +24,6 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 /** Side by side from this width; below it the panel opens under its row. */
 const SIDE_MIN_PX = 1120;
 const SORT_KEY = "sw-live-sort";
-const LOOK_KEY = "sw-live-look";
 const rowKeyOf = (r: SortedRow) => (r.connection ? `${r.pool_name}\0${r.connection}` : r.pool_name);
 
 function readStorage(key: string): string | null {
@@ -71,16 +70,12 @@ export default function RedesignHome() {
 
   const [sort, setSort] = useState<LiveSort>("share");
   const [columns, setColumns] = useState<Record<ColumnKey, boolean>>(DEFAULT_COLUMNS);
-  // the table's look: terminal (monospace, ruled, block-character bars; the default) or clean (the mockup) (#446)
-  const [terminal, setTerminal] = useState(true);
-  const chooseLook = (t: boolean) => { setTerminal(t); writeStorage(LOOK_KEY, t ? "terminal" : "clean"); };
   useEffect(() => {
     // the viewer's last choices, read after the first render (browser storage isn't there on the server)
     const stored = readStorage(SORT_KEY);
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (stored && LIVE_SORTS.some(x => x.value === stored)) setSort(stored as LiveSort);
     setColumns(readColumns(readStorage(COLUMNS_STORAGE_KEY)));
-    setTerminal(readStorage(LOOK_KEY) !== "clean");
   }, []);
   const chooseSort = (v: LiveSort) => { setSort(v); writeStorage(SORT_KEY, v); };
   const toggleColumn = (k: ColumnKey) => setColumns(prev => {
@@ -232,9 +227,9 @@ export default function RedesignHome() {
     />
   );
   const legend = useMemo(() => {
-    let prev = false, other = false;
-    for (const k of kinds.values()) { if (k === "prev") prev = true; if (k === "other") other = true; }
-    return { prev, other };
+    let other = false;
+    for (const k of kinds.values()) if (k === "other") other = true;
+    return { other };
   }, [kinds]);
 
   const empty = sorted.length === 0;
@@ -249,19 +244,8 @@ export default function RedesignHome() {
           <div className={s.chead}>
             <div className={s.title}>
               <h2>{height !== null ? `Templates for ${fmt(height)}` : "Templates"}</h2>
-              <span className={s.sub}>one row per pool</span>
             </div>
             <div className={s.controls}>
-              {height !== null && (
-                <span className={s.legend} title={`Builds on the block at ${fmt(height - 1)} that most feeds build on`}>
-                  <i className={s.ring} aria-hidden="true" />On {fmt(height - 1)}
-                </span>
-              )}
-              {legend.prev && height !== null && (
-                <span className={`${s.legend} ${s.prev}`} title="No template for the new height yet">
-                  <i className={s.ring} aria-hidden="true" />On {fmt(height - 2)}
-                </span>
-              )}
               {legend.other && (
                 <span className={`${s.legend} ${s.other}`} title="Builds on a different block at the same height from the other feeds">
                   <i className={s.ring} aria-hidden="true" />Other parent
@@ -283,12 +267,6 @@ export default function RedesignHome() {
                 </button>
                 {menuOpen && (
                   <div className={s.menu} ref={menuBoxRef} role="group" aria-label="Columns and settings">
-                    <h3>Look</h3>
-                    <div className={s.lookSeg} role="group" aria-label="Table look">
-                      <button type="button" aria-pressed={!terminal} onClick={() => chooseLook(false)}>Clean</button>
-                      <button type="button" aria-pressed={terminal} onClick={() => chooseLook(true)}>Terminal</button>
-                    </div>
-                    <hr />
                     <label title="Subtract each pool's measured network latency (RTT/2) from the receive time">
                       <input type="checkbox" checked={latencyAdjusted} onChange={() => setLatencyAdjusted(!latencyAdjusted)} />
                       Latency adjusted
@@ -312,7 +290,7 @@ export default function RedesignHome() {
           </div>
 
           <div className={s.wrap} ref={wrapRef} onScroll={selected && wide ? drawWedge : undefined}>
-            <table className={`${s.tbl} ${terminal ? s.term : ""}`}>
+            <table className={s.tbl}>
               <thead>
                 <tr>
                   <th>Pool</th>
@@ -349,7 +327,6 @@ export default function RedesignHome() {
                         highlight={!!hoverSet && hoverSet === setK && kind !== "prev"}
                         onSelect={select}
                         onHoverSet={setHoverSet}
-                        terminal={terminal}
                       />
                       {!wide && selected === k && (
                         <tr className={s.inlineRow}>

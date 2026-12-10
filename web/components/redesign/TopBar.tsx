@@ -26,18 +26,18 @@ export default function TopBar({ children }: { children: React.ReactNode }) {
     <>
       {/* z-40: above the page (sticky block strip, panel tab, chart legend at z-10..30) so the header's dropdowns open
           over it; below the z-50 dialogs. */}
-      <header data-topbar className="relative z-40 w-full border-b border-sw-line bg-sw-bg font-ui text-sw-body text-sw-text">
+      <header data-topbar className="relative z-40 w-full border-b border-dashed border-sw-line-2 bg-sw-bg font-ui text-sw-body text-sw-text">
         <div className="flex h-14 items-center gap-2 px-3 sm:gap-3 sm:px-5">
           <nav aria-label="Main" className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-            <Link href="/" aria-label="stratum.work home" className="flex shrink-0 items-center gap-2.5 pr-1 text-[15px] font-[650] tracking-[-0.01em]">
+            <Link href="/" aria-label="stratum.work home" className="flex shrink-0 items-center gap-2.5 pr-1 text-[14px] font-bold">
               stratum.work
             </Link>
             <span aria-hidden="true" className="mx-1 hidden h-[22px] w-px shrink-0 bg-sw-line-2 sm:mx-1.5 sm:block" />
             <Link
               href="/"
               aria-current={home ? "page" : undefined}
-              className={`hidden shrink-0 px-2.5 py-[7px] transition-colors sm:block sm:px-3 ${
-                home ? "bg-sw-raise text-sw-text" : "text-sw-text-2 hover:bg-sw-card-2 hover:text-sw-text"
+              className={`hidden shrink-0 px-2.5 py-[5px] transition-colors sm:block ${
+                home ? "text-sw-text underline underline-offset-[5px]" : "text-sw-text-2 hover:bg-sw-raise hover:text-sw-text"
               }`}
             >
               Home
@@ -56,7 +56,7 @@ export default function TopBar({ children }: { children: React.ReactNode }) {
             <HeaderOverflowMenu />
           </div>
         </div>
-        {hasCrumbs && <Breadcrumb className="flex border-t border-sw-line px-3 py-2 text-sw-meta md:hidden" />}
+        {hasCrumbs && <Breadcrumb className="flex border-t border-dashed border-sw-line-2 px-3 py-2 text-sw-meta md:hidden" />}
       </header>
       {children}
     </>

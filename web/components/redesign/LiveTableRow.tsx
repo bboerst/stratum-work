@@ -63,11 +63,9 @@ export interface LiveRowProps {
   onSelect: (key: string) => void;
   onHoverSet: (key: string | null) => void;
   rowKey: string;
-  /** The terminal look (an experiment): bars drawn with block characters. */
-  terminal?: boolean;
 }
 
-/** A text bar for the terminal look: `width` cells, filled in proportion. */
+/** A text bar (the terminal look, #448): `width` cells, filled in proportion. */
 const textBar = (fraction: number, width: number) => {
   const n = Math.max(0, Math.min(width, Math.round(fraction * width)));
   return "█".repeat(n) + "░".repeat(width - n);
@@ -75,7 +73,7 @@ const textBar = (fraction: number, width: number) => {
 
 function LiveTableRow({
   row, base, letter, burst, columns, share, shareWindow, maxShare, parent, firstMs, setFeeds, selected, highlight,
-  onSelect, onHoverSet, rowKey, terminal = false,
+  onSelect, onHoverSet, rowKey,
 }: LiveRowProps) {
   const extra = row.connection !== undefined;
   const same = (a: unknown, b: unknown) => !!base && JSON.stringify(a) === JSON.stringify(b);
@@ -124,9 +122,7 @@ function LiveTableRow({
         <td title={shareTitle(row.pool_name, share, shareWindow)}>
           {share?.pool && shareWindow ? (
             <span className={s.share}>
-              {terminal
-                ? <span className={s.tbar} aria-hidden="true">{textBar(maxShare ? (share.blocks ?? 0) / maxShare : 0, 8)}</span>
-                : <i><b style={{ width: `${maxShare ? ((share.blocks ?? 0) / maxShare) * 100 : 0}%` }} /></i>}
+              <span className={s.tbar} aria-hidden="true">{textBar(maxShare ? (share.blocks ?? 0) / maxShare : 0, 8)}</span>
               <span className={s.num}>{pct(share.blocks ?? 0, shareWindow.blocks)}</span>
               {paysOther(row.pool_name, share.pool) && <span className={s.via}>{share.pool}</span>}
             </span>
@@ -135,9 +131,9 @@ function LiveTableRow({
       ))}
       {columns.height && (same(row.height, base?.height) ? blank : <td className={s.num}>{fmt(row.height)}</td>)}
       {columns.parent && (same(row.prev_hash, base?.prev_hash) ? blank : (
-        <td title={`${parent === "other" ? "Builds on a different block from the other feeds at this height: " : "Builds on "}${prevHash}`}>
+        <td title={`${parent === "other" ? "Builds on a different block from the other feeds at this height: " : parent === "prev" ? "No template for the new height yet; builds on " : "Builds on "}${prevHash}`}>
           <span className={`${s.par} ${parent === "tip" ? s.tip : parent === "prev" ? s.prev : s.other}`}>
-            {terminal ? <span aria-hidden="true">{parent === "prev" ? "○" : "●"}</span> : <i className={s.ring} aria-hidden="true" />}
+            <span aria-hidden="true">{parent === "prev" ? "○" : "●"}</span>
             <span className={s.mono}>{shortHash(prevHash)}</span>
           </span>
         </td>
@@ -162,13 +158,9 @@ function LiveTableRow({
           title={key ? `${setFeeds && setFeeds.length > 1 ? `Received by ${setFeeds.join(", ")}. ` : "Only this feed has this set now. "}${txBoundTitle(branches)} Same set, same colour (a similar colour can be another set).` : txBoundTitle(0)}
         >
           <span className={s.setcell}>
-            {terminal ? (
-              <span className={s.tset} aria-hidden="true" style={colour && parent !== "prev" ? { color: colour } : undefined}>
-                {key && parent !== "prev" ? "████████" : key ? "········" : "░░░░░░░░"}
-              </span>
-            ) : (
-              <span className={`${s.setbar} ${parent === "prev" && key ? s.none : key ? "" : s.empty}`} style={colour && parent !== "prev" ? { background: colour } : undefined} />
-            )}
+            <span className={s.tset} aria-hidden="true" style={colour && parent !== "prev" ? { color: colour } : undefined}>
+              {key && parent !== "prev" ? "████████" : key ? "········" : "░░░░░░░░"}
+            </span>
             <span className={key ? s.num : s.dim}>{txBound(branches)}</span>
           </span>
         </td>

@@ -62,6 +62,8 @@
   position: relative;
   flex: 0 0 auto;
   min-width: 112px;
+  /* never wider than the room beside the live tile (set by BlocksStrip.tsx, #447): a selected block always fits */
+  max-width: var(--tile-max, none);
   height: 52px;
   padding: 6px 9px 7px;
   display: flex;
@@ -161,23 +163,19 @@
   line-height: 1;
   color: var(--sw-warn);
 }
+/* one line of text, so a name too long for a capped tile ends in an ellipsis (#447) */
 .pvm {
-  display: flex;
-  align-items: center;
-  gap: 5px;
+  display: block;
   min-height: 12px;
   font-size: 11px;
   line-height: 1;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--ink);
 }
-.pvn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
 .pvsep {
-  margin-right: 1px;
+  margin: 0 5px;
   color: var(--ink-2);
 }
 .pvm b {

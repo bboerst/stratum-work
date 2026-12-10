@@ -3,7 +3,7 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Block } from "@/types/blockTypes";
 import type { BlockCredit } from "@/lib/blockProviders";
-import { ageLabel } from "@/lib/stripBlocks";
+import { ageLabel, stripScrollFor, stripTileMax } from "@/lib/stripBlocks";
 import { useBlockCredits, useRecentBlocks, useTipPools, type BlockCreditsView, type TipPoolsView } from "@/visuals/framework/data";
 import type { BlocksStripProps } from "../BlocksStrip";
 import s from "./BlocksStrip.module.css";
@@ -34,7 +34,7 @@ function ProviderMark({ credit }: { credit: BlockCredit | undefined }) {
       return (
         <span className={s.pvm}>
           {credit.providers.map((p, i) => (
-            <span key={i} className={s.pvn}>
+            <span key={i}>
               {i > 0 && <span className={s.pvsep}>/</span>}
               {label(p)}
             </span>
@@ -227,7 +227,7 @@ export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight }
     };
   }, [pop]);
 
-  // load more at either end; the selected height scrolls into view once its tile is there
+  // load more at either end
   const scroller = useRef<HTMLDivElement>(null);
   const olderEdge = useRef<HTMLDivElement>(null);
   const newerEdge = useRef<HTMLDivElement>(null);
@@ -258,17 +258,52 @@ export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight }
     }
     anchor.current = { top, width: root.scrollWidth };
   }, [blocks]);
-  const scrolledTo = useRef<number | null>(null);
-  useEffect(() => {
+  // the selected height stays wholly in view right of the sticky live tile (#447): placed when its tile appears and
+  // placed again whenever the layout shifts under it (provider names arriving, newer blocks or the load-more edge
+  // coming and going, an age label growing, the window resizing), until the reader moves the strip themselves
+  const readerMoved = useRef(false);
+  const placedFor = useRef<number | null>(null);
+  const place = useCallback(() => {
     const root = scroller.current;
-    if (!root || around === null || scrolledTo.current === around) return;
+    if (!root) return;
+    const live = root.querySelector<HTMLElement>(`.${s.nextWrap}`);
+    const box = root.getBoundingClientRect();
+    const covered = live ? live.getBoundingClientRect().right - box.left : 0;
+    // no tile wider than that room (a block with several providers), so a selected one always fits
+    root.style.setProperty("--tile-max", `${stripTileMax(covered, root.clientWidth)}px`);
+    if (placedFor.current !== around) { placedFor.current = around; readerMoved.current = false; }
+    // a pinned popover stays put: moving the strip would close it
+    if (around === null || readerMoved.current || popRef.current?.pinned) return;
     const el = root.querySelector<HTMLElement>(`[data-block-height="${around}"]`);
     if (!el) return;
-    scrolledTo.current = around;
-    // centred in the room right of the sticky being-mined tile
-    const sticky = root.querySelector<HTMLElement>(`.${s.nextWrap}`)?.offsetWidth ?? 0;
-    root.scrollLeft = Math.max(0, el.offsetLeft - sticky - (root.clientWidth - sticky) / 2 + el.offsetWidth / 2);
-  }, [around, blocks]);
+    const r = el.getBoundingClientRect();
+    const to = stripScrollFor({
+      tileLeft: r.left - box.left + root.scrollLeft, tileWidth: r.width, covered,
+      view: root.clientWidth, maxScroll: root.scrollWidth - root.clientWidth,
+    });
+    if (Math.abs(root.scrollLeft - to) >= 1) root.scrollLeft = to;
+  }, [around]);
+  useLayoutEffect(place, [place, blocks, hasNewer, hasOlder]);
+  useEffect(() => {
+    const root = scroller.current;
+    if (!root) return;
+    const ro = new ResizeObserver(() => place());
+    ro.observe(root);
+    for (const c of root.children) ro.observe(c);
+    const moved = () => { readerMoved.current = true; };
+    const opts = { passive: true } as const;
+    root.addEventListener("pointerdown", moved, opts);
+    root.addEventListener("touchstart", moved, opts);
+    root.addEventListener("wheel", moved, opts);
+    root.addEventListener("keydown", moved);
+    return () => {
+      ro.disconnect();
+      root.removeEventListener("pointerdown", moved);
+      root.removeEventListener("touchstart", moved);
+      root.removeEventListener("wheel", moved);
+      root.removeEventListener("keydown", moved);
+    };
+  }, [place, blocks]);
   useEffect(() => {
     if (around === null && scroller.current) scroller.current.scrollLeft = 0;
   }, [around]);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ageLabel, bucketsToFetch, mergeBlocks, tipPools, type BucketState } from '../stripBlocks';
+import { ageLabel, bucketsToFetch, mergeBlocks, RING_REACH, stripScrollFor, stripTileMax, tipPools, type BucketState } from '../stripBlocks';
 import type { Block } from '@/types/blockTypes';
 import type { BlockCredit } from '../blockProviders';
 
@@ -55,5 +55,50 @@ describe('ageLabel', () => {
     expect(ageLabel(now - 120 * 60_000, now)).toBe('2h');
     expect(ageLabel(now - 3 * 86_400_000, now)).toBe('3d');
     expect(ageLabel(now + 60_000, now)).toBe('now');
+  });
+});
+
+describe('stripScrollFor', () => {
+  // a 390 px phone: the strip is 358 px wide and the live tile covers its first 169 px
+  const phone = { covered: 169, view: 358, maxScroll: 5000 };
+  const visible = (g: Parameters<typeof stripScrollFor>[0]) => {
+    const x = stripScrollFor(g);
+    return { left: g.tileLeft - x - RING_REACH.left, right: g.tileLeft + g.tileWidth - x + RING_REACH.right };
+  };
+  it('centres the tile, ring included, in the room right of the live tile', () => {
+    const g = { ...phone, tileLeft: 2000, tileWidth: 120 };
+    const { left, right } = visible(g);
+    expect(left - g.covered).toBe(g.view - right);
+    expect(left).toBeGreaterThanOrEqual(g.covered);
+  });
+  it('keeps a tile wider than the room starting right of the live tile, never under it', () => {
+    const g = { ...phone, tileLeft: 2000, tileWidth: 260 };
+    expect(visible(g).left).toBe(g.covered);
+  });
+  it('measures the live tile: a wider one moves the tile right with it', () => {
+    for (const covered of [120, 169, 230]) {
+      const g = { ...phone, covered, tileLeft: 2000, tileWidth: 110 };
+      expect(visible(g).left).toBeGreaterThanOrEqual(covered);
+      expect(visible(g).right).toBeLessThanOrEqual(g.view);
+    }
+  });
+  it('stays within the scroll range at both ends of the strip', () => {
+    expect(stripScrollFor({ ...phone, tileLeft: 180, tileWidth: 100 })).toBe(0);
+    expect(stripScrollFor({ ...phone, maxScroll: 900, tileLeft: 1300, tileWidth: 100 })).toBe(900);
+    expect(stripScrollFor({ ...phone, maxScroll: -3, tileLeft: 180, tileWidth: 100 })).toBe(0);
+  });
+  it('fits a desktop strip the same way', () => {
+    const g = { covered: 169, view: 1300, maxScroll: 5000, tileLeft: 3000, tileWidth: 120 };
+    const { left, right } = visible(g);
+    expect(left - g.covered).toBe(g.view - right);
+  });
+});
+
+describe('stripTileMax', () => {
+  it('leaves room for the ring beside the live tile', () => {
+    expect(stripTileMax(169, 358)).toBe(358 - 169 - RING_REACH.left - RING_REACH.right);
+  });
+  it('never goes under the floor on a very narrow strip', () => {
+    expect(stripTileMax(169, 200)).toBe(96);
   });
 });

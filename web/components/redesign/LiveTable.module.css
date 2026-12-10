@@ -566,6 +566,24 @@
   letter-spacing: -0.05em;
 }
 .tset {
+  display: inline-block;
+  width: 64px;
+  overflow: hidden;
   letter-spacing: -0.08em;
   color: var(--sw-dim);
+}
+/* a transaction set's colour: a box nearly the row's height, so the colours read as blocks, not as text */
+.tbox {
+  display: inline-block;
+  width: 64px;
+  height: 23px;
+  flex: none;
+}
+/* the set cell's own padding is smaller, so the box fills the row without making it taller */
+.tbl td.setTd {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.tbl td.setTd .setcell {
+  display: flex;
 }

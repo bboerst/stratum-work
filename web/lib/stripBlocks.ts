@@ -66,3 +66,34 @@ export function ageLabel(timestamp: number, now: number): string {
   if (h < 24) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
   return `${Math.floor(h / 24)}d`;
 }
+
+/** How far the selected tile's ring (and the cube's side) reaches past the tile's box, in px (BlocksStrip.module.css .ring). */
+export const RING_REACH = { left: 5, right: 10 } as const;
+
+export interface StripGeometry {
+  /** the selected tile's left edge in the scroll content (as if scrollLeft were 0) and its width */
+  tileLeft: number;
+  tileWidth: number;
+  /** how much of the strip's left the sticky live tile covers, measured */
+  covered: number;
+  /** the strip's visible width and how far it can scroll */
+  view: number;
+  maxScroll: number;
+}
+
+/**
+ * Where to scroll the strip so the selected tile, ring included, sits wholly in the room right of the sticky live tile
+ * (#447): centred in that room when it fits, else starting at the room's left edge; never past either end.
+ */
+export function stripScrollFor({ tileLeft, tileWidth, covered, view, maxScroll }: StripGeometry): number {
+  const left = tileLeft - RING_REACH.left;
+  const width = tileWidth + RING_REACH.left + RING_REACH.right;
+  const room = view - covered;
+  const target = left - covered - Math.max(0, (room - width) / 2);
+  return Math.round(Math.min(Math.max(0, maxScroll), Math.max(0, target)));
+}
+
+/** The widest a tile may be so it fits in the room right of the live tile, ring included (never under `floor`). */
+export function stripTileMax(covered: number, view: number, floor = 96): number {
+  return Math.max(floor, Math.floor(view - covered - RING_REACH.left - RING_REACH.right));
+}

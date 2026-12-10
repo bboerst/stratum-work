@@ -437,9 +437,118 @@
   .sw .stat .v{font-size:20px}
 }
 </style>
+<style>
+/* ===== Terminal look (#448): the whole site in the raw, monospace feel of the live templates table.
+   Type, rules and controls only: colours, charts and encodings are the base design's. No decorations
+   (no brackets, prompts or box-drawing characters); controls stay real controls. ===== */
+.sw[data-look="term"]{
+  --mono:"JetBrains Mono","IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --r-wrap:0; --r-card:0; --r-tile:0; --r-pill:0; --r-btn:0; --r-seg:0; --r-code:0; --r-pop:0; --r-chip:0; --r-bar:0; --r-svg:0; --r-svgt:0;
+  --gap:14px;
+  font:13px/1.5 var(--mono); letter-spacing:-.01em; font-feature-settings:normal;
+}
+.sw[data-look="term"] *{letter-spacing:inherit}
+.sw[data-look="term"] .mono{font-size:inherit}
+/* headings: same mono, weight does the work */
+.sw[data-look="term"] h1{font:600 26px/1.2 var(--mono);letter-spacing:-.02em}
+.sw[data-look="term"] h2,.sw[data-look="term"][data-corners="square"] .chead h2{font:600 13px/1.4 var(--mono);letter-spacing:0}
+.sw[data-look="term"] h3{font:600 13px/1.4 var(--mono)}
+.sw[data-look="term"] .pvhead h2{font-size:15px}
+/* cards: a plain 1px box, the title in the card like any other line */
+.sw[data-look="term"] .card,.sw[data-look="term"][data-corners="square"] .card{border:1px solid var(--line2);padding:16px 18px}
+.sw[data-look="term"] .card > .chead{margin-bottom:12px;padding-bottom:10px;border-bottom:1px dashed var(--line2)}
+.sw[data-look="term"] .chead .sub{font-size:12px;color:var(--dim)}
+.sw[data-look="term"][data-corners="square"] .rows{margin:0 -18px}
+.sw[data-look="term"][data-corners="square"] .row{padding-left:18px;padding-right:18px}
+/* top bar */
+.sw[data-look="term"] .topbar{border-bottom:1px dashed var(--line2);padding-bottom:12px;margin-bottom:22px}
+.sw[data-look="term"] .brand{font:700 14px var(--mono)}
+.sw[data-look="term"] .brand .mark{width:20px;height:20px}
+.sw[data-look="term"] .brand .mark i{width:9px;height:9px;border-radius:0}
+.sw[data-look="term"] .navbtn{font-size:13px;padding:5px 10px}
+.sw[data-look="term"] .navbtn.on{background:transparent;color:var(--text);text-decoration:underline;text-underline-offset:5px}
+.sw[data-look="term"] .navbtn.menu{border:1px solid var(--line2)}
+.sw[data-look="term"] .crumb{font-size:13px}
+.sw[data-look="term"] kbd{border-bottom-width:1px;font-size:11px}
+/* buttons: square, 1px border; primary inverted */
+.sw[data-look="term"] .btn{padding:5px 11px;font-size:13px;gap:6px}
+.sw[data-look="term"] .btn.sm{padding:3px 9px;font-size:12px}
+.sw[data-look="term"] .btn:hover{background:var(--raise)}
+.sw[data-look="term"] .btn.primary{font-weight:600}
+.sw[data-look="term"] .btn .ic{width:14px;height:14px}
+.sw[data-look="term"] .stepb{width:28px;height:28px}
+/* segmented controls: one 1px box, cells ruled, the chosen cell inverted */
+.sw[data-look="term"] .seg,.sw[data-look="term"][data-corners="square"] .seg{background:transparent;border:1px solid var(--line2);padding:0;gap:0}
+.sw[data-look="term"] .seg button,.sw[data-look="term"] .seg.sm button,.sw[data-look="term"] .seg.lg button{padding:3px 10px;font-size:12.5px;color:var(--muted)}
+.sw[data-look="term"] .seg button + button{box-shadow:-1px 0 0 0 var(--line2)}
+.sw[data-look="term"] .seg button.on{background:var(--text);color:var(--bg)}
+.sw[data-look="term"] .seg .lab{font-size:12px;padding:0 8px;border-right:1px solid var(--line2)}
+/* pills and badges: outlined tags, lowercase */
+.sw[data-look="term"] .pill{padding:0 6px;font-size:12px;font-weight:600;text-transform:lowercase;background:transparent!important;border:1px solid currentColor}
+.sw[data-look="term"] .pill .ic{width:12px;height:12px}
+.sw[data-look="term"] .pill.soft{color:var(--muted)}
+.sw[data-look="term"] .badge{border:1px solid currentColor;background:transparent!important;font-size:10.5px}
+.sw[data-look="term"] .demo{font-size:12px}
+.sw[data-look="term"] .summary{font-size:12.5px}
+/* stats and big numbers */
+.sw[data-look="term"] .stat{border-left:1px solid var(--line)}
+.sw[data-look="term"] .stat .k{font-size:12px;color:var(--dim);text-transform:lowercase}
+.sw[data-look="term"] .stat .v{font:600 20px/1.2 var(--mono)}
+.sw[data-look="term"] .stat .v small{font-size:12px}
+.sw[data-look="term"] .meta{font-size:13px}
+.sw[data-look="term"] .coop .big{font:700 48px/1 var(--mono);letter-spacing:-.04em}
+.sw[data-look="term"] .coop .big small{font-size:18px}
+.sw[data-look="term"] .coop .thrlab{font-size:11px}
+/* lists, legends, labels */
+.sw[data-look="term"] .row{border-top:1px dotted var(--line2);padding-top:9px;padding-bottom:9px}
+.sw[data-look="term"] .legend,.sw[data-look="term"] .wleg,.sw[data-look="term"] .sbar-legend{font-size:12px}
+.sw[data-look="term"] .wleg hr,.sw[data-look="term"] .set{border-top-style:dotted}
+.sw[data-look="term"] .ptag,.sw[data-look="term"] .pchip,.sw[data-look="term"] .fchip{font-size:12px;padding:1px 7px}
+.sw[data-look="term"] .vcat{font-size:11.5px;color:var(--dim);text-transform:lowercase;letter-spacing:0;font-weight:400}
+.sw[data-look="term"] .vmenu{border:1px solid var(--line2);box-shadow:none;background:var(--card)}
+.sw[data-look="term"] .vsearch{padding:6px 10px;background:var(--inset)}
+.sw[data-look="term"] .vsearch input{font-size:13px}
+.sw[data-look="term"] .vtitle{font-size:13px}
+.sw[data-look="term"] .vdesc{font-size:12px}
+.sw[data-look="term"] .ventry.cur{box-shadow:inset 2px 0 0 var(--text)}
+/* bars: solid fill on a dotted track */
+.sw[data-look="term"] .share i{background:repeating-linear-gradient(90deg,var(--line2) 0 1px,transparent 1px 3px);height:9px;width:52px}
+.sw[data-look="term"] .share i b{background:var(--muted)}
+.sw[data-look="term"] .pvbar{height:8px;background:repeating-linear-gradient(90deg,var(--line2) 0 1px,transparent 1px 3px)}
+.sw[data-look="term"] .sbar{gap:2px;height:10px}
+/* tables: ruled columns, tight rows, lowercase dim headers */
+.sw[data-look="term"] table.tbl{font-size:12.5px}
+.sw[data-look="term"] .tbl th{font-size:11.5px;text-transform:lowercase;color:var(--dim);padding:0 10px 6px;border-bottom:1px dashed var(--line2)}
+.sw[data-look="term"] .tbl td{padding:5px 10px;border-top:0;border-bottom:1px dotted var(--line)}
+.sw[data-look="term"] .tbl td + td,.sw[data-look="term"] .tbl th + th{border-left:1px solid var(--line)}
+.sw[data-look="term"] .tbl td:first-child,.sw[data-look="term"] .tbl th:first-child{padding-left:10px}
+.sw[data-look="term"] .tblwrap{margin:0 -18px;padding:0 8px}
+.sw[data-look="term"] .pvrow{font-size:12.5px;border-top:1px dotted var(--line2);padding:9px 0}
+.sw[data-look="term"] .pvrow.h{font-size:11.5px;text-transform:lowercase;color:var(--dim);border-top:0;border-bottom:1px dashed var(--line2)}
+.sw[data-look="term"] .ctitle{font-size:12px;color:var(--dim);text-transform:lowercase}
+.sw[data-look="term"] .setbar{height:12px}
+.sw[data-look="term"] .par .o{border-radius:50%}
+.sw[data-look="term"] .txb{border-bottom-style:dotted}
+.sw[data-look="term"] .tcount{font-size:12px}
+/* code blocks */
+.sw[data-look="term"] .code{border:1px dashed var(--line2);font-size:12.5px;color:var(--text2)}
+/* blocks strip */
+.sw[data-look="term"] .blk .h{font:600 12.5px var(--mono)}
+.sw[data-look="term"] .blk .m2,.sw[data-look="term"] .blk .pvm b{font-size:11px}
+.sw[data-look="term"] .striplab{font-size:11px;text-transform:lowercase}
+/* charts: mono text */
+.sw[data-look="term"] .tf,.sw[data-look="term"] .tfax{font-size:12px}
+.sw[data-look="term"] .tf .v{font-size:12px}
+.sw[data-look="term"] .chev b{font:600 11.5px/24px var(--mono)}
+.sw[data-look="term"] .pop{border:1px solid var(--line2);box-shadow:none;font-size:12.5px}
+.sw[data-look="term"] .pop p{font-size:12.5px}
+.sw[data-look="term"] .foot{border-top:1px dashed var(--line2);padding-top:12px;font-size:12px}
+.sw[data-look="term"] .toast{font-size:12.5px}
+.sw[data-look="term"] .row .m{white-space:normal;text-align:right}
+</style>
 </head>
 <body>
-<div class="sw" id="sw" data-corners="square" data-blocks="b">
+<div class="sw" id="sw" data-corners="square" data-blocks="b" data-look="term">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="pdefs"></defs></svg>
 
 <div class="topbar">
@@ -456,7 +565,7 @@
     <div class="vgroups" id="vlist" role="listbox"></div>
   </div>
   <div class="toast" id="toast" role="status"></div>
-  <div class="tbr"><div class="demowrap"><button class="demo" id="demobtn" aria-haspopup="menu" aria-expanded="false"><i class="ic" data-ic="info"></i>Illustrative data<i class="ic" data-ic="dots"></i></button><div class="demomenu" id="demomenu" role="menu" hidden><button role="menuitem" data-sim="block">Simulate new block</button><button role="menuitem" data-sim="reconnect">Simulate reconnecting</button></div></div><div class="seg sm" id="corners"><span class="lab">Corners</span><button data-c="square" class="on">Square</button><button data-c="rounded">Rounded</button></div><div class="seg sm" id="blockstyle"><span class="lab">Blocks</span><button data-b="a" title="Solid face">A</button><button data-b="b" class="on" title="Small cube">B</button><button data-b="c" title="Block plus fullness">C</button></div></div>
+  <div class="tbr"><div class="demowrap"><button class="demo" id="demobtn" aria-haspopup="menu" aria-expanded="false"><i class="ic" data-ic="info"></i>Illustrative data<i class="ic" data-ic="dots"></i></button><div class="demomenu" id="demomenu" role="menu" hidden><button role="menuitem" data-sim="block">Simulate new block</button><button role="menuitem" data-sim="reconnect">Simulate reconnecting</button></div></div><div class="seg sm" id="lookseg"><span class="lab">Look</span><button data-l="term" class="on">Terminal</button><button data-l="clean">Clean</button></div><div class="seg sm" id="corners"><span class="lab">Corners</span><button data-c="square" class="on">Square</button><button data-c="rounded">Rounded</button></div><div class="seg sm" id="blockstyle"><span class="lab">Blocks</span><button data-b="a" title="Solid face">A</button><button data-b="b" class="on" title="Small cube">B</button><button data-b="c" title="Block plus fullness">C</button></div></div>
 </div>
 
 <!-- ============ PAGE: HOME ============ -->
@@ -656,7 +765,7 @@
   </div>
 </section>
 
-<div class="foot"><span>stratum.work · redesign mockup v10</span><span>Illustrative data: invented pools, heights and values</span></div>
+<div class="foot"><span>stratum.work · redesign mockup v11</span><span>Illustrative data: invented pools, heights and values</span></div>
 <div class="pop" id="pop"></div>
 </div>
 <script>
@@ -1680,5 +1789,6 @@ if (window.ResizeObserver) new ResizeObserver(function(){ var w = SW.clientWidth
 route();
 })();
 </script>
+<script>document.querySelectorAll('#lookseg button').forEach(function(b){b.addEventListener('click',function(){document.getElementById('sw').setAttribute('data-look',b.dataset.l);document.querySelectorAll('#lookseg button').forEach(function(x){x.classList.toggle('on',x===b)})})});</script>
 </body>
 </html>

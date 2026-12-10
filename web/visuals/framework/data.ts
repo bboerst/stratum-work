@@ -16,6 +16,7 @@ import { useLatencyAdjusted } from "@/components/TimingDisplayContext";
 import { effectiveTimestamp } from "@/utils/latency";
 import { templateTimeMs } from "@/lib/txFeeRates";
 import type { FeedShare, FeedShares } from "@/lib/feedShares";
+import type { GroupColumn } from "@/lib/templateProviders";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -345,6 +346,40 @@ export function useFeedShares(): FeedSharesView {
   }, []);
   const byFeed = useMemo(() => (shares ? new Map(shares.feeds.map(f => [f.feed, f])) : null), [shares]);
   return { shares, byFeed, error };
+}
+
+/** Re-read the providers this often: the server recomputes them every 5 minutes, and a block moves an epoch by one. */
+const PROVIDERS_REFRESH_MS = 10 * 60_000;
+
+export interface EpochProvidersView {
+  /** One column per difficulty epoch (the current one so far, last), oldest first; null until read. */
+  columns: GroupColumn[] | null;
+  tipHeight: number | null;
+  error: string | null;
+}
+
+/**
+ * Block share per template provider for the last `epochs` difficulty epochs (at most 26), as on Template providers
+ * (/api/template-providers; lib/templateProviders.ts). Read with the API's 26-epoch range and cut here, so a shorter
+ * view needs no range of its own.
+ */
+export function useEpochProviders({ epochs }: { epochs: number }): EpochProvidersView {
+  const [view, setView] = useState<EpochProvidersView>({ columns: null, tipHeight: null, error: null });
+  useEffect(() => {
+    let live = true;
+    const read = () => fetchWithRetry("/api/template-providers?range=26e")
+      .then(r => (r.status === 404 ? { columns: [] } : r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((b: { columns?: GroupColumn[]; tip_height?: number | null }) => {
+        if (!live) return;
+        const columns = Array.isArray(b.columns) ? b.columns.filter(c => c.label !== "now").slice(-epochs) : [];
+        setView({ columns, tipHeight: b.tip_height ?? null, error: columns.length ? null : "No template providers counted here yet" });
+      })
+      .catch(e => { if (live) setView(v => ({ ...v, error: `Couldn't load the template providers (${e instanceof Error ? e.message : String(e)})` })); });
+    read();
+    const t = setInterval(read, PROVIDERS_REFRESH_MS);
+    return () => { live = false; clearInterval(t); };
+  }, [epochs]);
+  return view;
 }
 
 /** The address → pool map for labelling coinbase outputs (#344); null until loaded. */

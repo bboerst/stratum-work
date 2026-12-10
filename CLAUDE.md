@@ -13,6 +13,7 @@ mechanical conventions: run the component's tests before a PR. What they can't c
   (`stratum_collector`, `stratum_backend`, `stratum_web`, `stratum_mempool`, `stratum_export`), never as the owner.
 - **Deployment** is elsewhere: CI builds the images; never build or push images by hand.
 - **PRs** say what was broken or missing, what changed, and how it was tested (commands and results).
+  Squash merges keep contributor credit with `Co-authored-by:` trailers.
 
 ## Data gotchas
 - **Not every template is a Bitcoin template.** Some pools mine other chains on the same endpoints, so a template's

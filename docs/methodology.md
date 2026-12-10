@@ -14,6 +14,7 @@ details are in the other files in [`docs/`](./).
 - [What is recorded](#what-is-recorded)
 - [Arrival times](#arrival-times)
 - [Clocks](#clocks)
+  - [Pool clocks](#pool-clocks)
 - [Latency adjustment](#latency-adjustment)
 - [Which templates belong to a height](#which-templates-belong-to-a-height)
 - [Several connections per pool](#several-connections-per-pool)
@@ -116,6 +117,16 @@ between them, unless the clock was stepped between them.
 
 Limits: across different machines, differences smaller than the two clocks' error bounds added together (typically
 about 11 ms, up to about 36 ms) aren't meaningful.
+
+### Pool clocks
+
+[/v/pool-clocks](https://stratum.work/v/pool-clocks). Some pool software pushes its current Unix time into the
+coinbase scriptSig when it builds a job; the coinbase parser takes a 4-byte pushed value within two hours of the
+template's ntime as that time. Against ntime the offset is internal to the pool (its job builder's clock against the
+header time it hands out); against our receive time it is the pool clock's skew against our collector's clock, plus
+network latency and the time the job waited before it was sent. Pools that push no time are listed, not dropped. Two
+pools with the same stable offset is a hint of shared software or infrastructure, not proof. The pushed time itself
+is **modelled**: it assumes a 4-byte push near ntime is the pool's clock.
 
 ## Latency adjustment
 

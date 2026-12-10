@@ -4,7 +4,7 @@
 
 **Contents:** [How it works](#how-it-works) · [Repository map](#repository-map) · [Quick start](#quick-start-docker-compose) · [Postgres](#postgres--timescaledb) · [Data analysis](#running-it-for-data-analysis) · [Testing and CI](#testing-and-ci) · [Contributing](#contributing) · [Further reading](#further-reading)
 
-Coding agents: also read [CLAUDE.md](CLAUDE.md) (conventions, test commands and data gotchas in short form).
+Coding agents: also read [CLAUDE.md](CLAUDE.md) (conventions and data gotchas the checks cannot catch).
 
 ## How it works
 
@@ -456,7 +456,7 @@ Client performance: `npm run perf` against a running production build ([web/perf
 
 
 ## Contributing
-Issues and pull requests are welcome. The essentials (longer form in [CLAUDE.md](CLAUDE.md)):
+Issues and pull requests are welcome. The essentials (also in [CLAUDE.md](CLAUDE.md)):
 - **Defaults preserve existing behavior.** New settings are optional, documented in `.env.example`, and default to the previous behavior.
 - **No machine-specific values** in the repo: hostnames, IPs, credentials, node URLs go in your gitignored `.env` or `docker-compose.override.yml`. Keep secrets out of command lines (env vars or files).
 - **Database changes only through migrations** in `db/migrations/`, with a working `-- migrate:down`. Applications connect as least-privilege roles (`stratum_collector`, `stratum_backend`, `stratum_web`, `stratum_mempool`, `stratum_export`), never as the owner.

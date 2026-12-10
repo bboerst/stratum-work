@@ -329,6 +329,14 @@
     --sw-info-bg: #dde8fd;
     --sw-hatch: #b5b5b5;
     --sw-shadow: 0 16px 40px rgba(0, 0, 0, 0.12);
+    /* Transaction set colours (#450): six slots for the sets two or more feeds share at once, Okabe-Ito hues kept
+       apart for every pair (OKLab ΔE ≥ 16 normal vision, ≥ 6.7 under colour blindness); yellow darkened on light */
+    --sw-set-1: #0072b2;
+    --sw-set-2: #56b4e9;
+    --sw-set-3: #d55e00;
+    --sw-set-4: #c6b900;
+    --sw-set-5: #009e73;
+    --sw-set-6: #cc79a7;
   }
 
   html[data-redesign].dark {
@@ -353,6 +361,12 @@
     --sw-info-bg: #14284a;
     --sw-hatch: #5a5a5a;
     --sw-shadow: 0 22px 60px rgba(0, 0, 0, 0.6);
+    --sw-set-1: #0072b2;
+    --sw-set-2: #4aa9dd;
+    --sw-set-3: #d55e00;
+    --sw-set-4: #ada000;
+    --sw-set-5: #009e73;
+    --sw-set-6: #cc79a7;
   }
 
   /* Today's shared tokens (hsl triplets, read as hsl(var(--x))) on the redesign's palette */

@@ -314,10 +314,15 @@ branches; hover for the range. No branches means an empty template: the coinbase
 ### Transaction set colour
 
 A transaction set is a template's exact merkle branches, as [above](#template-providers): the same branches, the same
-transactions in the same order. Each set gets a colour hashed from its branches, so a set has the same colour on every
-row, page and visit, with no label. Two different sets can get similar colours; equal colours are a hint, and the
-hover lists the feeds whose latest template for the current height carries exactly that set (**observed**). A row
-still on the previous height, or with an empty template, has no set to compare.
+transactions in the same order. A colour marks a set that two or more feeds' latest templates for the current height
+carry right now (**observed**, exact match; a pool's other connections count for that pool): rows in one colour carry
+exactly the same set, and two different colours are always two different sets. The colours come from a fixed palette
+of six, chosen so that every pair stays apart in both themes (under common colour blindness some pairs come closer, so
+the hover and the highlight of the rows sharing a set are the second cue); a set keeps its colour while it stays
+shared, and a colour freed by a set that is gone is reused last. A set only one feed carries gets a neutral mark, as
+does a shared set past the six (the hover says which). Colours carry no meaning across heights or visits, and none on
+their own: the hover lists the feeds carrying the set. A row still on the previous height, or with an empty template,
+has no set to compare.
 
 That feeds received the same set **right now** says nothing on its own about a shared template provider: the
 [provider](#template-providers) rule needs most of a feed's sets over a difficulty epoch.

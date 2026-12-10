@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SortedRow } from "@/types/tableTypes";
-import { feedsBySet, setColour, setKey, sinceFirst, sortLiveRows, txRange, txUpperBound } from "../liveTable";
+import { SET_COLOURS, assignSetSlots, feedsBySet, setKey, setNote, slotColour, sinceFirst, sortLiveRows, txRange, txUpperBound } from "../liveTable";
 
 // synthetic rows only (public repository): pools P1…, made-up branches
 const ns = (ms: number) => (BigInt(ms) * BigInt(1_000_000)).toString(16);
@@ -31,10 +31,10 @@ describe("transaction sets", () => {
     expect(setKey(["a", "b"])).not.toBe(setKey(["b", "a"]));
     expect(setKey([])).toBe("");
   });
-  it("colour by branches, the same every time, none for an empty template", () => {
-    expect(setColour("a,b")).toBe(setColour("a,b"));
-    expect(setColour("a,b")).not.toBe(setColour("b,a"));
-    expect(setColour("")).toBeNull();
+  it("a slot's colour is its theme variable; no slot, no colour", () => {
+    expect(slotColour(0)).toBe("var(--sw-set-1)");
+    expect(slotColour(SET_COLOURS - 1)).toBe(`var(--sw-set-${SET_COLOURS})`);
+    expect(slotColour(undefined)).toBeNull();
   });
   it("feeds per set at the current height only, without extra connection rows", () => {
     const m = feedsBySet([
@@ -44,6 +44,65 @@ describe("transaction sets", () => {
     expect(m.get("b1,b2")).toEqual(["P1", "P2"]);
     expect(m.get("c")).toEqual(["P3"]);
     expect(m.size).toBe(2);
+  });
+  it("with connections: another connection's row counts for its pool, a pool once", () => {
+    const rows = [row("P1", { merkle_branches: ["x"] }), row("P1", { connection: "b" }), row("P2"), row("P2", { connection: "b" })];
+    expect(feedsBySet(rows, 100).get("b1,b2")).toEqual(["P2"]);
+    expect(feedsBySet(rows, 100, true).get("b1,b2")).toEqual(["P1", "P2"]);
+  });
+  it("hover: why a set has its colour or none", () => {
+    expect(setNote(["P1"], false, true)).toBe("A set for the previous height, not compared.");
+    expect(setNote(undefined, false)).toMatch(/^Only this feed has this set now/);
+    expect(setNote(["P1"], false)).toMatch(/^Only this feed/);
+    expect(setNote(["P1", "P2"], true)).toBe("Received by P1, P2. Each colour is one exact set, shared by two or more feeds right now.");
+    expect(setNote(["P1", "P2"], false)).toMatch(new RegExp(`^Received by P1, P2\\. More than ${SET_COLOURS} sets are shared`));
+  });
+});
+
+describe("assignSetSlots", () => {
+  const sets = (o: Record<string, string[]>) => new Map(Object.entries(o));
+  const slotsOf = (st: ReturnType<typeof assignSetSlots>) => Object.fromEntries(st.slots);
+
+  it("gives each set two or more feeds share its own slot, none to a set only one feed carries", () => {
+    const st = assignSetSlots(null, sets({ x: ["P1", "P2", "P3"], y: ["P4", "P5"], z: ["P6"] }));
+    expect(slotsOf(st)).toEqual({ x: 0, y: 1 });
+  });
+  it("distinct slots for every shared set on screen, up to the palette, none past it", () => {
+    const many = sets(Object.fromEntries(Array.from({ length: SET_COLOURS + 2 }, (_, i) => [`s${i}`, [`A${i}`, `B${i}`]])));
+    const st = assignSetSlots(null, many);
+    const used = [...st.slots.values()];
+    expect(used.length).toBe(SET_COLOURS);
+    expect(new Set(used).size).toBe(SET_COLOURS);
+    expect(used.every(v => v >= 0 && v < SET_COLOURS)).toBe(true);
+  });
+  it("a set keeps its slot across updates while it stays shared, whatever else comes and goes", () => {
+    let st = assignSetSlots(null, sets({ x: ["P1", "P2"], y: ["P3", "P4"] }));
+    const y = st.slots.get("y");
+    st = assignSetSlots(st, sets({ y: ["P3", "P4", "P1"], w: ["P2", "P5"] }));
+    expect(st.slots.get("y")).toBe(y);
+    st = assignSetSlots(st, sets({ y: ["P3", "P4"], w: ["P2", "P5"], v: ["P6", "P7"] }));
+    expect(st.slots.get("y")).toBe(y);
+    expect(new Set(st.slots.values()).size).toBe(3);
+  });
+  it("gives the slot up when the set is left with one feed, and reuses the slot free the longest", () => {
+    let st = assignSetSlots(null, sets({ x: ["P1", "P2"], y: ["P3", "P4"] }));
+    expect(slotsOf(st)).toEqual({ x: 0, y: 1 });
+    st = assignSetSlots(st, sets({ x: ["P1"], y: ["P3", "P4"] }));
+    expect(slotsOf(st)).toEqual({ y: 1 });
+    // slot 0 was just given up: a new set takes a slot never used yet first
+    st = assignSetSlots(st, sets({ x: ["P1"], y: ["P3", "P4"], n: ["P2", "P5"] }));
+    expect(st.slots.get("n")).toBe(2);
+  });
+  it("returns the previous state when nothing changed", () => {
+    const st = assignSetSlots(null, sets({ x: ["P1", "P2"] }));
+    expect(assignSetSlots(st, sets({ x: ["P2", "P1"], z: ["P9"] }))).toBe(st);
+  });
+  it("a new height: every set new, slots handed out again", () => {
+    let st = assignSetSlots(null, sets({ x: ["P1", "P2"] }));
+    st = assignSetSlots(st, new Map());
+    expect(st.slots.size).toBe(0);
+    st = assignSetSlots(st, sets({ q: ["P1", "P2"] }));
+    expect(st.slots.get("q")).toBe(1);
   });
 });
 

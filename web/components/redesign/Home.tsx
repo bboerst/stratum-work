@@ -71,8 +71,8 @@ export default function RedesignHome() {
 
   const [sort, setSort] = useState<LiveSort>("share");
   const [columns, setColumns] = useState<Record<ColumnKey, boolean>>(DEFAULT_COLUMNS);
-  // the table's look: clean (the mockup) or terminal (monospace, ruled, block-character bars), an experiment (#446)
-  const [terminal, setTerminal] = useState(false);
+  // the table's look: terminal (monospace, ruled, block-character bars; the default) or clean (the mockup) (#446)
+  const [terminal, setTerminal] = useState(true);
   const chooseLook = (t: boolean) => { setTerminal(t); writeStorage(LOOK_KEY, t ? "terminal" : "clean"); };
   useEffect(() => {
     // the viewer's last choices, read after the first render (browser storage isn't there on the server)
@@ -80,7 +80,7 @@ export default function RedesignHome() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (stored && LIVE_SORTS.some(x => x.value === stored)) setSort(stored as LiveSort);
     setColumns(readColumns(readStorage(COLUMNS_STORAGE_KEY)));
-    setTerminal(readStorage(LOOK_KEY) === "terminal");
+    setTerminal(readStorage(LOOK_KEY) !== "clean");
   }, []);
   const chooseSort = (v: LiveSort) => { setSort(v); writeStorage(SORT_KEY, v); };
   const toggleColumn = (k: ColumnKey) => setColumns(prev => {

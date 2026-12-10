@@ -153,15 +153,14 @@ function LiveTableRow({
       ))}
       {columns.set && (same(row.merkle_branches, base?.merkle_branches) ? blank : (
         <td
-          className={s.setTd}
           onMouseEnter={key ? () => onHoverSet(key) : undefined}
           onMouseLeave={key ? () => onHoverSet(null) : undefined}
           title={key ? `${setFeeds && setFeeds.length > 1 ? `Received by ${setFeeds.join(", ")}. ` : "Only this feed has this set now. "}${txBoundTitle(branches)} Same set, same colour (a similar colour can be another set).` : txBoundTitle(0)}
         >
           <span className={s.setcell}>
-            {key && parent !== "prev" && colour
-              ? <span className={s.tbox} aria-hidden="true" style={{ background: colour }} />
-              : <span className={s.tset} aria-hidden="true">{key ? "········" : "░░░░░░░░"}</span>}
+            <span className={s.tset} aria-hidden="true" style={colour && parent !== "prev" ? { color: colour } : undefined}>
+              {key && parent !== "prev" ? "████████" : key ? "········" : "░░░░░░░░"}
+            </span>
             <span className={key ? s.num : s.dim}>{txBound(branches)}</span>
           </span>
         </td>

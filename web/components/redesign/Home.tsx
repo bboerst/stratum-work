@@ -24,7 +24,6 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 /** Side by side from this width; below it the panel opens under its row. */
 const SIDE_MIN_PX = 1120;
 const SORT_KEY = "sw-live-sort";
-const LOOK_KEY = "sw-live-look";
 const rowKeyOf = (r: SortedRow) => (r.connection ? `${r.pool_name}\0${r.connection}` : r.pool_name);
 
 function readStorage(key: string): string | null {
@@ -71,16 +70,12 @@ export default function RedesignHome() {
 
   const [sort, setSort] = useState<LiveSort>("share");
   const [columns, setColumns] = useState<Record<ColumnKey, boolean>>(DEFAULT_COLUMNS);
-  // the table's look: terminal (monospace, ruled, block-character bars; the default) or clean (the mockup) (#446)
-  const [terminal, setTerminal] = useState(true);
-  const chooseLook = (t: boolean) => { setTerminal(t); writeStorage(LOOK_KEY, t ? "terminal" : "clean"); };
   useEffect(() => {
     // the viewer's last choices, read after the first render (browser storage isn't there on the server)
     const stored = readStorage(SORT_KEY);
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (stored && LIVE_SORTS.some(x => x.value === stored)) setSort(stored as LiveSort);
     setColumns(readColumns(readStorage(COLUMNS_STORAGE_KEY)));
-    setTerminal(readStorage(LOOK_KEY) !== "clean");
   }, []);
   const chooseSort = (v: LiveSort) => { setSort(v); writeStorage(SORT_KEY, v); };
   const toggleColumn = (k: ColumnKey) => setColumns(prev => {
@@ -283,12 +278,6 @@ export default function RedesignHome() {
                 </button>
                 {menuOpen && (
                   <div className={s.menu} ref={menuBoxRef} role="group" aria-label="Columns and settings">
-                    <h3>Look</h3>
-                    <div className={s.lookSeg} role="group" aria-label="Table look">
-                      <button type="button" aria-pressed={!terminal} onClick={() => chooseLook(false)}>Clean</button>
-                      <button type="button" aria-pressed={terminal} onClick={() => chooseLook(true)}>Terminal</button>
-                    </div>
-                    <hr />
                     <label title="Subtract each pool's measured network latency (RTT/2) from the receive time">
                       <input type="checkbox" checked={latencyAdjusted} onChange={() => setLatencyAdjusted(!latencyAdjusted)} />
                       Latency adjusted
@@ -312,7 +301,7 @@ export default function RedesignHome() {
           </div>
 
           <div className={s.wrap} ref={wrapRef} onScroll={selected && wide ? drawWedge : undefined}>
-            <table className={`${s.tbl} ${terminal ? s.term : ""}`}>
+            <table className={s.tbl}>
               <thead>
                 <tr>
                   <th>Pool</th>
@@ -349,7 +338,6 @@ export default function RedesignHome() {
                         highlight={!!hoverSet && hoverSet === setK && kind !== "prev"}
                         onSelect={select}
                         onHoverSet={setHoverSet}
-                        terminal={terminal}
                       />
                       {!wide && selected === k && (
                         <tr className={s.inlineRow}>

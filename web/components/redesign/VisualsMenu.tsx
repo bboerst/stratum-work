@@ -14,15 +14,15 @@ import { useVisualsMenu } from "../useVisualsMenu";
 
 export function SwBadge({ status }: { status: VisualStatus }) {
   if (status === "stable") return null;
-  const tone = status === "beta" ? "bg-sw-warn-bg text-sw-warn" : "bg-sw-info-bg text-sw-info";
+  const tone = status === "beta" ? "text-sw-warn" : "text-sw-info";
   return (
-    <span title={STATUS_HELP[status]} className={`rounded-chip px-1.5 text-[10.5px] font-semibold uppercase leading-[16px] tracking-[0.04em] ${tone}`}>
+    <span title={STATUS_HELP[status]} className={`border border-current px-1.5 text-[10.5px] font-semibold uppercase leading-[15px] ${tone}`}>
       {status}
     </span>
   );
 }
 
-const KBD = "rounded-chip border border-b-2 border-sw-line-2 px-[5px] py-px font-mono text-[11px] leading-none text-sw-muted";
+const KBD = "rounded-chip border border-sw-line-2 px-[5px] py-px font-mono text-[11px] leading-none text-sw-muted";
 
 export function RedesignVisualsMenu() {
   const {
@@ -41,7 +41,7 @@ export function RedesignVisualsMenu() {
         aria-expanded={open}
         title="Visuals (press /)"
         aria-label={`Visuals${current ? `, now on ${current.title}` : ""}`}
-        className={`inline-flex shrink-0 items-center gap-2 border border-sw-line-2 px-3 py-[6px] text-sw-body text-sw-text transition-colors ${
+        className={`inline-flex shrink-0 items-center gap-2 border border-sw-line-2 px-2.5 py-[5px] text-sw-body text-sw-text transition-colors ${
           open ? "bg-sw-raise" : "hover:bg-sw-card-2"
         }`}
       >
@@ -61,10 +61,10 @@ export function RedesignVisualsMenu() {
             aria-label="Visuals"
             onKeyDown={onKeyDown}
             style={{ top }}
-            className="fixed inset-x-0 bottom-0 z-[70] flex flex-col border-y border-sw-line-2 bg-sw-card font-ui text-sw-body text-sw-text shadow-[var(--sw-shadow)] outline-none sm:bottom-auto sm:left-4 sm:right-auto sm:max-h-[min(640px,calc(100vh-88px))] sm:w-[min(1000px,calc(100vw-32px))] sm:border"
+            className="fixed inset-x-0 bottom-0 z-[70] flex flex-col border-y border-sw-line-2 bg-sw-card font-ui text-sw-body text-sw-text outline-none sm:bottom-auto sm:left-4 sm:right-auto sm:max-h-[min(640px,calc(100vh-88px))] sm:w-[min(1000px,calc(100vw-32px))] sm:border"
           >
             <div className="flex items-center gap-3 px-4 pb-2 pt-4">
-              <label className="flex min-w-0 flex-1 items-center gap-2.5 border border-sw-line-2 bg-sw-inset px-3.5 py-2 text-sw-muted">
+              <label className="flex min-w-0 flex-1 items-center gap-2.5 border border-sw-line-2 bg-sw-inset px-2.5 py-1.5 text-sw-muted">
                 <Search className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
                 <input
                   ref={inputRef}
@@ -79,7 +79,7 @@ export function RedesignVisualsMenu() {
                   aria-controls={listId}
                   aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
                   aria-label="Search visuals"
-                  className="min-w-0 flex-1 bg-transparent text-[15px] text-sw-text outline-none placeholder:text-sw-muted"
+                  className="min-w-0 flex-1 bg-transparent text-sw-body text-sw-text outline-none placeholder:text-sw-muted"
                 />
                 <kbd className={`hidden sm:inline ${KBD}`}>Esc</kbd>
               </label>
@@ -95,7 +95,7 @@ export function RedesignVisualsMenu() {
               {groups.length === 0 && <div className="px-1.5 py-6 text-sw-muted">No visual matches “{query.trim()}”.</div>}
               {groups.map((g) => (
                 <div key={g.id} role="group" aria-labelledby={`${listId}-cat-${g.id}`}>
-                  <h4 id={`${listId}-cat-${g.id}`} className="mx-1 mb-2 mt-4 text-sw-label font-semibold uppercase tracking-[0.06em] text-sw-muted">
+                  <h4 id={`${listId}-cat-${g.id}`} className="mx-1 mb-2 mt-4 text-sw-label font-normal lowercase text-sw-dim">
                     {g.label}
                   </h4>
                   <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -134,7 +134,7 @@ export function RedesignVisualsMenu() {
               ))}
             </div>
 
-            <div className="flex items-center justify-between gap-2 border-t border-sw-line px-4 py-2.5 text-sw-meta text-sw-muted">
+            <div className="flex items-center justify-between gap-2 border-t border-dashed border-sw-line-2 px-4 py-2.5 text-sw-meta text-sw-muted">
               <span className="flex items-center gap-1.5">
                 <SwBadge status="lab" /> early, not yet verified
                 <span className="text-sw-dim">·</span>

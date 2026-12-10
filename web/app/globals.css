@@ -28,23 +28,23 @@
 }
 
 @theme {
-  /* Sans-serif for UI; monospace (--font-mono) only for hashes and raw data. System fonts: no web font to load. */
+  /* The terminal look (#448): monospace for everything, the raw, ruled feel of today's table. System fonts: no web
+     font to load. Only the redesign's components use font-ui and the text-sw-* sizes. */
   --font-ui:
-    Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Liberation Sans",
-    "Noto Sans", system-ui, sans-serif;
-  /* Square corners: 0 everywhere (rounded-none); at most 2px on small chips (badges, swatches, kbd). */
-  --radius-chip: 2px;
-  /* Type scale: small muted labels over large numbers */
-  --text-sw-label: 12px;
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  /* Square corners: 0 everywhere (rounded-none), chips included. */
+  --radius-chip: 0;
+  /* Type scale: one tight monospace size for text, weight for titles, small dim labels over larger numbers */
+  --text-sw-label: 11.5px;
   --text-sw-label--line-height: 1.35;
-  --text-sw-meta: 12.5px;
-  --text-sw-meta--line-height: 1.4;
-  --text-sw-body: 14px;
-  --text-sw-body--line-height: 1.45;
-  --text-sw-title: 18px;
-  --text-sw-title--line-height: 1.25;
-  --text-sw-figure: 32px;
-  --text-sw-figure--line-height: 1.1;
+  --text-sw-meta: 12px;
+  --text-sw-meta--line-height: 1.45;
+  --text-sw-body: 13px;
+  --text-sw-body--line-height: 1.5;
+  --text-sw-title: 13px;
+  --text-sw-title--line-height: 1.4;
+  --text-sw-figure: 20px;
+  --text-sw-figure--line-height: 1.2;
 }
 
 @theme {

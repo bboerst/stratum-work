@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { permanentRedirect } from "next/navigation";
-import Forks from "@/components/Forks";
+import ForksSwitch from "./ForksSwitch";
 import { forksIndexMetadata } from "@/lib/forksShare";
 import { legacyParentPath } from "@/lib/forksLegacy";
 
@@ -18,9 +18,5 @@ export function generateMetadata(): Promise<Metadata> {
 export default async function ForksPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const target = await legacyParentPath(await searchParams);
   if (target) permanentRedirect(target);
-  return (
-    <main className="min-h-[calc(100vh-4rem)] w-full">
-      <Forks />
-    </main>
-  );
+  return <ForksSwitch />;
 }

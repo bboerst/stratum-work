@@ -675,7 +675,8 @@ height, by the finding's own rule: empty, and its coinbase pays more than the su
 extranonce2 length or the one other length that parses. So the marks agree with the finding, on whichever block the
 work was (it can be the block that stayed).
 
-**Providers per episode** (**modelled**; in the API's `providers`, no longer on the page). Several pools on one parent can be one template provider sending the same
+**Providers per episode** (**modelled**; in the API's `providers`; the redesigned page counts them per parent from the
+same epoch grouping). Several pools on one parent can be one template provider sending the same
 work under different names, or several independent ones reacting to the same thing at once. Each episode counts the
 [template providers](#template-providers) among its pools, with the template providers of the difficulty epoch our tip was in
 when its first template arrived (not the templates' height, which for another chain is that chain's): the 80% rule
@@ -690,6 +691,29 @@ offenders in a finding, its template provider), and its templates above our tip 
 next height's, while a race at the tip is still open). Forks fails closed in one more case: an excluded pool is always
 left out of another chain's work, whose heights aren't Bitcoin's. The tip used is the one the summary was read at (at
 most five minutes old): never ahead of ours, so it can only leave out more.
+
+**The Forks page (redesigned).** With the redesign on, `/forks` lists every episode we hold (all history; another
+chain's episodes hidden until chosen), newest first, from the same summary and runs; nothing new is measured or
+inferred. An invalid parent and an invalid coinbase on our own chain share one filter, "Invalid". Each row, and the
+selected episode's details, name who mined the blocks at the parent's height: the active chain's block ("won" in a
+race) and the stale one, as identified from their coinbases (unidentified when no pool matches). The details read the
+height's runs:
+
+- **Who built on each parent:** at the fork's first height, each parent other than the block before (the active
+  chain's block, a stale one, or the unknown parent), its miner when it is a block, and the pools whose work was on it
+  at any time (a pool that switched counts on both), counted as pools and as [template providers](#template-providers)
+  of the epoch our tip was in when the episode began (modelled, as in "Providers per episode" below; a pool with no
+  provider is counted apart as unknown). The active chain's block also names the template provider whose template it
+  was built from, by its own transaction set, as on the Block page ([block credit](#template-providers)); a stale
+  block's transactions aren't stored, so its template isn't checked.
+
+- **Templates over time:** each pool's runs on a logarithmic axis of time after the height's first template (from
+  10 ms, gridlines at 1, 2 and 5 of each step), coloured by parent; an empty run is drawn as an outline, invalid work
+  red. Lines mark where each block at height − 1 and at the height reached our node, with its miner (dashed: where it
+  was first built on, as above). Hovering or tapping a row reads the run out exactly. By default only the pools that
+  worked on a parent other than the active chain's block or the block before; "all pools" adds the rest.
+- **Why it has its kind:** one sentence from the facts that decided it (the recorded stale block and its miner, the
+  parent's proof of work, the templates' difficulty bits against Bitcoin's), saying when the kind is inferred.
 
 ## Template providers
 

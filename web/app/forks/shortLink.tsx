@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import Forks from "@/components/Forks";
+import ForksSwitch from "./ForksSwitch";
 import { episodeMetadata, resolveCached, siteOrigin } from "@/lib/forksShare";
 
 /**
@@ -15,9 +15,5 @@ export async function shortLinkMetadata(segments: string[]): Promise<Metadata> {
 export async function ShortLinkPage({ segments }: { segments: string[] }) {
   const r = await resolveCached(segments.join("/"));
   if (r.status === "invalid" || r.status === "none") notFound();
-  return (
-    <main className="min-h-[calc(100vh-4rem)] w-full">
-      <Forks initial={r.status === "found" ? { range: r.range, parent: r.episode.parent } : null} />
-    </main>
-  );
+  return <ForksSwitch initial={r.status === "found" ? { range: r.range, parent: r.episode.parent } : null} />;
 }

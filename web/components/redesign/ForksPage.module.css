@@ -1,0 +1,506 @@
+/* The redesign's Forks page (#462; mockup docs/design/redesign, Forks). Loaded only with ENABLE_REDESIGN on
+   (app/forks/ForksSwitch.tsx). Square corners, terminal look for text (#448), plain SVG charts with solid marks and
+   1-2-5 gridlines, no animation. The card frame, heading, buttons, segmented control, stats and table come from
+   LiveTable.module.css. */
+
+.page {
+  /* the kinds' and parents' colours: one each, the same on every chart of the page */
+  --fk-race: #e9a83d;
+  --fk-unrec: #c3cad4;
+  --fk-never: #8f98a5;
+  --fk-other: #7b8089;
+  --fk-undet: #6a6a6a;
+  --fk-bad: #f26b74;
+  --fk-prev: #4a4a4a;
+  --fk-act: #d6d6d6;
+  --fk-next: #4c8df6;
+}
+:global(html:not(.dark)) .page {
+  --fk-race: #c27c00;
+  --fk-unrec: #6f7a8a;
+  --fk-never: #98a2b0;
+  --fk-other: #a3a8b0;
+  --fk-undet: #8a8a8a;
+  --fk-bad: #d43b45;
+  --fk-prev: #cfcfcf;
+  --fk-act: #3a3a3a;
+  --fk-next: #2563eb;
+}
+
+/* the page heading */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 4px 2px 0;
+}
+.head h1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.count {
+  padding: 1px 8px;
+  border: 1px solid var(--sw-line-2);
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin-top: 8px;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+.meta a {
+  color: var(--sw-text-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.msg {
+  margin: 0;
+  padding: 18px 0;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+.fact {
+  margin: 6px 0 0;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+
+/* kind filters */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--sw-line-2);
+  background: transparent;
+  color: var(--sw-text-2);
+  font-size: var(--text-sw-meta);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.chip b {
+  color: var(--sw-muted);
+  font-weight: 400;
+}
+.chip[aria-pressed="false"] {
+  color: var(--sw-dim);
+  border-style: dashed;
+}
+.chip[aria-pressed="false"] .swatch {
+  opacity: 0.35;
+}
+.chip:hover {
+  background: var(--sw-raise);
+}
+.swatch {
+  display: inline-block;
+  flex: none;
+  overflow: visible;
+}
+
+/* charts */
+.chart {
+  display: block;
+  overflow: visible;
+  font-size: 12px;
+  touch-action: pan-y;
+}
+.readout {
+  min-height: 1.45em;
+  margin: 4px 0 6px;
+  color: var(--sw-text-2);
+  font-size: var(--text-sw-meta);
+  font-variant-numeric: tabular-nums;
+}
+.gridMajor {
+  stroke: var(--sw-line-2);
+}
+.gridMinor {
+  stroke: var(--sw-line);
+}
+.tick {
+  fill: var(--sw-muted);
+  font-size: 11px;
+}
+.name {
+  fill: var(--sw-text-2);
+}
+.nextText {
+  fill: var(--fk-next);
+  font-size: 11px;
+}
+.markText {
+  fill: var(--sw-muted);
+  font-size: 11px;
+}
+
+/* the list joined to the details */
+.grid {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+.list {
+  flex: 0 0 380px;
+  width: 380px;
+  padding: 14px 0 6px;
+}
+@media (max-width: 1119px) {
+  .list {
+    flex: 1 1 auto;
+    width: auto;
+  }
+}
+/* the details stay in view while the list scrolls past: sticky, scrolling inside when taller than the window */
+.side {
+  flex: 1 1 auto;
+  position: sticky;
+  top: 12px;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  background: var(--sel);
+  border-color: var(--sw-line-2);
+}
+.rows {
+  display: flex;
+  flex-direction: column;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  width: 100%;
+  padding: 10px 18px;
+  border: 0;
+  border-top: 1px dotted var(--sw-line-2);
+  background: transparent;
+  color: var(--sw-text);
+  text-align: left;
+  font-size: var(--text-sw-body);
+  cursor: pointer;
+}
+.row:hover {
+  background: var(--hover);
+}
+.rowOpen,
+.rowOpen:hover {
+  background: var(--sel);
+  box-shadow: inset 2px 0 0 var(--sw-text);
+}
+.rowT {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rowH {
+  color: var(--sw-muted);
+  font-variant-numeric: tabular-nums;
+}
+.rowM {
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+  white-space: nowrap;
+}
+.more {
+  padding: 10px 18px 6px;
+  border: 0;
+  border-top: 1px dotted var(--sw-line-2);
+  background: transparent;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+  cursor: pointer;
+}
+.more:hover {
+  color: var(--sw-text);
+}
+.inline {
+  margin: 0 10px 12px;
+  border: 1px solid var(--sw-line-2);
+  background: var(--sel);
+}
+.pill {
+  padding: 0 6px;
+  border: 1px solid var(--sw-line-2);
+  color: var(--sw-muted);
+  font-size: var(--text-sw-label);
+  font-weight: 400;
+  white-space: nowrap;
+}
+.pillBad {
+  border-color: var(--fk-bad);
+  color: var(--fk-bad);
+}
+
+/* the selected episode */
+.detail {
+  padding: 14px 0 6px;
+  min-width: 0;
+}
+.detail > :not(:first-child) {
+  margin-left: 18px;
+  margin-right: 18px;
+}
+.why {
+  margin-top: 18px;
+  font-size: var(--text-sw-meta);
+  color: var(--sw-text-2);
+  line-height: 1.55;
+}
+.why p {
+  margin: 0 0 4px;
+}
+.why a {
+  color: var(--sw-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.bad {
+  color: var(--fk-bad);
+}
+.detailBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--sw-line-2);
+}
+.roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--sw-text-2);
+  font-size: var(--text-sw-meta);
+}
+.roles span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.roles i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+}
+.roles i.keyEmpty {
+  border: 1px solid var(--sw-muted);
+  background: transparent;
+}
+.height + .height {
+  margin-top: 10px;
+}
+.atHeight {
+  margin: 18px 0 0;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+  font-weight: 500;
+}
+.sect {
+  margin-top: 20px;
+}
+.sect h3 {
+  margin: 0 0 10px;
+  font-size: var(--text-sw-body);
+  font-weight: 600;
+}
+
+/* the templates on a parent */
+.tpls {
+  margin-top: 18px;
+}
+.detail > .tpls {
+  margin-left: 0;
+  margin-right: 0;
+}
+.tpl {
+  border-top: 1px dotted var(--sw-line-2);
+}
+.tpl summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  cursor: pointer;
+  list-style: none;
+  font-size: var(--text-sw-body);
+}
+.tpl summary::-webkit-details-marker {
+  display: none;
+}
+.tpl summary .m {
+  margin-left: auto;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+.tpl summary::after {
+  content: "›";
+  color: var(--sw-muted);
+}
+.tpl[open] summary::after {
+  transform: rotate(90deg);
+}
+.tplBody {
+  padding: 0 0 10px;
+}
+.tplBody > p,
+.tplBody > button {
+  margin-left: 18px;
+}
+.tplOpen td {
+  padding: 6px 18px 10px;
+  background: var(--sw-inset);
+}
+.tplOpen dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 16px;
+  margin: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.tplOpen dt {
+  color: var(--sw-dim);
+}
+.tplOpen dd {
+  margin: 0;
+}
+.tplScroll {
+  max-height: 520px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.tplScroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--sel);
+}
+
+/* who mined the blocks at the parent's height */
+.miners {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  width: 100%;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+.miners span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.miners b {
+  color: var(--sw-text-2);
+  font-weight: 500;
+}
+.miners i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+}
+.keyAct {
+  background: var(--fk-act);
+}
+.keyStale {
+  background: var(--fk-race);
+}
+
+/* who built on each parent */
+.sides {
+  margin-top: 16px;
+}
+.sidesHead {
+  margin-bottom: 8px;
+  color: var(--sw-dim);
+  font-size: var(--text-sw-label);
+}
+.side1 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 7px 0;
+  border-top: 1px dotted var(--sw-line-2);
+  font-size: var(--text-sw-body);
+}
+.sideWho {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.sideWho i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+}
+.sideWho b {
+  font-weight: 600;
+}
+.sideLabel {
+  color: var(--sw-muted);
+}
+.sideCount {
+  color: var(--sw-muted);
+  white-space: nowrap;
+  cursor: help;
+}
+.sideCount b {
+  color: var(--sw-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dimText {
+  color: var(--sw-dim);
+}
+.note {
+  margin: 4px 0 0;
+  color: var(--sw-dim);
+  font-size: var(--text-sw-label);
+}
+.built {
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+  cursor: help;
+}
+.built b {
+  color: var(--sw-text-2);
+  font-weight: 500;
+}
+.built::before {
+  content: "·";
+  margin-right: 8px;
+  color: var(--sw-dim);
+}

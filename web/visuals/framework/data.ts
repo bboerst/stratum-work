@@ -21,6 +21,9 @@ import type { HeightDigest } from "@/lib/heightDigest";
 import type { BlockMatches } from "@/lib/blockTemplateMatches";
 import { rateLimitedMessage } from "@/lib/rateLimited";
 import { tableLatencySettingKey } from "@/utils/latencySettingKey";
+import type { ForkEpisode } from "@/lib/forksPage";
+import type { ForkLanes } from "@/lib/forkLanes";
+import type { ArrivalBlock } from "@/lib/forkTimelineAxis";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -467,4 +470,138 @@ export function useHeightTemplateRows(height: number): HeightTemplateRowsView {
   const { isPoolVisible } = usePoolFilter();
   const visible = useMemo(() => rows.filter(r => isPoolVisible(r.pool_name)), [rows, isPoolVisible]);
   return { rows: visible, loading: isLoading, error: loadError };
+}
+
+// --- Forks (#462): the summary per range, a height's runs, an episode's templates -------------------------------
+
+export type ForksRange = "6e" | "26e" | "all";
+
+export interface ForksSummary {
+  enabled: boolean;
+  tip_height?: number | null;
+  from_height?: number | null;
+  episodes?: ForkEpisode[];
+  error?: string;
+}
+
+export interface ForksSummaryView {
+  /** The range's summary (/api/forks), each range read once per page view; null while it loads. */
+  summary: ForksSummary | null;
+  /** Every range read so far, so a jump can look for an episode in a wider one. */
+  loaded: Partial<Record<ForksRange, ForksSummary>>;
+  load: (r: ForksRange) => Promise<ForksSummary>;
+}
+
+/** The Forks summary (episodes, with their facts and kinds; lib/unknownParents.ts), per range. */
+export function useForksSummary(range: ForksRange): ForksSummaryView {
+  const [loaded, setLoaded] = useState<Partial<Record<ForksRange, ForksSummary>>>({});
+  const reads = useRef(new Map<ForksRange, Promise<ForksSummary>>());
+  const load = useCallback((r: ForksRange) => {
+    const known = reads.current.get(r);
+    if (known) return known;
+    const p = fetchWithRetry(`/api/forks?range=${r}&providers=0`)
+      .then(async res => {
+        const limited = rateLimitedMessage(res);
+        if (limited) throw new Error(limited);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as ForksSummary;
+      })
+      .catch((e): ForksSummary => { reads.current.delete(r); return { enabled: true, error: e instanceof Error ? e.message : String(e) }; })
+      .then(s => { setLoaded(m => ({ ...m, [r]: s })); return s; });
+    reads.current.set(r, p);
+    return p;
+  }, []);
+  useEffect(() => { load(range); }, [load, range]);
+  return { summary: loaded[range] ?? null, loaded, load };
+}
+
+/** One height's runs (/api/forks/timeline; lib/forkLanes.ts). */
+export type ForkLanesData = Omit<ForkLanes, "blocks"> & { blocks: ArrivalBlock[] };
+
+// Each height read once per page view, at most two at a time (a list asks for its rows' heights together); the latest
+// asked goes first, so the selected row doesn't wait behind the list.
+const lanesReads = new Map<number, Promise<ForkLanesData | null>>();
+let lanesReading = 0;
+const lanesQueue: (() => void)[] = [];
+function readForkLanes(height: number): Promise<ForkLanesData | null> {
+  const known = lanesReads.get(height);
+  if (known) return known;
+  const p = new Promise<ForkLanesData | null>(resolve => {
+    const run = () => {
+      lanesReading++;
+      fetchWithRetry(`/api/forks/timeline?height=${height}`)
+        .then(r => (r.ok ? (r.json() as Promise<ForkLanesData>) : null))
+        .catch(() => null)
+        .then(v => { lanesReading--; lanesQueue.pop()?.(); resolve(v); });
+    };
+    if (lanesReading < 2) run(); else lanesQueue.push(run);
+  });
+  lanesReads.set(height, p);
+  p.then(v => { if (!v) lanesReads.delete(height); });
+  return p;
+}
+
+/** The runs of each of a row's heights; null while any is loading, a height's value null when it couldn't be read. */
+export function useForkLanes(heights: readonly number[] | null): Map<number, ForkLanesData | null> | null {
+  const key = heights?.join(",") ?? "";
+  const [got, setGot] = useState<{ key: string; lanes: Map<number, ForkLanesData | null> } | null>(null);
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    Promise.all(key.split(",").map(Number).map(h => readForkLanes(h).then(l => [h, l] as const)))
+      .then(all => { if (live) setGot({ key, lanes: new Map(all) }); });
+    return () => { live = false; };
+  }, [key]);
+  return got?.key === key ? got.lanes : null;
+}
+
+export interface ForkTemplate {
+  id: string;
+  pool_name: string;
+  parent: "this" | "best" | "stale" | "other";
+  connections: string[];
+  height: number;
+  received_at: number;
+  prev_hash: string;
+  nbits: string;
+  coinbase_tags: string;
+  auxpow: boolean;
+  outputs: { value: number; address?: string; protocol?: string; script_hex: string }[];
+}
+
+export interface ForkTemplatesView {
+  templates: ForkTemplate[] | null;
+  truncated: boolean;
+  clipped: boolean;
+  error: string | null;
+}
+
+/** An episode's templates (/api/forks?parent=…), read only when `enabled` (the list is opened). */
+export function useForkTemplates(parent: string, range: ForksRange, enabled: boolean): ForkTemplatesView {
+  const [got, setGot] = useState<{ key: string; view: ForkTemplatesView } | null>(null);
+  const key = `${parent}:${range}`;
+  useEffect(() => {
+    if (!enabled) return;
+    const ctl = new AbortController();
+    fetch(`/api/forks?parent=${parent}&range=${range}&providers=0`, { signal: ctl.signal })
+      .then(r => r.json())
+      .then((d: { templates?: ForkTemplate[]; truncated?: boolean; clipped?: boolean; error?: string }) =>
+        setGot({ key, view: { templates: d.templates ?? [], truncated: !!d.truncated, clipped: !!d.clipped, error: d.error ?? null } }))
+      .catch(e => { if (e?.name !== "AbortError") setGot({ key, view: { templates: null, truncated: false, clipped: false, error: String(e) } }); });
+    return () => ctl.abort();
+  }, [key, parent, range, enabled]);
+  return got?.key === key ? got.view : { templates: null, truncated: false, clipped: false, error: null };
+}
+
+/** Pools that share a template provider, per difficulty epoch (/api/forks?view=providers); null until read. */
+export function useForkProviders(): Record<number, string[][]> | null {
+  const [p, setP] = useState<Record<number, string[][]> | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/forks?view=providers").then(r => r.json())
+      .then((d: { epochs?: Record<number, string[][]> }) => { if (live) setP(d.epochs ?? {}); })
+      .catch(() => { if (live) setP({}); });
+    return () => { live = false; };
+  }, []);
+  return p;
 }

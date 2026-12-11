@@ -102,13 +102,20 @@ function SidesBlock({ row, v, dm, providers, loading }: {
   const credit = credits.get(row.heights[0] - 1);
   const race = dm.stale.length > 0;
   const h = row.heights[0];
+  // the block after the parent's height (the active chain's at the fork height), which ended the episode there
+  const next = v?.lanes.blocks.find(b => b.height === h && b.best) ?? null;
   const minerOf = (hash: string) => (dm.active?.hash === hash ? dm.active.miner : dm.stale.find(x => x.hash === hash)?.miner) ?? null;
   const label = (sd: ReturnType<typeof sides>[number]) =>
     sd.role === "canonical" ? `${race ? "won" : "active chain"} ${fmt(h - 1)}`
     : sd.role === "stale" ? `stale ${fmt(h - 1)}`
     : `${KIND_LABEL[sd.role as ForkEpisode["kind"]]?.toLowerCase() ?? sd.role} ${fmt(h - 1)}`;
   if (row.kind === "other_chain" || (!v && !loading)) {
-    return <div className={f.sides}><p className={f.fact}>{plural(rowPools(row).length, "pool")} built on this parent.</p></div>;
+    return (
+      <div className={f.sides}>
+        <p className={f.fact}>{plural(rowPools(row).length, "pool")} built on this parent.</p>
+        {row.episodes.map(e => <span key={e.parent} className={f.hash} title="the parent hash the templates carried">{e.parent}</span>)}
+      </div>
+    );
   }
   if (!v) return <div className={f.sides}><MinerLine m={dm} race={race} /></div>;
   return (
@@ -138,9 +145,20 @@ function SidesBlock({ row, v, dm, providers, loading }: {
               <b>{fmt(sd.pools.length)}</b> {sd.pools.length === 1 ? "pool" : "pools"}
               {providers && <> · <b>{fmt(sd.providers.length)}</b> {sd.providers.length === 1 ? "provider" : "providers"}{sd.unknown.length > 0 && <span className={f.dimText}> + {fmt(sd.unknown.length)} unknown</span>}</>}
             </span>
+            <span className={f.hash} title={sd.role === "canonical" || sd.role === "stale" ? "block hash" : "the parent hash the templates carried (not a block we know)"}>{sd.hash}</span>
           </div>
         );
       })}
+      {next && (
+        <div className={f.side1}>
+          <span className={f.sideWho}>
+            <i style={{ background: "var(--fk-next)" }} />
+            <span className={f.sideLabel}>next {fmt(next.height)}</span>
+            {next.miner ? <b>{next.miner}</b> : <span className={f.dimText}>unidentified pool</span>}
+          </span>
+          <span className={f.hash} title="block hash: the block after, which ended the episode at this height">{next.hash}</span>
+        </div>
+      )}
       {list.length > 0 && <p className={f.note}>A pool that switched counts on both. Providers: pools with identical transaction sets this epoch (modelled); hover a count for the names.</p>}
     </div>
   );

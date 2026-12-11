@@ -1,0 +1,225 @@
+/* The redesign's Template providers page (#467; mockup docs/design/redesign, Template providers). Loaded only with
+   ENABLE_REDESIGN on (app/providers/ProvidersSwitch.tsx). Square corners, terminal look for text (#448), a plain SVG
+   chart with solid marks, no animation. The card frame, heading, buttons and page head come from LiveTable.module.css
+   and ForksPage.module.css. */
+
+.page {
+  /* the blocks we can't place: one neutral, unlike any pool's colour and the grey of the smaller providers */
+  --pv-unplaced: #8a8a8a;
+}
+:global(html:not(.dark)) .page {
+  --pv-unplaced: #c4c4c4;
+}
+
+.wrap {
+  white-space: normal;
+}
+.pad {
+  padding-left: 18px;
+  padding-right: 18px;
+}
+
+.chartCard {
+  padding: 14px 0 6px;
+}
+.chartBox {
+  padding: 0 18px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0 18px 8px;
+  padding: 0;
+  list-style: none;
+  color: var(--sw-text-2);
+  font-size: var(--text-sw-meta);
+}
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.swatch {
+  flex: none;
+}
+
+.chart {
+  display: block;
+  overflow: visible;
+  font-size: 12px;
+  touch-action: pan-y;
+  cursor: pointer;
+}
+.grid {
+  stroke: var(--sw-line-2);
+}
+.tick {
+  fill: var(--sw-muted);
+  font-size: 11px;
+}
+.half {
+  fill: var(--sw-warn);
+  font-size: 11px;
+}
+.count {
+  fill: var(--sw-muted);
+  font-size: 11px;
+}
+.countChanged {
+  fill: var(--sw-text-2);
+  font-size: 11px;
+  font-weight: 700;
+}
+.countSel {
+  fill: var(--sw-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+.col:hover rect:first-of-type {
+  fill: var(--hover);
+}
+
+/* one epoch */
+.detail {
+  padding: 14px 18px 8px;
+}
+.dhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.dhead h2 {
+  margin: 0;
+  font-size: var(--text-sw-title);
+  font-weight: 600;
+}
+.steps {
+  display: inline-flex;
+  gap: 4px;
+}
+.steps button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.summary {
+  margin: 8px 0 12px;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+.summary b {
+  color: var(--sw-text);
+}
+
+.table {
+  border-top: 1px solid var(--sw-line-2);
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 14rem) minmax(0, 12rem) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 18px;
+  align-items: start;
+  padding: 8px 0;
+  border-bottom: 1px dotted var(--sw-line-2);
+  font-size: var(--text-sw-meta);
+}
+.headRow {
+  padding: 6px 0;
+  color: var(--sw-dim);
+  font-size: var(--text-sw-label);
+  border-bottom: 1px solid var(--sw-line-2);
+}
+.name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--sw-text);
+  font-weight: 600;
+}
+.name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.blocks {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.share {
+  color: var(--sw-text);
+  font-weight: 600;
+}
+.dim {
+  color: var(--sw-muted);
+}
+.bar {
+  display: block;
+  margin-top: 5px;
+  background: var(--sw-line);
+}
+.feeds,
+.pays {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  color: var(--sw-text-2);
+}
+.pays {
+  color: var(--sw-muted);
+}
+.feedBox {
+  padding: 0 5px;
+  outline: 1px solid var(--sw-line-2);
+  outline-offset: 2px;
+  color: var(--sw-text);
+}
+.label {
+  display: none;
+  flex: none;
+  width: 3.5em;
+  color: var(--sw-dim);
+}
+.wide {
+  grid-column: span 2;
+  min-width: 0;
+  color: var(--sw-muted);
+}
+.wide summary {
+  cursor: pointer;
+}
+.wide p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.notes {
+  margin: 0;
+  padding: 0 4px 0 20px;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-label);
+  line-height: 1.6;
+}
+
+@media (max-width: 900px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .headRow {
+    display: none;
+  }
+  .label {
+    display: inline;
+  }
+}
+@media (max-width: 520px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wide {
+    grid-column: auto;
+  }
+}

@@ -16,7 +16,7 @@ import { useLatencyAdjusted } from "@/components/TimingDisplayContext";
 import { effectiveTimestamp } from "@/utils/latency";
 import { templateTimeMs } from "@/lib/txFeeRates";
 import type { FeedShare, FeedShares } from "@/lib/feedShares";
-import type { GroupColumn } from "@/lib/templateProviders";
+import type { GroupColumn, TemplateProviders } from "@/lib/templateProviders";
 import type { HeightDigest } from "@/lib/heightDigest";
 import type { BlockMatches } from "@/lib/blockTemplateMatches";
 import { rateLimitedMessage } from "@/lib/rateLimited";
@@ -386,6 +386,38 @@ export function useEpochProviders({ epochs }: { epochs: number }): EpochProvider
     const t = setInterval(read, PROVIDERS_REFRESH_MS);
     return () => { live = false; clearInterval(t); };
   }, [epochs]);
+  return view;
+}
+
+export interface TemplateProvidersView {
+  /** The whole answer of /api/template-providers?range=all (every counted epoch); null until read or when missing. */
+  data: TemplateProviders | null;
+  /** The deployment counts no transaction sets (404), so there is nothing to show. */
+  missing: boolean;
+  error: string | null;
+}
+
+/**
+ * Every counted epoch's template providers, with the pools' colours (the redesign's Template providers page, #467).
+ * All history is one read of about 0.2 MB, so there is no range to choose; re-read as useEpochProviders.
+ */
+export function useTemplateProviders(): TemplateProvidersView {
+  const [view, setView] = useState<TemplateProvidersView>({ data: null, missing: false, error: null });
+  useEffect(() => {
+    let live = true;
+    const read = () => fetchWithRetry("/api/template-providers?range=all")
+      .then(async r => {
+        if (!live) return;
+        if (r.status === 404) { setView({ data: null, missing: true, error: null }); return; }
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const b = await r.json() as TemplateProviders;
+        if (live) setView({ data: b, missing: false, error: null });
+      })
+      .catch(e => { if (live) setView(v => ({ ...v, error: `Couldn't load the template providers (${e instanceof Error ? e.message : String(e)})` })); });
+    read();
+    const t = setInterval(read, PROVIDERS_REFRESH_MS);
+    return () => { live = false; clearInterval(t); };
+  }, []);
   return view;
 }
 

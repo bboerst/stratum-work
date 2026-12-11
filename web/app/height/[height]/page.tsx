@@ -13,12 +13,24 @@ import CollapsibleRow from "@/components/CollapsibleRow";
 import AnalyticsPanel from "@/components/AnalyticsPanel";
 import BlockWinningTemplate from "@/components/BlockWinningTemplate";
 import { showDetailsOnPhone } from "@/lib/showDetailsOnPhone";
+import dynamic from "next/dynamic";
+import { useRedesign } from "@/lib/RedesignContext";
+
+// With ENABLE_REDESIGN on, the redesign's Block page (#459). Its code loads only when it renders, so with the setting
+// off nothing changes (ClassicHeightPage, below, is today's page).
+const RedesignBlockPage = dynamic(() => import("@/components/redesign/BlockPage"));
 
 export default function HeightPage() {
   const params = useParams();
-  const router = useRouter();
   const heightParam = params.height as string;
   const blockHeight = heightParam ? parseInt(heightParam, 10) : null;
+  const redesign = useRedesign();
+  if (redesign && blockHeight !== null && blockHeight > 0) return <RedesignBlockPage key={blockHeight} height={blockHeight} />;
+  return <ClassicHeightPage blockHeight={blockHeight} />;
+}
+
+function ClassicHeightPage({ blockHeight }: { blockHeight: number | null }) {
+  const router = useRouter();
   
   const [paused, setPaused] = useState(true); // Start paused when viewing historical data
   const [showSettings, setShowSettings] = useState(false);

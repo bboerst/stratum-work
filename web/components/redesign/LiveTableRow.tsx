@@ -65,6 +65,8 @@ export interface LiveRowProps {
   onSelect: (key: string) => void;
   onHoverSet: (key: string | null) => void;
   rowKey: string;
+  /** What `setFeeds` covers: the current height's latest templates (Home) or the templates listed (Block page). */
+  setScope?: "now" | "list";
 }
 
 /** A text bar (the terminal look, #448): `width` cells, filled in proportion. */
@@ -75,7 +77,7 @@ const textBar = (fraction: number, width: number) => {
 
 function LiveTableRow({
   row, base, letter, burst, columns, share, shareWindow, maxShare, parent, firstMs, setFeeds, setSlot, selected, highlight,
-  onSelect, onHoverSet, rowKey,
+  onSelect, onHoverSet, rowKey, setScope = "now",
 }: LiveRowProps) {
   const extra = row.connection !== undefined;
   const same = (a: unknown, b: unknown) => !!base && JSON.stringify(a) === JSON.stringify(b);
@@ -157,7 +159,7 @@ function LiveTableRow({
         <td
           onMouseEnter={key ? () => onHoverSet(key) : undefined}
           onMouseLeave={key ? () => onHoverSet(null) : undefined}
-          title={key ? `${setNote(setFeeds, !!colour, parent === "prev")} ${txBoundTitle(branches)}` : txBoundTitle(0)}
+          title={key ? `${setNote(setFeeds, !!colour, parent === "prev", setScope)} ${txBoundTitle(branches)}` : txBoundTitle(0)}
         >
           <span className={s.setcell}>
             <span className={s.tset} aria-hidden="true" style={colour && parent !== "prev" ? { color: colour } : undefined}>

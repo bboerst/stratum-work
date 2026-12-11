@@ -17,6 +17,10 @@ import { effectiveTimestamp } from "@/utils/latency";
 import { templateTimeMs } from "@/lib/txFeeRates";
 import type { FeedShare, FeedShares } from "@/lib/feedShares";
 import type { GroupColumn } from "@/lib/templateProviders";
+import type { HeightDigest } from "@/lib/heightDigest";
+import type { BlockMatches } from "@/lib/blockTemplateMatches";
+import { rateLimitedMessage } from "@/lib/rateLimited";
+import { tableLatencySettingKey } from "@/utils/latencySettingKey";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -384,3 +388,83 @@ export function useEpochProviders({ epochs }: { epochs: number }): EpochProvider
 
 /** The address → pool map for labelling coinbase outputs (#344); null until loaded. */
 export { usePoolAddresses } from "@/lib/usePoolAddresses";
+
+// --- one block height (the redesign's Block page, #459) --------------------------------------------------------------
+
+/** Re-read a height whose receive window is still open this often (its block's match and fork episodes can fill in). */
+const DIGEST_REFRESH_MS = 60_000;
+
+export interface HeightDigestView {
+  /** The digest of the height asked for (lib/heightDigest.ts), null until read. */
+  digest: HeightDigest | null;
+  error: string | null;
+}
+
+/**
+ * One height in numbers (/api/height-digest): per feed its first template and how long it sent only empty templates,
+ * the block, its findings and match, the parents, the feeds missing, and the same numbers over the 20 heights before.
+ * Re-read every minute while the height's receive window is open.
+ */
+export function useHeightDigest(height: number): HeightDigestView {
+  const [got, setGot] = useState<{ height: number; digest: HeightDigest | null; error: string | null } | null>(null);
+  const final = got?.height === height && got.digest?.final === true;
+  useEffect(() => {
+    let live = true;
+    const read = () => fetchWithRetry(`/api/height-digest?height=${height}`)
+      .then(async r => {
+        const limited = rateLimitedMessage(r);
+        if (limited) throw new Error(limited);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const b = (await r.json()) as HeightDigest & { enabled?: boolean };
+        if (!live) return;
+        if (b.enabled === false || !Array.isArray(b.feeds)) setGot({ height, digest: null, error: "This height's numbers aren't available here" });
+        else setGot({ height, digest: b, error: null });
+      })
+      .catch(e => { if (live) setGot(g => ({ height, digest: g?.height === height ? g.digest : null, error: e instanceof Error ? e.message : String(e) })); });
+    read();
+    const t = final ? undefined : setInterval(read, DIGEST_REFRESH_MS);
+    return () => { live = false; if (t) clearInterval(t); };
+  }, [height, final]);
+  return got?.height === height ? { digest: got.digest, error: got.error } : { digest: null, error: null };
+}
+
+export interface BlockMatchesView {
+  /** The blocks stored at the height (the active chain's, and any stale one), each with its verified matches. */
+  blocks: BlockMatches[] | null;
+  error: string | null;
+}
+
+/** Which stored templates carried exactly the block's transaction set (/api/block-template-matches; #235). */
+export function useBlockTemplateMatches(height: number): BlockMatchesView {
+  const [got, setGot] = useState<{ height: number; blocks: BlockMatches[] | null; error: string | null } | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetchWithRetry(`/api/block-template-matches?height=${height}`, { signal: ctl.signal })
+      .then(async r => {
+        const limited = rateLimitedMessage(r);
+        if (limited) throw new Error(limited);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const b = (await r.json()) as { blocks?: BlockMatches[] };
+        setGot({ height, blocks: Array.isArray(b.blocks) ? b.blocks : [], error: null });
+      })
+      .catch(e => { if (!ctl.signal.aborted) setGot({ height, blocks: null, error: e instanceof Error ? e.message : String(e) }); });
+    return () => ctl.abort();
+  }, [height]);
+  return got?.height === height ? { blocks: got.blocks, error: got.error } : { blocks: null, error: null };
+}
+
+export interface HeightTemplateRowsView {
+  /** Every template at the height (/api/mining-notify; one stream per pool, or every connection's with Every
+   *  connection on), with the same derived fields as the live table, oldest first. */
+  rows: SortedRow[];
+  loading: boolean;
+  error: string | null;
+}
+
+/** A past height's templates, as today's height table reads them (useTableData). The Feeds filter is applied. */
+export function useHeightTemplateRows(height: number): HeightTemplateRowsView {
+  const { rows, isLoading, loadError } = useTableData([], true, height, tableLatencySettingKey(height));
+  const { isPoolVisible } = usePoolFilter();
+  const visible = useMemo(() => rows.filter(r => isPoolVisible(r.pool_name)), [rows, isPoolVisible]);
+  return { rows: visible, loading: isLoading, error: loadError };
+}

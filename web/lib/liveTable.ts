@@ -59,12 +59,13 @@ export interface SetSlots {
 }
 
 /** The set cell's hover, before the transaction bound: who carries the set, and why it has its colour or none. */
-export function setNote(setFeeds: readonly string[] | undefined, coloured: boolean, previousHeight = false): string {
+export function setNote(setFeeds: readonly string[] | undefined, coloured: boolean, previousHeight = false, scope: "now" | "list" = "now"): string {
   if (previousHeight) return "A set for the previous height, not compared.";
-  if (!setFeeds || setFeeds.length < 2) return "Only this feed has this set now, so it has no colour.";
+  const when = scope === "now" ? "right now" : "in the templates listed";
+  if (!setFeeds || setFeeds.length < 2) return `Only this feed has this set ${scope === "now" ? "now" : "in the templates listed"}, so it has no colour.`;
   return `Received by ${setFeeds.join(", ")}. ${coloured
-    ? "Each colour is one exact set, shared by two or more feeds right now."
-    : `More than ${SET_COLOURS} sets are shared right now, so this one has no colour.`}`;
+    ? `Each colour is one exact set, shared by two or more feeds ${when}.`
+    : `More than ${SET_COLOURS} sets are shared ${when}, so this one has no colour.`}`;
 }
 
 /**

@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { raceRows } from '../forkRaces';
+import {
+  evidence, groupOf, hasInvalidCoinbase, laneRuns, onFork, overviewDomain, overviewPools, roleLabel, roleOf, rowPools,
+  runAt, segments, type ForkEpisode,
+} from '../forksPage';
+
+const ep = (parent: string, height: number, kind: ForkEpisode['kind'], pools: string[], o: Partial<ForkEpisode> = {}): ForkEpisode => ({
+  parent, height, heights: [height], kind,
+  pools: pools.map(pool => ({ pool, connections: ['a'], templates: 3 })),
+  first_ms: height * 1000, last_ms: height * 1000 + 5000, duration_ms: 5000, templates: 3 * pools.length,
+  facts: {
+    tip_at_first: height - 1, nbits: ['17023a04'], bitcoin_bits: '17023a04', bitcoin_difficulty: true, pow_ok: true,
+    pow_bits: '17023a04', stale_block: kind === 'stale' ? { height: height - 1, header_source: null, miner: 'Pool M', prev: null } : null,
+  },
+  invalid_coinbase: null,
+  ...o,
+});
+
+describe('groups', () => {
+  it('puts both kinds of invalid work in one group, and keeps a race with an invalid coinbase a race', () => {
+    const [a] = raceRows([ep('p1', 100, 'invalid_parent', ['A'])]);
+    const [b] = raceRows([ep('p2', 100, 'invalid_coinbase', ['A'])]);
+    const [c] = raceRows([ep('p3', 100, 'stale', ['A'], { invalid_coinbase: { height: 100, pools: [{ pool: 'A', templates: 1, total_sats: 1, subsidy_sats: 0 }] } })]);
+    expect([groupOf(a), groupOf(b), groupOf(c)]).toEqual(['invalid', 'invalid', 'stale']);
+    expect(hasInvalidCoinbase(c)).toBe(true);
+    expect(hasInvalidCoinbase(a)).toBe(false);
+  });
+});
+
+describe('overview', () => {
+  it('lists every pool once, by name, whatever its count', () => {
+    const rows = raceRows([ep('p1', 100, 'stale', ['b', 'A']), ep('p2', 200, 'bitcoin_block', ['C', 'b'])]);
+    expect(overviewPools(rows)).toEqual(['A', 'b', 'C']);
+    expect(rowPools(rows[1])).toEqual(['b', 'A']);
+  });
+  it('spans the range to the tip, widened to rows outside it', () => {
+    const rows = raceRows([ep('p1', 100, 'stale', ['A']), ep('p2', 50, 'stale', ['A'])]);
+    expect(overviewDomain(rows, 80, 300)).toEqual([50, 300]);
+    expect(overviewDomain([], null, null)).toBeNull();
+    expect(overviewDomain(rows.slice(0, 1), null, null)).toEqual([99, 101]);
+  });
+});
+
+describe('runs', () => {
+  const parents = [
+    { status: 'canonical' as const, kind: null },
+    { status: 'stale' as const, kind: null },
+    { status: 'previous' as const, kind: null },
+    { status: 'unknown' as const, kind: 'other_chain' as const },
+  ];
+  it('ends each run at the next one, the last at the lane end', () => {
+    const runs = laneRuns({ runs: [[0, 1, 0, 1], [400, 1, 0, 0], [900, 0, 1, 0]], end: 5000 }, parents);
+    expect(runs.map(r => [r.from, r.to, r.role, r.invalid, r.empty])).toEqual([
+      [0, 400, 'stale', false, true], [400, 900, 'stale', false, false], [900, 5000, 'canonical', true, false],
+    ]);
+  });
+  it('merges runs on one parent into a segment: invalid if any was, empty only if all were', () => {
+    const segs = segments(laneRuns({ runs: [[0, 1, 0, 1], [400, 1, 1, 0], [900, 0, 0, 0], [1000, 2, 0, 1]], end: 2000 }, parents));
+    expect(segs.map(s => [s.from, s.to, s.role, s.invalid, s.empty])).toEqual([
+      [0, 900, 'stale', true, false], [900, 1000, 'canonical', false, false], [1000, 2000, 'previous', false, true],
+    ]);
+  });
+  it('tells which lanes worked on another parent, and finds the run at a time', () => {
+    const forked = laneRuns({ runs: [[0, 0, 0, 0], [10, 3, 0, 0]], end: 50 }, parents);
+    const home = laneRuns({ runs: [[0, 2, 0, 0], [10, 0, 0, 0]], end: 50 }, parents);
+    expect([onFork(forked), onFork(home)]).toEqual([true, false]);
+    expect(runAt(forked, 20)?.role).toBe('other_chain');
+    expect(runAt(forked, 60)).toBeNull();
+  });
+  it('labels parents by their height, unknown ones by their inferred kind', () => {
+    expect(roleOf({ status: 'unknown', kind: null })).toBe('undetermined');
+    expect([roleLabel('previous', 100), roleLabel('canonical', 100), roleLabel('stale', 100), roleLabel('never_appeared', 100)])
+      .toEqual(['98', '99', 'stale 99', 'never appeared']);
+  });
+});
+
+describe('evidence', () => {
+  it('names the recorded stale block and its miner, and says when a kind is inferred', () => {
+    expect(evidence(ep('p', 1000, 'stale', ['A']))).toBe('Built on a stale block we recorded at 999, mined by Pool M.');
+    expect(evidence(ep('p', 1000, 'bitcoin_block', ['A']))).toMatch(/inferred/);
+    expect(evidence(ep('p', 1000, 'other_chain', ['A'], { facts: { ...ep('p', 1000, 'other_chain', []).facts, tip_at_first: 1500, nbits: ['1a00ffff'] } })))
+      .toMatch(/1a00ffff.*Inferred\. Its height, 999, is 501 blocks below our tip then\./);
+  });
+  it('says who an invalid coinbase paid, against the subsidy', () => {
+    const e = ep('p', 1000, 'invalid_coinbase', ['A'], { invalid_coinbase: { height: 1000, pools: [{ pool: 'A', templates: 1, total_sats: 400_000_000, subsidy_sats: 312_500_000 }] } });
+    expect(evidence(e)).toContain('A 4.00000000 BTC against a subsidy of 3.12500000 BTC');
+  });
+});

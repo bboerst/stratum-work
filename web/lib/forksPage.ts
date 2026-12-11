@@ -179,7 +179,7 @@ export function evidence(e: ForkEpisode): string {
   switch (e.kind) {
     case 'stale': {
       const sb = f.stale_block;
-      return `Built on a stale block we recorded at ${fmt(sb?.height ?? ph)}${sb?.miner ? `, mined by ${sb.miner}` : ''}${sb?.header_source ? ` (header from ${sb.header_source})` : ''}.`;
+      return `Built on a stale block we recorded at ${fmt(sb?.height ?? ph)}${sb?.miner ? `, mined by ${sb.miner}` : ''}.`;
     }
     case 'bitcoin_block':
       return `Built on a block at ${fmt(ph)} that neither our node nor the stale-block records hold; its hash meets Bitcoin's difficulty (bits ${f.pow_bits}), so it is inferred to be a real block we never saw.`;
@@ -196,6 +196,14 @@ export function evidence(e: ForkEpisode): string {
     case 'undetermined':
       return `The parent is in neither our node's chain nor the stale-block records, and the facts don't decide what it is.`;
   }
+}
+
+/** Where a stale block's header came from (stale_blocks.header_source): our node, or a public dataset (with its link). */
+export function headerSource(source: string | null | undefined): { text: string; href?: string } | null {
+  if (!source) return null;
+  if (source === 'node') return { text: 'our node' };
+  if (source === 'bitcoin-data/stale-blocks') return { text: source, href: 'https://github.com/bitcoin-data/stale-blocks' };
+  return { text: source };
 }
 
 /** Who paid what in an invalid-coinbase finding. */

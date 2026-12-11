@@ -7,7 +7,7 @@ import { pagePath } from "@/lib/forksPath";
 import { wentBack } from "@/lib/forkStatus";
 import { AXIS_MIN_MS, logAxis, logGrid, shortSpan } from "@/lib/blockPage";
 import {
-  GROUPS, GROUP_LABEL, KIND_LABEL, evidence, heightMiners, invalidPays, fmtDuration, groupOf, hasInvalidCoinbase, isRecorded, laneRuns, onFork,
+  GROUPS, GROUP_LABEL, KIND_LABEL, evidence, headerSource, heightMiners, invalidPays, fmtDuration, groupOf, hasInvalidCoinbase, isRecorded, laneRuns, onFork,
   roleTitle, rowPools, runAt,
   type ForkEpisode, type ForkGroup, type ParentRole, type Run,
 } from "@/lib/forksPage";
@@ -345,7 +345,15 @@ function Detail({ row, range, providers }: { row: Row; range: ForksRange; provid
         )}
       </div>
       <div className={f.why}>
-        {row.episodes.map(e => <p key={e.parent}>{evidence(e)}</p>)}
+        {row.episodes.map(e => {
+          const src = e.kind === "stale" ? headerSource(e.facts.stale_block?.header_source) : null;
+          return (
+            <p key={e.parent}>
+              {evidence(e)}
+              {src && <> Its header came from {src.href ? <>the public <a href={src.href} target="_blank" rel="noreferrer">{src.text}</a> dataset</> : src.text}.</>}
+            </p>
+          );
+        })}
         {ic && row.episodes.filter(e => e.invalid_coinbase && e.kind !== "invalid_coinbase").map(e => (
           <p key={`ic${e.parent}`} className={f.bad}>Invalid coinbase at {fmt(e.invalid_coinbase!.height)}: a coinbase pays more than the block can ({invalidPays(e)}).</p>
         ))}

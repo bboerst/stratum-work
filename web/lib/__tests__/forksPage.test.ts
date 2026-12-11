@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { raceRows } from '../forkRaces';
 import {
-  evidence, groupOf, hasInvalidCoinbase, heightMiners, laneRuns, onFork, roleOf, runAt, type ForkEpisode,
+  evidence, groupOf, hasInvalidCoinbase, headerSource, heightMiners, laneRuns, onFork, roleOf, runAt, type ForkEpisode,
 } from '../forksPage';
 
 const ep = (parent: string, height: number, kind: ForkEpisode['kind'], pools: string[], o: Partial<ForkEpisode> = {}): ForkEpisode => ({
@@ -78,5 +78,13 @@ describe('heightMiners', () => {
   it('has the stale block from the summary before the timeline is read', () => {
     const [row] = raceRows([ep('s', 1000, 'stale', ['A'])]);
     expect(heightMiners(null, row)).toEqual({ active: null, stale: [{ miner: 'Pool M', hash: 's' }] });
+  });
+});
+
+describe('headerSource', () => {
+  it('links the public stale-blocks dataset and words our node plainly', () => {
+    expect(headerSource('bitcoin-data/stale-blocks')).toEqual({ text: 'bitcoin-data/stale-blocks', href: 'https://github.com/bitcoin-data/stale-blocks' });
+    expect(headerSource('node')).toEqual({ text: 'our node' });
+    expect(headerSource(null)).toBeNull();
   });
 });

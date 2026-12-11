@@ -252,17 +252,3 @@ export function sides(
   });
   return out.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
 }
-
-/**
- * Where each pool's work at the height ended: the parent of its last run, and whether it also built on another parent
- * at the height (the block before, which a pool going back builds on, doesn't count as another side).
- */
-export function lastParents(lanes: { pool: string; runs: readonly Run[] }[]): Map<string, { parent: number; switched: boolean }> {
-  const out = new Map<string, { parent: number; switched: boolean }>();
-  for (const l of lanes) {
-    if (l.runs.length === 0) continue;
-    const sidesOn = new Set(l.runs.filter(r => r.role !== 'previous').map(r => r.parent));
-    out.set(l.pool, { parent: l.runs[l.runs.length - 1].parent, switched: sidesOn.size > 1 });
-  }
-  return out;
-}

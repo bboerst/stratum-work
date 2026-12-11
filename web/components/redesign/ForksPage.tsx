@@ -7,7 +7,7 @@ import { pagePath } from "@/lib/forksPath";
 import { wentBack } from "@/lib/forkStatus";
 import { AXIS_MIN_MS, logAxis, logGrid, shortSpan } from "@/lib/blockPage";
 import {
-  GROUPS, GROUP_LABEL, KIND_LABEL, evidence, headerSource, heightMiners, lastParents, sides, invalidPays, fmtDuration, groupOf, hasInvalidCoinbase, isRecorded, laneRuns, onFork,
+  GROUPS, GROUP_LABEL, KIND_LABEL, evidence, headerSource, heightMiners, sides, invalidPays, fmtDuration, groupOf, hasInvalidCoinbase, isRecorded, laneRuns, onFork,
   roleTitle, rowPools, runAt,
   type ForkEpisode, type ForkGroup, type ParentRole, type Run,
 } from "@/lib/forksPage";
@@ -103,85 +103,45 @@ function SidesBlock({ row, v, dm, providers, loading }: {
   const race = dm.stale.length > 0;
   const h = row.heights[0];
   const minerOf = (hash: string) => (dm.active?.hash === hash ? dm.active.miner : dm.stale.find(x => x.hash === hash)?.miner) ?? null;
+  const label = (sd: ReturnType<typeof sides>[number]) =>
+    sd.role === "canonical" ? `${race ? "won" : "active chain"} ${fmt(h - 1)}`
+    : sd.role === "stale" ? `stale ${fmt(h - 1)}`
+    : `${KIND_LABEL[sd.role as ForkEpisode["kind"]]?.toLowerCase() ?? sd.role} ${fmt(h - 1)}`;
   if (row.kind === "other_chain" || (!v && !loading)) {
     return <div className={f.sides}><p className={f.fact}>{plural(rowPools(row).length, "pool")} built on this parent.</p></div>;
   }
   if (!v) return <div className={f.sides}><MinerLine m={dm} race={race} /></div>;
-  // the parents as tiles in one height column (the active chain's block first, even with no pool on it), each with a
-  // square per pool whose last work at the height was on it; the active chain's block points at the block after it
-  const last = lastParents(v.runs);
-  const parents = v.lanes.parents;
-  const rows = [...list];
-  const ci = parents.findIndex(p => p.status === "canonical");
-  if (ci >= 0 && !rows.some(r => r.parent === ci)) rows.unshift({ parent: ci, role: "canonical", hash: parents[ci].hash, pools: [], providers: [], unknown: [] });
-  const pi = parents.findIndex(p => p.status === "previous");
-  const back = pi >= 0 ? v.runs.filter(l => last.get(l.pool)?.parent === pi).map(l => l.pool) : [];
-  const next = v.lanes.blocks.find(b => b.height === h && b.best) ?? null;
-  const mates = new Map<string, string[]>();
-  for (const g of providers ?? []) for (const p of g) mates.set(p, g.filter(x => x !== p));
-  const square = (pool: string, role: ParentRole) => {
-    const sw = last.get(pool)?.switched ?? false;
-    const m = mates.get(pool);
-    return (
-      <i key={pool} className={sw ? f.sqSwitched : f.sq} style={sw ? { borderColor: ROLE_COLOR[role] } : { background: ROLE_COLOR[role] }}
-        title={`${pool}${sw ? " · also built on another block at this height" : ""}${m?.length ? ` · same template provider as ${m.join(", ")} (modelled)` : ""}`} />
-    );
-  };
   return (
     <div className={f.sides}>
-      <div className={f.sidesHead}>at {fmt(h - 1)}{next ? `, and the block after it` : ""}</div>
-      <div className={f.tiles}>
-        {rows.map(sd => {
-          const block = sd.role === "canonical" || sd.role === "stale";
-          const miner = block ? minerOf(sd.hash) : null;
-          const here = v.runs.filter(l => last.get(l.pool)?.parent === sd.parent).map(l => l.pool);
-          const groups = sd.providers.map(g => g.join(", ")).join("\n");
-          const c = sd.role === "canonical" && credit && credit.hash === sd.hash ? creditText(credit) : null;
-          const tileCls = sd.role === "canonical" ? f.tileWon : sd.role === "stale" ? f.tileStale : f.tileUnknown;
-          return (
-            <div key={sd.hash} className={f.tileRow}>
-              <div className={`${f.tile} ${tileCls}`} style={block ? undefined : { borderColor: ROLE_COLOR[sd.role] }}
-                title={`${sd.role === "canonical" ? "the active chain's block" : sd.role === "stale" ? "a stale block" : "an unknown parent (inferred)"} at ${fmt(h - 1)} · ${sd.hash}${miner ? ` · mined by ${miner} (from its coinbase)` : ""}`}>
-                <span className={f.tileTop}>{sd.role === "canonical" ? (race ? "won" : "active chain") : sd.role === "stale" ? "stale" : "inferred"}</span>
-                <b>{block ? (miner ?? "unidentified") : KIND_LABEL[sd.role as ForkEpisode["kind"]] ?? sd.role}</b>
-                <span className={f.tileSub}>{fmt(h - 1)}</span>
-              </div>
-              <div className={f.tileMid}>
-                <div className={f.squares}>{here.map(p => square(p, sd.role))}</div>
-                <div className={f.tileNote}>
-                  <span title={`${sd.pools.join(", ") || "none"}${groups ? `\n\nSame template provider (identical transaction sets this epoch, modelled):\n${groups}` : ""}${sd.unknown.length ? `\n\nNo provider known: ${sd.unknown.join(", ")}` : ""}`}>
-                    {fmt(here.length)} at the end · {plural(sd.pools.length, "pool")}{providers ? `, ${plural(sd.providers.length, "provider")}${sd.unknown.length ? ` + ${fmt(sd.unknown.length)} unknown` : ""}` : ""} at any time
-                  </span>
-                  {sd.role === "canonical" && <span className={f.built} title={c?.title ?? "Not read yet"}>built from <b>{c?.text ?? "…"}</b></span>}
-                  {sd.role === "stale" && (
-                    <span className={f.built} title="A stale block's transactions aren't stored, so the template it was built from can't be matched yet (issue #463).">built from <span className={f.dimText}>not checked</span></span>
-                  )}
-                </div>
-              </div>
-              {sd.role === "canonical" && next ? (
-                <div className={`${f.tile} ${f.tileNext}`} title={`the block after: ${fmt(next.height)}${next.miner ? `, mined by ${next.miner}` : ""} · ${next.hash}`}>
-                  <span className={f.tileTop}>next</span>
-                  <b>{next.miner ?? "unidentified"}</b>
-                  <span className={f.tileSub}>{fmt(next.height)}</span>
-                </div>
-              ) : <div />}
-            </div>
-          );
-        })}
-        {back.length > 0 && (
-          <div className={f.tileRow}>
-            <div className={`${f.tile} ${f.tileBack}`} title={`our best block at ${fmt(h - 2)}: pools that went back to it ended there`}>
-              <span className={f.tileTop}>went back</span><b>{fmt(h - 2)}</b><span className={f.tileSub}>the block before</span>
-            </div>
-            <div className={f.tileMid}>
-              <div className={f.squares}>{back.map(p => square(p, "previous"))}</div>
-              <div className={f.tileNote}><span>{fmt(back.length)} at the end</span></div>
-            </div>
-            <div />
+      <div className={f.sidesHead}>who built on each parent at {fmt(h)}</div>
+      {list.map(sd => {
+        const miner = sd.role === "canonical" || sd.role === "stale" ? minerOf(sd.hash) : null;
+        const groups = sd.providers.map(g => g.join(", ")).join("\n");
+        return (
+          <div key={sd.hash} className={f.side1}>
+            <span className={f.sideWho}>
+              <i style={{ background: ROLE_COLOR[sd.role] }} />
+              <span className={f.sideLabel}>{label(sd)}</span>
+              {miner && <b>{miner}</b>}
+              {(sd.role === "canonical" || sd.role === "stale") && !miner && <span className={f.dimText}>unidentified pool</span>}
+              {sd.role === "canonical" && (() => {
+                const c = credit && credit.hash === sd.hash ? creditText(credit) : null;
+                return <span className={f.built} title={c?.title ?? "Not read yet"}>built from <b>{c?.text ?? "…"}</b></span>;
+              })()}
+              {sd.role === "stale" && (
+                <span className={f.built} title="A stale block's transactions aren't stored, so the template it was built from can't be matched yet (issue #463).">
+                  built from <span className={f.dimText}>not checked</span>
+                </span>
+              )}
+            </span>
+            <span className={f.sideCount} title={`${sd.pools.join(", ")}${groups ? `\n\nSame template provider (identical transaction sets this epoch, modelled):\n${groups}` : ""}${sd.unknown.length ? `\n\nNo provider known: ${sd.unknown.join(", ")}` : ""}`}>
+              <b>{fmt(sd.pools.length)}</b> {sd.pools.length === 1 ? "pool" : "pools"}
+              {providers && <> · <b>{fmt(sd.providers.length)}</b> {sd.providers.length === 1 ? "provider" : "providers"}{sd.unknown.length > 0 && <span className={f.dimText}> + {fmt(sd.unknown.length)} unknown</span>}</>}
+            </span>
           </div>
-        )}
-      </div>
-      <p className={f.note}>One square per pool we collect, on the block its last template at {fmt(h)} built on; outlined: it also built on the other. Pools, not hashrate.</p>
+        );
+      })}
+      {list.length > 0 && <p className={f.note}>A pool that switched counts on both. Providers: pools with identical transaction sets this epoch (modelled); hover a count for the names.</p>}
     </div>
   );
 }

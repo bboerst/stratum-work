@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { raceRows } from '../forkRaces';
 import {
-  evidence, groupOf, hasInvalidCoinbase, headerSource, heightMiners, lastParents, sides, laneRuns, onFork, roleOf, runAt, type ForkEpisode,
+  evidence, groupOf, hasInvalidCoinbase, headerSource, heightMiners, sides, laneRuns, onFork, roleOf, runAt, type ForkEpisode,
 } from '../forksPage';
 
 const ep = (parent: string, height: number, kind: ForkEpisode['kind'], pools: string[], o: Partial<ForkEpisode> = {}): ForkEpisode => ({
@@ -105,20 +105,5 @@ describe('sides', () => {
   });
   it('treats every pool as an unknown provider when the epoch has no grouping', () => {
     expect(sides([lane('A', [[0, 1]])], parents, null)[0].unknown).toEqual(['A']);
-  });
-});
-
-describe('lastParents', () => {
-  const parents = [
-    { status: 'canonical' as const, kind: null },
-    { status: 'stale' as const, kind: null },
-    { status: 'previous' as const, kind: null },
-  ];
-  const lane = (pool: string, runs: [number, number][]) => ({ pool, runs: laneRuns({ runs: runs.map(([a, p]) => [a, p, 0, 0] as [number, number, 0, 0]), end: 1000 }, parents) });
-  it('places each pool on its last parent, and marks a switch between blocks but not going back', () => {
-    const m = lastParents([lane('A', [[0, 1]]), lane('B', [[0, 0], [5, 1]]), lane('C', [[0, 1], [9, 2]])]);
-    expect([...m.entries()]).toEqual([
-      ['A', { parent: 1, switched: false }], ['B', { parent: 1, switched: true }], ['C', { parent: 2, switched: false }],
-    ]);
   });
 });

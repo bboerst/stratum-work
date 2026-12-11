@@ -261,10 +261,6 @@
   margin-left: 18px;
   margin-right: 18px;
 }
-.stats {
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  row-gap: 12px;
-}
 .why {
   margin-top: 18px;
   font-size: var(--text-sw-meta);
@@ -433,14 +429,58 @@
 .keyStale {
   background: var(--fk-race);
 }
-.minerStat {
-  grid-column: span 2;
+
+/* who built on each parent */
+.sides {
+  margin-top: 16px;
 }
-.minerStat .miners {
-  flex-direction: column;
+.sidesHead {
+  margin-bottom: 8px;
+  color: var(--sw-dim);
+  font-size: var(--text-sw-label);
+}
+.side1 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 7px 0;
+  border-top: 1px dotted var(--sw-line-2);
   font-size: var(--text-sw-body);
 }
-.minerStat .miners b {
+.sideWho {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.sideWho i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+}
+.sideWho b {
+  font-weight: 600;
+}
+.sideLabel {
+  color: var(--sw-muted);
+}
+.sideCount {
+  color: var(--sw-muted);
+  white-space: nowrap;
+  cursor: help;
+}
+.sideCount b {
   color: var(--sw-text);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dimText {
+  color: var(--sw-dim);
+}
+.note {
+  margin: 4px 0 0;
+  color: var(--sw-dim);
+  font-size: var(--text-sw-label);
 }

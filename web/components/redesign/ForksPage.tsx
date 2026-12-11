@@ -7,7 +7,7 @@ import { pagePath } from "@/lib/forksPath";
 import { wentBack } from "@/lib/forkStatus";
 import { AXIS_MIN_MS, logAxis, logGrid, shortSpan } from "@/lib/blockPage";
 import {
-  GROUPS, GROUP_LABEL, KIND_LABEL, evidence, headerSource, heightMiners, invalidPays, fmtDuration, groupOf, hasInvalidCoinbase, isRecorded, laneRuns, onFork,
+  GROUPS, GROUP_LABEL, KIND_LABEL, evidence, headerSource, heightMiners, sides, invalidPays, fmtDuration, groupOf, hasInvalidCoinbase, isRecorded, laneRuns, onFork,
   roleTitle, rowPools, runAt,
   type ForkEpisode, type ForkGroup, type ParentRole, type Run,
 } from "@/lib/forksPage";
@@ -83,6 +83,52 @@ function MinerLine({ m, race }: { m: ReturnType<typeof heightMiners>; race: bool
       {m.active && <span title="Mined the active chain's block at the parent's height (pool identified from its coinbase)"><i className={f.keyAct} />{race ? "won" : "active chain"}: <b>{name(m.active)}</b></span>}
       {m.stale.map(x => <span key={x.hash} title="Mined the stale block at the parent's height (pool identified from its coinbase)"><i className={f.keyStale} />stale: <b>{name(x)}</b></span>)}
     </span>
+  );
+}
+
+/**
+ * Who built on what at the fork's first height: each parent (the active chain's block, the stale one, or the unknown
+ * parent), its miner when it's a block, and the pools whose work was on it at any time, counted as pools and as
+ * template providers (the epoch's grouping, modelled; a pool with no provider is counted apart).
+ */
+function SidesBlock({ row, v, dm, providers, loading }: {
+  row: Row; v: HeightView | null; dm: ReturnType<typeof heightMiners>; providers: string[][] | null; loading: boolean;
+}) {
+  const list = useMemo(() => (v ? sides(v.runs, v.lanes.parents, providers) : []), [v, providers]);
+  const race = dm.stale.length > 0;
+  const h = row.heights[0];
+  const minerOf = (hash: string) => (dm.active?.hash === hash ? dm.active.miner : dm.stale.find(x => x.hash === hash)?.miner) ?? null;
+  const label = (sd: ReturnType<typeof sides>[number]) =>
+    sd.role === "canonical" ? `${race ? "won" : "active chain"} ${fmt(h - 1)}`
+    : sd.role === "stale" ? `stale ${fmt(h - 1)}`
+    : `${KIND_LABEL[sd.role as ForkEpisode["kind"]]?.toLowerCase() ?? sd.role} ${fmt(h - 1)}`;
+  if (row.kind === "other_chain" || (!v && !loading)) {
+    return <div className={f.sides}><p className={f.fact}>{plural(rowPools(row).length, "pool")} built on this parent.</p></div>;
+  }
+  if (!v) return <div className={f.sides}><MinerLine m={dm} race={race} /></div>;
+  return (
+    <div className={f.sides}>
+      <div className={f.sidesHead}>who built on each parent at {fmt(h)}</div>
+      {list.map(sd => {
+        const miner = sd.role === "canonical" || sd.role === "stale" ? minerOf(sd.hash) : null;
+        const groups = sd.providers.map(g => g.join(", ")).join("\n");
+        return (
+          <div key={sd.hash} className={f.side1}>
+            <span className={f.sideWho}>
+              <i style={{ background: ROLE_COLOR[sd.role] }} />
+              <span className={f.sideLabel}>{label(sd)}</span>
+              {miner && <b>{miner}</b>}
+              {(sd.role === "canonical" || sd.role === "stale") && !miner && <span className={f.dimText}>unidentified pool</span>}
+            </span>
+            <span className={f.sideCount} title={`${sd.pools.join(", ")}${groups ? `\n\nSame template provider (identical transaction sets this epoch, modelled):\n${groups}` : ""}${sd.unknown.length ? `\n\nNo provider known: ${sd.unknown.join(", ")}` : ""}`}>
+              <b>{fmt(sd.pools.length)}</b> {sd.pools.length === 1 ? "pool" : "pools"}
+              {providers && <> · <b>{fmt(sd.providers.length)}</b> {sd.providers.length === 1 ? "provider" : "providers"}{sd.unknown.length > 0 && <span className={f.dimText}> + {fmt(sd.unknown.length)} unknown</span>}</>}
+            </span>
+          </div>
+        );
+      })}
+      {list.length > 0 && <p className={f.note}>A pool that switched counts on both. Providers: pools with identical transaction sets this epoch (modelled); hover a count for the names.</p>}
+    </div>
   );
 }
 
@@ -309,10 +355,7 @@ function Detail({ row, range, providers }: { row: Row; range: ForksRange; provid
   }), [row.heights, lanes]);
   const g = groupOf(row);
   const recorded = row.episodes.every(e => isRecorded(e.kind));
-  const pools = rowPools(row);
   const total = views[0]?.runs.length ?? null;
-  const templates = row.episodes.reduce((n, e) => n + e.templates, 0);
-  const longest = Math.max(...row.episodes.map(e => e.duration_ms));
   const dm = heightMiners(lanes?.get(row.heights[0])?.blocks ?? null, row);
   const roles = [...new Set(views.flatMap(v => v.runs.filter(l => all || onFork(l.runs)).flatMap(l => l.runs.map(r => r.role))))];
   const roleOrder: ParentRole[] = ["previous", "canonical", "stale", "bitcoin_block", "never_appeared", "other_chain", "invalid_parent", "undetermined"];
@@ -330,20 +373,7 @@ function Detail({ row, range, providers }: { row: Row; range: ForksRange; provid
         </div>
         <Link className={s.btn} href={`/height/${row.heights[0]}`}>Height {fmt(row.heights[0])}</Link>
       </div>
-      <div className={`${s.stats} ${f.stats}`}>
-        <div className={s.stat}>
-          <div className={s.k}>pools on this parent</div>
-          <div className={s.v}>{fmt(pools.length)}{total !== null && <small> of {fmt(total)}</small>}</div>
-        </div>
-        <div className={s.stat}><div className={s.k}>longest</div><div className={s.v}>{fmtDuration(longest)}</div></div>
-        <div className={s.stat}><div className={s.k}>templates</div><div className={s.v}>{fmt(templates)}</div></div>
-        {timed && (dm.active || dm.stale.length > 0) && (
-          <div className={`${s.stat} ${f.minerStat}`}>
-            <div className={s.k}>blocks at {fmt(row.heights[0] - 1)}</div>
-            <MinerLine m={dm} race={dm.stale.length > 0} />
-          </div>
-        )}
-      </div>
+      <SidesBlock row={row} v={views[0] ?? null} dm={dm} providers={providers} loading={timed && !lanes} />
       <div className={f.why}>
         {row.episodes.map(e => {
           const src = e.kind === "stale" ? headerSource(e.facts.stale_block?.header_source) : null;

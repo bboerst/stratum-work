@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { raceRows } from '../forkRaces';
 import {
-  evidence, groupOf, hasInvalidCoinbase, headerSource, heightMiners, laneRuns, onFork, roleOf, runAt, type ForkEpisode,
+  evidence, groupOf, hasInvalidCoinbase, headerSource, heightMiners, sides, laneRuns, onFork, roleOf, runAt, type ForkEpisode,
 } from '../forksPage';
 
 const ep = (parent: string, height: number, kind: ForkEpisode['kind'], pools: string[], o: Partial<ForkEpisode> = {}): ForkEpisode => ({
@@ -86,5 +86,24 @@ describe('headerSource', () => {
     expect(headerSource('bitcoin-data/stale-blocks')).toEqual({ text: 'bitcoin-data/stale-blocks', href: 'https://github.com/bitcoin-data/stale-blocks' });
     expect(headerSource('node')).toEqual({ text: 'our node' });
     expect(headerSource(null)).toBeNull();
+  });
+});
+
+describe('sides', () => {
+  const parents = [
+    { hash: 'best', status: 'canonical' as const, kind: null },
+    { hash: 'stale', status: 'stale' as const, kind: null },
+    { hash: 'prev', status: 'previous' as const, kind: null },
+  ];
+  const lane = (pool: string, runs: [number, number][]) => ({ pool, runs: laneRuns({ runs: runs.map(([a, p]) => [a, p, 0, 0] as [number, number, 0, 0]), end: 1000 }, parents) });
+  it('counts pools per block (a switcher on both), and their providers, with unknown ones apart', () => {
+    const s = sides([lane('A', [[0, 1]]), lane('B', [[0, 1]]), lane('C', [[0, 0], [10, 1]]), lane('D', [[0, 2], [5, 0]])], parents, [['A', 'B', 'X'], ['D']]);
+    expect(s.map(x => [x.role, x.pools, x.providers, x.unknown])).toEqual([
+      ['canonical', ['C', 'D'], [['D']], ['C']],
+      ['stale', ['A', 'B', 'C'], [['A', 'B']], ['C']],
+    ]);
+  });
+  it('treats every pool as an unknown provider when the epoch has no grouping', () => {
+    expect(sides([lane('A', [[0, 1]])], parents, null)[0].unknown).toEqual(['A']);
   });
 });

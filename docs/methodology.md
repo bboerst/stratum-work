@@ -675,7 +675,8 @@ height, by the finding's own rule: empty, and its coinbase pays more than the su
 extranonce2 length or the one other length that parses. So the marks agree with the finding, on whichever block the
 work was (it can be the block that stayed).
 
-**Providers per episode** (**modelled**; in the API's `providers`, no longer on the page). Several pools on one parent can be one template provider sending the same
+**Providers per episode** (**modelled**; in the API's `providers`; the redesigned page counts them per parent from the
+same epoch grouping). Several pools on one parent can be one template provider sending the same
 work under different names, or several independent ones reacting to the same thing at once. Each episode counts the
 [template providers](#template-providers) among its pools, with the template providers of the difficulty epoch our tip was in
 when its first template arrived (not the templates' height, which for another chain is that chain's): the 80% rule
@@ -697,6 +698,12 @@ inferred. An invalid parent and an invalid coinbase on our own chain share one f
 selected episode's details, name who mined the blocks at the parent's height: the active chain's block ("won" in a
 race) and the stale one, as identified from their coinbases (unidentified when no pool matches). The details read the
 height's runs:
+
+- **Who built on each parent:** at the fork's first height, each parent other than the block before (the active
+  chain's block, a stale one, or the unknown parent), its miner when it is a block, and the pools whose work was on it
+  at any time (a pool that switched counts on both), counted as pools and as [template providers](#template-providers)
+  of the epoch our tip was in when the episode began (modelled, as in "Providers per episode" below; a pool with no
+  provider is counted apart as unknown).
 
 - **Templates over time:** each pool's runs on a logarithmic axis of time after the height's first template (from
   10 ms, gridlines at 1, 2 and 5 of each step), coloured by parent; an empty run is drawn as an outline, invalid work

@@ -212,3 +212,43 @@ export function invalidPays(e: Pick<ForkEpisode, 'invalid_coinbase'>): string {
     .map(p => `${p.pool} ${btc(p.total_sats)}${p.subsidy_sats != null ? ` against a subsidy of ${btc(p.subsidy_sats)}` : ''}`)
     .join('; ');
 }
+
+/**
+ * The sides of a fork at one height: each parent other than the block before, with the pools whose work was on it at
+ * any time (a pool that switched counts on both sides) and how many template providers those pools are, by the epoch's
+ * grouping (pools with identical transaction sets; modelled). A pool in no group has an unknown provider and isn't
+ * counted as one.
+ */
+export interface Side {
+  parent: number;
+  role: ParentRole;
+  hash: string;
+  pools: string[];
+  providers: string[][];   // the groups among its pools (each the side's pools in that group)
+  unknown: string[];       // its pools with no provider
+}
+
+export function sides(
+  lanes: { pool: string; runs: readonly Run[] }[],
+  parents: readonly Pick<LaneParent, 'hash' | 'status' | 'kind'>[],
+  groups: readonly (readonly string[])[] | null,
+): Side[] {
+  const groupOf = new Map<string, number>();
+  (groups ?? []).forEach((g, i) => g.forEach(p => groupOf.set(p, i)));
+  const order: ParentRole[] = ['canonical', 'stale', 'bitcoin_block', 'never_appeared', 'invalid_parent', 'other_chain', 'undetermined'];
+  const out: Side[] = [];
+  parents.forEach((p, i) => {
+    const role = roleOf(p);
+    if (role === 'previous') return;
+    const pools = lanes.filter(l => l.runs.some(r => r.parent === i)).map(l => l.pool);
+    if (pools.length === 0) return;
+    const by = new Map<number, string[]>();
+    const unknown: string[] = [];
+    for (const pool of pools) {
+      const g = groupOf.get(pool);
+      if (g === undefined) unknown.push(pool); else by.set(g, [...(by.get(g) ?? []), pool]);
+    }
+    out.push({ parent: i, role, hash: p.hash, pools, providers: [...by.values()].sort((a, b) => b.length - a.length), unknown });
+  });
+  return out.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
+}

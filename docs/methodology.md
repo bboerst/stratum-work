@@ -699,14 +699,15 @@ selected episode's details, name who mined the blocks at the parent's height: th
 race) and the stale one, as identified from their coinbases (unidentified when no pool matches). The details read the
 height's runs:
 
-- **Who built on each parent:** at the fork's first height, each parent other than the block before (the active
-  chain's block, a stale one, or the unknown parent), its miner when it is a block, and the pools whose work was on it
-  at any time (a pool that switched counts on both), counted as pools and as [template providers](#template-providers)
+- **The fork as tiles:** the parents at the fork's first height in one column (the active chain's block, "won" in a
+  race, pointing at the block after it; a stale block, which ends; an unknown parent, outlined as inferred), each with
+  its miner when it is a block. Beside each, one square per pool whose last template at the height built on it
+  (outlined when the pool also built on the other side; a pool that went back to the block before sits on a tile of
+  its own), and the pools whose work was on it at any time, counted as pools and as [template providers](#template-providers)
   of the epoch our tip was in when the episode began (modelled, as in "Providers per episode" below; a pool with no
-  provider is counted apart as unknown). The active chain's block also names the template provider whose template it
-  was built from, by its own transaction set, as on the Block page ([block credit](#template-providers)); a stale
-  block's transactions aren't stored, so its template isn't checked.
-
+  provider is counted apart as unknown). The squares are our feeds, one per pool, not hashrate. The active chain's
+  block also names the template provider whose template it was built from, by its own transaction set, as on the
+  Block page; a stale block's transactions aren't stored, so its template isn't checked.
 - **Templates over time:** each pool's runs on a logarithmic axis of time after the height's first template (from
   10 ms, gridlines at 1, 2 and 5 of each step), coloured by parent; an empty run is drawn as an outline, invalid work
   red. Lines mark where each block at height − 1 and at the height reached our node, with its miner (dashed: where it

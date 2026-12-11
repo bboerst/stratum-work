@@ -504,3 +504,14 @@
   margin-right: 8px;
   color: var(--sw-dim);
 }
+/* a block's (or unknown parent's) full hash, copyable */
+.hash {
+  flex-basis: 100%;
+  display: block;
+  padding-left: 18px;
+  color: var(--sw-dim);
+  font-size: var(--text-sw-label);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  user-select: all;
+}

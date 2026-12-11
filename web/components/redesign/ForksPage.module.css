@@ -173,8 +173,14 @@
     width: auto;
   }
 }
+/* the details stay in view while the list scrolls past: sticky, scrolling inside when taller than the window */
 .side {
   flex: 1 1 auto;
+  position: sticky;
+  top: 12px;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  scrollbar-width: thin;
   background: var(--sel);
   border-color: var(--sw-line-2);
 }

@@ -555,14 +555,18 @@ export default function ForksPage({ initial = null }: { initial?: { range: Forks
     w.querySelector("[data-e]")?.setAttribute("d", `M0 ${rt} C${a} ${rt} ${b} ${dt} ${wd} ${dt} M${wd} ${db} C${b} ${db} ${a} ${rb} 0 ${rb}`);
   }, [wide]);
   useLayoutEffect(drawWedge, [drawWedge, selected, listRows.length]);
+  // a newly selected episode's details start at their top
+  useEffect(() => { sideRef.current?.scrollTo({ top: 0 }); }, [selected]);
   useEffect(() => {
     if (!wide) return;
     let raf = 0;
     const later = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(drawWedge); };
     window.addEventListener("resize", later);
+    window.addEventListener("scroll", later, { passive: true });
     const ro = new ResizeObserver(later);
     if (gridRef.current) ro.observe(gridRef.current);
-    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", later); ro.disconnect(); };
+    if (sideRef.current) ro.observe(sideRef.current);
+    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", later); window.removeEventListener("scroll", later); ro.disconnect(); };
   }, [wide, drawWedge]);
 
   // a picked row (from a link) is scrolled into view

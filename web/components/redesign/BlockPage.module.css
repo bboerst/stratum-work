@@ -293,25 +293,6 @@
   font-size: var(--text-sw-meta);
 }
 
-/* the timing plots, kept from today's height page, open on demand */
-.plots summary {
-  padding: 2px 18px 10px;
-  cursor: pointer;
-  list-style: none;
-}
-.plots summary::-webkit-details-marker {
-  display: none;
-}
-.plots summary h2 {
-  display: inline;
-  margin: 0;
-  font-size: var(--text-sw-title);
-  font-weight: 600;
-}
-.plotBox {
-  height: 210px;
-  padding: 0 18px;
-}
 /* a card's sub-heading may wrap under its title on a narrow screen */
 .wrapSub.wrapSub {
   white-space: normal;

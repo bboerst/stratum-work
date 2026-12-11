@@ -2,7 +2,6 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import BlocksStrip from "../BlocksStrip";
 import HeightForkTimeline from "../HeightForkTimeline";
@@ -22,9 +21,6 @@ import b from "./BlockPage.module.css";
 // ENABLE_REDESIGN on (app/height/[height]/page.tsx): the block, its findings, the template that became it, time to
 // first template per feed, and the height's templates. Data only through visuals/framework/data.ts; the numbers are
 // the height digest's (docs/methodology.md, "Height digest" and "The Block page").
-
-// today's timing plots, kept: loaded only when opened
-const TimingPlots = dynamic(() => import("../HistoricalChartWrapper"));
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, w: string) => `${fmt(n)} ${w}${n === 1 ? "" : "s"}`;
@@ -273,7 +269,6 @@ export default function BlockPage({ height }: { height: number }) {
   const credit = credits.get(height);
   const timing = useMemo(() => (digest ? firstTemplates(digest.feeds) : null), [digest]);
   const empty = useMemo(() => (digest ? emptyFirst(digest.feeds) : null), [digest]);
-  const [plots, setPlots] = useState(false);
   const blockSeenMs = digest?.block?.seen_via === "zmq" ? digest.block.seen_ms : null;
 
   return (
@@ -306,12 +301,6 @@ export default function BlockPage({ height }: { height: number }) {
         )}
       </section>
       <BlockTemplates height={height} blockSeenMs={blockSeenMs} />
-      <section className={`${s.card} ${b.cardPad}`}>
-        <details className={b.plots} open={plots} onToggle={e => setPlots((e.currentTarget as HTMLDetailsElement).open)}>
-          <summary><h2>Timing plots</h2> <span className={s.sub}>{plots ? "" : "every template over time, per pool"}</span></summary>
-          {plots && <div className={b.plotBox}><TimingPlots blockHeight={height} /></div>}
-        </details>
-      </section>
     </main>
   );
 }

@@ -68,19 +68,6 @@ export function rowPools(row: RaceRow<ForkEpisode>): string[] {
   return [...new Set(row.episodes.flatMap(e => e.pools.map(p => p.pool)))];
 }
 
-/** The overview's rows: every pool in the shown rows, by name (one encoding for every pool, no pool ranked). */
-export function overviewPools(rows: readonly RaceRow<ForkEpisode>[]): string[] {
-  return [...new Set(rows.flatMap(rowPools))].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()) || (a < b ? -1 : 1));
-}
-
-/** The overview's height domain: the range's first height to our tip, widened to every row shown (all history). */
-export function overviewDomain(rows: readonly RaceRow[], from: number | null | undefined, tip: number | null | undefined): [number, number] | null {
-  const ps = rows.map(r => r.position);
-  const lo = Math.min(from ?? Infinity, ...ps), hi = Math.max(tip ?? -Infinity, ...ps);
-  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
-  return lo === hi ? [lo - 1, hi + 1] : [lo, hi];
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // One height's runs
 
@@ -101,14 +88,6 @@ const ROLE_WORD: Partial<Record<ParentRole, string>> = {
 };
 
 const fmt = (n: number) => n.toLocaleString('en-US');
-
-/** A parent's short label at height h: the block's height (stale marked), or the unknown parent's kind. */
-export function roleLabel(role: ParentRole, h: number): string {
-  if (role === 'previous') return fmt(h - 2);
-  if (role === 'canonical') return fmt(h - 1);
-  if (role === 'stale') return `stale ${fmt(h - 1)}`;
-  return ROLE_WORD[role] ?? role;
-}
 
 /** A parent's long label, for legends and hovers. */
 export function roleTitle(role: ParentRole, h: number): string {
@@ -139,25 +118,6 @@ export function laneRuns(lane: { runs: readonly LaneRun[]; end: number }, parent
   }));
 }
 
-export interface Segment { from: number; to: number; parent: number; role: ParentRole; invalid: boolean; empty: boolean }
-
-/**
- * Which parents a pool moved between, in order: its runs merged while the parent stays the same. `invalid` when any of
- * the merged work was invalid; `empty` when all of it was empty.
- */
-export function segments(runs: readonly Run[]): Segment[] {
-  const out: Segment[] = [];
-  for (const r of runs) {
-    const last = out[out.length - 1];
-    if (last && last.parent === r.parent) {
-      last.to = r.to;
-      last.invalid ||= r.invalid;
-      last.empty &&= r.empty;
-    } else out.push({ ...r });
-  }
-  return out;
-}
-
 /** Whether a lane did any work on a parent other than the active chain's block or the block before. */
 export function onFork(runs: readonly Run[]): boolean {
   return runs.some(r => r.role !== 'canonical' && r.role !== 'previous');
@@ -167,6 +127,32 @@ export function onFork(runs: readonly Run[]): boolean {
 export function runAt(runs: readonly Run[], ms: number): Run | null {
   for (let i = runs.length - 1; i >= 0; i--) if (ms >= runs[i].from) return ms <= runs[i].to ? runs[i] : null;
   return null;
+}
+
+/**
+ * Who mined the blocks at the parent's height (h - 1): the active chain's block and any stale ones, from the blocks
+ * we know there (/api/forks/timeline's `blocks`); a stale block's miner falls back to the summary's record. The miner
+ * is the pool its coinbase identifies (inferred from the coinbase, as everywhere on the site); null when unidentified.
+ */
+export interface HeightMiners { active: { miner: string | null; hash: string } | null; stale: { miner: string | null; hash: string }[] }
+
+export function heightMiners(
+  blocks: readonly { hash: string; height: number; best: boolean; miner?: string | null }[] | null,
+  row: Pick<RaceRow<ForkEpisode>, 'heights' | 'episodes'>,
+): HeightMiners {
+  const ph = row.heights[0] - 1;
+  const at = (blocks ?? []).filter(b => b.height === ph);
+  const best = at.find(b => b.best);
+  const stale = new Map<string, { miner: string | null; hash: string }>();
+  for (const b of at) if (!b.best) stale.set(b.hash, { miner: b.miner ?? null, hash: b.hash });
+  for (const e of row.episodes) {
+    const sb = e.facts.stale_block;
+    if (e.kind !== 'stale' || !sb || sb.height !== ph) continue;
+    const known = stale.get(e.parent);
+    if (!known) stale.set(e.parent, { miner: sb.miner, hash: e.parent });
+    else if (!known.miner) known.miner = sb.miner;
+  }
+  return { active: best ? { miner: best.miner ?? null, hash: best.hash } : null, stale: [...stale.values()] };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

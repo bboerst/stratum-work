@@ -691,21 +691,18 @@ next height's, while a race at the tip is still open). Forks fails closed in one
 left out of another chain's work, whose heights aren't Bitcoin's. The tip used is the one the summary was read at (at
 most five minutes old): never ahead of ours, so it can only leave out more.
 
-**The Forks page (redesigned).** With the redesign on, `/forks` draws the same summary and the same runs; nothing new
-is measured or inferred. The range's episodes are one mark per pool that built on the parent, at the height being
-mined when the episode began (our tip + 1, so another chain's own heights don't move it), with a shape per kind:
-a race a filled circle, an unrecorded block a ring, a block that never appeared a dashed ring, another chain a square,
-invalid work a cross, undetermined an open square; a red dot marks an invalid coinbase on a race. Rows are the pools
-by name. An invalid parent and an invalid coinbase on our own chain share one filter, "Invalid"; another chain's
-episodes are hidden until chosen, as before. The selected episode's details read its height's runs:
+**The Forks page (redesigned).** With the redesign on, `/forks` lists every episode we hold (all history; another
+chain's episodes hidden until chosen), newest first, from the same summary and runs; nothing new is measured or
+inferred. An invalid parent and an invalid coinbase on our own chain share one filter, "Invalid". Each row, and the
+selected episode's details, name who mined the blocks at the parent's height: the active chain's block ("won" in a
+race) and the stale one, as identified from their coinbases (unidentified when no pool matches). The details read the
+height's runs:
 
-- **Which pools moved:** per pool, the parents it built on in order (consecutive runs on one parent merged), each
-  as wide as its time on the logarithmic axis below. By default only the pools that worked on a parent other than
-  the active chain's block or the block before; "all pools" adds the rest.
 - **Templates over time:** each pool's runs on a logarithmic axis of time after the height's first template (from
   10 ms, gridlines at 1, 2 and 5 of each step), coloured by parent; an empty run is drawn as an outline, invalid work
-  red. Lines mark where each block at height − 1 and at the height reached our node (dashed: where it was first built
-  on, as above). Hovering or tapping a row reads the run out exactly.
+  red. Lines mark where each block at height − 1 and at the height reached our node, with its miner (dashed: where it
+  was first built on, as above). Hovering or tapping a row reads the run out exactly. By default only the pools that
+  worked on a parent other than the active chain's block or the block before; "all pools" adds the rest.
 - **Why it has its kind:** one sentence from the facts that decided it (the recorded stale block and its miner, the
   parent's proof of work, the templates' difficulty bits against Bitcoin's), saying when the kind is inferred.
 

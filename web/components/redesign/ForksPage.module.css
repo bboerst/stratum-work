@@ -66,16 +66,7 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.rangeSeg {
-  flex: none;
-}
 
-.card {
-  padding: 14px 0 8px;
-}
-.cardBody {
-  padding: 0 18px;
-}
 .msg {
   margin: 0;
   padding: 18px 0;
@@ -148,9 +139,6 @@
 .gridMinor {
   stroke: var(--sw-line);
 }
-.lane {
-  stroke: var(--sw-line);
-}
 .tick {
   fill: var(--sw-muted);
   font-size: 11px;
@@ -158,11 +146,6 @@
 .name {
   fill: var(--sw-text-2);
 }
-.tipLine {
-  stroke: var(--fk-next);
-  stroke-width: 1.5;
-}
-.tipText,
 .nextText {
   fill: var(--fk-next);
   font-size: 11px;
@@ -170,14 +153,6 @@
 .markText {
   fill: var(--sw-muted);
   font-size: 11px;
-}
-.ep {
-  cursor: pointer;
-  outline: none;
-}
-.ring {
-  stroke: var(--sw-text);
-  stroke-width: 1.5;
 }
 
 /* the list joined to the details */
@@ -356,73 +331,6 @@
   font-weight: 600;
 }
 
-/* which pools moved: one row per pool, a chevron per parent in order, widths on the timeline's log scale */
-.chevs {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.chev {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 22px;
-}
-.chevName {
-  flex: 0 0 120px;
-  overflow: hidden;
-  color: var(--sw-text-2);
-  font-size: var(--text-sw-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-@media (max-width: 560px) {
-  .chevName {
-    flex-basis: 84px;
-  }
-}
-.chev > div {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-}
-.seg {
-  flex-basis: 0;
-  min-width: 34px;
-  height: 20px;
-  margin-left: -7px;
-  padding: 0 8px 0 15px;
-  overflow: hidden;
-  color: #121212;
-  font-size: 11px;
-  font-weight: 550;
-  line-height: 20px;
-  text-overflow: clip;
-  white-space: nowrap;
-  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%, 8px 50%);
-  cursor: default;
-}
-.seg:first-child {
-  margin-left: 0;
-  padding-left: 8px;
-  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%);
-}
-.segBad {
-  box-shadow: inset 0 -3px 0 var(--fk-bad);
-}
-.ink_previous,
-.ink_undetermined,
-.ink_other_chain {
-  color: #f0f0f0;
-}
-:global(html:not(.dark)) .ink_previous {
-  color: #141414;
-}
-:global(html:not(.dark)) .ink_canonical,
-:global(html:not(.dark)) .ink_invalid_parent {
-  color: #f6f6f6;
-}
-
 /* the templates on a parent */
 .tpls {
   margin-top: 18px;
@@ -493,4 +401,46 @@
   top: 0;
   z-index: 1;
   background: var(--sel);
+}
+
+/* who mined the blocks at the parent's height */
+.miners {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  width: 100%;
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+}
+.miners span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.miners b {
+  color: var(--sw-text-2);
+  font-weight: 500;
+}
+.miners i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+}
+.keyAct {
+  background: var(--fk-act);
+}
+.keyStale {
+  background: var(--fk-race);
+}
+.minerStat {
+  grid-column: span 2;
+}
+.minerStat .miners {
+  flex-direction: column;
+  font-size: var(--text-sw-body);
+}
+.minerStat .miners b {
+  color: var(--sw-text);
+  font-weight: 600;
 }

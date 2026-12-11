@@ -7,8 +7,8 @@ import { pagePath } from "@/lib/forksPath";
 import { wentBack } from "@/lib/forkStatus";
 import { AXIS_MIN_MS, logAxis, logGrid, shortSpan } from "@/lib/blockPage";
 import {
-  GROUPS, GROUP_LABEL, KIND_LABEL, evidence, invalidPays, fmtDuration, groupOf, hasInvalidCoinbase, isRecorded, laneRuns, onFork,
-  overviewDomain, overviewPools, roleLabel, roleTitle, rowPools, runAt, segments,
+  GROUPS, GROUP_LABEL, KIND_LABEL, evidence, heightMiners, invalidPays, fmtDuration, groupOf, hasInvalidCoinbase, isRecorded, laneRuns, onFork,
+  roleTitle, rowPools, runAt,
   type ForkEpisode, type ForkGroup, type ParentRole, type Run,
 } from "@/lib/forksPage";
 import {
@@ -31,16 +31,11 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, w: string) => `${fmt(n)} ${w}${n === 1 ? "" : "s"}`;
 const METHODOLOGY = "https://github.com/bboerst/stratum-work/blob/main/docs/methodology.md#forks";
 const EPOCH = 2016;
-const RANGES: ForksRange[] = ["6e", "26e", "all"];
-const DEFAULT_RANGE: ForksRange = "6e";
-const LEGACY_RANGES: Record<string, ForksRange> = { "90d": "6e", "1y": "26e" };
-const RANGE_LABEL: Record<ForksRange, string> = { "6e": "12,096 blocks", "26e": "52,416 blocks", all: "All" };
 /** Side by side from this width; below it the details open under their row. */
 const SIDE_MIN_PX = 1120;
-const LIST_FIRST = 12;
+const LIST_FIRST = 20;
 const TEMPLATE_PAGE = 200;
 
-const date = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const utc = (ms: number) => `${new Date(ms).toISOString().replace("T", " ").slice(0, 19)} UTC`;
 /** A gridline's label: ms below a second, then seconds (minutes would read 1.7, 3.3, 8.3 on a 1-2-5 grid). */
 const axisLabel = (ms: number) => (ms < 1000 ? `${ms} ms` : `${fmt(ms / 1000)} s`);
@@ -79,83 +74,15 @@ function Swatch({ group, size = 12 }: { group: ForkGroup; size?: number }) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The overview: rows are pools, block height across, one mark per episode
-
-function rowWords(r: Row): string {
-  const pools = rowPools(r);
-  const kinds = [...new Set(r.episodes.map(e => KIND_LABEL[e.kind]))].join(" + ");
-  return `${heightsText(r)} · ${kinds}${hasInvalidCoinbase(r) && r.kind !== "invalid_coinbase" ? " · invalid coinbase" : ""} · ${plural(pools.length, "pool")} · ${fmtDuration(r.last_ms - r.first_ms)} · ${date(r.first_ms)}`;
-}
-
-function Overview({ rows, domain, selected, onPick }: {
-  rows: Row[]; domain: [number, number]; selected: string | null; onPick: (key: string) => void;
-}) {
-  const { ref, width } = useElementWidth<HTMLDivElement>(1000);
-  const [hover, setHover] = useState<string | null>(null);
-  const pools = useMemo(() => overviewPools(rows), [rows]);
-  if (rows.length === 0) return <div ref={ref}><p className={f.msg}>No episodes of the chosen kinds in this range.</p></div>;
-  const narrow = width < 640;
-  const labW = narrow ? 92 : 132, top = 22, laneH = narrow ? 16 : 18, H = top + pools.length * laneH + 26;
-  const x0 = labW, x1 = width - 10;
-  const X = (h: number) => x0 + ((x1 - x0) * (h - domain[0])) / (domain[1] - domain[0]);
-  const Y = (p: string) => top + pools.indexOf(p) * laneH + laneH / 2;
-  // an epoch line each, labelled where there's room (every 1, 2, 5, 10… epochs)
-  const e0 = Math.ceil(domain[0] / EPOCH), e1 = Math.floor(domain[1] / EPOCH);
-  const span = Math.max(1, e1 - e0 + 1);
-  const fits = Math.max(1, Math.floor((x1 - x0) / 70));
-  const step = [1, 2, 5, 10, 20, 50, 100].find(k => span / k <= fits) ?? 200;
-  const epochs: number[] = [];
-  for (let e = e0; e <= e1; e++) epochs.push(e);
-  const r = rows.length > 150 ? 3.5 : 5;
-  const hovered = hover ? rows.find(x => x.key === hover) ?? null : null;
-  const fit = (name: string) => { const n = Math.floor((labW - 6) / 7.3); return name.length <= n ? name : `${name.slice(0, n - 1)}…`; };
+/** Who mined the blocks at the parent's height, in words: the active chain's block, and the stale one(s). */
+function MinerLine({ m, race }: { m: ReturnType<typeof heightMiners>; race: boolean }) {
+  const name = (x: { miner: string | null }) => x.miner ?? "unidentified pool";
+  if (!m.active && m.stale.length === 0) return null;
   return (
-    <div ref={ref}>
-      <svg width={width} height={H} className={f.chart} role="img" onPointerLeave={() => setHover(null)}
-        aria-label={`Fork episodes in heights ${fmt(domain[0])} to ${fmt(domain[1])}: rows are pools, one mark per episode`}>
-        {epochs.map(e => {
-          const x = X(e * EPOCH), lab = e % step === 0 && x > x0 + 20 && x < x1 - 30;
-          return (
-            <g key={e}>
-              <line x1={x} x2={x} y1={top - 4} y2={top + pools.length * laneH} className={lab ? f.gridMajor : f.gridMinor} />
-              {lab && <text x={x} y={H - 8} textAnchor="middle" className={f.tick}>{fmt(e * EPOCH)}</text>}
-            </g>
-          );
-        })}
-        <line x1={x1} x2={x1} y1={top - 8} y2={top + pools.length * laneH} className={f.tipLine} />
-        <text x={x1} y={top - 10} textAnchor="end" className={f.tipText}>tip {fmt(domain[1])}</text>
-        {pools.map(p => (
-          <g key={p}>
-            <line x1={x0} x2={x1} y1={Y(p)} y2={Y(p)} className={f.lane} />
-            <text x={0} y={Y(p) + 4} className={f.name}><title>{p}</title>{fit(p)}</text>
-          </g>
-        ))}
-        {rows.map(row => {
-          const x = X(row.position), ps = rowPools(row), ys = ps.map(Y), g = groupOf(row);
-          const on = row.key === selected || row.key === hover;
-          return (
-            <g key={row.key} className={f.ep} onPointerEnter={() => setHover(row.key)} onClick={() => onPick(row.key)}
-              role="button" tabIndex={-1} aria-label={rowWords(row)}>
-              {ps.length > 1 && (
-                <line x1={x} x2={x} y1={Math.min(...ys)} y2={Math.max(...ys)} stroke={GROUP_COLOR[g]}
-                  strokeOpacity={on ? 0.9 : 0.3} strokeDasharray="2 3" />
-              )}
-              <rect x={x - r - 2} y={top} width={2 * r + 4} height={pools.length * laneH} fill="transparent" />
-              {ps.map(p => (
-                <g key={p}>
-                  {on && <circle cx={x} cy={Y(p)} r={r + 3.5} fill="none" className={f.ring} />}
-                  <Mark group={g} x={x} y={Y(p)} r={r} />
-                </g>
-              ))}
-              {hasInvalidCoinbase(row) && g !== "invalid" && (
-                <circle cx={x + r} cy={Math.min(...ys) - r} r={2.6} fill="var(--fk-bad)" stroke="var(--sw-card)" strokeWidth={1} />
-              )}
-            </g>
-          );
-        })}
-      </svg>
-      <div className={f.readout} role="status">{hovered ? rowWords(hovered) : "Hover or tap a mark for its episode; click to open it below."}</div>
-    </div>
+    <span className={f.miners}>
+      {m.active && <span title="Mined the active chain's block at the parent's height (pool identified from its coinbase)"><i className={f.keyAct} />{race ? "won" : "active chain"}: <b>{name(m.active)}</b></span>}
+      {m.stale.map(x => <span key={x.hash} title="Mined the stale block at the parent's height (pool identified from its coinbase)"><i className={f.keyStale} />stale: <b>{name(x)}</b></span>)}
+    </span>
   );
 }
 
@@ -175,9 +102,11 @@ function arrivals(v: HeightView) {
     if (at === null) return [];
     const next = b.height === v.height;
     const role: ParentRole = next ? "canonical" : b.best ? "canonical" : "stale";
-    const label = next ? `${fmt(b.height)} seen` : `${b.best ? "" : "stale "}${fmt(b.height)}${b.seen_ms === null ? " first built on" : " seen"}`;
+    const who = b.miner ? ` ${b.miner}` : "";
+    const label = next ? `${fmt(b.height)}${who} seen` : `${b.best ? "" : "stale "}${fmt(b.height)}${who}${b.seen_ms === null ? " first built on" : " seen"}`;
+    const short = `${next || b.best ? "" : "stale "}${fmt(b.height)}`;
     const title = `${b.best ? "the active chain's" : "a stale"} block ${fmt(b.height)}${b.miner ? `, mined by ${b.miner}` : ""}: ${b.seen_ms !== null && !b.stale_only ? "reached our node" : b.seen_ms !== null ? "first recorded" : "first built on by our feeds"} at +${shortSpan(Math.max(0, at - v.lanes.from_ms))}`;
-    return [{ ms: Math.max(0, at - v.lanes.from_ms), next, role, label, title, hash: b.hash }];
+    return [{ ms: Math.max(0, at - v.lanes.from_ms), next, role, label, short, title, hash: b.hash }];
   });
 }
 
@@ -186,42 +115,13 @@ function runWords(pool: string, r: Run, h: number): string {
   return `${pool}: ${what} on ${roleTitle(r.role, h)}, from +${shortSpan(r.from)} to +${shortSpan(r.to)} (${shortSpan(r.to - r.from)})`;
 }
 
-function Chevrons({ v, pools, X, providers }: {
-  v: HeightView; pools: { pool: string; runs: Run[] }[]; X: (ms: number) => number; providers: string[][] | null;
-}) {
-  const groupOf = new Map<string, string[]>();
-  for (const g of providers ?? []) for (const p of g) groupOf.set(p, g);
-  return (
-    <div className={f.chevs}>
-      {pools.map(({ pool, runs }) => {
-        const segs = segments(runs);
-        const mates = (groupOf.get(pool) ?? []).filter(p => p !== pool);
-        return (
-          <div key={pool} className={f.chev}>
-            <span className={f.chevName} title={mates.length ? `${pool} · same template provider as ${mates.join(", ")} in this epoch (inferred)` : pool}>{pool}</span>
-            <div>
-              {segs.map((g, i) => {
-                const w = Math.max(1, X(g.to) - X(g.from));
-                const onIt = g.role !== "canonical" && g.role !== "previous";
-                return (
-                  <b key={i} style={{ flexGrow: w, background: ROLE_COLOR[g.role] }}
-                    className={`${f.seg} ${f[`ink_${g.role}`] ?? ""} ${g.invalid ? f.segBad : ""}`}
-                    title={`${pool}: on ${roleTitle(g.role, v.height)} from +${shortSpan(g.from)} to +${shortSpan(g.to)}${g.invalid ? " · invalid work" : ""}${g.empty ? " · empty templates only" : ""}`}>
-                    {roleLabel(g.role, v.height)}{onIt ? ` · ${shortSpan(g.to - g.from)}` : ""}
-                  </b>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 const LANE = 18;
 
-function OverTime({ v, pools, axis }: { v: HeightView; pools: { pool: string; runs: Run[] }[]; axis: ReturnType<typeof logAxis> }) {
+function OverTime({ v, pools, axis, providers }: {
+  v: HeightView; pools: { pool: string; runs: Run[] }[]; axis: ReturnType<typeof logAxis>; providers: string[][] | null;
+}) {
+  const mates = new Map<string, string[]>();
+  for (const g of providers ?? []) for (const p of g) mates.set(p, g.filter(x => x !== p));
   const { ref, width } = useElementWidth<HTMLDivElement>(760);
   const [hover, setHover] = useState<string | null>(null);
   const narrow = width < 560;
@@ -241,13 +141,20 @@ function OverTime({ v, pools, axis }: { v: HeightView; pools: { pool: string; ru
     if (labelled.every(m => { const [c, d] = span(m); return b < c || a > d; })) labelled.push(g.ms);
   }
   // block labels in two lines above the chart; one that fits in neither keeps its line and hover only
+  // a label reads right of its line, else left of it; one that fits neither way drops the miner, then its words
   const placed = [...marks].sort((a, b) => a.ms - b.ms).map(m => {
-    const x = X(m.ms), w = m.label.length * 6.6 + 8, end = x > x1 - w;
-    return { m, x, end, from: end ? x - w : x, to: end ? x : x + w, line: -1 };
+    const x = X(m.ms);
+    for (const label of [m.label, m.short]) {
+      const w = label.length * 6.6 + 8;
+      if (x + w <= width) return { m, label, x, end: false, from: x, to: x + w, line: -1 };
+      if (x - w >= 0) return { m, label, x, end: true, from: x - w, to: x, line: -1 };
+    }
+    return { m, label: "", x, end: false, from: x, to: x, line: -2 };
   });
   const used: [number, number][][] = [[], []];
   for (const p of [...placed.filter(p => p.m.next), ...placed.filter(p => !p.m.next)]) {
     const line = used.findIndex(u => u.every(([a, b]) => p.to < a || p.from > b));
+    if (p.line === -2) continue;
     if (line >= 0) { p.line = line; used[line].push([p.from, p.to]); }
   }
   const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -269,7 +176,9 @@ function OverTime({ v, pools, axis }: { v: HeightView; pools: { pool: string; ru
           const y = top + i * LANE;
           return (
             <g key={pool}>
-              <text x={0} y={y + LANE / 2 + 4} className={f.name}><title>{pool}</title>{fit(pool)}</text>
+              <text x={0} y={y + LANE / 2 + 4} className={f.name}>
+                <title>{mates.get(pool)?.length ? `${pool} · same template provider as ${mates.get(pool)!.join(", ")} in this epoch (inferred)` : pool}</title>{fit(pool)}
+              </text>
               {runs.map((r, j) => {
                 const xa = X(r.from), xb = Math.max(xa + 1.5, X(r.to) - 0.5);
                 const c = r.invalid ? "var(--fk-bad)" : ROLE_COLOR[r.role];
@@ -280,14 +189,14 @@ function OverTime({ v, pools, axis }: { v: HeightView; pools: { pool: string; ru
             </g>
           );
         })}
-        {placed.map(({ m, x, end, line }, i) => (
+        {placed.map(({ m, label, x, end, line }, i) => (
           <g key={m.hash + i}>
             <title>{m.title}</title>
             <line x1={x} x2={x} y1={line === 0 ? 14 : top - 6} y2={top + pools.length * LANE}
               stroke={m.next ? "var(--fk-next)" : ROLE_COLOR[m.role]} strokeWidth={m.next ? 1.5 : 1} strokeDasharray={m.next ? undefined : "3 3"} />
             {line >= 0 && (
               <text x={x + (end ? -4 : 4)} y={line === 0 ? 12 : 27} textAnchor={end ? "end" : "start"}
-                className={m.next ? f.nextText : f.markText}>{m.label}</text>
+                className={m.next ? f.nextText : f.markText}>{label}</text>
             )}
           </g>
         ))}
@@ -306,12 +215,8 @@ function HeightSection({ v, all, providers, multi }: { v: HeightView; all: boole
     <div className={f.height}>
       {multi && <h4 className={f.atHeight}>at {fmt(v.height)}</h4>}
       <div className={f.sect}>
-        <h3>Which pools moved, from which parent to which</h3>
-        {shown.length ? <Chevrons v={v} pools={shown} X={ms => axis.x(ms)} providers={providers} /> : <p className={f.msg}>No pool built on another parent at this height.</p>}
-      </div>
-      <div className={f.sect}>
         <h3>Templates over time</h3>
-        {shown.length > 0 && <OverTime v={v} pools={shown} axis={axis} />}
+        {shown.length ? <OverTime v={v} pools={shown} axis={axis} providers={providers} /> : <p className={f.msg}>No pool built on another parent at this height.</p>}
         {back && <p className={f.fact}>{fmt(back.back)} of {fmt(back.of)} pools on another parent went back to building on {fmt(v.height - 2)}.</p>}
       </div>
     </div>
@@ -408,7 +313,7 @@ function Detail({ row, range, providers }: { row: Row; range: ForksRange; provid
   const total = views[0]?.runs.length ?? null;
   const templates = row.episodes.reduce((n, e) => n + e.templates, 0);
   const longest = Math.max(...row.episodes.map(e => e.duration_ms));
-  const miners = [...new Set(row.episodes.flatMap(e => (e.facts.stale_block?.miner ? [e.facts.stale_block.miner] : [])))];
+  const dm = heightMiners(lanes?.get(row.heights[0])?.blocks ?? null, row);
   const roles = [...new Set(views.flatMap(v => v.runs.filter(l => all || onFork(l.runs)).flatMap(l => l.runs.map(r => r.role))))];
   const roleOrder: ParentRole[] = ["previous", "canonical", "stale", "bitcoin_block", "never_appeared", "other_chain", "invalid_parent", "undetermined"];
   const ic = hasInvalidCoinbase(row) && row.kind !== "invalid_coinbase";
@@ -432,7 +337,12 @@ function Detail({ row, range, providers }: { row: Row; range: ForksRange; provid
         </div>
         <div className={s.stat}><div className={s.k}>longest</div><div className={s.v}>{fmtDuration(longest)}</div></div>
         <div className={s.stat}><div className={s.k}>templates</div><div className={s.v}>{fmt(templates)}</div></div>
-        {miners.length > 0 && <div className={s.stat}><div className={s.k}>stale block by</div><div className={s.v}>{miners.join(", ")}</div></div>}
+        {timed && (dm.active || dm.stale.length > 0) && (
+          <div className={`${s.stat} ${f.minerStat}`}>
+            <div className={s.k}>blocks at {fmt(row.heights[0] - 1)}</div>
+            <MinerLine m={dm} race={dm.stale.length > 0} />
+          </div>
+        )}
       </div>
       <div className={f.why}>
         {row.episodes.map(e => <p key={e.parent}>{evidence(e)}</p>)}
@@ -475,6 +385,10 @@ function Detail({ row, range, providers }: { row: Row; range: ForksRange; provid
 
 function ListRow({ row, open, onPick, rowRef }: { row: Row; open: boolean; onPick: () => void; rowRef?: (el: HTMLButtonElement | null) => void }) {
   const ic = hasInvalidCoinbase(row) && row.kind !== "invalid_coinbase";
+  // the blocks at the parent's height (another chain's heights aren't ours: none)
+  const heights = useMemo(() => (row.kind === "other_chain" ? null : [row.heights[0]]), [row]);
+  const lanes = useForkLanes(heights);
+  const m = heightMiners(lanes?.get(row.heights[0])?.blocks ?? null, row);
   return (
     <button ref={rowRef} type="button" className={`${f.row} ${open ? f.rowOpen : ""}`} onClick={onPick} aria-expanded={open} data-row={row.key}>
       <span className={f.rowT}>
@@ -484,6 +398,7 @@ function ListRow({ row, open, onPick, rowRef }: { row: Row; open: boolean; onPic
         {ic && <span className={`${f.pill} ${f.pillBad}`}>invalid coinbase</span>}
       </span>
       <span className={f.rowM}>{plural(rowPools(row).length, "pool")} · {fmtDuration(row.last_ms - row.first_ms)}</span>
+      {row.kind !== "other_chain" && <MinerLine m={m} race={m.stale.length > 0} />}
     </button>
   );
 }
@@ -492,9 +407,11 @@ function ListRow({ row, open, onPick, rowRef }: { row: Row; open: boolean; onPic
 
 /** initial: the episode a short link opens (resolved on the server) and the range it was found in. */
 export default function ForksPage({ initial = null }: { initial?: { range: ForksRange; parent: string } | null }) {
-  const initialRange = initial?.range ?? null, initialParent = initial?.parent ?? null;
-  const [range, setRange] = useState<ForksRange>(initialRange ?? DEFAULT_RANGE);
-  const { summary, loaded, load } = useForksSummary(range);
+  // every episode we hold (the ranges of the old page were a leftover of a slow summary read; a short link's range
+  // only says where the server found it)
+  const initialParent = initial?.parent ?? null;
+  const range: ForksRange = "all";
+  const { summary } = useForksSummary(range);
   const providerEpochs = useForkProviders();
   const [on, setOn] = useState<Set<ForkGroup>>(() => new Set(GROUPS.filter(g => g !== "other_chain")));
   const [picked, setPicked] = useState<string | null>(null);     // a row the viewer (or a link) chose
@@ -511,14 +428,10 @@ export default function ForksPage({ initial = null }: { initial?: { range: Forks
     return () => mq.removeEventListener("change", upd);
   }, []);
 
-  // A short link's episode, else a link's ?range=… and an older link's ?parent=… (the server redirects those when it can).
+  // A short link's episode, else an older link's ?parent=… (the server redirects those when it can; ?range= is ignored).
   useEffect(() => {
     if (initialParent) { setJump({ key: initialParent }); return; }
-    const q = new URLSearchParams(window.location.search);
-    const asked = q.get("range") ?? "";
-    const r = RANGES.find(x => x === (Object.hasOwn(LEGACY_RANGES, asked) ? LEGACY_RANGES[asked] : asked));
-    if (r) setRange(r);
-    const p = q.get("parent");
+    const p = new URLSearchParams(window.location.search).get("parent");
     if (p && /^[0-9a-f]{64}$/i.test(p)) setJump({ key: p.toLowerCase() });
   }, [initialParent]);
 
@@ -535,20 +448,16 @@ export default function ForksPage({ initial = null }: { initial?: { range: Forks
   const shown = useMemo(() => rows.filter(r => on.has(groupOf(r))), [rows, on]);
   const rowOf = useCallback((k: string) => rows.find(r => r.key === k || r.episodes.some(e => e.parent === k)) ?? null, [rows]);
 
-  // A jump: find the row, widening the range when this one doesn't have it.
+  // A jump: find the row.
   useEffect(() => {
     if (!jump || !summary?.episodes) return;
     const row = rowOf(jump.key);
-    if (!row) {
-      const next = RANGES[RANGES.indexOf(range) + 1];
-      if (next) { load(next); setRange(next); } else { setNote("That episode isn't in the list."); setJump(null); }
-      return;
-    }
+    if (!row) { setNote("That episode isn't in the list."); setJump(null); return; }
     setOn(s => (s.has(groupOf(row)) ? s : new Set(s).add(groupOf(row))));
     setPicked(row.key);
     setNote(null);
     setJump(null);
-  }, [jump, summary, rowOf, range, load]);
+  }, [jump, summary, rowOf]);
 
   const selected = (picked && shown.find(r => r.key === picked)) || shown[0] || null;
 
@@ -556,19 +465,17 @@ export default function ForksPage({ initial = null }: { initial?: { range: Forks
   useEffect(() => {
     if (!summary?.episodes || jump) return;
     const sel = picked ? rowOf(picked) : null;
-    const next = sel ? pagePath(sel.episodes[0], all, range) : range === DEFAULT_RANGE ? "/forks" : `/forks?range=${range}`;
+    const next = sel ? pagePath(sel.episodes[0], all, range) : "/forks";
     if (window.location.pathname + window.location.search !== next) window.history.replaceState(null, "", next);
   }, [summary, picked, all, range, jump, rowOf]);
 
   const pick = useCallback((key: string) => { setPicked(key); }, []);
-  const chooseRange = (r: ForksRange) => { if (r !== range) { setRange(r); setPicked(null); setListAll(false); } };
   const toggle = (g: ForkGroup) => setOn(s => { const n = new Set(s); if (n.has(g)) n.delete(g); else n.add(g); return n; });
 
   const listed = listAll ? shown : shown.slice(0, LIST_FIRST);
   const selIndex = selected ? shown.indexOf(selected) : -1;
   // the selected row is always in the list
   const listRows = selected && selIndex >= LIST_FIRST && !listAll ? [...listed, selected] : listed;
-  const domain = summary ? overviewDomain(shown, summary.from_height, summary.tip_height) : null;
   const providers = selected && providerEpochs
     ? providerEpochs[Math.floor(((selected.episodes[0].facts.tip_at_first ?? selected.heights[0] - 1) + 1) / EPOCH)] ?? null
     : null;
@@ -606,7 +513,7 @@ export default function ForksPage({ initial = null }: { initial?: { range: Forks
     return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", later); ro.disconnect(); };
   }, [wide, drawWedge]);
 
-  // a picked row (from the overview or a link) is scrolled into view
+  // a picked row (from a link) is scrolled into view
   const scrollTo = useRef<string | null>(null);
   useEffect(() => { scrollTo.current = picked; }, [picked]);
   useEffect(() => {
@@ -616,12 +523,6 @@ export default function ForksPage({ initial = null }: { initial?: { range: Forks
     scrollTo.current = null;
   });
 
-  const rangeSeg = (
-    <div className={`${s.seg} ${f.rangeSeg}`} role="group" aria-label="Range">
-      {RANGES.map(r => <button key={r} type="button" aria-pressed={range === r} onClick={() => chooseRange(r)}>{RANGE_LABEL[r]}</button>)}
-    </div>
-  );
-
   const header = (
     <header className={f.head}>
       <div>
@@ -629,13 +530,12 @@ export default function ForksPage({ initial = null }: { initial?: { range: Forks
         <div className={f.meta}>
           <span>Templates built on a block other than our best one</span>
           {summary?.tip_height != null && (
-            <span>{range === "all" ? "all history" : `last ${RANGE_LABEL[range]}`}{summary.from_height != null ? ` · ${fmt(summary.from_height)}–${fmt(summary.tip_height)}` : ""}</span>
+            <span>all history{summary.from_height != null ? ` · ${fmt(summary.from_height)}–${fmt(summary.tip_height)}` : ""}</span>
           )}
           <span title="An episode shows only when one of our feeds sent templates on that parent: pools we don't collect can fork unseen.">only pools we collect</span>
           <a href={METHODOLOGY} target="_blank" rel="noreferrer">methodology</a>
         </div>
       </div>
-      {rangeSeg}
     </header>
   );
 
@@ -645,31 +545,24 @@ export default function ForksPage({ initial = null }: { initial?: { range: Forks
   else if (!summary.enabled) body = <section className={s.card}><p className={f.msg}>Historical data is disabled on this deployment.</p></section>;
   else body = (
     <>
-      <section className={`${s.card} ${f.card}`} aria-label="Episodes by pool">
-        <div className={s.chead}>
-          <div className={f.chips} role="group" aria-label="Kinds shown">
-            {GROUPS.filter(g => counts[g]).map(g => (
-              <button key={g} type="button" className={f.chip} aria-pressed={on.has(g)} onClick={() => toggle(g)}
-                title={g === "invalid" ? "Work that could never make a valid block: an invalid parent, or an invalid coinbase on our own chain" : undefined}>
-                <Swatch group={g} />{GROUP_LABEL[g]} <b>{fmt(counts[g]!)}</b>
-              </button>
-            ))}
-          </div>
-          <span className={s.sub}>rows are pools · one mark per episode</span>
-        </div>
-        <div className={f.cardBody}>
-          {domain ? <Overview rows={shown} domain={domain} selected={selected?.key ?? null} onPick={pick} /> : <p className={f.msg}>No episodes in this range.</p>}
-        </div>
-      </section>
       {note && <p className={f.fact}>{note}</p>}
-      {shown.length > 0 && (
+      {rows.length > 0 && (
         <div className={f.grid} ref={gridRef}>
           <section className={`${s.card} ${f.list}`} ref={listRef} aria-label="Episodes">
             <div className={s.chead}>
               <div className={s.title}><h2>Episodes</h2></div>
               <span className={s.sub}>{fmt(Math.min(listRows.length, shown.length))} of {fmt(shown.length)}, newest first</span>
+              <div className={f.chips} role="group" aria-label="Kinds shown">
+                {GROUPS.filter(g => counts[g]).map(g => (
+                  <button key={g} type="button" className={f.chip} aria-pressed={on.has(g)} onClick={() => toggle(g)}
+                    title={g === "invalid" ? "Work that could never make a valid block: an invalid parent, or an invalid coinbase on our own chain" : undefined}>
+                    <Swatch group={g} />{GROUP_LABEL[g]} <b>{fmt(counts[g]!)}</b>
+                  </button>
+                ))}
+              </div>
             </div>
             <div className={f.rows}>
+              {shown.length === 0 && <p className={f.msg} style={{ padding: "12px 18px" }}>No episodes of the chosen kinds.</p>}
               {listRows.map(r => (
                 <React.Fragment key={r.key}>
                   <ListRow row={r} open={r === selected} onPick={() => pick(r.key)}

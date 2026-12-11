@@ -518,13 +518,24 @@ export function useForksSummary(range: ForksRange): ForksSummaryView {
 /** One height's runs (/api/forks/timeline; lib/forkLanes.ts). */
 export type ForkLanesData = Omit<ForkLanes, "blocks"> & { blocks: ArrivalBlock[] };
 
+// Each height read once per page view, at most two at a time (a list asks for its rows' heights together); the latest
+// asked goes first, so the selected row doesn't wait behind the list.
 const lanesReads = new Map<number, Promise<ForkLanesData | null>>();
+let lanesReading = 0;
+const lanesQueue: (() => void)[] = [];
 function readForkLanes(height: number): Promise<ForkLanesData | null> {
   const known = lanesReads.get(height);
   if (known) return known;
-  const p = fetchWithRetry(`/api/forks/timeline?height=${height}`)
-    .then(r => (r.ok ? (r.json() as Promise<ForkLanesData>) : null))
-    .catch(() => null);
+  const p = new Promise<ForkLanesData | null>(resolve => {
+    const run = () => {
+      lanesReading++;
+      fetchWithRetry(`/api/forks/timeline?height=${height}`)
+        .then(r => (r.ok ? (r.json() as Promise<ForkLanesData>) : null))
+        .catch(() => null)
+        .then(v => { lanesReading--; lanesQueue.pop()?.(); resolve(v); });
+    };
+    if (lanesReading < 2) run(); else lanesQueue.push(run);
+  });
   lanesReads.set(height, p);
   p.then(v => { if (!v) lanesReads.delete(height); });
   return p;

@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { raceRows } from '../forkRaces';
 import {
-  evidence, groupOf, hasInvalidCoinbase, laneRuns, onFork, overviewDomain, overviewPools, roleLabel, roleOf, rowPools,
-  runAt, segments, type ForkEpisode,
+  evidence, groupOf, hasInvalidCoinbase, heightMiners, laneRuns, onFork, roleOf, runAt, type ForkEpisode,
 } from '../forksPage';
 
 const ep = (parent: string, height: number, kind: ForkEpisode['kind'], pools: string[], o: Partial<ForkEpisode> = {}): ForkEpisode => ({
@@ -28,20 +27,6 @@ describe('groups', () => {
   });
 });
 
-describe('overview', () => {
-  it('lists every pool once, by name, whatever its count', () => {
-    const rows = raceRows([ep('p1', 100, 'stale', ['b', 'A']), ep('p2', 200, 'bitcoin_block', ['C', 'b'])]);
-    expect(overviewPools(rows)).toEqual(['A', 'b', 'C']);
-    expect(rowPools(rows[1])).toEqual(['b', 'A']);
-  });
-  it('spans the range to the tip, widened to rows outside it', () => {
-    const rows = raceRows([ep('p1', 100, 'stale', ['A']), ep('p2', 50, 'stale', ['A'])]);
-    expect(overviewDomain(rows, 80, 300)).toEqual([50, 300]);
-    expect(overviewDomain([], null, null)).toBeNull();
-    expect(overviewDomain(rows.slice(0, 1), null, null)).toEqual([99, 101]);
-  });
-});
-
 describe('runs', () => {
   const parents = [
     { status: 'canonical' as const, kind: null },
@@ -55,12 +40,6 @@ describe('runs', () => {
       [0, 400, 'stale', false, true], [400, 900, 'stale', false, false], [900, 5000, 'canonical', true, false],
     ]);
   });
-  it('merges runs on one parent into a segment: invalid if any was, empty only if all were', () => {
-    const segs = segments(laneRuns({ runs: [[0, 1, 0, 1], [400, 1, 1, 0], [900, 0, 0, 0], [1000, 2, 0, 1]], end: 2000 }, parents));
-    expect(segs.map(s => [s.from, s.to, s.role, s.invalid, s.empty])).toEqual([
-      [0, 900, 'stale', true, false], [900, 1000, 'canonical', false, false], [1000, 2000, 'previous', false, true],
-    ]);
-  });
   it('tells which lanes worked on another parent, and finds the run at a time', () => {
     const forked = laneRuns({ runs: [[0, 0, 0, 0], [10, 3, 0, 0]], end: 50 }, parents);
     const home = laneRuns({ runs: [[0, 2, 0, 0], [10, 0, 0, 0]], end: 50 }, parents);
@@ -68,10 +47,8 @@ describe('runs', () => {
     expect(runAt(forked, 20)?.role).toBe('other_chain');
     expect(runAt(forked, 60)).toBeNull();
   });
-  it('labels parents by their height, unknown ones by their inferred kind', () => {
+  it('reads an unknown parent without a kind as undetermined', () => {
     expect(roleOf({ status: 'unknown', kind: null })).toBe('undetermined');
-    expect([roleLabel('previous', 100), roleLabel('canonical', 100), roleLabel('stale', 100), roleLabel('never_appeared', 100)])
-      .toEqual(['98', '99', 'stale 99', 'never appeared']);
   });
 });
 
@@ -85,5 +62,21 @@ describe('evidence', () => {
   it('says who an invalid coinbase paid, against the subsidy', () => {
     const e = ep('p', 1000, 'invalid_coinbase', ['A'], { invalid_coinbase: { height: 1000, pools: [{ pool: 'A', templates: 1, total_sats: 400_000_000, subsidy_sats: 312_500_000 }] } });
     expect(evidence(e)).toContain('A 4.00000000 BTC against a subsidy of 3.12500000 BTC');
+  });
+});
+
+describe('heightMiners', () => {
+  it('names the active chain block\'s miner and the stale block\'s, falling back to the summary\'s record', () => {
+    const [row] = raceRows([ep('s', 1000, 'stale', ['A'])]);
+    const m = heightMiners([
+      { hash: 'best', height: 999, best: true, miner: 'Pool W' },
+      { hash: 's', height: 999, best: false, miner: null },
+      { hash: 'next', height: 1000, best: true, miner: 'Pool N' },
+    ], row);
+    expect(m).toEqual({ active: { miner: 'Pool W', hash: 'best' }, stale: [{ miner: 'Pool M', hash: 's' }] });
+  });
+  it('has the stale block from the summary before the timeline is read', () => {
+    const [row] = raceRows([ep('s', 1000, 'stale', ['A'])]);
+    expect(heightMiners(null, row)).toEqual({ active: null, stale: [{ miner: 'Pool M', hash: 's' }] });
   });
 });

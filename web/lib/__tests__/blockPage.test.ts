@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AXIS_MIN_MS, changedCells, coverage, emptyFirst, epochOf, firstReceivedMs, firstTemplates, logAxis, shortSpan,
+  AXIS_MIN_MS, changedCells, linearTicks, logGrid, coverage, emptyFirst, epochOf, firstReceivedMs, firstTemplates, logAxis, shortSpan,
   templateList, tickLabel,
 } from '../blockPage';
 import type { DigestFeed } from '../heightDigest';
@@ -47,10 +47,12 @@ describe('firstTemplates', () => {
 });
 
 describe('logAxis', () => {
-  it('runs from the clock bound to the first power of ten at or above the largest value, at least 1 s', () => {
+  it('runs from the clock bound to the first 1, 2 or 5 × a power of ten at or above the largest value, at least 1 s', () => {
     expect(logAxis(400).topMs).toBe(1000);
-    expect(logAxis(3200).topMs).toBe(10_000);
-    expect(logAxis(3200).ticks).toEqual([10, 100, 1000, 10_000]);
+    expect(logAxis(1500).topMs).toBe(2000);
+    expect(logAxis(3200).topMs).toBe(5000);
+    expect(logAxis(32_000).topMs).toBe(50_000);
+    expect(logAxis(3200).ticks).toEqual([10, 100, 1000]);
   });
   it('pins anything within the clock bound to the left edge', () => {
     const ax = logAxis(1000);
@@ -117,5 +119,19 @@ describe('changedCells', () => {
   it('never marks nTime or the receive time, which always change', () => {
     const m = changedCells([row('A', 1000, { ntime: '1' }), row('A', 2000, { ntime: '2' })]);
     expect([...m.values()].every(s => s.size === 0)).toBe(true);
+  });
+});
+
+describe('axis grids', () => {
+  it('draws log gridlines at 1, 2 and 5 of each decade', () => {
+    expect(logGrid(1000).map(g => `${g.ms}${g.major ? '*' : ''}`)).toEqual(['10*', '20', '50', '100*', '200', '500', '1000*']);
+  });
+  it('picks round linear steps', () => {
+    expect(linearTicks(749)).toEqual({ topMs: 800, ticks: [0, 200, 400, 600, 800] });
+    expect(linearTicks(30_000)).toEqual({ topMs: 30_000, ticks: [0, 10_000, 20_000, 30_000] });
+    expect(linearTicks(57).ticks.at(-1)).toBeGreaterThanOrEqual(57);
+  });
+  it('labels minutes', () => {
+    expect(tickLabel(90_000)).toBe('1.5 min');
   });
 });

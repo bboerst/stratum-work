@@ -72,10 +72,14 @@ export interface LogAxis {
   x: (ms: number) => number;
 }
 
-/** A log time axis from AXIS_MIN_MS to the first power of ten at or above `maxMs` (at least 1 s), ticks per decade. */
+/** A log time axis from AXIS_MIN_MS to the first 1, 2 or 5 × a power of ten at or above `maxMs` (at least 1 s), ticks per decade. */
 export function logAxis(maxMs: number): LogAxis {
-  let topMs = 1000;
-  while (topMs < maxMs) topMs *= 10;
+  let decade = 1000, topMs = 1000;
+  while (topMs < maxMs) {
+    const next = [2, 5, 10].map(m => m * decade).find(t => t >= maxMs);
+    if (next !== undefined) topMs = next; else decade *= 10;
+    if (topMs >= maxMs) break;
+  }
   const ticks: number[] = [];
   for (let t = AXIS_MIN_MS; t <= topMs; t *= 10) ticks.push(t);
   const span = Math.log10(topMs / AXIS_MIN_MS);
@@ -83,9 +87,30 @@ export function logAxis(maxMs: number): LogAxis {
   return { topMs, ticks, x };
 }
 
+/** Gridlines between AXIS_MIN_MS and `topMs` at 1, 2 and 5 of each decade (decades are the major ones). */
+export function logGrid(topMs: number): { ms: number; major: boolean }[] {
+  const out: { ms: number; major: boolean }[] = [];
+  for (let d = AXIS_MIN_MS; d <= topMs; d *= 10) {
+    for (const m of [1, 2, 5]) if (d * m <= topMs) out.push({ ms: d * m, major: m === 1 });
+  }
+  return out;
+}
+
+/** Ticks for a linear axis from 0 to at least `maxMs`: steps of 1, 2 or 5 × a power of ten, at most `count` of them. */
+export function linearTicks(maxMs: number, count = 5): { topMs: number; ticks: number[] } {
+  const max = Math.max(maxMs, 1);
+  const raw = max / count;
+  const p = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map(m => m * p).find(x => x >= raw) as number;
+  const topMs = Math.ceil(max / step) * step;
+  const ticks: number[] = [];
+  for (let t = 0; t <= topMs + step / 2; t += step) ticks.push(Math.round(t));
+  return { topMs, ticks };
+}
+
 /** "10 ms", "100 ms", "1 s", "10 s", "100 s": a tick label. */
 export function tickLabel(ms: number): string {
-  return ms < 1000 ? `${ms} ms` : `${ms / 1000} s`;
+  return ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${ms / 1000} s` : `${+(ms / 60_000).toFixed(1)} min`;
 }
 
 /** A short time: "0 ms", "38 ms", "0.42 s", "3.2 s", "41 s", "8 min 41 s". */

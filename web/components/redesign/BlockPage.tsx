@@ -101,7 +101,6 @@ function Finding({ label, meta, tone, children, defaultOpen = false }: {
 }
 
 function Findings({ height, digest, error, credit }: { height: number; digest: HeightDigest | null; error: string | null; credit: BlockCredit | undefined }) {
-  const empty = useMemo(() => (digest ? emptyFirst(digest.feeds) : null), [digest]);
   if (!digest) {
     return (
       <section className={`${s.card} ${b.findings}`} aria-label="Findings">
@@ -116,75 +115,65 @@ function Findings({ height, digest, error, credit }: { height: number; digest: H
   const forked = digest.parents.length > 1 || !!digest.block?.findings.some(f => f.key === "prev_hash_fork");
   const cov = coverage(digest);
   const notCollected = credit?.state === "not_collected";
+  const comparable = digest.baseline.heights >= 10;
+  const any = deps.length > 0 || !!invalid || forked;
+  // Only what was found gets a row; an ordinary block says so in one line (the checks are listed there, not as rows).
   return (
     <section className={`${s.card} ${b.findings}`} aria-label="Findings">
-      <div className={s.chead}>
-        <div className={s.title}><h2>Findings</h2></div>
-        <span className={s.sub}>{deps.length || invalid || forked ? "" : "nothing unusual"}</span>
-      </div>
-      <div className={b.rows}>
-        <Finding
-          label="Unusual for this height"
-          meta={digest.baseline.heights < 10 ? "too few heights to compare" : deps.length ? plural(deps.length, "value") : "none"}
-          tone={deps.length ? "warn" : undefined}
-          defaultOpen={deps.length > 0}
-        >
-          {() => (
-            <>
-              <p className={b.dim}>Compared with the {n} heights before; the thresholds are ours (modelled), the numbers observed.</p>
-              {deps.length === 0 ? <p>Nothing lies outside what the heights before showed.</p> : (
-                <ul>{deps.map((dp, i) => <li key={i}>{departure(dp, digest, "", n).replace(/`/g, "")}</li>)}</ul>
-              )}
-            </>
-          )}
-        </Finding>
-        <Finding label="Invalid coinbase" meta={invalid ? plural(invalid.pools?.length ?? 0, "feed") : "none found"} tone={invalid ? "bad" : undefined}>
-          {() => invalid ? (
-            <>
-              <p>Empty templates at this height whose coinbase paid more than the block subsidy (observed; checked against the stored templates when the block arrived).</p>
-              <ul>{(invalid.pools ?? []).map(p => <li key={p.pool}>{p.pool} <span className={b.dim}>· {plural(p.templates, "template")}</span></li>)}</ul>
-            </>
-          ) : <p>No template at this height failed the check when the block arrived{digest.block ? "" : " (no block stored yet: not checked)"}.</p>}
-        </Finding>
-        <Finding label="Fork at this height" meta={forked ? plural(digest.parents.length, "parent") : `none · all feeds on ${fmt(height - 1)}`} tone={forked ? "warn" : undefined}>
-          {() => (
-            <>
-              <ul>
-                {digest.parents.map((p, i) => (
-                  <li key={p.hash ?? i}>
-                    {p.kind === "active" ? `the active chain's block ${fmt(height - 1)}` : p.kind === "stale" ? `a stale block${p.pool ? ` mined by ${p.pool}` : ""}` : "no block we know"}
-                    <span className={b.dim}> · {plural(p.feeds, "feed")}, {plural(p.templates, "template")}{p.names.length && p.kind !== "active" ? `: ${p.names.join(", ")}` : ""}</span>
-                  </li>
-                ))}
-              </ul>
-              {forked && (
+      <div className={s.chead}><div className={s.title}><h2>Findings</h2></div></div>
+      {!any && (
+        <p className={b.msg}>
+          Nothing unusual. No stored finding, every feed built on {fmt(height - 1)}, and
+          {comparable ? ` nothing outside what the ${n} heights before showed.` : ` too few heights before (${digest.baseline.heights}) to compare with.`}
+        </p>
+      )}
+      {any && (
+        <div className={b.rows}>
+          {deps.length > 0 && (
+            <Finding label="Unusual for this height" meta={plural(deps.length, "value")} tone="warn" defaultOpen>
+              {() => (
                 <>
+                  <p className={b.dim}>Compared with the {n} heights before; the thresholds are ours (modelled), the numbers observed.</p>
+                  <ul>{deps.map((dp, i) => <li key={i}>{departure(dp, digest, "", n).replace(/`/g, "")}</li>)}</ul>
+                </>
+              )}
+            </Finding>
+          )}
+          {invalid && (
+            <Finding label="Invalid coinbase" meta={plural(invalid.pools?.length ?? 0, "feed")} tone="bad">
+              {() => (
+                <>
+                  <p>Empty templates at this height whose coinbase paid more than the block subsidy (observed; checked against the stored templates when the block arrived).</p>
+                  <ul>{(invalid.pools ?? []).map(p => <li key={p.pool}>{p.pool} <span className={b.dim}>· {plural(p.templates, "template")}</span></li>)}</ul>
+                </>
+              )}
+            </Finding>
+          )}
+          {forked && (
+            <Finding label="Fork at this height" meta={plural(digest.parents.length, "parent")} tone="warn">
+              {() => (
+                <>
+                  <ul>
+                    {digest.parents.map((p, i) => (
+                      <li key={p.hash ?? i}>
+                        {p.kind === "active" ? `the active chain's block ${fmt(height - 1)}` : p.kind === "stale" ? `a stale block${p.pool ? ` mined by ${p.pool}` : ""}` : "no block we know"}
+                        <span className={b.dim}> · {plural(p.feeds, "feed")}, {plural(p.templates, "template")}{p.names.length && p.kind !== "active" ? `: ${p.names.join(", ")}` : ""}</span>
+                      </li>
+                    ))}
+                  </ul>
                   <HeightForkTimeline height={height} invalidCoinbasePools={invalid?.pools?.map(p => p.pool) ?? null} />
                   {digest.links.forks && <p><Link href={digest.links.forks}>This height on Forks →</Link></p>}
                 </>
               )}
-            </>
+            </Finding>
           )}
-        </Finding>
-        <Finding
-          label="Empty templates first"
-          meta={empty && empty.rows.length ? `${empty.rows.length} of ${empty.of} feeds · up to ${shortSpan(empty.maxMs)}` : "none"}
-          defaultOpen={!!empty && empty.rows.length > 0}
-        >
-          {() => empty && <EmptyFirstBars data={empty} height={height} />}
-        </Finding>
-        <Finding label="Coverage" meta={`${plural(cov.feeds, "feed")}${notCollected ? " · pool not collected" : ""}`} tone={notCollected ? "warn" : undefined}>
-          {() => (
-            <ul>
-              <li>{plural(cov.feeds, "feed")} sent templates for this height; {fmt(cov.reliable)} also at the height before, so their first template here is placed.</li>
-              {notCollected && <li>The block&apos;s pool is one none of our feeds&apos; templates pay.</li>}
-              {cov.absent.length > 0 && (
-                <li>No template from {cov.absent.map(a => `${a.feed} (there at ${a.prev} of the ${n} heights before)`).join(", ")}. A gap in our collection looks the same as a feed that sent nothing.</li>
-              )}
-            </ul>
-          )}
-        </Finding>
-      </div>
+        </div>
+      )}
+      <p className={s.note} title={cov.absent.length ? "A gap in our collection looks the same as a feed that sent nothing." : undefined}>
+        {plural(cov.feeds, "feed")} sent templates for this height ({fmt(cov.reliable)} also at the one before)
+        {notCollected && "; the block's pool is one none of our feeds' templates pay"}
+        {cov.absent.length > 0 && `; none from ${cov.absent.map(a => `${a.feed} (there at ${a.prev} of ${n} before)`).join(", ")}`}.
+      </p>
     </section>
   );
 }
@@ -283,6 +272,7 @@ export default function BlockPage({ height }: { height: number }) {
   const { credits } = useBlockCredits(heights);
   const credit = credits.get(height);
   const timing = useMemo(() => (digest ? firstTemplates(digest.feeds) : null), [digest]);
+  const empty = useMemo(() => (digest ? emptyFirst(digest.feeds) : null), [digest]);
   const [plots, setPlots] = useState(false);
   const blockSeenMs = digest?.block?.seen_via === "zmq" ? digest.block.seen_ms : null;
 
@@ -305,6 +295,15 @@ export default function BlockPage({ height }: { height: number }) {
           <FirstTemplateLegend />
         </div>
         {timing ? <FirstTemplateChart data={timing} height={height} /> : <p className={b.msg}>{error ?? "Loading…"}</p>}
+        {empty && (empty.rows.length > 0 || empty.onlyEmpty.length > 0) && (
+          <>
+            <div className={b.sectionHead}>
+              <h3>Empty templates first</h3>
+              <span className={s.sub}>how long each sent only empty templates</span>
+            </div>
+            <EmptyFirstBars data={empty} height={height} />
+          </>
+        )}
       </section>
       <BlockTemplates height={height} blockSeenMs={blockSeenMs} />
       <section className={`${s.card} ${b.cardPad}`}>

@@ -393,15 +393,16 @@ measured.
   template from it at H − 1, so our collector was connected before H began; any other feed's first template is only
   an upper bound, so it is listed apart and not placed. The axis is logarithmic from 10 ms: two of our machines'
   clocks can differ by about that much ([Clocks](#clocks)), so anything closer to the earliest feed is drawn at the
-  left edge. The dashed tick is the feed's median over the 20 heights before.
-- **Empty templates first:** for the reliable feeds whose first template for H was empty (the coinbase alone), how
+  left edge. The tick is the feed's median over the 20 heights before; hovering or tapping a row reads its times out
+  exactly.
+- **Empty templates first** (under the time to first template): for the reliable feeds whose first template for H was empty (the coinbase alone), how
   long until their first with transactions; feeds that sent only empty templates are named. This is what we received,
   nothing more: why a pool sends empty work first (for example, mining on a new block before it has validated it) is
   not established by our data.
-- **Findings:** the block's stored findings, the parents the height's templates build on, and the digest's
-  departures from the 20 heights before (**modelled** thresholds, as in the [height digest](#height-digest)). Coverage
-  states how many feeds sent templates, how many are reliable, and which usual feeds sent none (a gap in our
-  collection looks the same).
+- **Findings:** only what was found: the block's stored findings, templates on more than one parent, and the
+  digest's departures from the 20 heights before (**modelled** thresholds, as in the [height digest](#height-digest)).
+  An ordinary block gets one line saying so. Under it, coverage: how many feeds sent templates, how many are reliable,
+  and which usual feeds sent none (a gap in our collection looks the same).
 - **The template that became the block:** the feeds whose stored templates carried exactly its transaction set
   (**verified**, as in [Blocks](#blocks)), each with how long before the block reached our node it first received the
   set (two machines' clocks), and its template provider as in [A block's template provider](#a-blocks-template-provider).

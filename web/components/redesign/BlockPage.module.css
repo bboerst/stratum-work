@@ -134,100 +134,83 @@
   color: var(--sw-dim);
 }
 
-/* time to first template: label | track | value, and the empty-first bars */
-.tf {
-  display: grid;
-  grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) 150px;
-  column-gap: 14px;
-  align-items: center;
+/* the timing charts: plain SVG, solid marks, gridlines at 1, 2 and 5 of each step */
+.chart {
+  display: block;
+  overflow: visible;
+  font-size: 12px;
+  touch-action: pan-y;
+}
+.readout {
+  min-height: 1.45em;
+  margin: 0 0 6px;
+  color: var(--sw-text-2);
   font-size: var(--text-sw-meta);
-}
-.tf.narrowV {
-  grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) 70px;
-}
-.lab {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--sw-text-2);
-}
-.trk {
-  position: relative;
-  height: 22px;
-}
-.gl {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--sw-line);
-}
-.base {
-  position: absolute;
-  left: 0;
-  top: 9px;
-  height: 4px;
-  background: var(--sw-raise);
-  box-shadow: inset 0 0 0 1px var(--sw-line-2);
-}
-.gap {
-  position: absolute;
-  top: 6px;
-  height: 10px;
-  background: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.5px, transparent 1.5px 4px);
-  box-shadow: inset 0 0 0 1px var(--sw-line-2);
-}
-.mk {
-  position: absolute;
-  top: 6px;
-  width: 10px;
-  height: 10px;
-  margin-left: -5px;
-  background: var(--sw-text);
-}
-.mk.e {
-  background: var(--sw-card);
-  box-shadow: inset 0 0 0 2px var(--sw-text);
-}
-.usual {
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  width: 0;
-  border-left: 1px dashed var(--sw-muted);
-}
-.v {
-  text-align: right;
-  color: var(--sw-text-2);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
-.v small {
-  color: var(--sw-dim);
-  font-size: var(--text-sw-label);
+.gridMajor {
+  stroke: var(--sw-dim);
+  stroke-width: 1;
 }
-.axis {
-  display: grid;
-  grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) 150px;
-  column-gap: 14px;
-  margin-top: 4px;
-  color: var(--sw-dim);
-  font-size: var(--text-sw-label);
+.gridMinor {
+  stroke: var(--sw-line-2);
+  stroke-width: 1;
 }
-.axis.narrowV {
-  grid-template-columns: minmax(80px, 140px) minmax(0, 1fr) 70px;
+.tick {
+  fill: var(--sw-muted);
+  font-size: 11px;
 }
-.ticks {
-  position: relative;
-  height: 16px;
+.name {
+  fill: var(--sw-text-2);
 }
-.ticks span {
-  position: absolute;
-  transform: translateX(-50%);
-  white-space: nowrap;
+.val {
+  fill: var(--sw-text);
+  font-variant-numeric: tabular-nums;
 }
-.ticks span:first-child {
-  transform: none;
+.valDim {
+  fill: var(--sw-muted);
+}
+.rowBg {
+  fill: var(--sw-raise);
+}
+.lead {
+  stroke: var(--sw-muted);
+  stroke-width: 1;
+}
+.span {
+  fill: var(--sw-hatch);
+}
+.spanOpen {
+  fill: var(--sw-hatch);
+  opacity: 0.45;
+}
+.bar {
+  fill: var(--sw-hatch);
+}
+.usualMk {
+  stroke: var(--sw-muted);
+  stroke-width: 1.5;
+}
+.mkEmpty {
+  fill: var(--sw-card);
+  stroke: var(--sw-text);
+  stroke-width: 1.5;
+}
+.mkTx {
+  fill: var(--sw-info);
+}
+.guide {
+  stroke: var(--sw-text);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.guideBox {
+  fill: var(--sw-text);
+}
+.guideText {
+  fill: var(--sw-card);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 .legend {
   display: flex;
@@ -242,35 +225,26 @@
   align-items: center;
   gap: 7px;
 }
-.lmk {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  background: var(--sw-text);
-}
-.lmk.e {
-  background: transparent;
-  box-shadow: inset 0 0 0 2px var(--sw-text);
-}
-.lhatch {
-  display: inline-block;
-  width: 18px;
-  height: 10px;
-  background: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.5px, transparent 1.5px 4px);
-  box-shadow: inset 0 0 0 1px var(--sw-line-2);
-}
-.lusual {
-  display: inline-block;
-  width: 0;
-  height: 12px;
-  border-left: 1px dashed var(--sw-muted);
-}
 .mid {
   margin-top: 12px;
   padding-top: 10px;
   border-top: 1px dashed var(--sw-line-2);
   color: var(--sw-muted);
   font-size: var(--text-sw-meta);
+}
+.sectionHead {
+  margin: 18px 18px 8px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--sw-line-2);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+.sectionHead h3 {
+  margin: 0;
+  font-size: var(--text-sw-title);
+  font-weight: 600;
 }
 
 /* the template list's controls */
@@ -338,17 +312,6 @@
   height: 210px;
   padding: 0 18px;
 }
-@media (max-width: 640px) {
-  .tf,
-  .axis {
-    grid-template-columns: 72px minmax(0, 1fr) 96px;
-    column-gap: 8px;
-  }
-  .tf.narrowV,
-  .axis.narrowV {
-    grid-template-columns: 72px minmax(0, 1fr) 58px;
-  }
-}
 /* a card's sub-heading may wrap under its title on a narrow screen */
 .wrapSub.wrapSub {
   white-space: normal;
@@ -357,8 +320,5 @@
 @media (max-width: 640px) {
   .chips {
     flex: 1 1 100%;
-  }
-  .ticks span.minor {
-    display: none;
   }
 }

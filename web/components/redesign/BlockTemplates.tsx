@@ -6,7 +6,7 @@ import { useLatencyAdjusted } from "../TimingDisplayContext";
 import { usePoolFilter } from "../PoolFilterContext";
 import { useHeightTemplateRows, usePoolAddresses } from "@/visuals/framework/data";
 import { assignSetSlots, feedsBySet, setKey } from "@/lib/liveTable";
-import { changedCells, firstReceivedMs, templateList, type ListMode, type ListSort } from "@/lib/blockPage";
+import { firstReceivedMs, templateList, type ListMode, type ListSort } from "@/lib/blockPage";
 import { tableLatencySettingKey } from "@/utils/latencySettingKey";
 import type { SortedRow } from "@/types/tableTypes";
 import LiveTableRow from "./LiveTableRow";
@@ -17,8 +17,7 @@ import s from "./LiveTable.module.css";
 import b from "./BlockPage.module.css";
 
 // The Block page's template list (#459; mockup docs/design/redesign, Block): the height's templates as the live table
-// shows them (LiveTableRow), First / Last per pool / All, a pool filter, time order, and in All the cells that changed
-// from the pool's previous template tinted. A row opens its template under it.
+// shows them (LiveTableRow), First / Last per pool / All, a pool filter and time order. A row opens its template under it.
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 /** Rows drawn at once; "Show more" adds this many (a busy height has thousands of templates). */
@@ -28,7 +27,7 @@ const OMIT: readonly ColumnKey[] = ["share"];
 const MODES: { value: ListMode; label: string; sub: string }[] = [
   { value: "first", label: "First per pool", sub: "each pool's first template for this height" },
   { value: "last", label: "Last per pool", sub: "each pool's last template before the block reached our node" },
-  { value: "all", label: "All", sub: "every template; tinted cells changed from that pool's previous template" },
+  { value: "all", label: "All", sub: "every template for this height" },
 ];
 const SORTS: { value: ListSort; label: string }[] = [
   { value: "asc", label: "Oldest first" },
@@ -72,7 +71,6 @@ export default function BlockTemplates({ height, blockSeenMs }: { height: number
 
   const pools = useMemo(() => [...new Set(rows.map(r => r.pool_name))].sort((a, c) => a.localeCompare(c, undefined, { sensitivity: "base" })), [rows]);
   const list = useMemo(() => templateList(rows, { mode, hidden: off, sort, blockSeenMs }), [rows, mode, off, sort, blockSeenMs]);
-  const changed = useMemo(() => (mode === "all" ? changedCells(rows) : null), [rows, mode]);
   const firstMs = useMemo(() => firstReceivedMs(rows), [rows]);
   // the parent most of the height's templates build on; any other is ringed amber, as on Home
   const mainParent = useMemo(() => {
@@ -169,7 +167,6 @@ export default function BlockTemplates({ height, blockSeenMs }: { height: number
                     highlight={!!hoverSet && hoverSet === setK}
                     onSelect={select}
                     onHoverSet={setHoverSet}
-                    changed={changed?.get(r)}
                   />
                   {selected === k && (
                     <tr className={s.inlineRow}>

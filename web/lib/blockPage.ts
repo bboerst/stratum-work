@@ -12,8 +12,7 @@
  */
 import type { DigestFeed, HeightDigest } from "./heightDigest";
 import type { SortedRow } from "@/types/tableTypes";
-import type { ColumnKey } from "@/components/redesign/liveColumns";
-import { receivedMs, setKey } from "./liveTable";
+import { receivedMs } from "./liveTable";
 import { templateTimeMs } from "./txFeeRates";
 
 export const EPOCH_BLOCKS = 2016;
@@ -187,41 +186,6 @@ export function templateList(rows: readonly SortedRow[], { mode, hidden, sort, b
   }
   const dir = sort === "asc" ? 1 : -1;
   return out.sort((a, b) => dir * (receivedMs(a) - receivedMs(b)) || a.pool_name.localeCompare(b.pool_name));
-}
-
-/** The columns whose cell can differ from the pool's previous template (nTime and the receive time always do). */
-export const CHANGE_KEYS = ["parent", "script", "output", "clean", "set", "first", "version", "nbits", "mergeMining"] as const satisfies readonly ColumnKey[];
-type ChangeKey = (typeof CHANGE_KEYS)[number];
-
-const cell: Record<ChangeKey, (r: SortedRow) => unknown> = {
-  parent: r => r.prev_hash,
-  script: r => r.coinbaseScriptASCII,
-  output: r => r.coinbaseOutputValue,
-  clean: r => String(r.clean_jobs),
-  set: r => setKey(r.merkle_branches),
-  first: r => r.first_transaction,
-  version: r => r.version,
-  nbits: r => r.nbits ?? "",
-  mergeMining: r => r.mergeMining ?? "",
-};
-
-/**
- * Per row, the cells that differ from the previous template of the same pool on the same connection, in receive order
- * (a pool's first template here has none: there is nothing before it at this height to compare with).
- */
-export function changedCells(rows: readonly SortedRow[]): Map<SortedRow, ReadonlySet<ColumnKey>> {
-  const out = new Map<SortedRow, ReadonlySet<ColumnKey>>();
-  const prev = new Map<string, SortedRow>();
-  const byTime = [...rows].sort((a, b) => rawMs(a) - rawMs(b));
-  for (const r of byTime) {
-    const k = `${r.pool_name}\0${r.source_id ?? ""}`;
-    const p = prev.get(k);
-    const changed = new Set<ColumnKey>();
-    if (p) for (const key of CHANGE_KEYS) if (cell[key](p) !== cell[key](r)) changed.add(key);
-    out.set(r, changed);
-    prev.set(k, r);
-  }
-  return out;
 }
 
 /** The earliest shown time among rows (ms), the list's "Received" zero; null for none. */

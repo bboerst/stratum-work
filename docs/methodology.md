@@ -409,8 +409,7 @@ measured.
 - **The template list:** the height's templates as the live table shows them ([above](#the-live-templates-table-redesigned-home)),
   without the share of blocks (that is today's, not the block's). *First per pool* is each pool's earliest template,
   *Last per pool* its latest received before the block reached our node (every template when that time is unknown),
-  *All* every template, with each cell that differs from the same pool and connection's previous template at H tinted
-  (nTime and the receive time always differ, so they are never tinted). Transaction set colours mark sets two or more
+  *All* every template. Transaction set colours mark sets two or more
   feeds carry among the templates listed. **Received** is relative to the earliest template for H from the pools the
   viewer selected (latency adjusted when that setting is on).
 

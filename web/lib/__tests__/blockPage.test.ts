@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AXIS_MIN_MS, changedCells, linearTicks, logGrid, coverage, emptyFirst, epochOf, firstReceivedMs, firstTemplates, logAxis, shortSpan,
+  AXIS_MIN_MS, linearTicks, logGrid, coverage, emptyFirst, epochOf, firstReceivedMs, firstTemplates, logAxis, shortSpan,
   templateList, tickLabel,
 } from '../blockPage';
 import type { DigestFeed } from '../heightDigest';
 import type { SortedRow } from '@/types/tableTypes';
 
 // The Block page's data shaping (#459): time to first template and empty templates first from the height digest's
-// per-feed numbers, and the template list's modes and changed cells.
+// per-feed numbers, and the template list's modes.
 
 const feed = (name: string, first: number, empty: number | null, reliable = true, o: Partial<DigestFeed> = {}): DigestFeed => ({
   feed: name, connections: 2, templates: 10, sets: 5, empty_templates: empty ? 1 : 0, empty_ms: empty, first_ms: first, reliable,
@@ -99,26 +99,6 @@ describe('templateList', () => {
   it('leaves out switched-off pools and orders newest first on request', () => {
     expect(templateList(rows, { ...opts, mode: 'all', hidden: new Set(['B']), sort: 'desc' }).map(r => firstReceivedMs([r])))
       .toEqual([3000, 2000, 1000]);
-  });
-});
-
-describe('changedCells', () => {
-  it('marks the cells that differ from the same pool and connection\'s previous template', () => {
-    const a1 = row('A', 1000);
-    const a2 = row('A', 2000, { merkle_branches: ['b'], first_transaction: 'tx2' });
-    const a3 = row('A', 3000, { merkle_branches: ['b'], first_transaction: 'tx2', prev_hash: 'q', clean_jobs: true });
-    const b1 = row('B', 1500, { coinbaseScriptASCII: '/y/' });
-    const other = row('A', 2500, { source_id: 2, coinbaseScriptASCII: '/z/' });   // another connection: its own chain
-    const m = changedCells([a3, b1, a1, other, a2]);
-    expect([...m.get(a1)!]).toEqual([]);
-    expect([...m.get(a2)!].sort()).toEqual(['first', 'set']);
-    expect([...m.get(a3)!].sort()).toEqual(['clean', 'parent']);
-    expect([...m.get(b1)!]).toEqual([]);
-    expect([...m.get(other)!]).toEqual([]);
-  });
-  it('never marks nTime or the receive time, which always change', () => {
-    const m = changedCells([row('A', 1000, { ntime: '1' }), row('A', 2000, { ntime: '2' })]);
-    expect([...m.values()].every(s => s.size === 0)).toBe(true);
   });
 });
 

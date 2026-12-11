@@ -65,8 +65,6 @@ export interface LiveRowProps {
   onSelect: (key: string) => void;
   onHoverSet: (key: string | null) => void;
   rowKey: string;
-  /** The Block page's All list (#459): cells that differ from the pool's previous template, tinted. */
-  changed?: ReadonlySet<ColumnKey>;
   /** What `setFeeds` covers: the current height's latest templates (Home) or the templates listed (Block page). */
   setScope?: "now" | "list";
 }
@@ -79,10 +77,8 @@ const textBar = (fraction: number, width: number) => {
 
 function LiveTableRow({
   row, base, letter, burst, columns, share, shareWindow, maxShare, parent, firstMs, setFeeds, setSlot, selected, highlight,
-  onSelect, onHoverSet, rowKey, changed, setScope = "now",
+  onSelect, onHoverSet, rowKey, setScope = "now",
 }: LiveRowProps) {
-  const cx = (k: ColumnKey, ...more: (string | false | undefined)[]) =>
-    [...more, changed?.has(k) && s.chg].filter(Boolean).join(" ") || undefined;
   const extra = row.connection !== undefined;
   const same = (a: unknown, b: unknown) => !!base && JSON.stringify(a) === JSON.stringify(b);
   const branches = row.merkle_branches?.length ?? 0;
@@ -139,7 +135,7 @@ function LiveTableRow({
       ))}
       {columns.height && (same(row.height, base?.height) ? blank : <td className={s.num}>{fmt(row.height)}</td>)}
       {columns.parent && (same(row.prev_hash, base?.prev_hash) ? blank : (
-        <td className={cx("parent")} title={`${parent === "other" ? "Builds on a different block from the other feeds at this height: " : parent === "prev" ? "No template for the new height yet; builds on " : "Builds on "}${prevHash}`}>
+        <td title={`${parent === "other" ? "Builds on a different block from the other feeds at this height: " : parent === "prev" ? "No template for the new height yet; builds on " : "Builds on "}${prevHash}`}>
           <span className={`${s.par} ${parent === "tip" ? s.tip : parent === "prev" ? s.prev : s.other}`}>
             <span aria-hidden="true">{parent === "prev" ? "○" : "●"}</span>
             <span className={s.mono}>{shortHash(prevHash)}</span>
@@ -147,21 +143,20 @@ function LiveTableRow({
         </td>
       ))}
       {columns.script && (same(row.coinbaseScriptASCII, base?.coinbaseScriptASCII) ? blank : (
-        <td className={cx("script", s.mono)} title={row.coinbaseScriptASCII} style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" }}>
+        <td className={s.mono} title={row.coinbaseScriptASCII} style={{ maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" }}>
           {row.coinbaseScriptASCII}
         </td>
       ))}
       {columns.output && (same(row.coinbaseOutputValue, base?.coinbaseOutputValue) ? blank : (
-        <td className={cx("output", s.num)}>{isNaN(row.coinbaseOutputValue) ? "–" : (row.coinbaseOutputValue / 1e8).toFixed(4)}</td>
+        <td className={s.num}>{isNaN(row.coinbaseOutputValue) ? "–" : (row.coinbaseOutputValue / 1e8).toFixed(4)}</td>
       ))}
       {columns.clean && (same(row.clean_jobs, base?.clean_jobs) ? blank : (
-        <td className={cx("clean")} title={row.clean_jobs === true || row.clean_jobs === "true" ? "Clean jobs: miners drop earlier work" : "Not a clean job: earlier work stays valid"}>
+        <td title={row.clean_jobs === true || row.clean_jobs === "true" ? "Clean jobs: miners drop earlier work" : "Not a clean job: earlier work stays valid"}>
           {row.clean_jobs === true || row.clean_jobs === "true" ? <span className={s.ok}>✓</span> : <span className={s.dim}>–</span>}
         </td>
       ))}
       {columns.set && (same(row.merkle_branches, base?.merkle_branches) ? blank : (
         <td
-          className={cx("set")}
           onMouseEnter={key ? () => onHoverSet(key) : undefined}
           onMouseLeave={key ? () => onHoverSet(null) : undefined}
           title={key ? `${setNote(setFeeds, !!colour, parent === "prev", setScope)} ${txBoundTitle(branches)}` : txBoundTitle(0)}
@@ -175,7 +170,7 @@ function LiveTableRow({
         </td>
       ))}
       {columns.first && (same(row.first_transaction, base?.first_transaction) ? blank : (
-        <td className={cx("first")} title={row.first_transaction === EMPTY_TEMPLATE ? "No transactions besides the coinbase" : `First transaction ${row.first_transaction}`}>
+        <td title={row.first_transaction === EMPTY_TEMPLATE ? "No transactions besides the coinbase" : `First transaction ${row.first_transaction}`}>
           {row.first_transaction === EMPTY_TEMPLATE ? <span className={s.dim}>none</span> : (
             <>
               <span className={`${s.mono} ${s.dim}`}>{row.first_transaction.slice(0, 4)}…</span>{" "}
@@ -185,13 +180,13 @@ function LiveTableRow({
           )}
         </td>
       ))}
-      {columns.version && (same(row.version, base?.version) ? blank : <td className={cx("version", s.mono, s.dim)}>{row.version}</td>)}
-      {columns.nbits && (same(row.nbits, base?.nbits) ? blank : <td className={cx("nbits", s.mono, s.dim)}>{row.nbits || "–"}</td>)}
+      {columns.version && (same(row.version, base?.version) ? blank : <td className={`${s.mono} ${s.dim}`}>{row.version}</td>)}
+      {columns.nbits && (same(row.nbits, base?.nbits) ? blank : <td className={`${s.mono} ${s.dim}`}>{row.nbits || "–"}</td>)}
       {columns.ntime && (same(row.ntime, base?.ntime) ? blank : (
         <td className={`${s.mono} ${s.dim}`} title={row.ntime ? new Date(parseInt(row.ntime, 16) * 1000).toISOString() : undefined}>{row.ntime || "–"}</td>
       ))}
       {columns.mergeMining && (same(row.mergeMining, base?.mergeMining) ? blank : (
-        <td className={cx("mergeMining")} title={row.mergeMining || "No merge-mining commitments"}>{row.mergeMining || <span className={s.dim}>–</span>}</td>
+        <td title={row.mergeMining || "No merge-mining commitments"}>{row.mergeMining || <span className={s.dim}>–</span>}</td>
       ))}
       {columns.mergeMiningChange && (same(row.mergeMiningChange, base?.mergeMiningChange) ? blank : (
         <td

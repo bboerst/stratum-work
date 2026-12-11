@@ -12,10 +12,11 @@ import {
   type ForkEpisode, type ForkGroup, type ParentRole, type Run,
 } from "@/lib/forksPage";
 import {
-  useForkLanes, useForkProviders, useForkTemplates, useForksSummary,
+  useBlockCredits, useForkLanes, useForkProviders, useForkTemplates, useForksSummary,
   type ForkLanesData, type ForkTemplate, type ForksRange,
 } from "@/visuals/framework/data";
 import { useElementWidth } from "@/visuals/framework/useElementWidth";
+import { creditText } from "@/lib/creditWords";
 import s from "./LiveTable.module.css";
 import f from "./ForksPage.module.css";
 
@@ -95,6 +96,10 @@ function SidesBlock({ row, v, dm, providers, loading }: {
   row: Row; v: HeightView | null; dm: ReturnType<typeof heightMiners>; providers: string[][] | null; loading: boolean;
 }) {
   const list = useMemo(() => (v ? sides(v.runs, v.lanes.parents, providers) : []), [v, providers]);
+  // which template provider's template became the active chain's block (its own transaction set; the Block page's credit)
+  const creditHeights = useMemo(() => (row.kind === "other_chain" ? [] : [row.heights[0] - 1]), [row]);
+  const { credits } = useBlockCredits(creditHeights);
+  const credit = credits.get(row.heights[0] - 1);
   const race = dm.stale.length > 0;
   const h = row.heights[0];
   const minerOf = (hash: string) => (dm.active?.hash === hash ? dm.active.miner : dm.stale.find(x => x.hash === hash)?.miner) ?? null;
@@ -119,6 +124,15 @@ function SidesBlock({ row, v, dm, providers, loading }: {
               <span className={f.sideLabel}>{label(sd)}</span>
               {miner && <b>{miner}</b>}
               {(sd.role === "canonical" || sd.role === "stale") && !miner && <span className={f.dimText}>unidentified pool</span>}
+              {sd.role === "canonical" && (() => {
+                const c = credit && credit.hash === sd.hash ? creditText(credit) : null;
+                return <span className={f.built} title={c?.title ?? "Not read yet"}>built from <b>{c?.text ?? "…"}</b></span>;
+              })()}
+              {sd.role === "stale" && (
+                <span className={f.built} title="A stale block's transactions aren't stored, so the template it was built from can't be matched yet (issue #463).">
+                  built from <span className={f.dimText}>not checked</span>
+                </span>
+              )}
             </span>
             <span className={f.sideCount} title={`${sd.pools.join(", ")}${groups ? `\n\nSame template provider (identical transaction sets this epoch, modelled):\n${groups}` : ""}${sd.unknown.length ? `\n\nNo provider known: ${sd.unknown.join(", ")}` : ""}`}>
               <b>{fmt(sd.pools.length)}</b> {sd.pools.length === 1 ? "pool" : "pools"}

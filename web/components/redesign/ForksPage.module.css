@@ -484,3 +484,17 @@
   color: var(--sw-dim);
   font-size: var(--text-sw-label);
 }
+.built {
+  color: var(--sw-muted);
+  font-size: var(--text-sw-meta);
+  cursor: help;
+}
+.built b {
+  color: var(--sw-text-2);
+  font-weight: 500;
+}
+.built::before {
+  content: "·";
+  margin-right: 8px;
+  color: var(--sw-dim);
+}

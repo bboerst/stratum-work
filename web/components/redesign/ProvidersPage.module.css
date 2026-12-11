@@ -11,9 +11,6 @@
   --pv-unplaced: #c4c4c4;
 }
 
-.wrap {
-  white-space: normal;
-}
 .pad {
   padding-left: 18px;
   padding-right: 18px;
@@ -26,22 +23,6 @@
   padding: 0 18px;
 }
 
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin: 0 18px 8px;
-  padding: 0;
-  list-style: none;
-  color: var(--sw-text-2);
-  font-size: var(--text-sw-meta);
-}
-.legend li {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
 .swatch {
   flex: none;
 }
@@ -196,13 +177,6 @@
   overflow-wrap: anywhere;
 }
 
-.notes {
-  margin: 0;
-  padding: 0 4px 0 20px;
-  color: var(--sw-muted);
-  font-size: var(--text-sw-label);
-  line-height: 1.6;
-}
 
 @media (max-width: 900px) {
   .row {

@@ -134,7 +134,7 @@ function EpochChart({ eps, legend, selected, onPick }: { eps: Epoch[]; legend: L
   };
 
   const readout = (() => {
-    if (!hover) return "Hover or tap a column for its blocks; pick one to list its providers below.";
+    if (!hover) return "\u00a0";
     const { col, c } = eps[hover.i];
     const head = `Epoch ${epochNo(col)} · ${epochHeights(col)}${col.complete ? "" : ` (${fmt(col.blocks)} of 2,016)`} · ${needText(c)} for 50% (inferred)`;
     if (!hover.seg) return head;
@@ -243,14 +243,14 @@ function Row({ r }: { r: ProviderRow }) {
       ) : r.kind === "miner" ? (
         <div role="cell" className={p.wide}>
           <details>
-            <summary>the miner chose the transactions{r.via.length ? ` · mined through ${r.via.join(", ")}` : ""}</summary>
-            <p>Template creators, by blocks: {r.creators || "none named"}</p>
+            <summary>{r.via.length ? `mined through ${r.via.join(", ")}` : "template creators"}</summary>
+            <p>{r.creators || "none named"}</p>
           </details>
         </div>
       ) : r.kind === "uncollected" ? (
-        <div role="cell" className={p.wide} title={UNCOLLECTED_HINT}>templates not collected · its template provider is unknown</div>
+        <div role="cell" className={p.wide} title={UNCOLLECTED_HINT}>templates not collected</div>
       ) : (
-        <div role="cell" className={p.wide}>{OTHER_TEXT[r.name] ?? ""}{r.others ? `: ${r.others}` : ""}</div>
+        <div role="cell" className={p.wide} title={OTHER_TEXT[r.name]}>{r.others ?? ""}</div>
       )}
     </div>
   );
@@ -272,14 +272,10 @@ function EpochDetail({ ep, eps, colours, isLastFull, onPick }: {
       <div className={p.dhead}>
         <span className={p.steps}>{step(eps[i - 1], "The epoch before", ChevronLeft)}{step(eps[i + 1], "The next epoch", ChevronRight)}</span>
         <h2 title={epochDates(col.title)}>Epoch {epochNo(col)} · {epochHeights(col)}</h2>
-        <span className={`${s.sub} ${p.wrap}`}>
-          {col.complete ? (isLastFull ? "last full epoch" : "") : `${fmt(col.blocks)} of 2,016 blocks`}
-        </span>
+        {isLastFull && <span className={s.sub}>last full epoch</span>}
       </div>
       <p className={p.summary}>
-        {plural(d.providers, "template provider")} with blocks · {plural(d.feeds, "feed")} ·{" "}
-        {d.shared === 0 ? "none serves more than one feed" : `${fmt(d.shared)} ${d.shared === 1 ? "serves" : "serve"} more than one feed`} ·{" "}
-        <b title={rangeNote(c)}>{needText(c)}</b> for 50%{c.k !== null ? ` (${pct(c.top, c.tot)})` : ""}{" "}·{" "}
+        <b title={`${rangeNote(c)} Inferred: blocks count for the provider whose feeds' templates pay the block's pool.`}>{needText(c)}</b> for 50%{c.k !== null ? ` (${pct(c.top, c.tot)})` : ""}{" "}·{" "}
         <span title="Blocks whose template provider we can't see: pools none of our feeds pay, and unidentified pools.">
           can&apos;t place {pct(c.notCollected + c.unidentified, c.tot)}
         </span>
@@ -320,12 +316,9 @@ export default function ProvidersPage({ first = null }: { first?: number | null 
   const header = (
     <header className={f.head}>
       <div>
-        <h1>Template providers{cols.length > 0 && <span className={f.count}>{plural(cols.length, "epoch")}</span>}</h1>
+        <h1>Template providers</h1>
         <div className={f.meta}>
-          <span>Block share per template provider, by difficulty epoch</span>
-          {data?.from_height != null && data.tip_height != null && <span>all counted history · {fmt(data.from_height)}–{fmt(data.tip_height)}</span>}
-          <span title={PROVIDER_HINT}>inferred from identical transaction sets</span>
-          <a href={METHODOLOGY} target="_blank" rel="noreferrer">methodology</a>
+          <a href={METHODOLOGY} target="_blank" rel="noreferrer" title={PROVIDER_HINT}>methodology</a>
         </div>
       </div>
     </header>
@@ -339,27 +332,12 @@ export default function ProvidersPage({ first = null }: { first?: number | null 
   else body = (
     <>
       <section className={`${s.card} ${p.chartCard}`} aria-label="Block share by epoch">
-        <div className={s.chead}>
-          <div className={s.title}><h2>Block share by epoch</h2><span className={`${s.sub} ${p.wrap}`}>one column per 2,016 blocks · number = providers needed for 50%</span></div>
-        </div>
-        <ul className={p.legend}>
-          {legend.map(l => <li key={l.key}><Swatch kind={l.kind} colour={l.colour} />{l.name}</li>)}
-          <li><svg width={16} height={6} aria-hidden><line x1={0} x2={16} y1={3} y2={3} stroke="var(--sw-warn)" strokeWidth={1.5} strokeDasharray="3 2" /></svg>50%</li>
-        </ul>
         <div className={p.chartBox}>
           <EpochChart eps={eps} legend={legend} selected={shown.col.first} onPick={setPicked} />
         </div>
         {note && <p className={`${f.fact} ${p.pad}`}>{note}</p>}
       </section>
       <EpochDetail ep={shown} eps={eps} colours={colours} isLastFull={shown.col === lastFull} onPick={setPicked} />
-      <ul className={p.notes}>
-        <li>Modelled, per epoch: feeds share a template provider when at least 80% of the smaller one&apos;s transaction sets are identical. Why they match isn&apos;t shown.</li>
-        <li>A provider&apos;s name is a label: the pool with the most blocks among those its templates pay. It doesn&apos;t say who runs it.</li>
-        <li>Blocks count for the provider whose feeds&apos; templates pay the block&apos;s pool, not by the block&apos;s own transactions, so the count for 50% is inferred. A range (2–3) is what the blocks we can&apos;t place could make it.</li>
-        <li>A feed alone under a provider shares it with no other feed we collect. A feed we don&apos;t collect could.</li>
-        <li>An outlined band is a pool whose templates we didn&apos;t collect that epoch: its provider is unknown. A provider with no block in the epoch isn&apos;t listed.</li>
-        {data.from_height !== null && <li>Transaction sets are counted from block {fmt(data.from_height)}.</li>}
-      </ul>
     </>
   );
 

@@ -218,7 +218,7 @@ class BranchTests(unittest.TestCase):
             if method == "getblock":
                 raise Exception("Connection reset by peer")
             return node(method, *a)
-        with self.assertRaises(Exception):
+        with self.assertRaisesRegex(Exception, "Connection reset by peer"):
             tracker(broken, store).poll()
         self.assertEqual(store.stale, {})                       # nothing half-recorded; retried next poll
 

@@ -19,8 +19,6 @@ mechanical conventions: run the component's tests before a PR. What they can't c
 - **Not every template is a Bitcoin template.** Some pools mine other chains on the same endpoints, so a template's
   height can be far from Bitcoin's. Take the tip from `blocks`, never `max(height)` of templates; judge the chain at
   read time by parent (`bitcoin_parents`) ([design](docs/design/one-templates-table.md)).
-- **`templates` is a large append-only hypertable on `received_at`.** Every height read also bounds `received_at`:
-  pass `height_window()`'s result as parameters so TimescaleDB can skip chunks.
 - **Several connections per pool:** one raw row per collector is not one template; count through
   `templates_dedup()` (exact-match only).
 - Templates for height `h` are the work for the block *after* tip `h-1`.

@@ -1,0 +1,29 @@
+# One check to require before merging: `ci` waits for every other check run on the pull request's head commit and
+# fails if any of them failed, was cancelled or timed out. The other workflows keep their path filters (a workflow
+# that doesn't apply simply has no check run), so branch protection needs only this one name.
+# After re-running a failed workflow, re-run this one too.
+name: ci
+
+on:
+  pull_request:
+
+permissions:
+  checks: read
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Wait for the other checks on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: .github/ci-gate.sh

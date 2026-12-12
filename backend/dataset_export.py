@@ -40,7 +40,7 @@ import os
 import pathlib
 import sys
 import time
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 LOG = logging.getLogger("dataset_export")
 

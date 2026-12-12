@@ -1,0 +1,8 @@
+# Lint for bugs, not style: pyflakes (undefined names, unused imports/variables), syntax errors, and bugbear's
+# likely-bug rules. CI runs `ruff check` (tests.yml); `ruff check --fix` applies the safe fixes.
+target-version = "py313"
+
+[lint]
+select = ["F", "E9", "B"]
+# zip(strict=True) changes runtime behaviour (raises on a length mismatch); adopt it deliberately, not by lint.
+ignore = ["B905"]

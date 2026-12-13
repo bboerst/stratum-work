@@ -34,26 +34,30 @@ def _varint(b: bytes, i: int) -> Tuple[int, int]:
 
 def strip_witness(raw: bytes) -> bytes:
     """The non-witness serialization of a transaction (the bytes its txid hashes; what Stratum's coinbase1 + extranonce
-    + coinbase2 make up). A transaction without the segwit marker is returned unchanged."""
+    + coinbase2 make up). A transaction without the segwit marker is returned unchanged; ValueError if the bytes after
+    the marker aren't exactly one transaction."""
     if len(raw) < 6 or raw[4:6] != b"\x00\x01":
         return raw
     i = 6
-    n_in, i = _varint(raw, i)
-    for _ in range(n_in):
-        i += 36                       # prevout
-        l, i = _varint(raw, i)
-        i += l + 4                    # scriptSig, sequence
-    n_out, i = _varint(raw, i)
-    for _ in range(n_out):
-        i += 8                        # value
-        l, i = _varint(raw, i)
-        i += l                        # scriptPubKey
-    io_end = i
-    for _ in range(n_in):             # witness stacks
-        items, i = _varint(raw, i)
-        for _ in range(items):
+    try:
+        n_in, i = _varint(raw, i)
+        for _ in range(n_in):
+            i += 36                   # prevout
             l, i = _varint(raw, i)
-            i += l
+            i += l + 4                # scriptSig, sequence
+        n_out, i = _varint(raw, i)
+        for _ in range(n_out):
+            i += 8                    # value
+            l, i = _varint(raw, i)
+            i += l                    # scriptPubKey
+        io_end = i
+        for _ in range(n_in):         # witness stacks
+            items, i = _varint(raw, i)
+            for _ in range(items):
+                l, i = _varint(raw, i)
+                i += l
+    except IndexError as e:           # ran past the end
+        raise ValueError("unexpected transaction layout") from e
     if i + 4 != len(raw):
         raise ValueError("unexpected transaction layout")
     return raw[:4] + raw[6:io_end] + raw[i:i + 4]

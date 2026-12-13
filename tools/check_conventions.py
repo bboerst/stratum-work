@@ -7,12 +7,26 @@
   settings-doc      Every environment variable the code reads is documented: named in .env.example,
                     docker-compose.yml or a Markdown file (CLAUDE.md "Defaults preserve existing behavior").
                     SETTINGS_BASELINE lists the ones that predate this check; it may only shrink.
+  migrations        Every db/migrations file is named <14 digits>_<name>.sql and has one `-- migrate:up` followed by
+                    one `-- migrate:down`, each with at least one statement (a working rollback); nothing is granted
+                    to PUBLIC (services connect as their least-privilege role).
+  pinned            Workflow actions are pinned to a commit SHA, and workflow container images and Dockerfile base
+                    images to a digest (@sha256:), so a moved tag can't change what CI runs or what ships.
+  machine-values    No machine-specific addresses in the repository: no IPv4 address outside loopback, 0.0.0.0 and
+                    the documentation ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24; private ranges are
+                    fine in tests; CIDR ranges are fine anywhere), and no Tailscale (*.ts.net) host names.
+                    Opt out for one line with `ip-ok: <reason>`.
+  tls-verify        Application code never turns off TLS certificate verification (verify=False, CERT_NONE,
+                    InsecureSkipVerify, rejectUnauthorized: false, ...). A deliberate exception (a user-chosen mode
+                    with that meaning) says why on the same line with `tls-ok: <reason>`.
 
 Usage: python3 tools/check_conventions.py [repo root]. Exits 1 and prints file:line for each finding.
 """
 from __future__ import annotations
 
+import ipaddress
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -111,12 +125,159 @@ def check_settings_doc(root: Path, files: list[Path]) -> list[str]:
     return out
 
 
+MIGRATION_NAME = re.compile(r"^\d{14}_[a-z0-9_]+\.sql$")
+MIGRATE_MARKER = re.compile(r"^-- migrate:(up|down)\b", re.MULTILINE)
+GRANT_PUBLIC = re.compile(r"\bGRANT\b[^;]*?\bTO\s+(?:[\w\"]+\s*,\s*)*PUBLIC\b", re.IGNORECASE)
+
+
+def sql_statements(section: str) -> bool:
+    """True if the section holds anything besides blank lines and -- comments."""
+    return any(line.strip() and not line.strip().startswith("--") for line in section.splitlines())
+
+
+def check_migrations(root: Path) -> list[str]:
+    out = []
+    for p in sorted((root / "db" / "migrations").glob("*")):
+        rel = p.relative_to(root)
+        if not MIGRATION_NAME.match(p.name):
+            out.append(f"{rel}:1: migrations: name a migration <YYYYMMDDhhmmss>_<snake_case>.sql (dbmate runs .sql only)")
+            continue
+        text = p.read_text(errors="ignore")
+        markers = list(MIGRATE_MARKER.finditer(text))
+        if [m.group(1) for m in markers] != ["up", "down"]:
+            out.append(f"{rel}:1: migrations: needs exactly one `-- migrate:up` followed by one `-- migrate:down`")
+            continue
+        up, down = text[markers[0].end():markers[1].start()], text[markers[1].end():]
+        if not sql_statements(up):
+            out.append(f"{rel}:{line_of(text, markers[0].start())}: migrations: `-- migrate:up` has no statement")
+        if not sql_statements(down):
+            out.append(f"{rel}:{line_of(text, markers[1].start())}: migrations: `-- migrate:down` is empty; write the "
+                       "statements that undo the up section (db/test-migrations.sh runs up, down, up)")
+        for m in GRANT_PUBLIC.finditer(text):
+            out.append(f"{rel}:{line_of(text, m.start())}: migrations: grants to PUBLIC; grant to the service's role "
+                       "(stratum_web, stratum_backend, ...) instead")
+    return out
+
+
+USES = re.compile(r"^\s*(?:-\s+)?uses:\s*[\"']?([^\s\"'#]+)", re.MULTILINE)
+IMAGE = re.compile(r"^\s*(?:-\s+)?image:\s*[\"']?([^\s\"'#]+)", re.MULTILINE)
+FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.MULTILINE | re.IGNORECASE)
+DIGEST = re.compile(r"@sha256:[0-9a-f]{64}\b")
+
+
+def check_pinned(root: Path) -> list[str]:
+    out = []
+    gh = root / ".github"
+    workflows = sorted(gh.glob("workflows/*.y*ml")) + sorted(gh.glob("actions/**/action.y*ml")) if gh.is_dir() else []
+    for p in workflows:
+        rel, text = p.relative_to(root), p.read_text(errors="ignore")
+        for m in USES.finditer(text):
+            ref = m.group(1)
+            if ref.startswith("./") or (ref.startswith("docker://") and DIGEST.search(ref)):
+                continue
+            if not re.search(r"@[0-9a-f]{40}$", ref):
+                out.append(f"{rel}:{line_of(text, m.start(1))}: pinned: `{ref}` isn't pinned to a commit; use "
+                           "<action>@<40-hex sha> # <tag>")
+        for m in IMAGE.finditer(text):
+            ref = m.group(1)
+            if "${{" not in ref and not DIGEST.search(ref):
+                out.append(f"{rel}:{line_of(text, m.start(1))}: pinned: image `{ref}` has no digest; use "
+                           "<image>:<tag>@sha256:<digest>")
+    for p in sorted(root.rglob("Dockerfile*")):
+        rel = p.relative_to(root)
+        if {"node_modules", ".next", ".git"}.intersection(rel.parts) or not p.is_file():
+            continue
+        text, stages = p.read_text(errors="ignore"), set()
+        for m in FROM.finditer(text):
+            ref = m.group(1)
+            if ref.lower() != "scratch" and ref.lower() not in stages and not DIGEST.search(ref):
+                out.append(f"{rel}:{line_of(text, m.start(1))}: pinned: base image `{ref}` has no digest; use "
+                           "<image>:<tag>@sha256:<digest>")
+            if m.group(2):
+                stages.add(m.group(2).lower())
+    return out
+
+
+TEST_NAME = re.compile(r"(_test\.go|\.test\.tsx?|\.spec\.tsx?)$|^test_.*\.py$")
+TEST_DIRS = {"tests", "__tests__", "testdata"}
+TEXT_SKIP_DIRS = {"node_modules", ".next", ".git"}
+IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?![\w.]|/\d)")
+TS_NET = re.compile(r"\b[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.ts\.net\b")
+IP_ALWAYS_OK = [ipaddress.ip_network(n) for n in
+                ("127.0.0.0/8", "0.0.0.0/32", "255.255.255.255/32",
+                 "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]   # loopback, any, RFC 5737 documentation
+IP_TEST_OK = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+
+
+def tracked_files(root: Path) -> list[Path]:
+    """The files git tracks (local clones hold gitignored .env files with real values); every file when git or the
+    .git directory isn't there, as in CI's checkout."""
+    try:
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True, timeout=30)
+        return [root / n for n in out.stdout.decode().split("\0") if n]
+    except (OSError, subprocess.SubprocessError):
+        return [p for p in sorted(root.rglob("*"))
+                if p.is_file() and not TEXT_SKIP_DIRS.intersection(p.relative_to(root).parts)]
+
+
+def is_test(rel: Path) -> bool:
+    return bool(TEST_NAME.search(rel.name)) or bool(TEST_DIRS.intersection(rel.parts[:-1]))
+
+
+def check_machine_values(root: Path) -> list[str]:
+    out = []
+    for p in tracked_files(root):
+        if not p.is_file():
+            continue
+        data = p.read_bytes()
+        if b"\0" in data[:8192]:
+            continue   # binary
+        rel, text = p.relative_to(root), data.decode(errors="ignore")
+        allowed = IP_ALWAYS_OK + (IP_TEST_OK if is_test(rel) else [])
+        for i, line in enumerate(text.splitlines(), 1):
+            if "ip-ok:" in line:
+                continue
+            for m in IPV4.finditer(line):
+                try:
+                    ip = ipaddress.ip_address(m.group(1))
+                except ValueError:
+                    continue   # not an address (an octet above 255): a version string or similar
+                if not any(ip in n for n in allowed):
+                    out.append(f"{rel}:{i}: machine-values: {ip} is a machine-specific address; use a documentation "
+                               "address (192.0.2.x, 198.51.100.x, 203.0.113.x) or a placeholder")
+            for m in TS_NET.finditer(line):
+                out.append(f"{rel}:{i}: machine-values: `{m.group(0)}` is a tailnet host name; keep it out of the "
+                           "repository")
+    return out
+
+
+TLS_OFF = re.compile(r"verify\s*=\s*False|\bCERT_NONE\b|check_hostname\s*=\s*False|_create_unverified_context"
+                     r"|InsecureSkipVerify\s*:\s*true|rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED")
+
+
+def check_tls_verify(path: Path, text: str) -> list[str]:
+    out = []
+    for i, line in enumerate(text.splitlines(), 1):
+        if COMMENT_LINE.match(line) or "tls-ok:" in line:
+            continue
+        for m in TLS_OFF.finditer(line):
+            out.append(f"{path}:{i}: tls-verify: `{m.group(0)}` turns off certificate verification; verify against a "
+                       "CA file instead (e.g. BITCOIN_RPC_CA_FILE), or say why with `tls-ok: <reason>`")
+    return out
+
+
 def run(root: Path) -> list[str]:
     files = list(code_files(root))
     findings = []
     for p in files:
-        findings += check_templates_window(p.relative_to(root), p.read_text(errors="ignore"))
+        text = p.read_text(errors="ignore")
+        findings += check_templates_window(p.relative_to(root), text)
+        if p.resolve() != Path(__file__).resolve():   # this file names the patterns it looks for
+            findings += check_tls_verify(p.relative_to(root), text)
     findings += check_settings_doc(root, files)
+    findings += check_migrations(root)
+    findings += check_pinned(root)
+    findings += check_machine_values(root)
     return findings
 
 

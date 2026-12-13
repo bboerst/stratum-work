@@ -5,21 +5,6 @@ import { useRouter } from 'next/navigation';
 import { useVisualization } from './VisualizationContext';
 import RealtimeChart from './RealtimeChart';
 
-// Improved throttle helper function with correct typing and better performance
-function createThrottle<T extends (e: MouseEvent) => void>(
-  func: T,
-  limit: number
-): T {
-  let lastCall = 0;
-  return ((e: MouseEvent) => {
-    const now = performance.now();
-    if (now - lastCall >= limit) {
-      lastCall = now;
-      func(e);
-    }
-  }) as T;
-}
-
 interface VisualizationPanelProps {
   paused?: boolean;
   filterBlockHeight?: number;
@@ -43,20 +28,25 @@ export default function VisualizationPanel({
   type InterestingItem = { height: number; block_hash: string; analysis?: { flags?: AnalysisFlag[] } | undefined; mining_pool?: { name?: string } };
   const [interesting, setInteresting] = useState<InterestingItem[]>([]);
   const router = useRouter();
-  const [loadingInteresting, setLoadingInteresting] = useState(false);
+  // Starts true: the findings fetch begins on mount, so the first paint says "Loading…", not "No findings".
+  const [loadingInteresting, setLoadingInteresting] = useState(true);
   
   const panelRef = useRef<HTMLDivElement>(null);
   const resizeHandleRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
   const startXRef = useRef(0);
   const startWidthRef = useRef(0);
+  const lastMoveRef = useRef(0);
 
   // Check if we're in historical mode (viewing a specific historical block)
   const isHistoricalBlock = filterBlockHeight !== undefined && filterBlockHeight !== -1;
   const realtimeFilterBlockHeight = filterBlockHeight === -1 ? undefined : filterBlockHeight;
 
-  // Throttled resize handler to improve performance
-  const handleThrottledMouseMove = useCallback((e: MouseEvent) => {
+  // Resize handler, throttled to ~60fps (the clock lives in a ref, so it survives re-renders)
+  const throttledMouseMove = useCallback((e: MouseEvent) => {
+    const now = performance.now();
+    if (now - lastMoveRef.current < 16) return;
+    lastMoveRef.current = now;
     if (isDraggingRef.current) {
       // Invert the delta since we're resizing from the left side now
       const delta = startXRef.current - e.clientX;
@@ -68,13 +58,9 @@ export default function VisualizationPanel({
       setWidth(newWidth);
     }
   }, []);
-  
-  // Apply throttling outside of useCallback to avoid dependency issues
-  const throttledMouseMove = createThrottle(handleThrottledMouseMove, 16); // Approximately 60fps
 
   useEffect(() => {
-    // Fetch interesting blocks list (server rendered API)
-    setLoadingInteresting(true);
+    // Fetch interesting blocks list (server rendered API); loadingInteresting starts true
     fetch('/api/analysis-data?interesting=true', { cache: 'no-store' })
       .then(r => r.json())
       .then(d => {

@@ -48,13 +48,13 @@ const eslintConfig = defineConfig([
   ...nextCoreWebVitals,
   ...nextTypescript,
   {
-    // New compiler-powered rules introduced by eslint-plugin-react-hooks v7
-    // (via eslint-config-next 16) flag pre-existing patterns in this codebase.
-    // Keep them visible as warnings instead of errors for now.
+    // The react-hooks v7 compiler rules (set-state-in-effect, purity, refs) are errors. Violations that predate
+    // them are listed in eslint-suppressions.json, a baseline that can only shrink: a new violation fails lint,
+    // and a fixed one fails until it is pruned (npx eslint app components lib visuals --prune-suppressions).
     rules: {
-      "react-hooks/set-state-in-effect": "warn",
-      "react-hooks/purity": "warn",
-      "react-hooks/refs": "warn",
+      "react-hooks/set-state-in-effect": "error",
+      "react-hooks/purity": "error",
+      "react-hooks/refs": "error",
       "no-restricted-syntax": ["error", glossaryCopy],
     },
   },

@@ -280,10 +280,13 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
     };
   }, [allConnections, historicalDataEnabled, buffer, connectionRows, onPrefillConnections, publishBuffer]);
 
-  // Auto-resume (unpause) on page navigation
-  useEffect(() => {
+  // Auto-resume (unpause) on page navigation: reset while rendering the new route (React's "adjust state when a
+  // prop changes" pattern), so no frame of the new page renders paused
+  const [pausePathname, setPausePathname] = useState(pathname);
+  if (pathname !== pausePathname) {
+    setPausePathname(pathname);
     setPaused(false);
-  }, [pathname]); // Resets pause state whenever route changes
+  }
   useEffect(() => {
     pausedRef.current = paused;
   }, [paused]);

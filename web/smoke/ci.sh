@@ -41,10 +41,9 @@ web() {
     -e NEXT_TELEMETRY_DISABLED=1 -e OWNER="$(id -u):$(id -g)" "$NODE_IMAGE" bash -ec "$1"
 }
 
-echo "::group::dependencies, Chromium, build"
+echo "::group::dependencies, build"
 web 'trap "chown -R $OWNER node_modules .next 2>/dev/null || true" EXIT
      npm ci --no-audit --no-fund
-     npx playwright install --with-deps --only-shell chromium >/dev/null
      npm run build'
 echo "::endgroup::"
 
@@ -54,7 +53,7 @@ docker exec "$ID-pg" psql -U stratum -d stratum -qc 'CREATE DATABASE empty'
 for db in stratum empty; do
   docker run --rm --network "$ID" -v "$REPO/db:/db:ro" -e DATABASE_URL="postgres://stratum:stratum@pg:5432/$db?sslmode=disable" \
     -e DBMATE_NO_DUMP_SCHEMA=true "$DBMATE_IMAGE" --wait up >/dev/null
-  docker exec -i "$ID-pg" psql -U stratum -d "$db" -v ON_ERROR_STOP=1 -q < db/dev-users.sql
+  docker exec -i -e PGOPTIONS=-cclient_min_messages=warning "$ID-pg" psql -U stratum -d "$db" -v ON_ERROR_STOP=1 -q < db/dev-users.sql
 done
 # Seeded last, just before the servers start: the seed is anchored to the time it is generated.
 web 'npx tsx smoke/seed.ts > /out/seed.sql'
@@ -68,6 +67,9 @@ echo "::endgroup::"
 
 # Three servers from the one build; each crawl's result in $OUT/smoke-<name>.json, its server's log beside it.
 web 'trap "chown -R $OWNER /out .next 2>/dev/null || true" EXIT
+     echo "::group::Chromium (this container: its system packages too)"
+     npx playwright install --with-deps --only-shell chromium >/dev/null
+     echo "::endgroup::"
      start() { (PORT=$1; shift; env "$@" npx next start -p "$PORT" -H 127.0.0.1 > "/out/server-$NAME.log" 2>&1 &); }
      NAME=seeded start 3000
      NAME=redesign start 3001 ENABLE_REDESIGN=true

@@ -428,13 +428,14 @@ increase(stratum_backend_reconcile_blocks_saved_total[1d]) > 0
 (cd collector-go && go test ./...)      # collector
 (cd mempool-recorder && go test ./...)  # mempool recorder
 (cd backend && ruff check .)            # backend lint: likely bugs, not style (backend/ruff.toml)
+(cd collector-go && go test -run '^$' -fuzz '^FuzzSession$' -fuzztime 5m .)   # fuzz one target for longer (list: go test -list '^Fuzz' .)
 python3 tools/check_conventions.py      # repository conventions (below)
 ```
-Python tests need the component's `requirements.txt` plus `pytest`; Go tests need Go (or the `golang` image). Some tests use a real Postgres when `PG_TEST_*` is set and skip otherwise (see `.github/workflows/db.yml` for the setup). With nothing installed locally, run them in the compose containers:
+Python tests need the component's `requirements.txt` plus `requirements-test.txt` (pytest, Hypothesis); Go tests need Go (or the `golang` image). Some tests use a real Postgres when `PG_TEST_*` is set and skip otherwise (see `.github/workflows/db.yml` for the setup). With nothing installed locally, run them in the compose containers:
 ```bash
 docker compose exec web npm test
 docker compose run --rm --no-deps -v "$PWD:/repo" -w /repo/backend --entrypoint sh backend \
-  -c "pip install -q pytest && python -m pytest tests"
+  -c "pip install -q -r requirements-test.txt && python -m pytest tests"
 ```
 
 End-to-end scripts (need Docker; everything runs in throwaway containers):
@@ -447,15 +448,18 @@ mempool-recorder/test-e2e.sh           # regtest node + TimescaleDB + recorder i
 ```
 Client performance: `npm run perf` against a running production build ([web/perf/README.md](web/perf/README.md)).
 
+Fuzzing: the code that parses untrusted bytes has fuzz targets. Go native fuzzing in `collector-go/fuzz_ingest_test.go` (a pool's lines through decoding, session state, documents, rows and events; BIP34 height; line framing) and `mempool-recorder/fuzz_test.go` (raw transactions and blocks against an independent serializer, sequence messages); Hypothesis properties in `backend/tests/test_fuzz_parsers.py` (stale-blocks raw blocks, coinbase and witness parsing, output addresses, a pool's split coinbase). A crash found by fuzzing is fixed and its input committed under `testdata/fuzz/<Target>/` as a regression seed, which plain `go test` then runs every time. `FUZZ_EXAMPLES=20000` runs the Hypothesis properties longer.
+
 ### CI (`.github/workflows/`)
 | Workflow | Runs on | Checks |
 |---|---|---|
 | `ci.yml` | Every PR | The one check to require: waits for every other check on the PR's head commit and fails if any failed (re-run it after re-running a failed workflow) |
 | `conventions.yml` | Every PR, `main` | `tools/check_conventions.py`: every SELECT from `templates` bounds `received_at` (opt out per statement with `unbounded-ok: <reason>`), every environment variable the code reads is documented in `.env.example`, `docker-compose.yml` or a README |
 | `images.yml` | PRs, `main`, releases | Builds multi-arch images (amd64 + arm64) of changed components; PRs push nothing, `main` pushes `bboerst/stratum-work-<component>:sha-<7>` and `:main`, releases push every component as `:<tag>` and `:latest` |
-| `tests.yml` | Changes to `web/`, `collector-go/`, `backend/` | Web vitest, tsc and eslint; collector-go gofmt, vet and tests; backend ruff and pytest (Postgres-backed tests skip there; `db.yml` runs them, failing on any skip) |
+| `tests.yml` | Changes to `web/`, `collector-go/`, `backend/` | Web vitest, tsc and eslint; collector-go gofmt, vet, tests and each fuzz target for 20 s (passes when no crash is found); backend ruff and pytest, Hypothesis properties included (derandomized; Postgres-backed tests skip there; `db.yml` runs them, failing on any skip) |
 | `db.yml` | Changes to `db/`, `postgres/`, `collector-go/`, the backend's storage code | Migrations on the local and the production image, collector-go's sink and the backend store against a migrated database (as their roles), stale blocks e2e, active-chain reconciliation e2e, historical gap fill e2e |
-| `mempool-recorder.yml` | Changes to `mempool-recorder/` or migrations | gofmt, go vet, go test, e2e |
+| `mempool-recorder.yml` | Changes to `mempool-recorder/` or migrations | gofmt, go vet, go test, each fuzz target for 20 s, e2e |
+| `fuzz-nightly.yml` | Nightly, manual | Each Go fuzz target for 5 minutes and the Hypothesis properties with 50,000 examples; a crash fails the run (Actions only, Go crashers as an artifact) |
 | `perf.yml` | PRs touching `web/` | Measures the PR against its base with `web/perf` and posts the table as a PR comment |
 
 

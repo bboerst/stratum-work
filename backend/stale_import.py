@@ -172,7 +172,7 @@ def parse_block(raw: bytes) -> Dict[str, Any]:
         raise ValueError("too short for a block")
     try:
         n_tx, i = _varint(raw, 80)
-        txs, stripped = [], 0
+        txs = []
         for _ in range(n_tx):
             end = _tx_end(raw, i)
             txs.append(raw[i:end])
@@ -180,8 +180,8 @@ def parse_block(raw: bytes) -> Dict[str, Any]:
         if i != len(raw) or n_tx == 0:
             raise ValueError("bytes left over after the transactions" if n_tx else "no transactions")
         nowit = [strip_witness(t) for t in txs]
-    except IndexError:
-        raise ValueError("truncated block")
+    except IndexError as e:
+        raise ValueError("truncated block") from e
     base = i - sum(len(t) for t in txs) + sum(len(t) for t in nowit)   # header + count + stripped transactions
     return {"header": raw[:80], "txs": txs, "txids": [dsha256(t) for t in nowit], "coinbase": nowit[0],
             "size": len(raw), "weight": 3 * base + len(raw)}
@@ -271,8 +271,8 @@ def full_block_fields(raw: bytes, header: bytes, merkle_root: str,
         raise ValueError("the transactions don't fold to the header's merkle root")
     try:
         script_sig, outs = parse_coinbase(blk["coinbase"])
-    except IndexError:
-        raise ValueError("truncated coinbase")
+    except IndexError as e:
+        raise ValueError("truncated coinbase") from e
     outputs = [{"value_sat": v, "script_pubkey": spk.hex(), "address": script_address(spk)} for v, spk in outs]
     # addresses by the value paid to them, highest first (bitcoin_utils.extract_coinbase_data's order)
     paid: Dict[str, int] = {}

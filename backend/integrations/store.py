@@ -15,7 +15,7 @@ import logging
 import os
 import threading
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 logger = logging.getLogger("backend.store")
 
@@ -653,7 +653,7 @@ class PostgresStore:
             if not batch:
                 break
             done |= set(batch)
-            rows = self._run(lambda c: c.execute(self._RESOLVER_PARENTS, dict(
+            rows = self._run(lambda c, batch=batch: c.execute(self._RESOLVER_PARENTS, dict(
                 txids=[k[0] for k in batch], fss=[k[1] for k in batch], fs_lo=min(k[1] for k in batch),
                 fs_hi=max(k[1] for k in batch), t_lo=t_lo, fs_min=t_lo - self.MEMPOOL_MAX_AGE, parents=parents),
                 prepare=False, binary=True).fetchall())

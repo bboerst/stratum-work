@@ -107,7 +107,7 @@ class HistoricalGapFiller:
                 stats["failed"] += 1
                 self.log.error("Gap fill: getblockhash(%d) failed (retried next run): %s", height, e)
                 continue
-            result = self.on_block_processor(lambda: self._store(height, block_hash))
+            result = self.on_block_processor(lambda height=height, block_hash=block_hash: self._store(height, block_hash))
             if result == "ok":
                 stats["stored"] += 1
                 continue

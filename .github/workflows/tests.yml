@@ -3,7 +3,7 @@
 #   collector-go  gofmt, go vet, go test (the golden test against the frozen Python collector fixture included; the
 #                 Postgres sink test runs in db.yml)
 #   env           every env var the services read is documented in .env.example (scripts/check_env_documented.py)
-#   backend       backend unit tests (pytest; Postgres-backed tests skip without PG_TEST_*, db.yml runs them)
+#   backend       ruff (ruff.toml: likely bugs, not style), backend unit tests (pytest; Postgres-backed tests skip without PG_TEST_*, db.yml runs them)
 # Each job runs in the same pinned image as the component's Dockerfile, so CI matches what ships.
 name: tests
 
@@ -63,5 +63,6 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: pip install -q --no-cache-dir -r requirements.txt pytest
+      - run: pip install -q --no-cache-dir -r requirements.txt pytest ruff==0.14.0
+      - run: ruff check --output-format github .
       - run: python -m pytest -q tests

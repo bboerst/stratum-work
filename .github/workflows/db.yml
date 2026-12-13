@@ -80,6 +80,7 @@ jobs:
           PG_TEST_USER: backend
           PG_TEST_PASSWORD: backend
           PG_TEST_ADMIN_DSN: postgresql://stratum:stratum@localhost/stratum
+          FAIL_ON_SKIP: "1"   # the Postgres tests skip silently without PG_TEST_*; here none may skip
         run: |
           python3 -m pip install -q -r backend/requirements.txt pytest
           cd backend && python3 -m pytest -v tests

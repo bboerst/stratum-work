@@ -4,10 +4,7 @@ import requests
 import os
 import json
 import time
-import threading
 import re
-from datetime import datetime
-import uuid
 
 logger = logging.getLogger("backend")
 

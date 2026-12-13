@@ -287,7 +287,7 @@ def retry_rpc(func, description, *args, attempts=5, initial_delay=2, **kwargs):
                 delay *= 2
             else:
                 logger.error(f"Failed to execute RPC call {description} after {attempts} attempts")
-                raise last_exception
+                raise last_exception from None
     
     # This should never be reached, but just in case
     raise last_exception if last_exception else Exception(f"Failed to execute RPC call {description}")
@@ -697,13 +697,13 @@ def sync_blocks():
                                 continue
                         
                         # Add a delay between batches
-                        logger.info(f"Completed batch of missing blocks, sleeping before next batch")
+                        logger.info("Completed batch of missing blocks, sleeping before next batch")
                         time.sleep(5)
                         
                         # Recreate the connection pool between batches
                         rpc_pool.recreate_pool()
             else:
-                logger.info(f"No missing blocks found between MIN_BLOCK_HEIGHT and lowest processed block")
+                logger.info("No missing blocks found between MIN_BLOCK_HEIGHT and lowest processed block")
         
         logger.info("Block sync completed successfully")
         

@@ -86,7 +86,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(up.parse_duration("12h"), timedelta(hours=12))
         self.assertEqual(up.parse_duration("30m"), timedelta(minutes=30))
         for bad in ("0d", "7", "1w", ""):
-            with self.assertRaises(Exception):
+            with self.assertRaises(up.argparse.ArgumentTypeError):
                 up.parse_duration(bad)
         self.assertEqual(up.parse_time("2026-01-05"), datetime(2026, 1, 5, tzinfo=timezone.utc))
         self.assertEqual(up.parse_time("2026-01-05T12:00Z"), T0)

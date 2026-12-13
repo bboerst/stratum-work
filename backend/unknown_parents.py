@@ -164,8 +164,8 @@ def parse_duration(s: str) -> timedelta:
 def parse_time(s: str) -> datetime:
     try:
         t = datetime.fromisoformat(s.replace("Z", "+00:00"))
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"not an ISO date or time: {s!r}")
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(f"not an ISO date or time: {s!r}") from e
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 

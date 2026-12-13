@@ -1,0 +1,23 @@
+# Repository conventions checked mechanically (tools/check_conventions.py): reads of `templates` bound received_at,
+# every setting the code reads is documented. Runs on every pull request; standard library only, a few seconds.
+name: conventions
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  conventions:
+    runs-on: ubuntu-24.04
+    container:
+      image: python:3.13.18-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checker's own tests
+        run: cd tools && python -m unittest -v test_check_conventions
+      - name: Conventions
+        run: python tools/check_conventions.py

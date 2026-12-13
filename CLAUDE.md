@@ -12,7 +12,8 @@ mechanical conventions: run the component's tests before a PR. What they can't c
 - **Database changes are migrations** in `db/migrations/`; services connect as their least-privilege role
   (`stratum_collector`, `stratum_backend`, `stratum_web`, `stratum_mempool`, `stratum_export`), never as the owner.
 - **Deployment** is elsewhere: CI builds the images; never build or push images by hand.
-- **PRs** say what was broken or missing, what changed, and how it was tested (commands and results).
+- **PRs** say what was broken or missing, what changed, and how it was tested (commands and results), and keep the
+  [template](.github/pull_request_template.md)'s `Fixes an escape from:` line (`gh pr create --body` skips it).
   Squash merges keep contributor credit with `Co-authored-by:` trailers.
 
 ## Data gotchas

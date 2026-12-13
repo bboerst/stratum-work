@@ -806,6 +806,12 @@ its blocks, the feeds it serves and the pools its templates pay. A provider's na
 block in the epoch isn't listed. A template creator whose name is a Bitcoin address is counted but not named: the
 page and the image show no payout address or script.
 
+With the redesign on (`ENABLE_REDESIGN`), the page shows the same columns and rows with two changes. Marks are solid:
+a provider whose templates pay more than one pool is not hatched (the pools it pays are listed in its row), and the
+blocks we can't place are one neutral band. Above each column is the number of template providers needed for 50% of
+that epoch's blocks, with its range, as on Home ([Who would have to cooperate](#who-would-have-to-cooperate)). There is
+no range to choose: all counted history is one read.
+
 **What it does not claim:**
 
 - **Not ownership.** A shared template provider is not shared ownership or control. Feeds may buy templates from the

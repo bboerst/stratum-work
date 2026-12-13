@@ -450,6 +450,12 @@ Client performance: `npm run perf` against a running production build ([web/perf
 
 Fuzzing: the code that parses untrusted bytes has fuzz targets. Go native fuzzing in `collector-go/fuzz_ingest_test.go` (a pool's lines through decoding, session state, documents, rows and events; BIP34 height; line framing) and `mempool-recorder/fuzz_test.go` (raw transactions and blocks against an independent serializer, sequence messages); Hypothesis properties in `backend/tests/test_fuzz_parsers.py` (stale-blocks raw blocks, coinbase and witness parsing, output addresses, a pool's split coinbase). A crash found by fuzzing is fixed and its input committed under `testdata/fuzz/<Target>/` as a regression seed, which plain `go test` then runs every time. `FUZZ_EXAMPLES=20000` runs the Hypothesis properties longer.
 
+Smoke test of the production build (every page in Chromium, every route handler, in-app links), seeded with synthetic data, in throwaway containers ([web/smoke/README.md](web/smoke/README.md)):
+```bash
+web/smoke/ci.sh                                   # build, seed, start, crawl (Docker)
+node web/smoke/run.mjs --base-url <url>           # the crawl alone, against a running site (read-only)
+```
+
 ### CI (`.github/workflows/`)
 | Workflow | Runs on | Checks |
 |---|---|---|
@@ -461,6 +467,7 @@ Fuzzing: the code that parses untrusted bytes has fuzz targets. Go native fuzzin
 | `mempool-recorder.yml` | Changes to `mempool-recorder/` or migrations | gofmt, go vet, go test, each fuzz target for 20 s, e2e |
 | `fuzz-nightly.yml` | Nightly, manual | Each Go fuzz target for 5 minutes and the Hypothesis properties with 50,000 examples; a crash fails the run (Actions only, Go crashers as an artifact) |
 | `perf.yml` | PRs touching `web/` | Measures the PR against its base with `web/perf` and posts the table as a PR comment |
+| `smoke.yml` | Changes to `web/` or `db/` | `web/smoke/ci.sh`: the production build against a seeded and an empty database (and with `ENABLE_REDESIGN`), every page opened in Chromium and every route handler called; fails on 5xx, page, console and hydration errors, broken in-app links |
 
 
 ## Contributing

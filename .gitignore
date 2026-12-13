@@ -6,3 +6,6 @@
 .env
 # Machine-specific compose overrides
 docker-compose.override.yml
+
+# web/smoke/ci.sh results
+/smoke-out/

@@ -258,7 +258,7 @@ type Block struct {
 	Txs  []*Tx // Txs[0] is the coinbase
 }
 
-// ParseBlock parses a serialized block (header + transactions).
+// ParseBlock parses a serialized block (header + transactions); a block without transactions is an error.
 func ParseBlock(b []byte) (*Block, error) {
 	r := &reader{b: b}
 	if err := r.skip(80); err != nil {
@@ -268,6 +268,9 @@ func ParseBlock(b []byte) (*Block, error) {
 	n, err := r.count(60)
 	if err != nil {
 		return nil, fmt.Errorf("transaction count: %w", err)
+	}
+	if n == 0 { // every block has a coinbase, and callers rely on Txs[0] being it
+		return nil, errors.New("no transactions")
 	}
 	blk.Txs = make([]*Tx, 0, n)
 	for i := range n {

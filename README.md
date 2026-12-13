@@ -467,7 +467,7 @@ Issues and pull requests are welcome. The essentials (also in [CLAUDE.md](CLAUDE
 - **Bitcoin RPC over https** is verified with `BITCOIN_RPC_CA_FILE`; never disable verification.
 - **The browser does the processing**: keep client CPU and memory low and check `npm run perf` for web changes.
 - **Images are built by CI only** (`images.yml`); deployments pin `sha-<7>` tags and promote the same image from dev to prod.
-- **Pull requests:** what was broken or missing, what changed, how it was tested (commands and results). Keep them focused. Squash merges are titled `Title (#N)`.
+- **Pull requests:** follow the [template](.github/pull_request_template.md): what was broken or missing, what changed, how it was tested (commands and results), and `Fixes an escape from: #N` when the PR fixes a merged change that had to be fixed, reverted or rolled back (else `none`). Keep them focused. Squash merges are titled `Title (#N)`.
 
 ### Adding an analyzer
 The backend runs analytics plug-ins for each processed block. They inspect the templates of the block's height and may emit small findings, stored on the block (`analysis`) and sent with the block event.

@@ -23,7 +23,7 @@ export function pgSslFromEnv(env: Env, readFile: (path: string) => string = p =>
       return false;
     case 'require':
       // libpq: encrypt; verify the server only if a root certificate is given.
-      return ca ? { ca, rejectUnauthorized: true, checkServerIdentity: () => undefined } : { rejectUnauthorized: false };
+      return ca ? { ca, rejectUnauthorized: true, checkServerIdentity: () => undefined } : { rejectUnauthorized: false }; // tls-ok: libpq require
     case 'verify-ca': {
       const ssl: ConnectionOptions = { rejectUnauthorized: true, checkServerIdentity: () => undefined };
       if (ca) ssl.ca = ca;

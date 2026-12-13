@@ -6,9 +6,8 @@ mechanical conventions: run the component's tests before a PR. What they can't c
 
 ## Conventions
 - **Defaults preserve existing behavior.** A new setting is optional and defaults to the previous value. Never commit
-  machine-specific values (hostnames, IPs, credentials, node URLs). This repository is public.
-- **Secrets** come from env or files, never command lines. RPC over https verifies certificates
-  (`BITCOIN_RPC_CA_FILE` for a private CA); never disable verification.
+  machine-specific values (host names, credentials, node URLs; addresses are checked). This repository is public.
+- **Secrets** come from env or files, never command lines.
 - **Database changes are migrations** in `db/migrations/`; services connect as their least-privilege role
   (`stratum_collector`, `stratum_backend`, `stratum_web`, `stratum_mempool`, `stratum_export`), never as the owner.
 - **Deployment** is elsewhere: CI builds the images; never build or push images by hand.

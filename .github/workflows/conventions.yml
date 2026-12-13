@@ -1,5 +1,6 @@
-# Repository conventions checked mechanically (tools/check_conventions.py): reads of `templates` bound received_at,
-# every setting the code reads is documented. Runs on every pull request; standard library only, a few seconds.
+# Repository conventions checked mechanically (tools/check_conventions.py; its docstring lists them): templates reads
+# bound received_at, settings documented, migrations reversible, images and actions pinned, no machine addresses, TLS
+# verification on. Runs on every pull request; standard library only, a few seconds.
 name: conventions
 
 on:

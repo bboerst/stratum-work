@@ -1,0 +1,62 @@
+# Nightly fuzzing, longer than the 20 s per target the PR workflows run (tests.yml, mempool-recorder.yml):
+#   go        each Go fuzz target of collector-go and mempool-recorder for 5 minutes
+#   backend   the Hypothesis properties (backend/tests/test_fuzz_parsers.py) with 50,000 examples each
+# A crash fails the run and shows in Actions only (the Go crasher is uploaded as an artifact); nothing is posted. Fix
+# it and commit the crasher under the component's testdata/fuzz/<Target>/ as a regression seed.
+name: fuzz-nightly
+
+on:
+  schedule:
+    - cron: "23 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [collector-go, mempool-recorder]
+    container:
+      image: golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
+    defaults:
+      run:
+        working-directory: ${{ matrix.component }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fuzz (each Fuzz target for 5 minutes)
+        run: |
+          targets=$(go test -list '^Fuzz' . | grep '^Fuzz')
+          test -n "$targets"
+          for t in $targets; do
+            echo "::group::$t"
+            go test -run '^$' -fuzz "^$t\$" -fuzztime 5m .
+            echo "::endgroup::"
+          done
+      - name: Upload the crashing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashers-${{ matrix.component }}
+          path: ${{ matrix.component }}/testdata/fuzz/
+          if-no-files-found: ignore
+
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: python:3.13.18-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: pip install -q --no-cache-dir -r requirements.txt -r requirements-test.txt
+      - name: Hypothesis properties, 50,000 examples each
+        env:
+          FUZZ_EXAMPLES: "50000"
+        run: python -m pytest -q tests/test_fuzz_parsers.py

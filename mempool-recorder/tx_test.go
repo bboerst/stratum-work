@@ -20,7 +20,7 @@ type vectors struct {
 	} `json:"genesis_block"`
 }
 
-func loadVectors(t *testing.T) vectors {
+func loadVectors(t testing.TB) vectors {
 	t.Helper()
 	b, err := os.ReadFile("testdata/vectors.json")
 	if err != nil {
@@ -109,12 +109,4 @@ func TestParseBlockRejectsGarbage(t *testing.T) {
 	if _, err := ParseBlock(bad); err == nil {
 		t.Error("absurd count accepted")
 	}
-}
-
-func FuzzParseTx(f *testing.F) {
-	for _, v := range []string{"0100000001", "02000000000101"} {
-		b, _ := hex.DecodeString(v)
-		f.Add(b)
-	}
-	f.Fuzz(func(_ *testing.T, b []byte) { _, _ = ParseTx(b, false) })
 }

@@ -11,10 +11,10 @@ name: db
 
 on:
   pull_request:
-    paths: ["db/**", "postgres/**", "collector-go/**", "backend/integrations/store.py", "backend/requirements.txt", "backend/tests/**", "backend/stale_blocks.py", "backend/stale_import.py", "backend/reconcile.py", "backend/best_chain_history.py", "backend/gap_fill.py", "backend/main.py", "backend/test-stale-blocks-e2e.sh", "backend/test-reorg-reconcile-e2e.sh", "backend/test-block-gap-fill-e2e.sh", ".github/workflows/db.yml", "backend/unknown_parents.py", "backend/stale_parents.py", "backend/reported_hashrate.py", "backend/template_sets.py", "backend/resolver.py", "backend/analytics/**"]
+    paths: ["db/**", "postgres/**", "collector-go/**", "backend/integrations/store.py", "backend/requirements.txt", "backend/requirements-test.txt", "backend/tests/**", "backend/stale_blocks.py", "backend/stale_import.py", "backend/reconcile.py", "backend/best_chain_history.py", "backend/gap_fill.py", "backend/main.py", "backend/test-stale-blocks-e2e.sh", "backend/test-reorg-reconcile-e2e.sh", "backend/test-block-gap-fill-e2e.sh", ".github/workflows/db.yml", "backend/unknown_parents.py", "backend/stale_parents.py", "backend/reported_hashrate.py", "backend/template_sets.py", "backend/resolver.py", "backend/analytics/**"]
   push:
     branches: [main]
-    paths: ["db/**", "postgres/**", "collector-go/**", "backend/integrations/store.py", "backend/requirements.txt", "backend/tests/**", "backend/stale_blocks.py", "backend/stale_import.py", "backend/reconcile.py", "backend/best_chain_history.py", "backend/gap_fill.py", "backend/main.py", "backend/test-stale-blocks-e2e.sh", "backend/test-reorg-reconcile-e2e.sh", "backend/test-block-gap-fill-e2e.sh", ".github/workflows/db.yml", "backend/unknown_parents.py", "backend/stale_parents.py", "backend/reported_hashrate.py", "backend/template_sets.py", "backend/resolver.py", "backend/analytics/**"]
+    paths: ["db/**", "postgres/**", "collector-go/**", "backend/integrations/store.py", "backend/requirements.txt", "backend/requirements-test.txt", "backend/tests/**", "backend/stale_blocks.py", "backend/stale_import.py", "backend/reconcile.py", "backend/best_chain_history.py", "backend/gap_fill.py", "backend/main.py", "backend/test-stale-blocks-e2e.sh", "backend/test-reorg-reconcile-e2e.sh", "backend/test-block-gap-fill-e2e.sh", ".github/workflows/db.yml", "backend/unknown_parents.py", "backend/stale_parents.py", "backend/reported_hashrate.py", "backend/template_sets.py", "backend/resolver.py", "backend/analytics/**"]
 
 permissions:
   contents: read
@@ -82,7 +82,7 @@ jobs:
           PG_TEST_ADMIN_DSN: postgresql://stratum:stratum@localhost/stratum
           FAIL_ON_SKIP: "1"   # the Postgres tests skip silently without PG_TEST_*; here none may skip
         run: |
-          python3 -m pip install -q -r backend/requirements.txt pytest
+          python3 -m pip install -q -r backend/requirements.txt -r backend/requirements-test.txt
           cd backend && python3 -m pytest -v tests
 
   stale-blocks:

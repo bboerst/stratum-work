@@ -142,6 +142,8 @@ def _tx_end(raw: bytes, i: int) -> int:
     """Index just past the transaction starting at raw[i]."""
     start = i
     segwit = raw[i + 4] == 0 and raw[i + 5] != 0
+    if segwit and raw[i + 5] != 1:   # BIP144 defines flag 1 only (strip_witness wouldn't strip another)
+        raise ValueError("unknown segwit flag")
     i += 6 if segwit else 4
     n_in, i = _varint(raw, i)
     for _ in range(n_in):
@@ -188,21 +190,27 @@ def parse_block(raw: bytes) -> Dict[str, Any]:
 
 
 def parse_coinbase(tx: bytes) -> Tuple[bytes, List[Tuple[int, bytes]]]:
-    """A witness-stripped coinbase's scriptSig and outputs [(value_sat, scriptPubKey)]."""
-    n_in, i = _varint(tx, 4)
-    if n_in != 1 or tx[i:i + 36] != b"\x00" * 32 + b"\xff" * 4:
-        raise ValueError("the first transaction isn't a coinbase")
-    i += 36
-    n, i = _varint(tx, i)
-    script_sig = tx[i:i + n]
-    i += n + 4
-    n_out, i = _varint(tx, i)
-    outs = []
-    for _ in range(n_out):
-        value = int.from_bytes(tx[i:i + 8], "little")
-        n, i = _varint(tx, i + 8)
-        outs.append((value, tx[i:i + n]))
-        i += n
+    """A witness-stripped coinbase's scriptSig and outputs [(value_sat, scriptPubKey)]. ValueError unless tx is
+    exactly one such coinbase (nothing missing, nothing left over)."""
+    try:
+        n_in, i = _varint(tx, 4)
+        if n_in != 1 or tx[i:i + 36] != b"\x00" * 32 + b"\xff" * 4:
+            raise ValueError("the first transaction isn't a coinbase")
+        i += 36
+        n, i = _varint(tx, i)
+        script_sig = tx[i:i + n]
+        i += n + 4
+        n_out, i = _varint(tx, i)
+        outs = []
+        for _ in range(n_out):
+            value = int.from_bytes(tx[i:i + 8], "little")
+            n, i = _varint(tx, i + 8)
+            outs.append((value, tx[i:i + n]))
+            i += n
+    except IndexError as e:
+        raise ValueError("truncated coinbase") from e
+    if i + 4 != len(tx):   # i only grows, so any short slice above ends here too
+        raise ValueError("truncated coinbase" if i + 4 > len(tx) else "bytes left over after the coinbase")
     return script_sig, outs
 
 
@@ -269,10 +277,7 @@ def full_block_fields(raw: bytes, header: bytes, merkle_root: str,
         raise ValueError("the block's header isn't the validated header")
     if fold(blk["txids"][0], merkle_branches(blk["txids"]))[::-1].hex() != merkle_root:
         raise ValueError("the transactions don't fold to the header's merkle root")
-    try:
-        script_sig, outs = parse_coinbase(blk["coinbase"])
-    except IndexError as e:
-        raise ValueError("truncated coinbase") from e
+    script_sig, outs = parse_coinbase(blk["coinbase"])
     outputs = [{"value_sat": v, "script_pubkey": spk.hex(), "address": script_address(spk)} for v, spk in outs]
     # addresses by the value paid to them, highest first (bitcoin_utils.extract_coinbase_data's order)
     paid: Dict[str, int] = {}

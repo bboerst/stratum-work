@@ -1,5 +1,6 @@
 # Mempool recorder (mempool-recorder/, #180):
-#   unit   gofmt check, go vet, go test ./... (tx parsing vectors, sequence state machine, pipeline, config)
+#   unit   gofmt check, go vet, go test ./... (tx parsing vectors, sequence state machine, pipeline, config), then each Go
+#          fuzz target for 20 s (raw transactions, blocks, sequence messages); the pass condition is "no crash found"
 #   e2e    mempool-recorder/test-e2e.sh: Bitcoin Core 32.1 regtest + TimescaleDB with all migrations + the recorder image
 #          built from mempool-recorder/Dockerfile (throwaway containers; ~5 min)
 # Migrations are in the trigger paths because the recorder writes the mempool tables they define.
@@ -45,6 +46,23 @@ jobs:
 
       - name: go test
         run: go test ./...
+
+      - name: Fuzz (each Fuzz target for 20s; a crash fails the job)
+        run: |
+          targets=$(go test -list '^Fuzz' . | grep '^Fuzz')
+          test -n "$targets"
+          for t in $targets; do
+            echo "::group::$t"
+            go test -run '^$' -fuzz "^$t\$" -fuzztime 20s .
+            echo "::endgroup::"
+          done
+      - name: Upload the crashing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-crashers-mempool-recorder
+          path: mempool-recorder/testdata/fuzz/
+          if-no-files-found: ignore
 
   e2e:
     runs-on: ubuntu-24.04

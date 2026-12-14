@@ -167,7 +167,9 @@ const rawMs = (r: SortedRow) => templateTimeMs(r.raw_timestamp ?? r.timestamp) ?
 /**
  * The rows the list shows. `first`: each pool's earliest template; `last`: each pool's latest received before the block
  * reached our node (`blockSeenMs`; every template when that is unknown); `all`: every template. Pools in `hidden` are
- * left out. Ordered by the shown (possibly latency adjusted) time, oldest or newest first.
+ * left out. Ordered by the shown (possibly latency adjusted) time, oldest or newest first. A row only VPN connections
+ * received (`vpn`, every-connection reads) never takes part: it is never a pool's first or last unless the pool has no
+ * other row, and it comes after every other row.
  */
 export function templateList(rows: readonly SortedRow[], { mode, hidden, sort, blockSeenMs }: {
   mode: ListMode; hidden: ReadonlySet<string>; sort: ListSort; blockSeenMs: number | null;
@@ -178,20 +180,22 @@ export function templateList(rows: readonly SortedRow[], { mode, hidden, sort, b
   else {
     const pick = new Map<string, SortedRow>();
     for (const r of shown) {
-      if (mode === "last" && blockSeenMs !== null && rawMs(r) > blockSeenMs) continue;
+      if (mode === "last" && blockSeenMs !== null && !r.vpn && rawMs(r) > blockSeenMs) continue;
       const cur = pick.get(r.pool_name);
       const t = receivedMs(r);
-      if (!cur || (mode === "first" ? t < receivedMs(cur) : t >= receivedMs(cur))) pick.set(r.pool_name, r);
+      if (!cur || (cur.vpn && !r.vpn)) pick.set(r.pool_name, r);
+      else if (!r.vpn && (mode === "first" ? t < receivedMs(cur) : t >= receivedMs(cur))) pick.set(r.pool_name, r);
     }
     out = [...pick.values()];
   }
   const dir = sort === "asc" ? 1 : -1;
-  return out.sort((a, b) => dir * (receivedMs(a) - receivedMs(b)) || a.pool_name.localeCompare(b.pool_name));
+  return out.sort((a, b) => Number(!!a.vpn) - Number(!!b.vpn) || dir * (receivedMs(a) - receivedMs(b))
+    || a.pool_name.localeCompare(b.pool_name));
 }
 
-/** The earliest shown time among rows (ms), the list's "Received" zero; null for none. */
+/** The earliest shown time among rows (ms), the list's "Received" zero; null for none. Never a VPN-only row's. */
 export function firstReceivedMs(rows: readonly SortedRow[]): number | null {
   let first: number | null = null;
-  for (const r of rows) { const t = receivedMs(r); if (t && (first === null || t < first)) first = t; }
+  for (const r of rows) { if (r.vpn) continue; const t = receivedMs(r); if (t && (first === null || t < first)) first = t; }
   return first;
 }

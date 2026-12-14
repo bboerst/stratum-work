@@ -4,9 +4,9 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-type Ep = { parent: string; height: number; heights: number[]; kind: string; first_ms: number; last_ms: number };
+type Ep = { parent: string; height: number; heights: number[]; kind: string; first_ms: number; last_ms: number; from_ms: number; to_ms: number };
 const ep = (o: Partial<Ep> = {}): Ep => ({ parent: 'ab'.repeat(32), height: 900_001, heights: [900_001], kind: 'stale',
-  first_ms: 1000, last_ms: 5000, ...o });
+  first_ms: 1000, last_ms: 5000, from_ms: 1000, to_ms: 5000, ...o });
 
 async function loadRoute({ historical = true, episodes = [ep()], final = true } = {}) {
   vi.resetModules();
@@ -53,7 +53,7 @@ describe('GET /api/forks/timeline', () => {
 
   it('reads a fork height over its episodes\' span with the excluded pools, once per height while cached', async () => {
     const { get, getForkLanes } = await loadRoute({ episodes: [
-      ep(), ep({ parent: 'cd'.repeat(32), heights: [900_001, 900_002], height: 900_002, first_ms: 500, last_ms: 9000 }),
+      ep(), ep({ parent: 'cd'.repeat(32), heights: [900_001, 900_002], height: 900_002, first_ms: 500, last_ms: 9000, from_ms: 500, to_ms: 9000 }),
     ] });
     const res = await get('?height=900001');
     expect(res.status).toBe(200);

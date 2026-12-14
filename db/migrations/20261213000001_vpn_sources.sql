@@ -1,10 +1,10 @@
 -- migrate:up
 -- VPN sources (sources.kind = 'vpn'): collector sessions to a pool that leave through a VPN exit in another region, so
 -- the pool hands them work from its other servers. Their template CONTENTS count like any other source's (block
--- matching, template contents, every-connection views), but their receive times include the tunnel (some 100-250 ms,
--- with jitter), so they never enter a timing comparison: first seen, which connection or pool had it first, lead
--- before a block, fork lanes, races, latency, durations. One definition of "timeable" for every read:
--- timing_source(kind), inlined (LANGUAGE sql IMMUTABLE), so a read using it is planned as if written out.
+-- matching, template contents, every-connection views, counts), but their receive times include the tunnel (some
+-- 100-250 ms, with jitter), so they NEVER enter a timing comparison: first seen, which connection or pool had it first,
+-- lead before a block, fork lanes, races, latency, durations. Where only kind 'vpn' sources have something, it has no
+-- time (NULL). One definition of "timeable" for every read: timing_source(kind), inlined (LANGUAGE sql IMMUTABLE).
 --
 -- Changed reads (with no kind 'vpn' source every result is identical to before):
 -- - Source ranking everywhere: timeable sources first, then (site, replica) as before. A kind 'vpn' source ranks after
@@ -20,12 +20,43 @@
 --   timeable sources only (NULL when only kind 'vpn' sources had the pool's templates on that parent).
 -- - unknown_parent_pools_refresh() / stale_parent_pools_refresh(): counts from every source; an exact-copy group is
 --   represented by its earliest timeable copy when it has one; first_received / last_received over the pool's
---   timeable templates. A pool whose templates on the parent all came through kind 'vpn' sources keeps their times
---   (the columns are NOT NULL, and the backend reads a parent's stored extent to bound its next recompute).
+--   timeable templates (NULL when none); extent_from / extent_to (new) over all of them, as read bounds.
+-- Down refuses while any first_received / last_received is NULL (a kind 'vpn'-only row): recompute or delete those
+-- rows first; it never invents a time.
 CREATE FUNCTION timing_source(kind text) RETURNS boolean LANGUAGE sql IMMUTABLE PARALLEL SAFE
     AS $$ SELECT kind IS DISTINCT FROM 'vpn' $$;
 COMMENT ON FUNCTION timing_source(text) IS
     'Whether a source of this sources.kind may enter timing comparisons: every kind except vpn (receive times include a tunnel).';
+
+-- The parent summaries: first_received / last_received become timing (timeable copies only, NULL when a pool built on
+-- the parent only through kind 'vpn' sources); extent_from / extent_to are the receive-time extent of every one of the
+-- pool's templates there, kind 'vpn' included: the backend's read bounds for the next recompute and the range filter,
+-- never a time to compare. Rows written before this migration had no kind 'vpn' source, so their extent is their times.
+ALTER TABLE unknown_parent_pools ALTER COLUMN first_received DROP NOT NULL, ALTER COLUMN last_received DROP NOT NULL,
+    ADD COLUMN extent_from timestamptz, ADD COLUMN extent_to timestamptz;
+UPDATE unknown_parent_pools SET extent_from = first_received, extent_to = last_received;
+ALTER TABLE unknown_parent_pools ALTER COLUMN extent_from SET NOT NULL, ALTER COLUMN extent_to SET NOT NULL;
+ALTER TABLE stale_parent_pools ALTER COLUMN first_received DROP NOT NULL, ALTER COLUMN last_received DROP NOT NULL,
+    ADD COLUMN extent_from timestamptz, ADD COLUMN extent_to timestamptz;
+UPDATE stale_parent_pools SET extent_from = first_received, extent_to = last_received;
+ALTER TABLE stale_parent_pools ALTER COLUMN extent_from SET NOT NULL, ALTER COLUMN extent_to SET NOT NULL;
+-- template_set_feeds (backend/template_sets.py): a node seen only through kind 'vpn' sources has no first / last.
+ALTER TABLE template_set_feeds ALTER COLUMN first_received DROP NOT NULL, ALTER COLUMN last_received DROP NOT NULL;
+COMMENT ON COLUMN unknown_parent_pools.first_received IS
+    'The first de-duplicated template received over the pool''s timeable sources (timing_source()); NULL when it built on the parent only through kind vpn sources.';
+COMMENT ON COLUMN unknown_parent_pools.last_received IS 'The last, by the same rule as first_received.';
+COMMENT ON COLUMN unknown_parent_pools.extent_from IS
+    'The first receive time of any of the pool''s templates on the parent, kind vpn included: a read bound, never a time to compare.';
+COMMENT ON COLUMN unknown_parent_pools.extent_to IS 'The last, by the same rule as extent_from.';
+COMMENT ON COLUMN stale_parent_pools.first_received IS
+    'The first de-duplicated template received over the pool''s timeable sources (timing_source()); NULL when it built on the block only through kind vpn sources.';
+COMMENT ON COLUMN stale_parent_pools.last_received IS 'The last, by the same rule as first_received.';
+COMMENT ON COLUMN stale_parent_pools.extent_from IS
+    'The first receive time of any of the pool''s templates on the block, kind vpn included: a read bound, never a time to compare.';
+COMMENT ON COLUMN stale_parent_pools.extent_to IS 'The last, by the same rule as extent_from.';
+COMMENT ON COLUMN template_set_feeds.first_received IS
+    'The node''s first counted template over timeable sources (timing_source()); NULL when only kind vpn sources had its templates.';
+COMMENT ON COLUMN template_set_feeds.last_received IS 'The last, by the same rule as first_received.';
 
 CREATE OR REPLACE FUNCTION templates_copies(h_from integer, h_to integer, t_from timestamptz, t_to timestamptz)
 RETURNS TABLE (
@@ -188,8 +219,8 @@ BEGIN
                 NOT k.timing, k.received_at, k.source_id, k.job_id
     ), g AS (
       SELECT pool, count(*)::int AS n,
-             coalesce(min(received_at) FILTER (WHERE timing), min(received_at)) AS first_received,
-             coalesce(max(received_at) FILTER (WHERE timing), max(received_at)) AS last_received,
+             min(received_at) FILTER (WHERE timing) AS first_received,   -- timeable copies only: NULL when none
+             max(received_at) FILTER (WHERE timing) AS last_received,
              count(*) FILTER (WHERE position('\xfabe6d6d'::bytea IN coinbase1) > 0
                                  OR position('\xfabe6d6d'::bytea IN coinbase2) > 0)::int AS auxpow
         FROM d GROUP BY pool
@@ -200,16 +231,21 @@ BEGIN
       SELECT pool, jsonb_object_agg(nbits, n) AS nbits
         FROM (SELECT pool, nbits, count(*) AS n FROM d GROUP BY 1, 2) x GROUP BY pool
     ), cc AS (
-      SELECT pool, array_agg(DISTINCT conn ORDER BY conn) AS conns FROM k GROUP BY pool
+      SELECT pool, array_agg(DISTINCT conn ORDER BY conn) AS conns,
+             min(received_at) AS extent_from, max(received_at) AS extent_to   -- every row: read bounds, not times
+        FROM k GROUP BY pool
     ), r AS (
-      SELECT g.pool, g.n, g.first_received, g.last_received, g.auxpow, cc.conns, hc.heights, nc.nbits
+      SELECT g.pool, g.n, g.first_received, g.last_received, cc.extent_from, cc.extent_to, g.auxpow, cc.conns, hc.heights,
+             nc.nbits
         FROM g JOIN hc USING (pool) JOIN nc USING (pool) JOIN cc USING (pool)
     ), up AS (
-      INSERT INTO unknown_parent_pools AS u (prev_hash, pool, n, first_received, last_received, auxpow, conns, heights,
-                                             nbits, computed_at)
-      SELECT $1, r.pool, r.n, r.first_received, r.last_received, r.auxpow, r.conns, r.heights, r.nbits, now() FROM r
+      INSERT INTO unknown_parent_pools AS u (prev_hash, pool, n, first_received, last_received, extent_from, extent_to,
+                                             auxpow, conns, heights, nbits, computed_at)
+      SELECT $1, r.pool, r.n, r.first_received, r.last_received, r.extent_from, r.extent_to, r.auxpow, r.conns, r.heights,
+             r.nbits, now() FROM r
       ON CONFLICT (prev_hash, pool) DO UPDATE SET
         n = EXCLUDED.n, first_received = EXCLUDED.first_received, last_received = EXCLUDED.last_received,
+        extent_from = EXCLUDED.extent_from, extent_to = EXCLUDED.extent_to,
         auxpow = EXCLUDED.auxpow, conns = EXCLUDED.conns, heights = EXCLUDED.heights, nbits = EXCLUDED.nbits,
         computed_at = EXCLUDED.computed_at
       RETURNING 1
@@ -250,8 +286,8 @@ BEGIN
                 NOT k.timing, k.received_at, k.source_id, k.job_id
     ), g AS (
       SELECT pool, count(*)::int AS n,
-             coalesce(min(received_at) FILTER (WHERE timing), min(received_at)) AS first_received,
-             coalesce(max(received_at) FILTER (WHERE timing), max(received_at)) AS last_received
+             min(received_at) FILTER (WHERE timing) AS first_received,   -- timeable copies only: NULL when none
+             max(received_at) FILTER (WHERE timing) AS last_received
         FROM d GROUP BY pool
     ), hc AS (
       SELECT pool, jsonb_object_agg(height, n) AS heights
@@ -260,16 +296,20 @@ BEGIN
       SELECT pool, jsonb_object_agg(nbits, n) AS nbits
         FROM (SELECT pool, nbits, count(*) AS n FROM d GROUP BY 1, 2) x GROUP BY pool
     ), cc AS (
-      SELECT pool, array_agg(DISTINCT conn ORDER BY conn) AS conns FROM k GROUP BY pool
+      SELECT pool, array_agg(DISTINCT conn ORDER BY conn) AS conns,
+             min(received_at) AS extent_from, max(received_at) AS extent_to   -- every row: read bounds, not times
+        FROM k GROUP BY pool
     ), r AS (
-      SELECT g.pool, g.n, g.first_received, g.last_received, cc.conns, hc.heights, nc.nbits
+      SELECT g.pool, g.n, g.first_received, g.last_received, cc.extent_from, cc.extent_to, cc.conns, hc.heights, nc.nbits
         FROM g JOIN hc USING (pool) JOIN nc USING (pool) JOIN cc USING (pool)
     ), up AS (
-      INSERT INTO stale_parent_pools AS u (prev_hash, pool, n, first_received, last_received, conns, heights, nbits,
-                                           computed_at)
-      SELECT $1, r.pool, r.n, r.first_received, r.last_received, r.conns, r.heights, r.nbits, now() FROM r
+      INSERT INTO stale_parent_pools AS u (prev_hash, pool, n, first_received, last_received, extent_from, extent_to,
+                                           conns, heights, nbits, computed_at)
+      SELECT $1, r.pool, r.n, r.first_received, r.last_received, r.extent_from, r.extent_to, r.conns, r.heights, r.nbits,
+             now() FROM r
       ON CONFLICT (prev_hash, pool) DO UPDATE SET
         n = EXCLUDED.n, first_received = EXCLUDED.first_received, last_received = EXCLUDED.last_received,
+        extent_from = EXCLUDED.extent_from, extent_to = EXCLUDED.extent_to,
         conns = EXCLUDED.conns, heights = EXCLUDED.heights, nbits = EXCLUDED.nbits, computed_at = EXCLUDED.computed_at
       RETURNING 1
     ), gone AS (
@@ -281,20 +321,24 @@ BEGIN
 END
 $fn$;
 
-COMMENT ON COLUMN unknown_parent_pools.first_received IS
-    'The first de-duplicated template received, over the pool''s timeable sources (timing_source()); its kind vpn sources'' only when it has no other.';
-COMMENT ON COLUMN unknown_parent_pools.last_received IS 'The last, by the same rule as first_received.';
-COMMENT ON COLUMN stale_parent_pools.first_received IS
-    'The first de-duplicated template received, over the pool''s timeable sources (timing_source()); its kind vpn sources'' only when it has no other.';
-COMMENT ON COLUMN stale_parent_pools.last_received IS 'The last, by the same rule as first_received.';
-
 -- migrate:down
 -- The previous bodies (templates_copies: 20261123000001; stale_tip_templates: 20261118000006;
--- unknown_parent_pools_refresh: 20261119000003; stale_parent_pools_refresh: 20261120000001), then timing_source().
+-- unknown_parent_pools_refresh: 20261119000003; stale_parent_pools_refresh: 20261120000001), the columns as they were,
+-- then timing_source(). Refuses while a row has no time (only kind 'vpn' sources had its templates).
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM unknown_parent_pools WHERE first_received IS NULL OR last_received IS NULL)
+       OR EXISTS (SELECT 1 FROM stale_parent_pools WHERE first_received IS NULL OR last_received IS NULL)
+       OR EXISTS (SELECT 1 FROM template_set_feeds WHERE first_received IS NULL OR last_received IS NULL) THEN
+        RAISE EXCEPTION 'rows without a time (kind vpn sources only) exist in unknown_parent_pools, stale_parent_pools or template_set_feeds; recompute or delete them first';
+    END IF;
+END $$;
 COMMENT ON COLUMN unknown_parent_pools.first_received IS NULL;
 COMMENT ON COLUMN unknown_parent_pools.last_received IS NULL;
 COMMENT ON COLUMN stale_parent_pools.first_received IS NULL;
 COMMENT ON COLUMN stale_parent_pools.last_received IS NULL;
+COMMENT ON COLUMN template_set_feeds.first_received IS NULL;
+COMMENT ON COLUMN template_set_feeds.last_received IS NULL;
 
 CREATE OR REPLACE FUNCTION templates_copies(h_from integer, h_to integer, t_from timestamptz, t_to timestamptz)
 RETURNS TABLE (
@@ -536,4 +580,9 @@ BEGIN
 END
 $fn$;
 
+ALTER TABLE unknown_parent_pools DROP COLUMN extent_from, DROP COLUMN extent_to,
+    ALTER COLUMN first_received SET NOT NULL, ALTER COLUMN last_received SET NOT NULL;
+ALTER TABLE stale_parent_pools DROP COLUMN extent_from, DROP COLUMN extent_to,
+    ALTER COLUMN first_received SET NOT NULL, ALTER COLUMN last_received SET NOT NULL;
+ALTER TABLE template_set_feeds ALTER COLUMN first_received SET NOT NULL, ALTER COLUMN last_received SET NOT NULL;
 DROP FUNCTION timing_source(text);

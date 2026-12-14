@@ -17,9 +17,10 @@ export interface ForkEpisode {
   height: number;
   heights: number[];
   pools: { pool: string; connections: string[]; templates: number }[];
-  first_ms: number;
-  last_ms: number;
-  duration_ms: number;
+  first_ms: number | null;       // null: only VPN connections built on it (their times are never compared)
+  last_ms: number | null;
+  duration_ms: number | null;
+  from_ms: number;               // the extent's start (any connection): a date and a place in the list, never a time
   templates: number;
   kind: ForkKind;
   facts: {
@@ -158,7 +159,8 @@ export function heightMiners(
 // ---------------------------------------------------------------------------------------------------------------------
 // Words
 
-export function fmtDuration(ms: number): string {
+export function fmtDuration(ms: number | null): string {
+  if (ms === null) return '–';   // only VPN connections: no time
   const s = ms / 1000;
   if (s < 1) return `${Math.max(1, Math.round(ms))} ms`;
   if (s < 10) return `${s.toFixed(1)} s`;

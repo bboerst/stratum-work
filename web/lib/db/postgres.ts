@@ -110,7 +110,8 @@ export async function templatesAtHeights(hFrom: number, hTo: number): Promise<Mi
  * are grouped across ALL connections, paired one-to-one by copy number as in templates_copies (the n-th copy on one
  * connection with the n-th on another), so a template on b and c but not on a is one row. The row shown is the
  * group's earliest timeable copy (on an equal receive time, the lower-ranked connection's), at its own receive time and
- * with its own latency estimate; a kind 'vpn' copy (class 'vpn') is shown only when the group has no other. `conns`
+ * with its own latency estimate; a kind 'vpn' copy (class 'vpn') is shown only when the group has no other, flagged
+ * `vpn` and listed after every other row (its time is never compared with theirs). `conns`
  * lists the group's connections by rank (templates_copies' source_rank, as block-template-matches labels them),
  * timeable ones earliest first, then kind 'vpn' ones. Every row of templates_copies belongs to exactly one group, so
  * nothing is hidden except exact copies.
@@ -121,7 +122,8 @@ export async function templatesAtHeightAllConnections(height: number): Promise<M
     `SELECT j.source_id, j.site, j.replica, j.pool AS source_name, ${OWN_RECEIVED_US} AS received_us,
             ${OWN_RECEIVED_US} AS first_seen_us, j.height, j.job_id, j.prev_hash, j.coinbase1, j.coinbase2,
             j.merkle_branches, j.version, j.nbits, j.ntime, j.clean_jobs, j.extranonce1, j.extranonce2_length,
-            j.latency_ms AS first_seen_latency_ms, j.latency_method::text AS first_seen_latency_method, j.conns
+            j.latency_ms AS first_seen_latency_ms, j.latency_method::text AS first_seen_latency_method, j.conns,
+            j.class = 'vpn' AS vpn
        FROM (SELECT c.*,
                     array_agg(c.source_rank) OVER copies_w AS conns,
                     row_number() OVER copies_w AS copy_rank
@@ -131,7 +133,7 @@ export async function templatesAtHeightAllConnections(height: number): Promise<M
                                  ORDER BY c.class = 'vpn', c.received_at, c.source_rank
                                  ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)) j
       WHERE j.copy_rank = 1
-      ORDER BY j.received_at, j.source_id, j.job_id`,
+      ORDER BY j.class = 'vpn', j.received_at, j.source_id, j.job_id`,
     [height, from, to],
   );
   return rows.map(templateRowToMiningNotify);

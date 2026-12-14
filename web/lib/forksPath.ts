@@ -24,8 +24,9 @@ export interface ShareEpisode {
   kind: ShareKind;
   pools: { pool: string }[];
   templates: number;
-  first_ms: number;
-  duration_ms: number;
+  first_ms: number | null;       // null: only VPN connections built on it (no time)
+  from_ms?: number;              // its extent's start: only orders an episode without a time
+  duration_ms: number | null;
 }
 
 export const KIND_SLUG: Record<ShareKind, string> = {
@@ -79,7 +80,7 @@ function compare(a: ShareEpisode, b: ShareEpisode): number {
   return SELECTION_ORDER.indexOf(a.kind) - SELECTION_ORDER.indexOf(b.kind)
     || b.pools.length - a.pools.length
     || b.templates - a.templates
-    || a.first_ms - b.first_ms
+    || (a.first_ms ?? a.from_ms ?? 0) - (b.first_ms ?? b.from_ms ?? 0)
     || (a.parent < b.parent ? -1 : a.parent > b.parent ? 1 : 0);
 }
 
@@ -168,7 +169,8 @@ export async function shortPathForParent<E extends ShareEpisode>(
 
 export const fmtInt = (n: number) => n.toLocaleString('en-US');
 
-export function fmtDuration(ms: number): string {
+export function fmtDuration(ms: number | null): string {
+  if (ms === null) return '–';   // only VPN connections: no time
   const s = ms / 1000;
   if (s < 90) return `${Math.max(1, Math.round(s))}s`;
   if (s < 5400) return `${Math.round(s / 60)}m`;

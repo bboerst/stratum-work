@@ -71,9 +71,9 @@ template providers ([how](docs/methodology.md#template-providers)). A transactio
 (the coinbase excluded), counted for templates at height `h` received inside `h`'s window and built on the block at
 `h − 1`; empty templates are never counted. A *node* is (`feed`, pool paid): the feed (the pool whose endpoint we
 collect, by name) and the pool its templates' coinbase pays (`pool_id`, null = unidentified). A feed's connections
-count as one. `first_received` / `last_received` are over the node's timeable connections: a VPN connection's
-templates count, but its receive times (which include the tunnel) are used only for a node no other connection had
-([VPN feeds](docs/methodology.md#several-connections-per-pool)).
+count as one. `first_received` / `last_received` are over the node's connections other than VPN ones: a VPN
+connection's templates count, its receive times (which include the tunnel) never do, so a node seen only through VPN
+connections has them null ([VPN connections](docs/methodology.md#several-connections-per-pool)).
 
 | Table | Columns |
 |---|---|
@@ -102,7 +102,7 @@ chain's block, as episodes, one per parent ([rules](docs/methodology.md#forks)).
 |---|---|
 | `parent`, `height`, `heights` | the parent built on (display order), the episode's height and every height its templates carried. For `other_chain` these are another chain's heights (e.g. 6,976,415); place an episode on Bitcoin's heights at `tip_at_first + 1`, as the site does |
 | `kind` | `stale` (a recorded stale block); for a parent we never recorded, inferred: `bitcoin_block`, `never_appeared`, `other_chain`, `invalid_parent`, `undetermined`; `invalid_coinbase` (a finding with no fork at its height) |
-| `first_received`, `last_received`, `duration_ms`, `templates`, `pools` | the episode's span and size (exact copies on a pool's connections count once; times from timeable connections, a VPN connection's only for a pool no other connection saw there) |
+| `first_received`, `last_received`, `duration_ms`, `templates`, `pools` | the episode's span and size (exact copies on a pool's connections count once; times never from VPN connections: null for an episode only they saw) |
 | `auxpow_templates`, `auxpow_share` | templates carrying a merge-mining commitment (null for a stale parent) |
 | `tip_at_first`, `tip_at_last` | our node's tip when the episode's first and last templates arrived |
 | `tip_offset`, `nbits`, `bitcoin_bits`, `bitcoin_difficulty`, `pow_ok`, `pow_bits`, `in_stale_blocks`, `stale_block_*` | the facts the kind is inferred from |

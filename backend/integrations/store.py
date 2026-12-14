@@ -416,13 +416,14 @@ class PostgresStore:
         return [{"prev_hash": bytes(p), "heights": list(h), "first": f, "last": la} for p, h, f, la in rows]
 
     def unknown_parent_extents(self, prev_hashes: List[bytes]) -> Dict[bytes, Dict[str, Any]]:
-        """What unknown_parent_pools already holds for these parents: heights and first / last receive time over
-        all pools."""
+        """What unknown_parent_pools already holds for these parents: heights and the receive-time extent over all
+        pools (extent_from / extent_to: every template, kind 'vpn' sources' included, unlike first_received /
+        last_received, which are timing and NULL for a pool seen only through them)."""
         if not prev_hashes:
             return {}
         rows = self._run(lambda c: c.execute(
-            "SELECT u.prev_hash, array_agg(DISTINCT h.key::int ORDER BY h.key::int), min(u.first_received),"
-            "       max(u.last_received)"
+            "SELECT u.prev_hash, array_agg(DISTINCT h.key::int ORDER BY h.key::int), min(u.extent_from),"
+            "       max(u.extent_to)"
             "  FROM unknown_parent_pools u, jsonb_each(u.heights) h"
             " WHERE u.prev_hash = ANY(%s) GROUP BY u.prev_hash", (list(prev_hashes),)).fetchall())
         return {bytes(p): {"heights": list(h), "first": f, "last": la} for p, h, f, la in rows}
@@ -576,6 +577,8 @@ class PostgresStore:
                               WHERE height BETWEEN %(h_from)s - 1 AND %(h_to)s - 1)
         SELECT t.height, t.prev_hash, par.block_hash, substring(t.merkle_branches FROM 1 FOR 128),
                length(t.merkle_branches) / 32,
+               -- the moment the mempool is read at (a lookup, compared with nothing and never shown): a timeable
+               -- source's earliest copy, a kind 'vpn' source's only for a set no other source had
                coalesce(min(t.received_at) FILTER (WHERE timing_source(s.kind)), min(t.received_at)), count(*)
           FROM templates t
           JOIN sources s ON s.id = t.source_id
@@ -589,7 +592,8 @@ class PostgresStore:
         """The transaction sets of heights [h_from, h_to] (resolver.py): (height, prev_hash, parent block hash in
         internal byte order, first four branches, branch count, earliest received_at, templates), over
         their non-empty templates on a Bitcoin block at h - 1 we know, received in the height's window. The earliest
-        received_at is a timeable source's (timing_source(); a kind 'vpn' source's only for a set no other had)."""
+        received_at is a timeable source's (timing_source(); a kind 'vpn' source's only for a set no other had: it is
+        only the moment the mempool is read at, never shown or compared)."""
         def run(c):
             t_from, t_to = c.execute("SELECT t_from::text, t_to::text FROM height_window(%s, %s)", (h_from, h_to),
                                      prepare=False).fetchone()
@@ -844,8 +848,8 @@ class PostgresStore:
     def unknown_parent_candidates(self, h_from: int, h_to: int) -> List[Dict[str, Any]]:
         """Per (height, prev_hash) in [h_from, h_to]: templates received inside the height's window whose prev_hash
         is no block we know (in neither blocks nor stale_blocks, as bitcoin_parents), with the number of distinct
-        pools (sources.name) and the earliest receive time (a timeable source's: timing_source(); a kind 'vpn'
-        source's only when no other had it). The window's overall range is read first and passed as
+        pools (sources.name) and the earliest receive time over timeable sources (timing_source(); None when only kind
+        'vpn' sources built on it: their receive times are never an arrival). The window's overall range is read first and passed as
         values, unprepared (as in templates_at_height), so TimescaleDB excludes chunks at planning; as text, since it
         can be +-infinity."""
         def tx(c):
@@ -856,8 +860,7 @@ class PostgresStore:
             return c.execute("""
                 WITH g AS (
                     SELECT t.height, t.prev_hash, count(DISTINCT s.name) AS pools,
-                           coalesce(min(t.received_at) FILTER (WHERE timing_source(s.kind)), min(t.received_at))
-                             AS first_at
+                           min(t.received_at) FILTER (WHERE timing_source(s.kind)) AS first_at
                       FROM templates t
                       JOIN sources s ON s.id = t.source_id
                       JOIN template_height_windows(%(a)s, %(b)s) w ON w.height = t.height
@@ -872,7 +875,7 @@ class PostgresStore:
                  WHERE g.block_hash IS NOT NULL
                    AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.block_hash = g.block_hash)
                    AND NOT EXISTS (SELECT 1 FROM stale_blocks s WHERE s.block_hash = g.block_hash)
-                 ORDER BY g.height, g.first_at""", dict(a=h_from, b=h_to, tf=t_from, tt=t_to),
+                 ORDER BY g.height, g.first_at NULLS LAST""", dict(a=h_from, b=h_to, tf=t_from, tt=t_to),
                 prepare=False).fetchall()
         return [{"height": h, "block_hash": bh, "pools": n, "first_seen": first} for h, bh, n, first in self._run(tx)]
 

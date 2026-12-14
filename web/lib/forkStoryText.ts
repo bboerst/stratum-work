@@ -40,7 +40,8 @@ export const subsidy = (height: number) => height >= 64 * 210_000 ? 0 : Math.flo
 /** Per feed, in the order they reached the episode's parent. */
 export function feedStories(drill: Drill): FeedStory[] {
   const by = new Map<string, UnknownParentTemplate[]>();
-  for (const t of [...drill.templates].sort((a, b) => a.received_at - b.received_at)) {
+  // a template only VPN connections received has no time to compare: it takes no part in who switched or left when
+  for (const t of drill.templates.filter(x => !x.vpn).sort((a, b) => a.received_at - b.received_at)) {
     by.set(t.pool_name, [...(by.get(t.pool_name) ?? []), t]);
   }
   const out: FeedStory[] = [];
@@ -66,7 +67,7 @@ interface BlockSeen { hash: string; height: number; miner: string | null; best: 
 /** The blocks at height - 1 and height, with when the first of these feeds built on each (null: none did in the window). */
 function blocksSeen(drill: Drill): BlockSeen[] {
   return drill.blocks.map(b => {
-    const on = drill.templates.filter(t => t.prev_hash === b.hash).map(t => t.received_at);
+    const on = drill.templates.filter(t => !t.vpn && t.prev_hash === b.hash).map(t => t.received_at);
     return { hash: b.hash, height: b.height, miner: b.miner, best: b.best, firstBuilt: on.length ? Math.min(...on) : null };
   }).sort((a, b) => a.height - b.height);
 }
@@ -112,11 +113,24 @@ export interface ForkStoryOptions {
   generatedAt: number;
 }
 
+/** An episode only VPN connections saw: what and who, never when (their receive times include the tunnel). */
+function untimedStory(o: ForkStoryOptions, base: string, page: string): string {
+  const e = o.episode;
+  const what = e.kind === "invalid_coinbase" ? "empty templates that paid out more than the block reward" : `templates on ${KIND_SHORT[e.kind]}`;
+  return [
+    `# Height ${num(e.height)}: ${what}`, "",
+    `Page (cite this): ${page} · All episodes: ${base}/llms/forks`, "",
+    "## The episode", "",
+    `${num(e.pools.length)} feeds sent ${num(e.templates)} templates for height ${num(e.height)} on ${e.kind === "invalid_coinbase" ? "the active chain's block" : KIND_SHORT[e.kind]} (parent \`${e.parent}\`): ${e.pools.map(p => `${cell(p.pool)} ${num(p.templates)}`).join(", ")}. Only VPN connections received them; their receive times include the tunnel, so no times are given and nothing here is ordered by arrival.`, "",
+  ].join("\n");
+}
+
 export function forkStoryText(o: ForkStoryOptions): string {
   const base = o.origin.replace(/\/+$/, "");
   const e = o.episode;
   const page = `${base}${o.pagePath}`;
   const stories = feedStories(o.drill);
+  if (e.first_ms === null || e.duration_ms === null) return untimedStory(o, base, page);
   const blocks = blocksSeen(o.drill);
   const t0 = e.first_ms;
   const out: string[] = [];

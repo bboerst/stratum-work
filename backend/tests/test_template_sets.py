@@ -127,8 +127,8 @@ class CountTests(unittest.TestCase):
         _, feeds, _ = ts.count_heights([vpn(100, "F1", "x", "7", t[0]), row(100, "F1", "x", "7", t[2]),
                                         row(100, "F1", "y", "7", t[3]), vpn(100, "F1", "z", "7", t[5]),
                                         vpn(100, "F2", "x", "7", t[1]), vpn(100, "F2", "y", "7", t[4])], self.ident)
-        # F1: 3 sets and 4 templates, timed by its timeable rows; F2 has only kind 'vpn' rows: their times
-        self.assertEqual(feeds, [(100, "F1", 7, 3, 4, t[2], t[3]), (100, "F2", 7, 2, 2, t[1], t[4])])
+        # F1: 3 sets and 4 templates, timed by its timeable rows; F2 has only kind 'vpn' rows: no time
+        self.assertEqual(feeds, [(100, "F1", 7, 3, 4, t[2], t[3]), (100, "F2", 7, 2, 2, None, None)])
 
     def test_unidentified_sorts_first_in_a_pair(self):
         _, _, pairs = ts.count_heights([row(5, "F", "x", "3", T0), row(5, "F", "x", "", T0)], self.ident)

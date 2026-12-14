@@ -38,6 +38,7 @@ export interface StratumV1Data {
   lat_ms?: number;          // stored short key: estimated one-way latency at receipt
   lat_m?: string;           // stored short key: "tcp" (kernel RTT) or "app" (stratum round trip)
   conns?: string[];         // history reads with connections=all (#321): connections with an exact copy, earliest first
+  vpn?: boolean;            // ... only VPN connections received it: its time is never compared (listed last)
 } 
 
 /**

@@ -31,8 +31,10 @@
  *
  * Kind 'vpn' sources (timing_source() false: their receive times include a tunnel) count like any other for the
  * templates, but a copy group is represented by its earliest timeable copy when it has one, and first / last times are
- * over the pool's timeable templates; a pool whose templates on the parent all came through kind 'vpn' sources keeps
- * their times. The backend's refresh functions (db/migrations/20261213000001_vpn_sources.sql) do the same.
+ * over the pool's timeable templates only: null for a pool that built on the parent only through kind 'vpn' sources.
+ * `from_ms` / `to_ms` are the extent of every template (kind 'vpn' included): where to read and which range an episode
+ * falls in, never a time to show or compare. The backend's refresh functions
+ * (db/migrations/20261213000001_vpn_sources.sql) do the same.
  *
  * Reads that take excluded pools leave them out in SQL (callers pass the names, or a RealtimeExclusion: only their
  * templates above our tip). The Forks summary reads every pool and applies the realtime rule itself (getEpisodes). All SQL is parameterized. Times are ms (summary)
@@ -103,8 +105,10 @@ export interface EpisodePoolSql {
   parent: string;                       // display-order hex of the unknown parent
   pool: string;
   n: string;                            // templates (de-duplicated)
-  first_ms: string;
-  last_ms: string;
+  first_ms: string | null;              // timeable connections only: null when only kind 'vpn' ones had them
+  last_ms: string | null;
+  from_ms: string;                      // the extent of every one of them, kind 'vpn' included: a read bound
+  to_ms: string;
   auxpow: string | null;                // NULL: not counted (stale parents)
   conns: number[];                      // connection ranks that received templates on this parent
   heights: Record<string, string | number>;   // height -> templates
@@ -115,7 +119,7 @@ const ANTI_JOIN = `NOT EXISTS (SELECT 1 FROM bitcoin_parents p WHERE p.prev_hash
 
 /**
  * The rows per (unknown parent, pool) of the range, from unknown_parent_pools: every pool's row of each parent that is
- * no block we know now (bitcoin_parents) and whose last template (over the pools not excluded) arrived at or after the
+ * no block we know now (bitcoin_parents) and whose last template (any connection: extent_to) arrived at or after the
  * best-chain block at height tip - N did (coalesce(seen_at, block_time); tip: the highest best-chain block; no such
  * block, or all history: no cutoff). A stored row covers all of the parent's templates, so an episode that began
  * before the range is shown whole. Same shape and order as the live read. Until the backend has filled the table, the
@@ -134,17 +138,19 @@ export async function getEpisodePoolRows(excludePools: string[], range: UnknownP
                          ORDER BY b.height DESC, coalesce(b.seen_at, b.block_time) LIMIT 1),
                        '-infinity'::timestamptz) AS at
      ), u AS (
-       SELECT u.*, max(u.last_received) OVER (PARTITION BY u.prev_hash) AS parent_last
+       SELECT u.*, max(u.extent_to) OVER (PARTITION BY u.prev_hash) AS parent_last
          FROM unknown_parent_pools u
         WHERE u.pool <> ALL ($1::text[]) AND NOT EXISTS (SELECT 1 FROM bitcoin_parents p WHERE p.prev_hash = u.prev_hash)
      )
      SELECT encode(stratum_prev_hash_to_block_hash(u.prev_hash), 'hex') AS parent, u.pool, u.n::bigint AS n,
             (extract(epoch FROM u.first_received) * 1000)::bigint AS first_ms,
             (extract(epoch FROM u.last_received) * 1000)::bigint AS last_ms,
+            (extract(epoch FROM u.extent_from) * 1000)::bigint AS from_ms,
+            (extract(epoch FROM u.extent_to) * 1000)::bigint AS to_ms,
             u.auxpow::bigint AS auxpow, u.conns, u.heights, u.nbits
        FROM u, cut
       WHERE u.parent_last >= cut.at
-      ORDER BY first_ms, parent, u.pool`,
+      ORDER BY from_ms, parent, u.pool`,
     [excludePools, RANGE_BLOCKS[range]],
   );
   return rows;
@@ -200,8 +206,8 @@ export async function getLiveEpisodePoolRows(excludePools: string[]): Promise<Ep
 function aggregate({ auxpow = true } = {}): string {
   return `g AS (
        SELECT prev_hash, pool, count(*) AS n,
-              (extract(epoch FROM coalesce(min(received_at) FILTER (WHERE timing), min(received_at))) * 1000)::bigint AS first_ms,
-              (extract(epoch FROM coalesce(max(received_at) FILTER (WHERE timing), max(received_at))) * 1000)::bigint AS last_ms,
+              (extract(epoch FROM min(received_at) FILTER (WHERE timing)) * 1000)::bigint AS first_ms,
+              (extract(epoch FROM max(received_at) FILTER (WHERE timing)) * 1000)::bigint AS last_ms,
               ${auxpow ? `count(*) FILTER (WHERE ${AUXPOW('d')})` : 'NULL::bigint'} AS auxpow
          FROM d GROUP BY 1, 2
      ), hc AS (
@@ -211,12 +217,15 @@ function aggregate({ auxpow = true } = {}): string {
        SELECT prev_hash, pool, jsonb_object_agg(nbits, n) AS nbits
          FROM (SELECT prev_hash, pool, nbits, count(*) AS n FROM d GROUP BY 1, 2, 3) x GROUP BY 1, 2
      ), cc AS (
-       SELECT prev_hash, pool, array_agg(DISTINCT conn ORDER BY conn) AS conns FROM k GROUP BY 1, 2
+       SELECT prev_hash, pool, array_agg(DISTINCT conn ORDER BY conn) AS conns,
+              (extract(epoch FROM min(received_at)) * 1000)::bigint AS from_ms,
+              (extract(epoch FROM max(received_at)) * 1000)::bigint AS to_ms
+         FROM k GROUP BY 1, 2
      )
      SELECT encode(stratum_prev_hash_to_block_hash(g.prev_hash), 'hex') AS parent, g.pool, g.n, g.first_ms, g.last_ms,
-            g.auxpow, cc.conns, hc.heights, nc.nbits
+            cc.from_ms, cc.to_ms, g.auxpow, cc.conns, hc.heights, nc.nbits
        FROM g JOIN hc USING (prev_hash, pool) JOIN nc USING (prev_hash, pool) JOIN cc USING (prev_hash, pool)
-      ORDER BY g.first_ms, parent, g.pool`;
+      ORDER BY cc.from_ms, parent, g.pool`;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -245,7 +254,7 @@ export async function getStaleEpisodePoolRows(excludePools: string[], range: Unk
   if (!state?.filled) return getLiveStaleEpisodePoolRows(excludePools, range);
   const { rows } = await pool.query<EpisodePoolSql>(
     `WITH ${CUT}, u AS (
-       SELECT u.*, max(u.last_received) OVER (PARTITION BY u.prev_hash) AS parent_last
+       SELECT u.*, max(u.extent_to) OVER (PARTITION BY u.prev_hash) AS parent_last
          FROM stale_parent_pools u
          JOIN stale_blocks s ON s.block_hash = stratum_prev_hash_to_block_hash(u.prev_hash) AND s.reorged_in_at IS NULL
         WHERE u.pool <> ALL ($2::text[])
@@ -253,11 +262,13 @@ export async function getStaleEpisodePoolRows(excludePools: string[], range: Unk
      SELECT encode(stratum_prev_hash_to_block_hash(u.prev_hash), 'hex') AS parent, u.pool, u.n::bigint AS n,
             (extract(epoch FROM u.first_received) * 1000)::bigint AS first_ms,
             (extract(epoch FROM u.last_received) * 1000)::bigint AS last_ms,
+            (extract(epoch FROM u.extent_from) * 1000)::bigint AS from_ms,
+            (extract(epoch FROM u.extent_to) * 1000)::bigint AS to_ms,
             NULL::bigint AS auxpow, u.conns, u.heights, u.nbits
        FROM u, cut
       WHERE CASE WHEN cut.at = '-infinity' THEN true      -- the bigint cast of an infinite epoch would fail
                  ELSE (extract(epoch FROM u.parent_last) * 1000)::bigint >= (extract(epoch FROM cut.at) * 1000)::bigint END
-      ORDER BY first_ms, parent, u.pool`,
+      ORDER BY from_ms, parent, u.pool`,
     [RANGE_BLOCKS[range], excludePools],
   );
   return rows;
@@ -303,7 +314,7 @@ export async function getLiveStaleEpisodePoolRows(excludePools: string[], range:
   const cut = blocks[0].cut_ms === null ? null : Number(blocks[0].cut_ms);
   if (cut === null) return rows;
   const last = new Map<string, number>();
-  for (const r of rows) last.set(r.parent, Math.max(last.get(r.parent) ?? -Infinity, Number(r.last_ms)));
+  for (const r of rows) last.set(r.parent, Math.max(last.get(r.parent) ?? -Infinity, Number(r.to_ms)));
   return rows.filter(r => last.get(r.parent)! >= cut);
 }
 
@@ -350,8 +361,8 @@ export async function getInvalidCoinbaseFlags(): Promise<InvalidCoinbaseFlagSql[
 export interface EpisodeFactsQuery {
   parent: string;                       // display hex
   height: number;
-  first_ms: number;
-  last_ms: number;
+  first_ms: number | null;              // null (no timeable connection): no tip at that moment
+  last_ms: number | null;
 }
 
 export interface EpisodeFactsSql {
@@ -386,8 +397,8 @@ export async function getEpisodeFacts(eps: EpisodeFactsQuery[]): Promise<Episode
        SELECT * FROM unnest($1::text[], $2::int[], $3::bigint[], $4::bigint[]) WITH ORDINALITY AS e(parent, h, first_ms, last_ms, i)
      ), ev AS (
        SELECT coalesce(b.seen_at, b.block_time) AS t, b.height, NULL::bigint AS i, 0 AS w FROM blocks_best b
-       UNION ALL SELECT timestamptz 'epoch' + e.first_ms * interval '1 millisecond', NULL, e.i, 1 FROM e
-       UNION ALL SELECT timestamptz 'epoch' + e.last_ms * interval '1 millisecond', NULL, e.i, 2 FROM e
+       UNION ALL SELECT timestamptz 'epoch' + e.first_ms * interval '1 millisecond', NULL, e.i, 1 FROM e WHERE e.first_ms IS NOT NULL
+       UNION ALL SELECT timestamptz 'epoch' + e.last_ms * interval '1 millisecond', NULL, e.i, 2 FROM e WHERE e.last_ms IS NOT NULL
      ), tips AS (
        SELECT i, w, max(height) OVER (ORDER BY t, (height IS NULL) ROWS UNBOUNDED PRECEDING) AS tip FROM ev
      ), et AS (
@@ -450,6 +461,8 @@ const US = (col: string) => `(extract(epoch FROM ${col}) * 1000000)::bigint`;
  * summary, each labelled by the parent it built on: 'this' (the episode's parent), 'best' (a best-chain block), 'stale'
  * (a block we know that isn't on the best chain) or 'other' (another unknown parent). Plus every block we know at
  * h - 1 and h, with its arrival. Bounded: source ids as values (columnstore segments), height and time ranges, a row cap.
+ * A template only kind 'vpn' connections received is flagged `vpn` and listed after every other (its time is never
+ * compared with theirs).
  */
 export async function getDrillRows(q: DrillQuery, ex: RealtimeExclusion): Promise<DrillRows> {
   const pool = getPgPool();
@@ -466,7 +479,7 @@ export async function getDrillRows(q: DrillQuery, ex: RealtimeExclusion): Promis
      SELECT d.source_id, d.pool AS source_name, ${US('d.received_at')} AS received_us, d.height, d.job_id, d.prev_hash,
             d.coinbase1, d.coinbase2, d.merkle_branches, d.version, d.nbits, d.ntime, d.clean_jobs, d.extranonce1,
             d.extranonce2_length, d.latency_ms, d.latency_method::text AS latency_method, d.copies::int AS copies,
-            ARRAY(SELECT DISTINCT x FROM unnest(d.conns) x ORDER BY x) AS conns, l.parent_label
+            ARRAY(SELECT DISTINCT x FROM unnest(d.conns) x ORDER BY x) AS conns, l.parent_label, NOT d.timing AS vpn
        FROM d JOIN (
          -- each distinct parent labelled once, by hash lookups on blocks / stale_blocks (the bitcoin_parents view would
          -- convert every stored block's hash per row: ~0.6 s a lookup, which a long episode repeats hundreds of times)
@@ -478,7 +491,7 @@ export async function getDrillRows(q: DrillQuery, ex: RealtimeExclusion): Promis
                      ELSE 'other' END AS parent_label
            FROM (SELECT DISTINCT prev_hash FROM d) x
        ) l ON l.prev_hash = d.prev_hash
-      ORDER BY d.received_at, d.pool, d.job_id LIMIT $7`,
+      ORDER BY NOT d.timing, d.received_at, d.pool, d.job_id LIMIT $7`,
     [[], ids, q.height, q.from_ms, q.to_ms, q.parent, DRILL_MAX_TEMPLATES + 1, ex.tip, ex.pools])).rows;   // $1: src keeps every pool
   const blocks = await getDrillBlocks(q.height);
   return { templates: templates.slice(0, DRILL_MAX_TEMPLATES), truncated: templates.length > DRILL_MAX_TEMPLATES, blocks };

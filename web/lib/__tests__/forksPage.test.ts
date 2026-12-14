@@ -7,7 +7,7 @@ import {
 const ep = (parent: string, height: number, kind: ForkEpisode['kind'], pools: string[], o: Partial<ForkEpisode> = {}): ForkEpisode => ({
   parent, height, heights: [height], kind,
   pools: pools.map(pool => ({ pool, connections: ['a'], templates: 3 })),
-  first_ms: height * 1000, last_ms: height * 1000 + 5000, duration_ms: 5000, templates: 3 * pools.length,
+  first_ms: height * 1000, last_ms: height * 1000 + 5000, duration_ms: 5000, from_ms: height * 1000, templates: 3 * pools.length,
   facts: {
     tip_at_first: height - 1, nbits: ['17023a04'], bitcoin_bits: '17023a04', bitcoin_difficulty: true, pow_ok: true,
     pow_bits: '17023a04', stale_block: kind === 'stale' ? { height: height - 1, header_source: null, miner: 'Pool M', prev: null } : null,

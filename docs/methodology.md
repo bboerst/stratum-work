@@ -206,11 +206,12 @@ Some connections leave through a VPN exit in another region (`sources.kind = 'vp
 its other servers. Their templates count like any other connection's: matched against blocks, counted, listed among
 every connection's templates. Their receive times include the tunnel (some 100-250 ms, with jitter), so they never
 enter a timing comparison: first seen, which feed or connection was first, the lead before a block, fork lanes, races,
-latency, durations. A VPN connection is never the shown stream or a gap fill, and its letter comes after the feed's
-other connections. A template only VPN connections received is shown without a time where times are compared, and
-with its own receive time only where a row needs one (its row among every connection's templates; a feed's span on a
-parent it was seen on only through VPN connections). The rule is one function, `timing_source()`
-(`db/migrations/20261213000001_vpn_sources.sql`). The live stream doesn't carry VPN connections.
+latency, durations, never. A VPN connection is never the shown stream or a gap fill, and its letter comes after the
+feed's other connections. Whatever only VPN connections saw has no time: a feed's first template, a fork episode's
+first and last template and duration ("–" on the site), a block's first-seen time. A template only VPN connections
+received is still listed, marked "VPN" and after the others, and its receive time is never compared with theirs. The
+rule is one function, `timing_source()` (`db/migrations/20261213000001_vpn_sources.sql`). The live stream doesn't
+carry VPN connections.
 
 With its Connections setting on (it is off by default), the realtime table also shows a pool's other connections while
 they are on work of their own. Below the pool's row, a row with the connection's letter appears for each connection

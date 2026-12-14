@@ -261,6 +261,13 @@ class RunTests(unittest.TestCase):
         self.assertEqual(s["heights"], [100_001, 980_001])
         self.assertEqual(self.store.queries[0], (100_001, 150_000))   # chunked by height
 
+    def test_a_block_only_vpn_connections_built_on_is_rejected_without_a_time(self):
+        self.candidates[0]["first_seen"] = None    # only kind 'vpn' sources: no arrival time (store.py)
+        s = self.run_import()
+        self.assertIn((H813, "only VPN connections built on it: no arrival time"),
+                      [(r["block_hash"], r["reason"]) for r in s["rejected"]])
+        self.assertNotIn(H813, self.store.rows)
+
     def test_dry_run_stores_nothing(self):
         s = self.run_import(dry_run=True)
         self.assertEqual((s["validated"], s["stored"], len(self.store.rows)), (2, 0, 0))

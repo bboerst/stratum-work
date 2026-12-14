@@ -184,7 +184,7 @@ export function heightDigestText(d: HeightDigest, { origin }: HeightDigestTextOp
     p('- The Forks summary could not be read, so no episode is listed here.');
   } else {
     for (const e of d.forks.episodes) {
-      p(`- Episode: **${KIND_TITLE[e.kind]}** (${e.kind === 'stale' ? 'the parent is a recorded stale block' : e.kind === 'invalid_coinbase' ? 'a stored finding' : 'kind inferred from the parent\'s proof of work and the templates on it'}), ${plural(e.templates, 'template')}${e.feeds.length ? ` from ${list(e.feeds)}` : ''}${e.kind === 'invalid_coinbase' ? '' : ` over ${span(e.duration_ms)}`}. Page: ${base}${e.link}`);
+      p(`- Episode: **${KIND_TITLE[e.kind]}** (${e.kind === 'stale' ? 'the parent is a recorded stale block' : e.kind === 'invalid_coinbase' ? 'a stored finding' : 'kind inferred from the parent\'s proof of work and the templates on it'}), ${plural(e.templates, 'template')}${e.feeds.length ? ` from ${list(e.feeds)}` : ''}${e.kind === 'invalid_coinbase' ? '' : e.duration_ms === null ? ' (VPN connections only: no time)' : ` over ${span(e.duration_ms)}`}. Page: ${base}${e.link}`);
     }
     if (d.forks.tip_height !== null && d.forks.tip_height < h) {
       p(`- The Forks summary was computed when the tip was height ${int(d.forks.tip_height)}, before this height: it cannot list an episode here yet. That is not "none found".`);

@@ -260,7 +260,8 @@ describe.skipIf(!enabled)('Postgres forks (stale and unknown parents, kinds, fin
         expect(pick(await db.getStaleEpisodePoolRows(excluded, range)), `${range} ${excluded}`).toEqual(live);
       }
     }
-    expect(pick(await db.getStaleEpisodePoolRows([hidden], 'all')).filter(r => r.parent === S2)).toEqual([
+    // (plus from_ms / to_ms, the extent over every copy, kind 'vpn' included: no such source here)
+    expect(pick(await db.getStaleEpisodePoolRows([hidden], 'all')).filter(r => r.parent === S2)).toMatchObject([
       { parent: S2, pool: multi, n: '2', first_ms: String((T0 - 5 * DAY + 10) * 1000), last_ms: String((T0 - 5 * DAY + 40) * 1000),
         auxpow: null, conns: [1, 2], heights: { [H - 99]: 2 }, nbits: { [BITS]: 2 } },
       { parent: S2, pool: single, n: '1', first_ms: String((T0 - 5 * DAY + 20) * 1000), last_ms: String((T0 - 5 * DAY + 20) * 1000),

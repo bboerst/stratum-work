@@ -4,7 +4,7 @@ import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } fr
 import { Info } from "lucide-react";
 import HeightForkTimeline from "./HeightForkTimeline";
 import ForkTimeline, { MiniForkTimeline } from "./ForkTimeline";
-import { isRace, raceRows, type RaceRow } from "@/lib/forkRaces";
+import { isRace, raceRows, rowAt, rowDuration, type RaceRow } from "@/lib/forkRaces";
 import type { ArrivalBlock } from "@/lib/forkTimelineAxis";
 import { reverseHex } from "@/utils/formatters";
 import type { ParentKind } from "@/lib/parentKind";
@@ -29,9 +29,10 @@ interface Episode {
   height: number;
   heights: number[];
   pools: { pool: string; connections: string[]; templates: number }[];
-  first_ms: number;
-  last_ms: number;
-  duration_ms: number;
+  first_ms: number | null;       // null: only VPN connections built on it (their times are never compared)
+  last_ms: number | null;
+  duration_ms: number | null;
+  from_ms: number;               // the extent's start (any connection): a date and a place in the list, never a time
   templates: number;
   auxpow_templates: number | null;
   auxpow_share: number | null;
@@ -80,6 +81,7 @@ interface Template {
   connections: string[];
   height: number;
   received_at: number;
+  vpn?: true;                    // only VPN connections received it: its time is never compared (listed last)
   copies: number;
   prev_hash: string;
   version: string;
@@ -159,7 +161,8 @@ const fmtInt = (n: number) => n.toLocaleString("en-US");
 const fmtUtc = (ms: number) => new Date(ms).toISOString().replace("T", " ").slice(0, 16);
 const fmtUtcS = (ms: number) => new Date(ms).toISOString().slice(11, 19);
 const fmtLocal = (ms: number) => `${new Date(ms).toLocaleString()} (local)`;
-function fmtDuration(ms: number): string {
+function fmtDuration(ms: number | null): string {
+  if (ms === null) return '–';   // only VPN connections: no time
   const s = ms / 1000;
   if (s < 90) return `${Math.max(1, Math.round(s))}s`;
   if (s < 5400) return `${Math.round(s / 60)}m`;
@@ -201,7 +204,7 @@ function TemplateRow({ t }: { t: Template }) {
   return (
     <>
       <tr className="border-b border-border/60 hover:bg-foreground/5 cursor-pointer" onClick={() => setOpen(o => !o)}>
-        <td className="px-3 py-1.5 font-mono text-xs" title={fmtLocal(t.received_at)}>{fmtUtcS(t.received_at)}</td>
+        <td className="px-3 py-1.5 font-mono text-xs" title={fmtLocal(t.received_at) + (t.vpn ? "; through a VPN connection only: its time includes the tunnel and is never compared" : "")}>{fmtUtcS(t.received_at)}{t.vpn && <span className="text-foreground/50"> VPN</span>}</td>
         <td className="px-3 py-1.5 text-xs whitespace-nowrap">{t.pool_name} <span className="text-foreground/60">{t.connections.join("/")}</span></td>
         <td className="px-3 py-1.5" title={LABEL_TEXT[t.parent]}><span className={`inline-block h-2.5 w-2.5 rounded-full ${LABEL_BG[t.parent]}`} /></td>
         <td className="px-3 py-1.5 font-mono text-xs text-foreground/60">{t.nbits}</td>
@@ -613,8 +616,8 @@ function RaceRowView({ row, open, highlighted, target, onToggle, onHover, range,
         <span aria-hidden className={`mt-1 inline-block h-2 w-2 shrink-0 border-b-2 border-r-2 border-foreground/60 transition-transform max-sm:absolute max-sm:left-0 max-sm:top-0.5 ${open ? "rotate-45" : "-rotate-45"}`} />
         <span className="w-24 shrink-0 max-sm:mb-2 max-sm:flex max-sm:w-auto max-sm:items-baseline max-sm:gap-2.5">
           <span className="block font-mono text-sm font-semibold">{fmtInt(row.heights[0])}{row.heights.length > 1 ? ` – ${fmtInt(row.heights[row.heights.length - 1])}` : ""}</span>
-          <span className="block text-[10px] text-foreground/55" title={fmtLocal(row.first_ms)}>{fmtUtc(row.first_ms).slice(0, 10)}</span>
-          <span className="block text-[10px] text-foreground/55">{isRace(row.kind) ? "race · " : ""}{fmtDuration(row.last_ms - row.first_ms)}</span>
+          <span className="block text-[10px] text-foreground/55" title={fmtLocal(rowAt(row))}>{fmtUtc(rowAt(row)).slice(0, 10)}</span>
+          <span className="block text-[10px] text-foreground/55">{isRace(row.kind) ? "race · " : ""}{fmtDuration(rowDuration(row))}</span>
           {kinds.filter(k => k !== "stale").map(k => <span key={k} className="mt-1 block text-[10px] leading-3 text-foreground/70 [&>span]:whitespace-normal [&>span]:text-[10px]"><KindChip kind={k} /></span>)}
         </span>
         <span className="block min-w-0 flex-1">
@@ -819,7 +822,7 @@ export default function Forks({ initial = null }: { initial?: { range: Range; pa
   const rows = useMemo(() => [
     ...raceRows(all.filter(e => e.kind !== "other_chain")),
     ...raceRows(all.filter(e => e.kind === "other_chain")),
-  ].sort((a, b) => b.position - a.position || b.first_ms - a.first_ms), [all]);
+  ].sort((a, b) => b.position - a.position || rowAt(b) - rowAt(a)), [all]);
   const rowOf = useCallback((parentOrKey: string) => rows.find(r => r.key === parentOrKey || r.episodes.some(e => e.parent === parentOrKey)) ?? null, [rows]);
   const matches = useCallback((r: RaceRow<Episode>, k: Kind | "all") => {
     if (r.kind === "other_chain") return k === "other_chain" || (k === "all" && showOther);

@@ -202,8 +202,10 @@ function LiveTableRow({
         </td>
       ))}
       {columns.received && (
-        <td className={`${s.num} ${s.right}`} title={`Received ${formatTimeReceived(row.timestamp)}; relative to the first template we received for ${fmt(row.height)}`}>
-          {sinceFirst(ms, firstMs) ?? "–"}
+        <td className={`${s.num} ${s.right}`} title={row.vpn
+          ? `Received ${formatTimeReceived(row.timestamp)} through a VPN connection only: its time includes the tunnel and is never compared`
+          : `Received ${formatTimeReceived(row.timestamp)}; relative to the first template we received for ${fmt(row.height)}`}>
+          {row.vpn ? "VPN" : sinceFirst(ms, firstMs) ?? "–"}
         </td>
       )}
     </tr>

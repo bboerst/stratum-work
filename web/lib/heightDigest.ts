@@ -206,7 +206,7 @@ export interface DigestEpisode {
   kind: ShareKind;               // 'stale' is recorded; the others are INFERRED (docs/methodology.md, "Forks")
   feeds: string[];
   templates: number;
-  duration_ms: number;
+  duration_ms: number | null;    // null: only VPN connections built on it (no time)
   link: string;                  // the site's page for it, a path
 }
 

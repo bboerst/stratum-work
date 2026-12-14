@@ -8,7 +8,8 @@
  * EARLIER exact copy of the primary's template, a job of its own, and a template while both timeable connections are
  * silent. Pool Q has exactly P's timeable rows and no kind 'vpn' source: every de-duplicated read of P equals Q's.
  * Pool V has only a kind 'vpn' connection. The block at H carries the set of P's first template. Templates on an
- * unknown parent U and on a recorded stale block S at H - 1 cover the parent summaries and stale_tip_templates().
+ * unknown parent U and on a recorded stale block S at H - 1 cover the parent summaries and stale_tip_templates(); an
+ * unknown parent U2 only kind 'vpn' connections saw makes an episode without a time.
  * Holds TIP_LOCK (like the other suites that store blocks) while its blocks exist. Skipped unless a test database is
  * configured:
  *
@@ -30,7 +31,7 @@ describe.skipIf(!enabled)('Postgres reads with kind vpn sources', () => {
   const T0 = Math.floor(Date.now() / 1000) - 2 * 86_400;   // the block at H - 1; inside the live unknown-parents read
   const r6 = run.toString(16).padStart(6, '0');
   const blk = (k: string) => '0000' + r6 + k.repeat(26) + '00';
-  const [B2, B1, B0, BN, S, U] = [blk('a2'), blk('a1'), blk('a0'), blk('af'), blk('5e'), blk('e7')];
+  const [B2, B1, B0, BN, S, U, U2] = [blk('a2'), blk('a1'), blk('a0'), blk('af'), blk('5e'), blk('e7'), blk('e8')];
   const X = 'aa', Y = 'bb', Z = 'cc', W = 'dd', X2 = 'ee';   // transaction sets (one byte repeated over a branch)
   let admin: Client;
   const sid: Record<string, number> = {};
@@ -62,6 +63,7 @@ describe.skipIf(!enabled)('Postgres reads with kind vpn sources', () => {
     Object.assign(process.env, {
       PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
       PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable', POOL_BLACKLIST: '',
+      ENABLE_HISTORICAL_DATA: 'true',
     });
     admin = new Client({ connectionString: env.PG_TEST_ADMIN_DSN });
     await admin.connect();
@@ -103,6 +105,8 @@ describe.skipIf(!enabled)('Postgres reads with kind vpn sources', () => {
     await insert('V/vpn', 0.001, H, 'Vx', X, 100);                           // V: only a kind 'vpn' connection
     await insert('V/vpn', 20.0, H, 'Vu', '11', 110, U);
     await insert('V/vpn', 21.0, H, 'Vs', '12', 112, S);
+    await insert('V/vpn', 30.0, H, 'Vv', '14', 130, U2);                     // a parent only kind 'vpn' sources saw
+    await insert('P/vpn', 31.0, H, 'vv', '15', 131, U2);
   }, 120_000);                                   // may wait for another suite's tip lock
 
   afterAll(async () => {
@@ -130,6 +134,7 @@ describe.skipIf(!enabled)('Postgres reads with kind vpn sources', () => {
         ['vy', 'vpn', 3, false, 'other_job'],
         ['vu', 'vpn', 3, false, 'copy'],          // copies of the primary's templates on U and S
         ['vs', 'vpn', 3, false, 'copy'],
+        ['vv', 'vpn', 3, false, 'other_job'],
         ['vu2', 'vpn', 3, false, 'other_job'],
         ['vz', 'vpn', 3, false, 'other_job'],
       ]);
@@ -199,10 +204,10 @@ describe.skipIf(!enabled)('Postgres reads with kind vpn sources', () => {
     const rows = await db.getTemplateCounts(H, H, w.f, w.t);
     const feed = (f: string) => rows.find(r => r.kind === 'feed' && r.feed === f);
     const match = (f: string) => rows.find(r => r.kind === 'match' && r.feed === f);
-    // P: x (one, over its copies), y, z, u, u2, s, x2, w; Q: x, u, s, x2, w
-    expect([feed(P)?.templates, feed(P)?.conns, feed(P)?.first_us]).toEqual([8, 3, us(0.020)]);
+    // P: x (one, over its copies), y, z, u, u2, s, v, x2, w; Q: x, u, s, x2, w
+    expect([feed(P)?.templates, feed(P)?.conns, feed(P)?.first_us]).toEqual([9, 3, us(0.020)]);
     expect([feed(Q)?.templates, feed(Q)?.first_us, feed(Q)?.first_set_us]).toEqual([5, us(0.020), us(0.020)]);
-    expect([feed(V)?.templates, feed(V)?.conns, feed(V)?.first_us, feed(V)?.first_set_us]).toEqual([3, 1, null, null]);
+    expect([feed(V)?.templates, feed(V)?.conns, feed(V)?.first_us, feed(V)?.first_set_us]).toEqual([4, 1, null, null]);
     expect([match(P)?.templates, match(P)?.conns, match(P)?.first_us]).toEqual([3, 3, us(0.020)]);   // per connection
     expect([match(V)?.templates, match(V)?.first_us]).toEqual([1, null]);
     expect(rows.find(r => r.kind === 'parent' && r.feed === P && r.parent === U)?.first_us).toBe(us(10));
@@ -242,20 +247,41 @@ describe.skipIf(!enabled)('Postgres reads with kind vpn sources', () => {
     await admin.query('SELECT stale_parent_pools_refresh(decode($1, \'hex\'), $2, $3, $4)', [S, H, from, to]);
     const stored = async (table: string, parent: string) => (await admin.query(
       `SELECT pool, n, (extract(epoch FROM first_received) * 1000)::bigint::text AS first_ms,
-              (extract(epoch FROM last_received) * 1000)::bigint::text AS last_ms, conns
+              (extract(epoch FROM last_received) * 1000)::bigint::text AS last_ms,
+              (extract(epoch FROM extent_from) * 1000)::bigint::text AS from_ms,
+              (extract(epoch FROM extent_to) * 1000)::bigint::text AS to_ms, conns
          FROM ${table} WHERE prev_hash = stratum_prev_hash_to_block_hash(decode($1, 'hex')) AND pool = ANY ($2::text[])
         ORDER BY pool`, [parent, [P, V]])).rows;
     expect(await stored('unknown_parent_pools', U)).toEqual([
-      { pool: P, n: 2, first_ms: ms(10), last_ms: ms(10), conns: [1, 3] },     // not the vpn copy's 8 s nor its 50 s
-      { pool: V, n: 1, first_ms: ms(20), last_ms: ms(20), conns: [1] },        // vpn only: its own times
+      // not the vpn copy's 8 s nor its own job's 50 s; the extent (read bounds) covers both
+      { pool: P, n: 2, first_ms: ms(10), last_ms: ms(10), from_ms: ms(8), to_ms: ms(50), conns: [1, 3] },
+      { pool: V, n: 1, first_ms: null, last_ms: null, from_ms: ms(20), to_ms: ms(20), conns: [1] },   // vpn only: no time
     ]);
     expect(await stored('stale_parent_pools', S)).toEqual([
-      { pool: P, n: 1, first_ms: ms(12), last_ms: ms(12), conns: [1, 3] },
-      { pool: V, n: 1, first_ms: ms(21), last_ms: ms(21), conns: [1] },
+      { pool: P, n: 1, first_ms: ms(12), last_ms: ms(12), from_ms: ms(9), to_ms: ms(12), conns: [1, 3] },
+      { pool: V, n: 1, first_ms: null, last_ms: null, from_ms: ms(21), to_ms: ms(21), conns: [1] },
     ]);
     const up = await import('../db/unknown-parents');
+    const str = (v: string | null) => (v === null ? null : String(v));
     const live = (await up.getLiveEpisodePoolRows([])).filter(r => r.parent === U && [P, V].includes(r.pool))
-      .map(r => ({ pool: r.pool, n: Number(r.n), first_ms: String(r.first_ms), last_ms: String(r.last_ms), conns: r.conns }));
+      .map(r => ({ pool: r.pool, n: Number(r.n), first_ms: str(r.first_ms), last_ms: str(r.last_ms), from_ms: str(r.from_ms),
+        to_ms: str(r.to_ms), conns: r.conns }));
     expect(live).toEqual(await stored('unknown_parent_pools', U));
+  });
+
+  it('an episode only kind vpn connections saw: listed with its pools, no first / last / duration, in /api/forks too', async () => {
+    const [from, to] = [new Date((T0 - 3600) * 1000), new Date((T0 + 3600) * 1000)];
+    const u2 = (await admin.query(`SELECT stratum_prev_hash_to_block_hash(decode($1, 'hex')) AS p`, [U2])).rows[0].p;
+    await admin.query('SELECT unknown_parent_pools_refresh($1, $2::int[], $3, $4)', [u2, [H], from, to]);
+    const { getEpisodes } = await import('../unknownParents');
+    const e = (await getEpisodes({ pools: [], tip: H + 1 }, 'all', { providers: false })).find(x => x.parent === U2);
+    expect(e && [e.first_ms, e.last_ms, e.duration_ms, e.facts.tip_at_first, e.pools.map(p => p.pool).sort(), e.templates])
+      .toEqual([null, null, null, null, [P, V].sort(), 2]);
+    expect([e!.from_ms, e!.to_ms]).toEqual([(T0 + 30) * 1000, (T0 + 31) * 1000]);
+    const { GET } = await import('../../app/api/forks/route');
+    const res = await GET(new Request('http://site.test/api/forks?range=all&providers=0') as never);
+    const body = await res.json() as { episodes?: { parent: string; first_ms: number | null; duration_ms: number | null }[] };
+    const api = body.episodes?.find(x => x.parent === U2);
+    expect(api && [api.first_ms, api.duration_ms]).toEqual([null, null]);
   });
 });

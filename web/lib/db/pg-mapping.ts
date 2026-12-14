@@ -41,6 +41,8 @@ export interface MiningNotify {
   lat_m: string | null;
   /** Every-connection reads (#321): the connections that received an exact copy, earliest first (`a`, `b`, …). */
   conns?: string[];
+  /** Every-connection reads: only VPN connections received it (sources.kind 'vpn'); its time is never compared. */
+  vpn?: true;
 }
 
 // node-postgres returns bytea as Buffer, bigint as a string, real as a number.
@@ -68,6 +70,7 @@ export interface TemplateRow {
   first_seen_latency_ms?: number | null;    // templates_dedup: the estimate of the copy that set first_seen
   first_seen_latency_method?: string | null;
   conns?: number[] | null;        // templatesAtHeightAllConnections: the copies' connection ranks, earliest first
+  vpn?: boolean | null;           // templatesAtHeightAllConnections: only kind 'vpn' connections received it
 }
 
 export interface BlockRow {
@@ -164,6 +167,7 @@ export function templateRowToMiningNotify(row: TemplateRow): MiningNotify {
     lat_ms: (firstSeen ? row.first_seen_latency_ms : row.latency_ms) ?? null,
     lat_m: (firstSeen ? row.first_seen_latency_method : row.latency_method) ?? null,
     ...(Array.isArray(row.conns) ? { conns: row.conns.map(connectionLabel) } : {}),
+    ...(row.vpn === true ? { vpn: true as const } : {}),
   };
 }
 

@@ -69,6 +69,12 @@ export function sortRowsByKey<T extends Record<string, any>>(
   key: keyof T,
   direction: SortDirection
 ): T[] {
+  // by time, a row only VPN connections received (every-connection reads) comes after the others: its time includes
+  // the tunnel and is never compared with theirs
+  if (key === 'timestamp' && data.some(r => r.vpn === true)) {
+    return [...sortRowsByKeyOnly(data.filter(r => r.vpn !== true), key, direction, tieBreak),
+      ...sortRowsByKeyOnly(data.filter(r => r.vpn === true), key, direction, tieBreak)];
+  }
   return sortRowsByKeyOnly(data, key, direction, tieBreak);
 }
 

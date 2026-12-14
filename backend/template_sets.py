@@ -194,17 +194,21 @@ def node_order(n: Node) -> Tuple[str, int]:
 def count_heights(rows: Iterable[Tuple[Any, ...]], identify: Callable[..., Optional[int]]
                   ) -> Tuple[Dict[int, int], List[Tuple[Any, ...]], List[Tuple[Any, ...]]]:
     """From template rows (height, feed, set_hash, coinbase1 hex, extranonce1 hex, extranonce2_length, coinbase2 hex,
-    received_at), all non-empty: ({height: templates}, feed rows, pair rows) in the tables' column order."""
+    received_at[, timing]), all non-empty: ({height: templates}, feed rows, pair rows) in the tables' column order.
+    `timing` (default True) is False for a kind 'vpn' source (timing_source(): its receive times include a tunnel):
+    its rows count, but a node's first / last received are over its timeable rows only (None when it has none)."""
     per: Dict[int, Dict[Node, Dict[str, Any]]] = {}
     templates: Dict[int, int] = {}
-    for height, feed, set_hash, cb1, en1, en2len, cb2, received_at in rows:
+    for height, feed, set_hash, cb1, en1, en2len, cb2, received_at, *rest in rows:
+        timing = rest[0] if rest else True
         node = (feed, identify(cb1, en1, en2len, cb2))
         templates[height] = templates.get(height, 0) + 1
-        n = per.setdefault(height, {}).setdefault(node, {"sets": set(), "templates": 0, "first": received_at,
-                                                         "last": received_at})
+        n = per.setdefault(height, {}).setdefault(node, {"sets": set(), "templates": 0, "first": None, "last": None})
         n["sets"].add(bytes(set_hash))
         n["templates"] += 1
-        n["first"], n["last"] = min(n["first"], received_at), max(n["last"], received_at)
+        if timing:
+            n["first"] = received_at if n["first"] is None else min(n["first"], received_at)
+            n["last"] = received_at if n["last"] is None else max(n["last"], received_at)
     feeds, pairs = [], []
     for height in sorted(per):
         nodes = per[height]

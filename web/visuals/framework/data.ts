@@ -594,6 +594,7 @@ export interface ForkTemplate {
   connections: string[];
   height: number;
   received_at: number;
+  vpn?: true;                    // only VPN connections received it: its time is never compared (listed last)
   prev_hash: string;
   nbits: string;
   coinbase_tags: string;

@@ -7,9 +7,12 @@
  * Bounded by the height's receive window, widened to the episodes shown at that height (a feed can stay on a losing
  * parent for hours). getLaneReturns adds where a pool went back to the block before (height - 2), per
  * connection on raw templates. The pools passed as excluded are left out in SQL: POOL_BLACKLIST pools at a height above our tip
- * (getForkLanes decides per height).
+ * (getForkLanes decides per height). Every time here is a timeable connection's: kind 'vpn' sources (timing_source()
+ * false: their receive times include a tunnel) are in no lane (templates_dedup leaves them out), return, end or first
+ * work.
  */
 import { getPgPool } from './pg';
+import { SOURCE_RANK_SQL } from './sources';
 
 export interface LaneTemplateSql {
   pool: string;
@@ -105,9 +108,8 @@ export async function getLaneReturns(
      prim AS (
        SELECT DISTINCT ON (s.name) s.name AS pool, h.source_id, h.first_at, h.last_at
          FROM here h
-         JOIN (SELECT id, name, dense_rank() OVER (PARTITION BY name ORDER BY site COLLATE "C", replica COLLATE "C") AS source_rank
-                 FROM sources) s ON s.id = h.source_id
-        WHERE s.name <> ALL ($5::text[])
+         JOIN (SELECT id, name, kind, ${SOURCE_RANK_SQL} AS source_rank FROM sources) s ON s.id = h.source_id
+        WHERE s.name <> ALL ($5::text[]) AND timing_source(s.kind)
         ORDER BY s.name, s.source_rank),
      seq AS (
        SELECT p.pool, t.received_at, t.job_id, t.height, t.merkle_branches,
@@ -145,7 +147,7 @@ export async function getLaneEnds(
      SELECT v.pool, (extract(epoch FROM min(t.received_at)) * 1000000)::bigint AS end_us
        FROM templates t JOIN sources s ON s.id = t.source_id JOIN v ON v.pool = s.name
       WHERE t.height = $1::int AND t.received_at >= to_timestamp($4::double precision / 1000000) AND t.received_at <= $5::timestamptz
-        AND (extract(epoch FROM t.received_at) * 1000000)::bigint > v.last_us
+        AND (extract(epoch FROM t.received_at) * 1000000)::bigint > v.last_us AND timing_source(s.kind)
       GROUP BY v.pool`,
     [height + 1, pools, lastUs, from, w.t_to],
   );
@@ -169,7 +171,7 @@ export async function getFirstWork(
        FROM templates t JOIN sources s ON s.id = t.source_id, w
       WHERE t.height = $1::int AND t.received_at >= to_timestamp($3::double precision / 1000) AND t.received_at <= w.t_to
         AND stratum_prev_hash_to_block_hash(t.prev_hash) = ANY (SELECT decode(h, 'hex') FROM unnest($2::text[]) h)
-        AND s.name <> ALL ($5::text[])
+        AND s.name <> ALL ($5::text[]) AND timing_source(s.kind)
       GROUP BY 1`,
     [height, hashes, fromMs, spanToMs, excludePools],
   );

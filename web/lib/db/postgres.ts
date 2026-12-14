@@ -15,11 +15,12 @@
  * primary source (first by site, replica) is shown exactly as stored; another source's row is shown only as a gap
  * fill, while every lower-ranked source of the pool was silent (no row from 90 s before to 10 s after it). Exact
  * copies hidden this way give the primary row its first-seen time. With one collector per pool the result is the
- * raw rows. Per read:
+ * raw rows. A kind 'vpn' source (sources.kind; timing_source() false: its receive times include a tunnel) is in no
+ * de-duplicated read and in no time: its rows count for contents (R1c, matching), never for first seen. Per read:
  *   R1   templatesAtHeight     de-duplicated (realtime table history, realtime pre-fill)
  *   R1c  templatesAtHeightAllConnections  every connection's templates, exact copies once (height page, #321)
  *   R2   allTemplatesAtHeight  de-duplicated, every row at the height whenever received (template details page)
- *   R4   firstSeenByPool       raw rows: the earliest moment any of our connections to the pool got work for the
+ *   R4   firstSeenByPool       raw rows: the earliest moment any of our timeable connections to the pool got work for the
  *                              height. That's the shown rows' earliest first_seen, or earlier when another
  *                              connection's own job (hidden as 'secondary_stream') arrived first: the pool told us
  *                              then. Latency comes from the connection that saw it first.
@@ -108,9 +109,11 @@ export async function templatesAtHeights(hFrom: number, hTo: number): Promise<Mi
  * one stream per pool. Exact copies (height, pool, prev_hash, merkle_branches, version, nbits, ntime; no tolerance)
  * are grouped across ALL connections, paired one-to-one by copy number as in templates_copies (the n-th copy on one
  * connection with the n-th on another), so a template on b and c but not on a is one row. The row shown is the
- * group's earliest copy (on an equal receive time, the lower-ranked connection's), at its own receive time and with
- * its own latency estimate; `conns` lists the group's connections by rank (sources ranked by site, replica, as
- * block-template-matches labels them), earliest first. Every row of templates_copies belongs to exactly one group, so
+ * group's earliest timeable copy (on an equal receive time, the lower-ranked connection's), at its own receive time and
+ * with its own latency estimate; a kind 'vpn' copy (class 'vpn') is shown only when the group has no other, flagged
+ * `vpn` and listed after every other row (its time is never compared with theirs). `conns`
+ * lists the group's connections by rank (templates_copies' source_rank, as block-template-matches labels them),
+ * timeable ones earliest first, then kind 'vpn' ones. Every row of templates_copies belongs to exactly one group, so
  * nothing is hidden except exact copies.
  */
 export async function templatesAtHeightAllConnections(height: number): Promise<MiningNotify[]> {
@@ -119,17 +122,18 @@ export async function templatesAtHeightAllConnections(height: number): Promise<M
     `SELECT j.source_id, j.site, j.replica, j.pool AS source_name, ${OWN_RECEIVED_US} AS received_us,
             ${OWN_RECEIVED_US} AS first_seen_us, j.height, j.job_id, j.prev_hash, j.coinbase1, j.coinbase2,
             j.merkle_branches, j.version, j.nbits, j.ntime, j.clean_jobs, j.extranonce1, j.extranonce2_length,
-            j.latency_ms AS first_seen_latency_ms, j.latency_method::text AS first_seen_latency_method, j.conns
+            j.latency_ms AS first_seen_latency_ms, j.latency_method::text AS first_seen_latency_method, j.conns,
+            j.class = 'vpn' AS vpn
        FROM (SELECT c.*,
                     array_agg(c.source_rank) OVER copies_w AS conns,
                     row_number() OVER copies_w AS copy_rank
                FROM templates_copies($1, $1, $2, $3) c
              WINDOW copies_w AS (PARTITION BY c.pool, c.prev_hash, c.merkle_branches, c.version, c.nbits, c.ntime,
                                               c.copy_no
-                                 ORDER BY c.received_at, c.source_rank
+                                 ORDER BY c.class = 'vpn', c.received_at, c.source_rank
                                  ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)) j
       WHERE j.copy_rank = 1
-      ORDER BY j.received_at, j.source_id, j.job_id`,
+      ORDER BY j.class = 'vpn', j.received_at, j.source_id, j.job_id`,
     [height, from, to],
   );
   return rows.map(templateRowToMiningNotify);
@@ -154,7 +158,8 @@ export async function allTemplatesAtHeight(height: number): Promise<MiningNotify
  * R4: each pool's first Bitcoin template at a height, ordered by time. Grouped by source name (the pool name), so
  * all replicas and sites of a pool count as one (see the report for #113). Reads the table, not
  * templates_dedup: the earliest notification on any connection (see the header), and this skips the view's sorts.
- * Note: across sites the receive times come from different clocks and network paths (design doc section 5).
+ * Note: across sites the receive times come from different clocks and network paths (design doc section 5). Kind 'vpn'
+ * sources (timing_source() false) are left out: their receive times include a tunnel.
  */
 export async function firstSeenByPool(height: number) {
   const [from, to] = await heightWindow(height);
@@ -163,6 +168,7 @@ export async function firstSeenByPool(height: number) {
        SELECT DISTINCT ON (s.name) s.name AS pool_name, ${RECEIVED_US} AS received_us, t.latency_ms
          FROM templates t JOIN sources s ON s.id = t.source_id
         WHERE t.height = $1 AND t.received_at >= $2 AND t.received_at <= $3 AND s.name <> ''
+          AND timing_source(s.kind)
         ORDER BY s.name, t.received_at
      ) f
      ORDER BY received_us, pool_name`,

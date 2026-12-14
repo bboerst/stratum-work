@@ -173,12 +173,13 @@ function RealtimeTableRowComponent({
         <TableCell
           style={{ width: columnWidths.conns }}
           className="p-1 truncate"
-          title={row.conns?.length ? `received on connection${row.conns.length > 1 ? "s" : ""} ${row.conns.join(", ")} (first one first)` : undefined}
+          title={row.conns?.length ? `received on connection${row.conns.length > 1 ? "s" : ""} ${row.conns.join(", ")} (first one first)${row.vpn ? "; only VPN connections received it: its time includes the tunnel and is never compared" : ""}` : undefined}
         >
           {row.conns?.length ? (
             <>
               <span>{row.conns[0]}</span>
               {row.conns.length > 1 && <span className="text-foreground/40"> {row.conns.slice(1).join(" ")}</span>}
+              {row.vpn && <span className="text-foreground/40"> VPN</span>}
             </>
           ) : null}
         </TableCell>

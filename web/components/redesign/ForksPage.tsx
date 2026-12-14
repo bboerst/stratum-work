@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { raceRows, type RaceRow } from "@/lib/forkRaces";
+import { raceRows, rowAt, rowDuration, type RaceRow } from "@/lib/forkRaces";
 import { pagePath } from "@/lib/forksPath";
 import { wentBack } from "@/lib/forkStatus";
 import { AXIS_MIN_MS, logAxis, logGrid, shortSpan } from "@/lib/blockPage";
@@ -312,7 +312,7 @@ function TemplateLine({ t }: { t: ForkTemplate }) {
     <>
       <tr className={s.r} onClick={() => setOpen(o => !o)} aria-expanded={open}>
         <td className={s.mono} title={utc(t.received_at)}>{new Date(t.received_at).toISOString().slice(11, 23)}</td>
-        <td>{t.pool_name} <span className={s.dim}>{t.connections.join("/")}</span></td>
+        <td title={t.vpn ? "Only VPN connections received it: its time includes the tunnel and is never compared" : undefined}>{t.pool_name} <span className={s.dim}>{t.connections.join("/")}{t.vpn && " VPN"}</span></td>
         <td className={t.parent === "this" ? undefined : s.dim}>{PARENT_WORD[t.parent]}</td>
         <td className={`${s.mono} ${s.dim}`}>{t.nbits}</td>
       </tr>
@@ -467,7 +467,7 @@ function ListRow({ row, open, onPick, rowRef }: { row: Row; open: boolean; onPic
         <span className={f.rowH}>{heightsText(row)}</span>
         {ic && <span className={`${f.pill} ${f.pillBad}`}>invalid coinbase</span>}
       </span>
-      <span className={f.rowM}>{plural(rowPools(row).length, "pool")} · {fmtDuration(row.last_ms - row.first_ms)}</span>
+      <span className={f.rowM}>{plural(rowPools(row).length, "pool")} · {fmtDuration(rowDuration(row))}</span>
       {row.kind !== "other_chain" && <MinerLine m={m} race={m.stale.length > 0} />}
     </button>
   );
@@ -509,7 +509,7 @@ export default function ForksPage({ initial = null }: { initial?: { range: Forks
   const rows = useMemo(() => [
     ...raceRows(all.filter(e => e.kind !== "other_chain")),
     ...raceRows(all.filter(e => e.kind === "other_chain")),
-  ].sort((a, b) => b.position - a.position || b.first_ms - a.first_ms), [all]);
+  ].sort((a, b) => b.position - a.position || rowAt(b) - rowAt(a)), [all]);
   const counts = useMemo(() => {
     const c: Partial<Record<ForkGroup, number>> = {};
     for (const r of rows) c[groupOf(r)] = (c[groupOf(r)] ?? 0) + 1;

@@ -42,6 +42,7 @@ export interface UnknownParentTemplate {
   height: number;                // as reported (the BIP34 push the collector parsed, or 0 when it couldn't)
   received_at: number;           // ms since the epoch (this row's own receive time)
   received_us: string;           // the same in µs: the page cursor
+  vpn?: true;                    // only VPN connections received it: its time includes the tunnel, never compared
   copies: number;                // connections that saw this exact template (de-duplicated reads)
   prev_hash: string;             // display order
   version: string;
@@ -88,7 +89,7 @@ export function toUnknownParentTemplate(row: DrillTemplateRow): UnknownParentTem
     id: t.id, pool_name: row.source_name, parent: row.parent_label,
     connections: [...(row.conns ?? [])].sort((x, y) => x - y).map(connectionLabel), height: t.height,
     received_at: Math.floor(Number(row.received_us) / 1000), received_us: String(row.received_us),
-    copies: Number(row.copies ?? 1),
+    copies: Number(row.copies ?? 1), ...(row.vpn === true ? { vpn: true as const } : {}),
     prev_hash: reverseHex(t.prev_hash), version: t.version, nbits: t.nbits, ntime: t.ntime, clean_jobs: t.clean_jobs,
     extranonce1: t.extranonce1 ?? '', extranonce2_length: t.extranonce2_length, merkle_branches: t.merkle_branches.length,
     coinbase1: t.coinbase1, coinbase2: t.coinbase2,
@@ -153,10 +154,16 @@ export interface Episode {
                                  // 'invalid_coinbase' row our best block at height - 1
   height: number;                // the templates' height (the most common one), so the parent is at height - 1
   heights: number[];             // every height its templates gave, ascending
-  pools: EpisodePool[];          // by first template
-  first_ms: number;
-  last_ms: number;
-  duration_ms: number;
+  pools: EpisodePool[];          // by first template (timeable connections); pools seen only through VPN ones last
+  // Times over timeable connections only (a VPN connection's receive times include a tunnel and are never compared):
+  // null when every pool built on the parent only through VPN connections (the pools are still listed).
+  first_ms: number | null;
+  last_ms: number | null;
+  duration_ms: number | null;
+  // The extent of every template, VPN connections' included: where to read and which range it falls in; never a time
+  // to show or compare.
+  from_ms: number;
+  to_ms: number;
   templates: number;             // de-duplicated (exact copies across a pool's connections count once)
   auxpow_templates: number | null;   // null: not read (a stale parent's templates are read without their coinbases)
   auxpow_share: number | null;   // 0..1
@@ -190,28 +197,42 @@ export function draftEpisodes(rows: EpisodePoolSql[]): EpisodeDraft[] {
   const out: EpisodeDraft[] = [];
   for (const [parent, rs] of byParent) {
     const heights = new Map<number, number>(), nbits = new Map<number, number>();
-    let templates = 0, aux: number | null = 0, first = Infinity, last = -Infinity;
+    let templates = 0, aux: number | null = 0, first = Infinity, last = -Infinity, from = Infinity, to = -Infinity;
     const pools: (EpisodePool & { first: number })[] = [];
     for (const r of rs) {
       add(heights, r.heights);
       add(nbits, r.nbits);
-      const n = Number(r.n), f = Number(r.first_ms), l = Number(r.last_ms);
+      const n = Number(r.n);
+      // a pool seen only through VPN connections has no time: it counts, but never sets the episode's times
+      const f = r.first_ms === null ? Infinity : Number(r.first_ms), l = r.last_ms === null ? -Infinity : Number(r.last_ms);
       templates += n;
       aux = aux === null || r.auxpow === null ? null : aux + Number(r.auxpow);
       first = Math.min(first, f);
       last = Math.max(last, l);
+      from = Math.min(from, Number(r.from_ms ?? r.first_ms));
+      to = Math.max(to, Number(r.to_ms ?? r.last_ms));
       const conns = [...(r.conns ?? [])].sort((a, b) => a - b).map(connectionLabel);
       pools.push({ pool: r.pool, connections: conns, templates: n, first: f });
     }
-    pools.sort((a, b) => a.first - b.first || (a.pool < b.pool ? -1 : 1));
+    pools.sort((a, b) => (a.first === b.first ? 0 : a.first - b.first) || (a.pool < b.pool ? -1 : 1));
+    const timed = Number.isFinite(first);
     out.push({
       parent, height: modeOf(heights), heights: [...heights.keys()].sort((a, b) => a - b),
       pools: pools.map(p => ({ pool: p.pool, connections: p.connections, templates: p.templates })),
-      first_ms: first, last_ms: last, duration_ms: last - first, templates,
+      first_ms: timed ? first : null, last_ms: timed ? last : null, duration_ms: timed ? last - first : null,
+      from_ms: from, to_ms: to, templates,
       auxpow_templates: aux, auxpow_share: aux === null ? null : templates ? aux / templates : 0, nbitsCounts: nbits,
     });
   }
-  return out.sort((a, b) => a.first_ms - b.first_ms || (a.parent < b.parent ? -1 : 1));
+  return out.sort(byEpisodeTime);
+}
+
+/**
+ * Episodes in time: by first template; one without a time (VPN connections only) by its extent, which only places it
+ * in the list (history order), never against another episode's arrival.
+ */
+export function byEpisodeTime(a: Pick<Episode, 'first_ms' | 'from_ms' | 'parent'>, b: Pick<Episode, 'first_ms' | 'from_ms' | 'parent'>): number {
+  return (a.first_ms ?? a.from_ms) - (b.first_ms ?? b.from_ms) || (a.parent < b.parent ? -1 : 1);
 }
 
 /**
@@ -241,8 +262,7 @@ export async function getEpisodes(
   const foreign = new Set(episodes.filter(e => e.kind === 'other_chain' && e.pools.some(p => excluded(p.pool))).map(e => e.parent));
   if (foreign.size > 0) {
     const again = await build(rows.filter(r => foreign.has(r.parent) && !excluded(r.pool)));
-    episodes = [...episodes.filter(e => !foreign.has(e.parent)), ...again]
-      .sort((a, b) => a.first_ms - b.first_ms || (a.parent < b.parent ? -1 : 1));
+    episodes = [...episodes.filter(e => !foreign.has(e.parent)), ...again].sort(byEpisodeTime);
   }
   // findings are on best blocks (at or below the tip); the template providers are counted per finished height
   const below = excludedAt(ex, ex.tip ?? Infinity);
@@ -328,7 +348,8 @@ export function withInvalidCoinbase(
     extra.push({
       parent, height: flag.height, heights: [flag.height],
       pools: ic.pools.map(p => ({ pool: p.pool, connections: [], templates: p.templates })),
-      first_ms: first, last_ms: last, duration_ms: last - first, templates, auxpow_templates: null, auxpow_share: null,
+      first_ms: first, last_ms: last, duration_ms: last - first, from_ms: first, to_ms: last, templates,
+      auxpow_templates: null, auxpow_share: null,
       facts: {
         tip_at_first: flag.height - 1, tip_at_last: flag.height - 1, tip_offset: 0, nbits: [], bitcoin_bits: null,
         bitcoin_bits_at: null, bitcoin_difficulty: null, pow_ok: true, pow_bits: '', in_stale_blocks: false, stale_block: null,
@@ -336,7 +357,7 @@ export function withInvalidCoinbase(
       kind: 'invalid_coinbase', invalid_coinbase: ic, providers: null, provider_groups: [],
     });
   }
-  return [...out, ...extra].sort((a, b) => a.first_ms - b.first_ms || (a.parent < b.parent ? -1 : 1));
+  return [...out, ...extra].sort(byEpisodeTime);
 }
 
 export interface DrillBlock {
@@ -361,9 +382,10 @@ export interface Drill {
 export const DRILL_MAX_SPAN_MS = 30 * 60_000;
 
 export async function getDrill(e: Episode, ex: RealtimeExclusion): Promise<Drill> {
-  const clipped = e.last_ms - e.first_ms > DRILL_MAX_SPAN_MS;
-  const from_ms = e.first_ms - DRILL_MARGIN_MS;
-  const to_ms = (clipped ? e.first_ms + DRILL_MAX_SPAN_MS : e.last_ms) + DRILL_MARGIN_MS;
+  // the read covers every template (VPN connections' included): the extent, not the times
+  const clipped = e.to_ms - e.from_ms > DRILL_MAX_SPAN_MS;
+  const from_ms = e.from_ms - DRILL_MARGIN_MS;
+  const to_ms = (clipped ? e.from_ms + DRILL_MAX_SPAN_MS : e.to_ms) + DRILL_MARGIN_MS;
   // an invalid-coinbase row's key is our best block: its templates are labelled 'best', not 'this'
   const parent = e.kind === 'invalid_coinbase' ? '' : e.parent;
   const rows = await getDrillRows(

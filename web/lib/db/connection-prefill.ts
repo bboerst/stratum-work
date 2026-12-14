@@ -2,15 +2,17 @@
  * Reads behind the realtime pre-fill's per-connection state (lib/connectionPrefill.ts, #321): the recent rows of every
  * connection, key columns only (the branch list as its SHA-256), then the full templates of the few that show.
  * Bounded by the pre-fill's heights and a receive time, as every templates read (CLAUDE.md "Data gotchas"). Excluded
- * pools (POOL_BLACKLIST) aren't read.
+ * pools (POOL_BLACKLIST) aren't read, nor kind 'vpn' sources (timing_source() false): the live stream doesn't carry
+ * them, and the pre-fill replays its rules.
  */
 import { getPgPool } from './pg';
 import { templateRowToMiningNotify, type MiningNotify, type TemplateRow } from './pg-mapping';
 import { blacklistedPoolNames } from '../poolBlacklist';
 import type { ConnectionKeyRow } from '../connectionPrefill';
+import { SOURCE_RANK_SQL } from './sources';
 
-const RANKED_SOURCES = `(SELECT id, name, site, replica,
-    dense_rank() OVER (PARTITION BY name ORDER BY site COLLATE "C", replica COLLATE "C")::int AS conn FROM sources)`;
+const RANKED_SOURCES = `(SELECT id, name, site, replica, timing_source(kind) AS timing, ${SOURCE_RANK_SQL}::int AS conn
+    FROM sources)`;
 
 export async function getConnectionKeyRows(hFrom: number, hTo: number, sinceMs: number): Promise<ConnectionKeyRow[]> {
   const { rows } = await getPgPool().query<ConnectionKeyRow>(
@@ -20,7 +22,7 @@ export async function getConnectionKeyRows(hFrom: number, hTo: number, sinceMs: 
             t.ntime::text AS ntime
        FROM templates t JOIN ${RANKED_SOURCES} s ON s.id = t.source_id
       WHERE t.height BETWEEN $1 AND $2 AND t.received_at >= to_timestamp($3 / 1000.0)
-        AND NOT (s.name = ANY ($4::text[]))
+        AND NOT (s.name = ANY ($4::text[])) AND s.timing
       ORDER BY t.received_at`,
     [hFrom, hTo, sinceMs, blacklistedPoolNames()]);
   return rows;
@@ -40,7 +42,7 @@ export async function getConnectionTemplates(rows: Pick<ConnectionKeyRow, 'sourc
          ON t.source_id = f.source_id AND (extract(epoch FROM t.received_at) * 1000000)::bigint = f.us
       WHERE t.height BETWEEN $3 AND $4
         AND t.received_at >= to_timestamp($5 / 1000000.0) AND t.received_at <= to_timestamp($6 / 1000000.0)
-        AND NOT (s.name = ANY ($7::text[]))
+        AND NOT (s.name = ANY ($7::text[])) AND timing_source(s.kind)
       ORDER BY t.source_id, t.received_at, t.job_id`,
     [rows.map(r => r.source_id), rows.map(r => r.received_us), Math.min(...rows.map(r => r.height)),
       Math.max(...rows.map(r => r.height)), Math.min(...us) - 1000, Math.max(...us) + 1000, blacklistedPoolNames()]);

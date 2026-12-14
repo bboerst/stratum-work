@@ -15,6 +15,7 @@ export interface SortedRow {
   lat_ms?: number;          // stored short key: one-way latency estimate
   lat_m?: string;
   conns?: string[];         // history reads (#321): connections that received an exact copy, earliest first
+  vpn?: boolean;            // ... only VPN connections received it: its time is never compared (listed last)
   job_id?: string;
   height: number;
   prev_hash: string;

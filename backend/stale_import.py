@@ -20,7 +20,8 @@ parent doesn't by itself prove it was a block. A multi-pool parent the dataset l
   - height    the dataset height is the template height - 1, and our best block at that height is another block
 Anything failing is reported and skipped, never stored. A stored row: header_source 'bitcoin-data/stale-blocks',
 chaintip_status = last_status = 'not-in-node' (no status of our node applies), tip_hash itself, fork_height
-height - 1, first_seen the earliest template on it (when we first had evidence of it), was_active false.
+height - 1, first_seen the earliest template on it from a timeable connection (when we first had evidence of it; a
+block only VPN connections built on is rejected: no arrival time), was_active false.
 
 Full block: when the dataset has its .bin, the block must parse exactly (every byte), carry the validated header, and
 its transactions must fold to the header's merkle root (backend/coinbase.py); then its coinbase, size, weight and pool
@@ -329,6 +330,9 @@ def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str
     for c in candidates:
         entry = dataset[c["block_hash"]]
         hd, reason = validate(c, entry, best)
+        if not reason and c["first_seen"] is None:
+            # only kind 'vpn' sources built on it: their receive times are never an arrival, so no first_seen to store
+            reason = "only VPN connections built on it: no arrival time"
         if reason:
             s["rejected"].append({"height": c["height"] - 1, "block_hash": c["block_hash"], "pools": c["pools"],
                                   "reason": reason})

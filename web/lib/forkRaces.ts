@@ -16,8 +16,9 @@ export interface RaceEpisode {
   height: number;
   heights?: number[];
   kind: string;
-  first_ms: number;
-  last_ms: number;
+  first_ms: number | null;       // null: only VPN connections built on it (no time; lib/unknownParents.ts Episode)
+  last_ms: number | null;
+  from_ms?: number;              // its extent's start: only orders an episode without a time
   invalid_coinbase: unknown | null;
   facts: { tip_at_first: number | null; stale_block?: { prev?: string | null } | null };
 }
@@ -29,9 +30,14 @@ export interface RaceRow<E extends RaceEpisode = RaceEpisode> {
   kind: string;                  // the first episode's kind
   invalid: boolean;              // invalid work anywhere in it: an invalid parent or coinbase, or a finding on a race
   position: number;              // where it sits in Bitcoin time: the height being mined when it began
-  first_ms: number;
-  last_ms: number;
+  first_ms: number | null;       // over its episodes with a time (null: none has one)
+  last_ms: number | null;
 }
+
+/** An episode's place in a list: its first template, or (no time: VPN connections only) its extent's start. */
+export const at = (e: { first_ms: number | null; from_ms?: number }) => e.first_ms ?? e.from_ms ?? 0;
+const minOrNull = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x !== null); return v.length ? Math.min(...v) : null; };
+const maxOrNull = (xs: (number | null)[]) => { const v = xs.filter((x): x is number => x !== null); return v.length ? Math.max(...v) : null; };
 
 const RACE_KINDS = new Set(['stale', 'bitcoin_block']);
 export const isRace = (kind: string) => RACE_KINDS.has(kind);
@@ -41,6 +47,12 @@ export const isInvalid = (e: RaceEpisode) => e.kind === 'invalid_parent' || e.ki
 export function positionOf(e: RaceEpisode): number {
   return e.facts.tip_at_first === null ? e.height : e.facts.tip_at_first + 1;
 }
+
+/** A row's place in a list (its first episode's). */
+export const rowAt = (r: RaceRow) => at(r.episodes[0]);
+
+/** A row's duration over its episodes with a time; null when none has one (only VPN connections). */
+export const rowDuration = (r: Pick<RaceRow, 'first_ms' | 'last_ms'>) => (r.first_ms === null || r.last_ms === null ? null : r.last_ms - r.first_ms);
 
 /** The rows, newest first. */
 export function raceRows<E extends RaceEpisode>(episodes: readonly E[]): RaceRow<E>[] {
@@ -68,22 +80,22 @@ export function raceRows<E extends RaceEpisode>(episodes: readonly E[]): RaceRow
   }
   const rows: RaceRow<E>[] = [];
   for (const es of groups.values()) {
-    es.sort((a, b) => a.height - b.height || a.first_ms - b.first_ms || (a.parent < b.parent ? -1 : 1));
+    es.sort((a, b) => a.height - b.height || at(a) - at(b) || (a.parent < b.parent ? -1 : 1));
     const heights = [...new Set(es.flatMap(e => (e.heights?.length ? e.heights : [e.height])))].sort((a, b) => a - b);
     rows.push({
       key: es[0].parent, episodes: es, heights, kind: es[0].kind, invalid: es.some(isInvalid),
       position: Math.min(...es.map(positionOf)),
-      first_ms: Math.min(...es.map(e => e.first_ms)), last_ms: Math.max(...es.map(e => e.last_ms)),
+      first_ms: minOrNull(es.map(e => e.first_ms)), last_ms: maxOrNull(es.map(e => e.last_ms)),
     });
   }
-  return rows.sort((a, b) => b.position - a.position || b.first_ms - a.first_ms);
+  return rows.sort((a, b) => b.position - a.position || at(b.episodes[0]) - at(a.episodes[0]));
 }
 
 /** The strip's columns: one per difficulty epoch from `from` to `to`, each with its rows (oldest at the bottom). */
 export function stripColumns<E extends RaceEpisode>(rows: readonly RaceRow<E>[], from: number, to: number): { epoch: number; rows: RaceRow<E>[] }[] {
   const first = Math.floor(from / EPOCH_BLOCKS), last = Math.floor(to / EPOCH_BLOCKS);
   const cols = Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => ({ epoch: first + i, rows: [] as RaceRow<E>[] }));
-  for (const r of [...rows].sort((a, b) => a.position - b.position || a.first_ms - b.first_ms)) {
+  for (const r of [...rows].sort((a, b) => a.position - b.position || at(a.episodes[0]) - at(b.episodes[0]))) {
     const c = cols[Math.floor(r.position / EPOCH_BLOCKS) - first];
     if (c) c.rows.push(r);
   }

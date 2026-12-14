@@ -2,8 +2,11 @@
  * Which stored templates a block was built from (#235): block_template_matches() (db/migrations, judged at read time
  * from the block's stored merkle branches and coinbase), the blocks at the height, and the latency estimate of each
  * match's first copy. No job ids and no template bytes are read: only who, which connection, when, and how closely.
+ * Every connection's match is listed; `timing` is false for a kind 'vpn' connection, whose receive time never takes
+ * part in "who had it first" (lib/blockTemplateMatches.ts).
  */
 import { getPgPool } from './pg';
+import { SOURCE_RANK_SQL } from './sources';
 
 export interface MatchBlockSql {
   block_hash: string;            // display order
@@ -19,6 +22,7 @@ export interface MatchRowSql {
   conn: number;                  // the pool's connection rank by (site, replica): 1 = a, 2 = b (connectionLabel)
   source_id: number;
   first_us: string;              // the first template with this transaction set on this connection, µs since the epoch
+  timing?: boolean;              // the connection's receive times may be compared (timing_source(): not kind 'vpn'); absent: yes
   n_rows: string;
   branches: number;
   match_depth: number;
@@ -42,15 +46,14 @@ export async function getMatchBlocks(height: number): Promise<MatchBlockSql[]> {
 export async function getMatchRows(height: number): Promise<MatchRowSql[]> {
   const { rows } = await getPgPool().query<MatchRowSql>(
     `SELECT encode(b.block_hash, 'hex') AS block_hash, m.pool, r.conn, m.source_id::int AS source_id,
-            (extract(epoch FROM m.first_received) * 1000000)::bigint::text AS first_us, m.n_rows::text AS n_rows,
+            (extract(epoch FROM m.first_received) * 1000000)::bigint::text AS first_us, r.timing, m.n_rows::text AS n_rows,
             m.branches, m.match_depth, m.full_match, m.coinbase_prefix, m.coinbase_suffix, m.coinbase_layout
        FROM block_template_matches($1, $1) m
        -- the block as stored: block_template_matches gave its hash byte-reversed before 20261125000001, so either order
        JOIN blocks_best b ON b.height = m.height
                          AND m.block_hash IN (encode(b.block_hash, 'hex'), hash_display(b.block_hash))
-       JOIN (SELECT id, dense_rank() OVER (PARTITION BY name ORDER BY site COLLATE "C", replica COLLATE "C")::int AS conn
-               FROM sources) r ON r.id = m.source_id
-      ORDER BY m.full_match DESC, m.match_depth DESC, m.first_received`, [height]);
+       JOIN (SELECT id, ${SOURCE_RANK_SQL}::int AS conn, timing_source(kind) AS timing FROM sources) r ON r.id = m.source_id
+      ORDER BY m.full_match DESC, m.match_depth DESC, NOT r.timing, m.first_received`, [height]);
   return rows;
 }
 

@@ -6,7 +6,7 @@ const T0 = Date.UTC(2026, 9, 13, 3, 33, 10);
 const ep = (o: Partial<Episode> & { height: number; kind: Episode['kind'] }): Episode => ({
   parent: o.parent ?? o.height.toString(16).padStart(64, '0'),
   heights: [o.height], pools: [{ pool: 'PoolA', connections: ['a'], templates: 3 }],
-  first_ms: T0, last_ms: T0 + 60_000, duration_ms: 60_000, templates: 3, auxpow_templates: null, auxpow_share: null,
+  first_ms: T0, last_ms: T0 + 60_000, duration_ms: 60_000, from_ms: T0, to_ms: T0 + 60_000, templates: 3, auxpow_templates: null, auxpow_share: null,
   facts: { tip_at_first: o.height - 2, tip_at_last: o.height - 1, tip_offset: 1, nbits: [], bitcoin_bits: null, bitcoin_bits_at: null,
     bitcoin_difficulty: true, pow_ok: o.kind !== 'invalid_parent', pow_bits: '17021ef0', in_stale_blocks: o.kind === 'stale',
     stale_block: o.kind === 'stale' ? { height: o.height - 1, header_source: null, miner: 'Pool M', prev: null } : null },

@@ -24,7 +24,7 @@ const drill: Drill = {
 };
 const episode = {
   parent: BAD, height: 971_185, heights: [971_185], pools: [{ pool: 'Quick', connections: ['a'], templates: 1 }, { pool: 'Stuck', connections: ['a'], templates: 2 }],
-  first_ms: T0, last_ms: T0 + 900_000, duration_ms: 900_000, templates: 3, auxpow_templates: null, auxpow_share: null,
+  first_ms: T0, last_ms: T0 + 900_000, duration_ms: 900_000, from_ms: T0, to_ms: T0 + 900_000, templates: 3, auxpow_templates: null, auxpow_share: null,
   facts: { tip_at_first: 971_183, tip_at_last: 971_184, tip_offset: 1, nbits: [], bitcoin_bits: null, bitcoin_bits_at: null, bitcoin_difficulty: true,
     pow_ok: false, pow_bits: '17021ef0', in_stale_blocks: false, stale_block: null },
   kind: 'invalid_parent', invalid_coinbase: null, providers: null, provider_groups: [],

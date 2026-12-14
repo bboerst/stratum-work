@@ -16,6 +16,9 @@
  *   are forwarded and a template the next source already forwarded at the switch-over isn't shown twice.
  * * Templates without `site` and `replica` (older collectors) are never filtered, so a deployment with
  *   one collector per pool behaves as before; a stream with one source per pool is never filtered either.
+ * * Kind 'vpn' sources (sources.kind; the views rank them after every timeable source and never make them primary or
+ *   gap fill) don't reach this: they don't publish to the stream, and the hub drops a template from a source known as
+ *   one (lib/streamHub.ts). Leaving out sources ranked last changes no other source's order, so the ranks agree.
  *
  * Differences from the history views, which see the whole height: the stream can't look ahead, so it shows a
  * secondary's templates up to the primary's return (the views hide those within template_stream_lead() = 10 s

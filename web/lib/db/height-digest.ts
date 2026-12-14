@@ -16,6 +16,7 @@
  */
 import { getPgPool } from './pg';
 import type { MatchRowSql } from './block-template-matches';
+import { SOURCE_RANK_SQL } from './sources';
 
 /** A height's window: whether it has closed (nothing for the height can still arrive), and the whole range's bounds. */
 export interface HeightWindowSql { height: number; final: boolean; t_from: string; t_to: string }
@@ -43,6 +44,8 @@ export async function getHeightWindows(from: number, to: number): Promise<Height
  *           (its stored merkle path; an empty block has none), the connections that received one, and the first
  *   block   per active-chain block (`feed` is ''): its merkle path length in `sets` (null: not stored yet), as it was
  *           when the templates were counted
+ * Counts are over every connection; the times (first ...) over timeable connections only (timing_source(): a kind
+ * 'vpn' connection's receive times include a tunnel), null where only kind 'vpn' connections had the templates.
  */
 export interface TemplateCountSql {
   kind: 'feed' | 'parent' | 'pair' | 'match' | 'block';
@@ -67,9 +70,10 @@ const us = (expr: string) => `(extract(epoch FROM ${expr}) * 1000000)::bigint::t
  */
 export async function getTemplateCounts(from: number, to: number, tFrom: string, tTo: string): Promise<TemplateCountSql[]> {
   const { rows } = await getPgPool().query<TemplateCountSql>(
-    `WITH per_source AS (   -- each exact template, per connection: how often it was sent, and first when
+    `WITH per_source AS (   -- each exact template, per connection: how often it was sent, and first when (a kind 'vpn'
+                            -- connection's rows count, untimed: first_at NULL, which every min() below skips)
        SELECT t.height, s.name AS feed, t.source_id, t.prev_hash, t.merkle_branches, t.version, t.nbits, t.ntime,
-              count(*) AS n, min(t.received_at) AS first_at
+              count(*) AS n, min(t.received_at) FILTER (WHERE timing_source(s.kind)) AS first_at
          FROM templates t
          JOIN sources s ON s.id = t.source_id
          JOIN template_height_windows($1, $2) w ON w.height = t.height
@@ -194,20 +198,20 @@ export async function getDigestMatchRows(height: number): Promise<MatchRowSql[]>
   const { rows } = await getPgPool().query<MatchRowSql>(
     `WITH m AS MATERIALIZED (
        SELECT encode(b.block_hash, 'hex') AS block_hash, f.pool, r.conn, f.source_id::int AS source_id,
-              (extract(epoch FROM f.first_received) * 1000000)::bigint::text AS first_us, f.n_rows::text AS n_rows,
+              (extract(epoch FROM f.first_received) * 1000000)::bigint::text AS first_us, r.timing, f.n_rows::text AS n_rows,
               f.branches, f.match_depth, f.full_match, f.coinbase_prefix, f.coinbase_suffix, f.coinbase_layout,
               f.first_received
          FROM block_template_matches($1, $1) f
          -- the block as stored: block_template_matches gave its hash byte-reversed before 20261125000001, so either order
          JOIN blocks_best b ON b.height = f.height
                            AND f.block_hash IN (encode(b.block_hash, 'hex'), hash_display(b.block_hash))
-         JOIN (SELECT id, dense_rank() OVER (PARTITION BY name ORDER BY site COLLATE "C", replica COLLATE "C")::int AS conn
-                 FROM sources) r ON r.id = f.source_id
+         JOIN (SELECT id, ${SOURCE_RANK_SQL}::int AS conn, timing_source(kind) AS timing FROM sources) r
+           ON r.id = f.source_id
      )
-     SELECT m.block_hash, m.pool, m.conn, m.source_id, m.first_us, m.n_rows, m.branches, m.match_depth, m.full_match,
-            m.coinbase_prefix, m.coinbase_suffix, m.coinbase_layout
+     SELECT m.block_hash, m.pool, m.conn, m.source_id, m.first_us, m.timing, m.n_rows, m.branches, m.match_depth,
+            m.full_match, m.coinbase_prefix, m.coinbase_suffix, m.coinbase_layout
        FROM m
       WHERE m.full_match OR m.match_depth = (SELECT max(x.match_depth) FROM m x)
-      ORDER BY m.full_match DESC, m.match_depth DESC, m.first_received`, [height]);
+      ORDER BY m.full_match DESC, m.match_depth DESC, NOT m.timing, m.first_received`, [height]);
   return rows;
 }

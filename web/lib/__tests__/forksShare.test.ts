@@ -12,7 +12,7 @@ vi.mock('next/headers', () => ({ headers: async () => ({ get: (k: string) => hdr
 
 const ep = (o: Partial<Episode> & Pick<Episode, 'parent' | 'height' | 'kind'>): Episode => ({
   heights: [o.height], pools: [{ pool: 'Pool A', connections: ['a'], templates: 5 }, { pool: 'Pool B', connections: ['a'], templates: 5 }],
-  first_ms: 1000, last_ms: 73_000, duration_ms: 72_000, templates: 10, auxpow_templates: 0, auxpow_share: 0,
+  first_ms: 1000, last_ms: 73_000, duration_ms: 72_000, from_ms: 1000, to_ms: 73_000, templates: 10, auxpow_templates: 0, auxpow_share: 0,
   facts: {
     tip_at_first: o.height - 1, tip_at_last: o.height - 1, tip_offset: 0, nbits: [], bitcoin_bits: null, bitcoin_bits_at: null,
     bitcoin_difficulty: true, pow_ok: true, pow_bits: '', in_stale_blocks: o.kind === 'stale', stale_block: null,

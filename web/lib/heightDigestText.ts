@@ -30,7 +30,7 @@ const usual = (value: string, base: string | null) => (base === null ? value : `
 const orDash = <T,>(v: T | null, f: (v: T) => string) => (v === null ? '-' : f(v));
 
 function feedRow(f: DigestFeed): string {
-  const first = f.reliable ? usual(`+${span(f.first_ms)}`, f.base.first_ms === null ? null : `+${span(f.base.first_ms)}`) : 'n/a';
+  const first = f.reliable && f.first_ms !== null ? usual(`+${span(f.first_ms)}`, f.base.first_ms === null ? null : `+${span(f.base.first_ms)}`) : 'n/a';
   const empty = f.empty_ms === null ? 'all of it' : f.empty_ms === 0 ? 'none' : span(f.empty_ms);
   const perMin = (now: number | null, before: number | null) => `${orDash(now, dec)}; ${orDash(before, dec)}`;
   return `| ${f.feed} | ${f.connections} | ${int(f.templates)} (${perMin(f.templates_per_min, f.base.templates_per_min)}) | ${int(f.sets)} (${perMin(f.sets_per_min, f.base.sets_per_min)}) | `
@@ -184,7 +184,7 @@ export function heightDigestText(d: HeightDigest, { origin }: HeightDigestTextOp
     p('- The Forks summary could not be read, so no episode is listed here.');
   } else {
     for (const e of d.forks.episodes) {
-      p(`- Episode: **${KIND_TITLE[e.kind]}** (${e.kind === 'stale' ? 'the parent is a recorded stale block' : e.kind === 'invalid_coinbase' ? 'a stored finding' : 'kind inferred from the parent\'s proof of work and the templates on it'}), ${plural(e.templates, 'template')}${e.feeds.length ? ` from ${list(e.feeds)}` : ''}${e.kind === 'invalid_coinbase' ? '' : ` over ${span(e.duration_ms)}`}. Page: ${base}${e.link}`);
+      p(`- Episode: **${KIND_TITLE[e.kind]}** (${e.kind === 'stale' ? 'the parent is a recorded stale block' : e.kind === 'invalid_coinbase' ? 'a stored finding' : 'kind inferred from the parent\'s proof of work and the templates on it'}), ${plural(e.templates, 'template')}${e.feeds.length ? ` from ${list(e.feeds)}` : ''}${e.kind === 'invalid_coinbase' ? '' : e.duration_ms === null ? ' (VPN connections only: no time)' : ` over ${span(e.duration_ms)}`}. Page: ${base}${e.link}`);
     }
     if (d.forks.tip_height !== null && d.forks.tip_height < h) {
       p(`- The Forks summary was computed when the tip was height ${int(d.forks.tip_height)}, before this height: it cannot list an episode here yet. That is not "none found".`);

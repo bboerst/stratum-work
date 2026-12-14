@@ -40,8 +40,8 @@ function before(ms: number): string {
 function Verified({ block, adjusted }: { block: BlockMatches; adjusted: boolean }) {
   const rows = matchesByPool(block.matches, adjusted);
   const detail = (r: (typeof rows)[number]) => r.connections.map(m =>
-    `${m.connection}: ${utc(matchTimeMs(m, adjusted))}, ${plural(m.templates, "template")}${m.coinbase ? `, ${FIT_LABEL[m.coinbase]}` : ""}`
-    + (adjusted && m.lat_ms === null ? " (no latency estimate: unadjusted)" : "")).join("\n");
+    `${m.connection}: ${m.timing === false ? "VPN, no time" : utc(matchTimeMs(m, adjusted))}, ${plural(m.templates, "template")}${m.coinbase ? `, ${FIT_LABEL[m.coinbase]}` : ""}`
+    + (m.timing !== false && adjusted && m.lat_ms === null ? " (no latency estimate: unadjusted)" : "")).join("\n");
   return (
     <div className="text-xs">
       <p className="mb-2 flex flex-wrap items-center gap-2">
@@ -69,8 +69,8 @@ function Verified({ block, adjusted }: { block: BlockMatches; adjusted: boolean 
                 <span>{r.first.connection}</span>
                 {r.connections.length > 1 && <span className="text-foreground/40"> {r.connections.slice(1).map(m => m.connection).join(" ")}</span>}
               </td>
-              <td className="py-0.5 pr-3">{utc(r.t_ms)}</td>
-              {block.seen_ms !== null && <td className="py-0.5 pr-3">{block.seen_ms >= r.t_ms ? before(block.seen_ms - r.t_ms) : "after"}</td>}
+              <td className="py-0.5 pr-3">{r.t_ms === null ? "—" : utc(r.t_ms)}</td>
+              {block.seen_ms !== null && <td className="py-0.5 pr-3">{r.t_ms === null ? "—" : block.seen_ms >= r.t_ms ? before(block.seen_ms - r.t_ms) : "after"}</td>}
               <td className="py-0.5 font-sans">
                 {r.coinbase
                   ? <span className={`rounded-sm px-1 ${FIT_CLASS[r.coinbase]}`} title={FIT_TITLE[r.coinbase]}>{FIT_LABEL[r.coinbase]}{r.mixed ? "*" : ""}</span>

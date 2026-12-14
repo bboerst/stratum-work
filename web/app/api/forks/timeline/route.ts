@@ -37,7 +37,8 @@ export async function GET(request: Request) {
     const episodes = (summary.episodes ?? [])
       .filter(e => e.kind !== "other_chain" && (e.heights?.length ? e.heights : [e.height]).includes(height));
     if (episodes.length === 0) return NextResponse.json({ error: "no fork at this height" }, { status: 404 });
-    const span = { fromMs: Math.min(...episodes.map(e => e.first_ms)), toMs: Math.max(...episodes.map(e => e.last_ms)) };
+    // what to read: every template's extent (VPN connections' included), not the episodes' times
+    const span = { fromMs: Math.min(...episodes.map(e => e.from_ms)), toMs: Math.max(...episodes.map(e => e.to_ms)) };
 
     const now = Date.now();
     let entry: Entry | undefined = cache.get(height);

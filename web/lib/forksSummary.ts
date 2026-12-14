@@ -33,6 +33,7 @@ export interface SummaryResponse {
   from_height?: number | null;
   generated_at?: number;         // ms
   before_first_block?: number;   // episodes that began before our first stored block: not shown
+  vpn_only_hidden?: number;      // another chain's episodes only VPN connections saw: no time, so no Bitcoin position
   soft_fork_chains?: number;     // episodes on a soft fork's own chain (withoutSoftForkChains): not shown
   episodes?: Episode[];
 }
@@ -62,13 +63,18 @@ function refreshSummary(key: SummaryKey, now: number, fallback: SummaryResponse 
       const { episodes: all, hidden: soft_fork_chains } = await withoutSoftForkChains(
         await getEpisodes(ex, range, { providers: !key.endsWith('-lite') }), ex);
       // Episodes that began before our first stored block have no Bitcoin position and no facts to judge them by
-      // (collection started mid-height): not shown, and counted in the response.
-      const episodes = await withNeverAppeared(all.filter(e => e.facts.tip_at_first !== null), all, ex);
-      const before_first_block = all.length - episodes.length;
+      // (collection started mid-height): not shown, and counted in the response. An episode only VPN connections saw
+      // has no time, so no tip either: it is shown at its own height (positionOf), except another chain's, whose
+      // heights aren't Bitcoin's (counted apart).
+      const untimed = (e: Episode) => e.first_ms === null;
+      const episodes = await withNeverAppeared(
+        all.filter(e => e.facts.tip_at_first !== null || (untimed(e) && e.kind !== 'other_chain')), all, ex);
+      const vpn_only_hidden = all.filter(e => untimed(e) && e.kind === 'other_chain').length;
+      const before_first_block = all.length - episodes.length - vpn_only_hidden;
       const blocks = RANGE_BLOCKS[range];
       const from_height = tip_height === null ? null : blocks !== null ? tip_height - blocks
         : episodes.reduce((m, e) => (e.facts.tip_at_first === null ? m : Math.min(m, e.facts.tip_at_first)), tip_height);
-      return { enabled: true, supported: true, range, blocks, tip_height, from_height, generated_at: Date.now(), before_first_block, soft_fork_chains, episodes };
+      return { enabled: true, supported: true, range, blocks, tip_height, from_height, generated_at: Date.now(), before_first_block, vpn_only_hidden, soft_fork_chains, episodes };
     }),
   };
   entry.promise.then(r => { entry.settled = r; }, () => {
@@ -89,7 +95,7 @@ function refreshSummary(key: SummaryKey, now: number, fallback: SummaryResponse 
 export async function withoutSoftForkChains(episodes: Episode[], ex: RealtimeExclusion): Promise<{ episodes: Episode[]; hidden: number }> {
   const candidates = episodes.filter(e => inMandatoryWindow(e.height));
   if (candidates.length === 0) return { episodes, hidden: 0 };
-  const rows = await getParentVersions(candidates.map(e => ({ parent: e.parent, height: e.height, first_ms: e.first_ms, last_ms: e.last_ms })),
+  const rows = await getParentVersions(candidates.map(e => ({ parent: e.parent, height: e.height, first_ms: e.from_ms, last_ms: e.to_ms })),
     excludedAt(ex, Math.max(...candidates.map(e => e.height))));
   const hide = new Set<Episode>();
   for (const r of rows) {
@@ -117,7 +123,7 @@ export async function withNeverAppeared(episodes: Episode[], all: Episode[], ex:
     let entry = neverCache.get(e.parent);
     if (!entry || now - entry.at > NEVER_MS) {
       const at = all.filter(o => o.kind !== 'other_chain' && (o.heights?.length ? o.heights : [o.height]).includes(e.height));
-      const span = { fromMs: Math.min(...at.map(o => o.first_ms)), toMs: Math.max(...at.map(o => o.last_ms)) };
+      const span = { fromMs: Math.min(...at.map(o => o.from_ms)), toMs: Math.max(...at.map(o => o.to_ms)) };
       const promise = getForkLanes(e.height, span, ex)
         .then(l => l.parents.some(p => p.hash === e.parent && p.kind === 'never_appeared'))
         .catch(error => { console.error(`Forks: reading ${e.parent}'s lanes failed:`, error); neverCache.delete(e.parent); return false; });

@@ -16,7 +16,7 @@ const P1 = '00'.repeat(10) + '12'.repeat(22);   // meets the target of BITS
 const BITS = 0x17034219;
 const TIP = 900_010;
 const poolRow = (o: Partial<EpisodePoolSql> = {}): EpisodePoolSql => ({
-  parent: P1, pool: 'P', n: '3', first_ms: '1000', last_ms: '5000', auxpow: '0', conns: [1],
+  parent: P1, pool: 'P', n: '3', first_ms: '1000', last_ms: '5000', from_ms: '1000', to_ms: '5000', auxpow: '0', conns: [1],
   heights: { 900001: 3 }, nbits: { [BITS]: 3 }, ...o,
 });
 const facts = (o: Partial<EpisodeFactsSql> = {}): EpisodeFactsSql =>
@@ -125,7 +125,7 @@ describe('GET /api/forks', () => {
     expect(getEpisodeFacts).toHaveBeenCalledWith([{ parent: P1, height: 900_001, first_ms: 1000, last_ms: 5000 }]);
     expect(body.episodes).toEqual([{
       parent: P1, height: 900_001, heights: [900_001], pools: [{ pool: 'P', connections: ['a'], templates: 3 }],
-      first_ms: 1000, last_ms: 5000, duration_ms: 4000, templates: 3, auxpow_templates: 0, auxpow_share: 0,
+      first_ms: 1000, last_ms: 5000, duration_ms: 4000, from_ms: 1000, to_ms: 5000, templates: 3, auxpow_templates: 0, auxpow_share: 0,
       facts: { tip_at_first: 900_000, tip_at_last: 900_001, tip_offset: 0, nbits: ['17034219'], bitcoin_bits: '17034219',
         bitcoin_bits_at: '17034219', bitcoin_difficulty: true, pow_ok: true, pow_bits: '17034219', in_stale_blocks: false,
         stale_block: null },
@@ -536,9 +536,9 @@ describe('summary source', () => {
         { parent: 'bb'.repeat(32), height: 900_101, w_from: '2026-01-02 00:00:00+00', w_to: 'infinity', cut_ms: '5000' },
       ] };
       return { rows: [
-        poolRow({ parent: 'aa'.repeat(32), pool: 'A', last_ms: '4000' }),          // ended before the cutoff
-        poolRow({ parent: 'bb'.repeat(32), pool: 'A', last_ms: '4000' }),
-        poolRow({ parent: 'bb'.repeat(32), pool: 'B', last_ms: '6000' }),          // ... this pool's didn't: shown whole
+        poolRow({ parent: 'aa'.repeat(32), pool: 'A', last_ms: '4000', to_ms: '4000' }),   // ended before the cutoff
+        poolRow({ parent: 'bb'.repeat(32), pool: 'A', last_ms: '4000', to_ms: '4000' }),
+        poolRow({ parent: 'bb'.repeat(32), pool: 'B', last_ms: '6000', to_ms: '6000' }),   // ... this pool's didn't: shown whole
       ] };
     });
     vi.doMock('../db/pg', () => ({ getPgPool: () => ({ query }) }));

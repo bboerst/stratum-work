@@ -396,6 +396,7 @@ export function useTableData(
         lat_ms: item.lat_ms,
         lat_m: item.lat_m,
         conns: item.conns,
+        vpn: item.vpn,
       };
       try {
         const firstTx = computeFirstTransaction(item.merkle_branches);

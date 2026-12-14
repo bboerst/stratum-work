@@ -33,14 +33,16 @@ export interface ForksGuideOptions {
 
 const num = (n: number) => n.toLocaleString("en-US");
 const utc = (ms: number) => `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
-const utcSec = (ms: number) => `${new Date(ms).toISOString().slice(0, 19).replace("T", " ")} UTC`;
-const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const utcSec = (ms: number | null) => (ms === null ? "an unknown time (VPN connections only)" : `${new Date(ms).toISOString().slice(0, 19).replace("T", " ")} UTC`);
+/** An episode's date: of its first template, or (no time: VPN connections only) of its extent; a date, not a time. */
+const day = (e: Pick<Episode, "first_ms" | "from_ms">) => new Date(e.first_ms ?? e.from_ms).toISOString().slice(0, 10);
 const cell = (s: string) => s.replace(/\s+/g, " ").replace(/\|/g, "/").trim();
 const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 /** Satoshis as BTC, with as many places as needed (at most 8). */
 export const btc = (sats: number) => `${(sats / 1e8).toFixed(8).replace(/0+$/, "").replace(/\.$/, "")} BTC`;
 /** "15 min 38 s", "1 min 17 s", "42 s", "2 h 05 min". */
-export function lasted(ms: number): string {
+export function lasted(ms: number | null): string {
+  if (ms === null) return "– (VPN connections only: no time)";
   const s = Math.max(0, Math.round(ms / 1000));
   if (s < 60) return `${s} s`;
   if (s < 3600) return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
@@ -82,10 +84,10 @@ function invalidSection(e: Episode, all: readonly Episode[], origin: string, n: 
   const out: string[] = [];
   const ic = e.invalid_coinbase;
   if (e.kind === "invalid_parent") {
-    out.push(`### ${n}. Height ${num(e.height)}, ${day(e.first_ms)}: templates on a parent that is not a valid block`, "");
+    out.push(`### ${n}. Height ${num(e.height)}, ${day(e)}: templates on a parent that is not a valid block`, "");
     out.push(`From ${when}, ${plural(e.pools.length, "feed")} sent ${plural(e.templates, "template")} for height ${num(e.height)} on a parent whose hash misses Bitcoin's difficulty target, so it is not a valid block, and no block built on it could be valid. The last arrived ${lasted(e.duration_ms)} after the first. Our best block was at ${e.facts.tip_at_first === null ? "an unknown height" : num(e.facts.tip_at_first)} when it began${e.facts.tip_at_last !== null && e.facts.tip_at_last !== e.facts.tip_at_first ? ` and at ${num(e.facts.tip_at_last)} when it ended` : ""}. Parent: \`${e.parent}\`.`, "");
   } else {
-    out.push(`### ${n}. Height ${num(e.height)}, ${day(e.first_ms)}: empty templates that paid out more than the block reward`, "");
+    out.push(`### ${n}. Height ${num(e.height)}, ${day(e)}: empty templates that paid out more than the block reward`, "");
     const feeds = ic ? ic.pools : [];
     const subsidy = feeds.find(p => p.subsidy_sats !== null)?.subsidy_sats ?? null;
     const tpl = feeds.reduce((s, p) => s + p.templates, 0);
@@ -115,7 +117,7 @@ function invalidSection(e: Episode, all: readonly Episode[], origin: string, n: 
 /** The text of /llms/forks. */
 export function forksGuide({ origin, episodes, tipHeight, fromHeight, generatedAt }: ForksGuideOptions): string {
   const base = origin.replace(/\/+$/, "");
-  const all = [...episodes].sort((a, b) => b.first_ms - a.first_ms || b.height - a.height);
+  const all = [...episodes].sort((a, b) => (b.first_ms ?? b.from_ms) - (a.first_ms ?? a.from_ms) || b.height - a.height);
   const invalid = all.filter(isInvalid);
   const recentFrom = tipHeight === null ? null : tipHeight - RECENT_EPOCHS * EPOCH_BLOCKS;
   // in Bitcoin time: our tip when it began (another chain's template heights aren't Bitcoin's)
@@ -148,7 +150,7 @@ export function forksGuide({ origin, episodes, tipHeight, fromHeight, generatedA
     out.push("| Height | Date | Built on | Feeds | Templates | Lasted | Page |", "|---|---|---|---|---|---|---|");
     for (const e of forks.slice(0, RECENT_MAX)) {
       const on = e.kind === "stale" && e.facts.stale_block?.miner ? `a stale block mined by ${cell(e.facts.stale_block.miner)}` : KIND_SHORT[e.kind];
-      out.push(`| ${num(e.height)} | ${day(e.first_ms)} | ${on} | ${e.pools.length} | ${num(e.templates)} | ${lasted(e.duration_ms)} | ${base}${pagePath(e, all, "all")} |`);
+      out.push(`| ${num(e.height)} | ${day(e)} | ${on} | ${e.pools.length} | ${num(e.templates)} | ${lasted(e.duration_ms)} | ${base}${pagePath(e, all, "all")} |`);
     }
     if (forks.length > RECENT_MAX) out.push("", `And ${forks.length - RECENT_MAX} older in the window: ${base}/forks lists them all.`);
     out.push("");
@@ -176,9 +178,9 @@ export function forksGuide({ origin, episodes, tipHeight, fromHeight, generatedA
     const over = ic.filter(p => p.subsidy_sats !== null).map(p => p.total_sats - p.subsidy_sats!);
     const feeds = parent ? e.pools.length : ic.length;
     const templates = parent ? e.templates : ic.reduce((t, p) => t + p.templates, 0);
-    const secs = parent ? Math.round(e.duration_ms / 1000) : "";
+    const secs = parent && e.duration_ms !== null ? Math.round(e.duration_ms / 1000) : "";
     const btcOver = over.length ? (Math.max(...over) / 1e8).toFixed(8) : "";
-    out.push(`| ${e.height} | ${day(e.first_ms)} | ${parent ? "invalid parent" : "overpaying empty template"} | ${feeds} | ${templates} | ${secs} | ${btcOver} | ${base}${pagePath(e, all, "all")} |`);
+    out.push(`| ${e.height} | ${day(e)} | ${parent ? "invalid parent" : "overpaying empty template"} | ${feeds} | ${templates} | ${secs} | ${btcOver} | ${base}${pagePath(e, all, "all")} |`);
   }
   out.push("");
 

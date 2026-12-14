@@ -489,7 +489,7 @@ class PostgresStore:
             SELECT height + 1, stratum_prev_hash_to_block_hash(block_hash) FROM stale_blocks
              WHERE height BETWEEN %(h_from)s - 1 AND %(h_to)s - 1)
         SELECT t.height, s.name, sha256(t.merkle_branches), t.coinbase1, t.extranonce1, t.extranonce2_length,
-               t.coinbase2, t.received_at
+               t.coinbase2, t.received_at, timing_source(s.kind)
           FROM templates t
           JOIN sources s ON s.id = t.source_id
           JOIN w ON w.height = t.height
@@ -503,7 +503,7 @@ class PostgresStore:
         """consume(rows) over the non-empty templates counted at heights [h_from, h_to], streamed (a server-side cursor,
         TEMPLATE_SET_ITERSIZE rows at a time, so neither libpq nor Python holds a chunk's ~200k rows at once): each row
         (height, feed, sha256 of the merkle branches, coinbase1 hex, extranonce1 hex, extranonce2_length, coinbase2
-        hex, received_at). Returns what consume returns."""
+        hex, received_at, timing: False for a kind 'vpn' source). Returns what consume returns."""
         def run(c):
             t_from, t_to = c.execute("SELECT t_from::text, t_to::text FROM height_window(%s, %s)", (h_from, h_to),
                                      prepare=False).fetchone()
@@ -512,8 +512,8 @@ class PostgresStore:
             with c.cursor(name="template_set_rows") as cur:
                 cur.itersize = self.TEMPLATE_SET_ITERSIZE
                 cur.execute(self._TEMPLATE_SET_ROWS, dict(h_from=h_from, h_to=h_to, t_from=t_from, t_to=t_to))
-                return consume((h, feed, bytes(sh), bytes(cb1).hex(), bytes(en1).hex(), en2len, bytes(cb2).hex(), ra)
-                               for h, feed, sh, cb1, en1, en2len, cb2, ra in cur)
+                return consume((h, feed, bytes(sh), bytes(cb1).hex(), bytes(en1).hex(), en2len, bytes(cb2).hex(), ra, tm)
+                               for h, feed, sh, cb1, en1, en2len, cb2, ra, tm in cur)
         return self._run(run)
 
     def template_set_lowest_counted(self) -> Optional[int]:
@@ -575,8 +575,10 @@ class PostgresStore:
         par AS MATERIALIZED (SELECT DISTINCT height + 1 AS height, prev_hash, block_hash FROM bitcoin_parents
                               WHERE height BETWEEN %(h_from)s - 1 AND %(h_to)s - 1)
         SELECT t.height, t.prev_hash, par.block_hash, substring(t.merkle_branches FROM 1 FOR 128),
-               length(t.merkle_branches) / 32, min(t.received_at), count(*)
+               length(t.merkle_branches) / 32,
+               coalesce(min(t.received_at) FILTER (WHERE timing_source(s.kind)), min(t.received_at)), count(*)
           FROM templates t
+          JOIN sources s ON s.id = t.source_id
           JOIN w ON w.height = t.height
           JOIN par ON par.height = t.height AND par.prev_hash = t.prev_hash
          WHERE t.height BETWEEN %(h_from)s AND %(h_to)s AND t.received_at >= %(t_from)s AND t.received_at <= %(t_to)s
@@ -586,7 +588,8 @@ class PostgresStore:
     def resolver_sets(self, h_from: int, h_to: int) -> List[tuple]:
         """The transaction sets of heights [h_from, h_to] (resolver.py): (height, prev_hash, parent block hash in
         internal byte order, first four branches, branch count, earliest received_at, templates), over
-        their non-empty templates on a Bitcoin block at h - 1 we know, received in the height's window."""
+        their non-empty templates on a Bitcoin block at h - 1 we know, received in the height's window. The earliest
+        received_at is a timeable source's (timing_source(); a kind 'vpn' source's only for a set no other had)."""
         def run(c):
             t_from, t_to = c.execute("SELECT t_from::text, t_to::text FROM height_window(%s, %s)", (h_from, h_to),
                                      prepare=False).fetchone()
@@ -841,7 +844,8 @@ class PostgresStore:
     def unknown_parent_candidates(self, h_from: int, h_to: int) -> List[Dict[str, Any]]:
         """Per (height, prev_hash) in [h_from, h_to]: templates received inside the height's window whose prev_hash
         is no block we know (in neither blocks nor stale_blocks, as bitcoin_parents), with the number of distinct
-        pools (sources.name) and the earliest receive time. The window's overall range is read first and passed as
+        pools (sources.name) and the earliest receive time (a timeable source's: timing_source(); a kind 'vpn'
+        source's only when no other had it). The window's overall range is read first and passed as
         values, unprepared (as in templates_at_height), so TimescaleDB excludes chunks at planning; as text, since it
         can be +-infinity."""
         def tx(c):
@@ -851,7 +855,9 @@ class PostgresStore:
                 return []
             return c.execute("""
                 WITH g AS (
-                    SELECT t.height, t.prev_hash, count(DISTINCT s.name) AS pools, min(t.received_at) AS first_at
+                    SELECT t.height, t.prev_hash, count(DISTINCT s.name) AS pools,
+                           coalesce(min(t.received_at) FILTER (WHERE timing_source(s.kind)), min(t.received_at))
+                             AS first_at
                       FROM templates t
                       JOIN sources s ON s.id = t.source_id
                       JOIN template_height_windows(%(a)s, %(b)s) w ON w.height = t.height

@@ -25,15 +25,21 @@
  * template on each connection matches the k-th on the others). One row per copy group, the first received; `copies`
  * says how many connections had it. No tolerances.
  *
- * Connections are labelled a, b, … per pool: the pool's sources ranked by (site, replica) in "C" collation, the
- * order the de-duplicated reads rank them in (templates_copies' source_rank), over all of the pool's sources, so a
- * letter names the same connection in every episode. Site and replica names are never returned.
+ * Connections are labelled a, b, … per pool: the pool's sources ranked by (site, replica) in "C" collation, timeable
+ * ones first, the order the de-duplicated reads rank them in (templates_copies' source_rank), over all of the pool's
+ * sources, so a letter names the same connection in every episode. Site and replica names are never returned.
+ *
+ * Kind 'vpn' sources (timing_source() false: their receive times include a tunnel) count like any other for the
+ * templates, but a copy group is represented by its earliest timeable copy when it has one, and first / last times are
+ * over the pool's timeable templates; a pool whose templates on the parent all came through kind 'vpn' sources keeps
+ * their times. The backend's refresh functions (db/migrations/20261213000001_vpn_sources.sql) do the same.
  *
  * Reads that take excluded pools leave them out in SQL (callers pass the names, or a RealtimeExclusion: only their
  * templates above our tip). The Forks summary reads every pool and applies the realtime rule itself (getEpisodes). All SQL is parameterized. Times are ms (summary)
  * or µs (template rows) since the epoch.
  */
 import { getPgPool } from './pg';
+import { SOURCE_RANK_SQL } from './sources';
 import type { TemplateRow } from './pg-mapping';
 import type { RealtimeExclusion } from '../poolBlacklist';
 
@@ -62,13 +68,14 @@ const AUXPOW = (alias: string) =>
  * Sources of the pools not excluded ($1), with each one's connection rank (1 = 'a') within its pool.
  */
 const SOURCES = `src AS (
-      SELECT id, name, dense_rank() OVER (PARTITION BY name ORDER BY site COLLATE "C", replica COLLATE "C")::int AS conn
+      SELECT id, name, timing_source(kind) AS timing, ${SOURCE_RANK_SQL}::int AS conn
         FROM sources WHERE name <> ALL ($1::text[])
     )`;
 
 /**
- * Exact-copy de-duplication of `c` (templates joined with src as pool / conn) into k (with copy_no) and d (one row per
- * copy group, the first received, with `copies` and `conns`: the connection ranks that had it). `coinbase: false` for a
+ * Exact-copy de-duplication of `c` (templates joined with src as pool / conn / timing) into k (with copy_no) and d (one
+ * row per copy group, the first received from a timeable source if any, with `copies` and `conns`: the connection
+ * ranks that had it). `coinbase: false` for a
  * `c` without the coinbase columns: they only break ties between rows received at the same instant with the same job
  * id, which changes no count, first or last time.
  */
@@ -84,7 +91,7 @@ function dedup(cBody: string, { coinbase = true } = {}): string {
         FROM k
       WINDOW w AS (PARTITION BY k.height, k.pool, k.prev_hash, k.merkle_branches, k.version, k.nbits, k.ntime, k.copy_no)
        ORDER BY k.height, k.pool, k.prev_hash, k.merkle_branches, k.version, k.nbits, k.ntime, k.copy_no,
-                k.received_at, k.source_id, k.job_id
+                NOT k.timing, k.received_at, k.source_id, k.job_id
     )`;
 }
 
@@ -175,7 +182,7 @@ export async function getLiveEpisodePoolRows(excludePools: string[]): Promise<Ep
   const heights = pairs.map(p => p.height), sourceIds = pairs.map(p => p.source_id);
   const { rows } = await pool.query<EpisodePoolSql>(
     `WITH q AS (SELECT DISTINCT * FROM unnest($3::int[], $4::int[]) AS q(height, source_id)),
-     ${dedup(`SELECT t.*, s.name AS pool, s.conn FROM templates t JOIN src s ON s.id = t.source_id
+     ${dedup(`SELECT t.*, s.name AS pool, s.conn, s.timing FROM templates t JOIN src s ON s.id = t.source_id
                     JOIN q ON q.height = t.height AND q.source_id = t.source_id
                     WHERE t.received_at >= $5::timestamptz AND t.received_at <= $6::timestamptz
                       AND t.source_id = ANY ($4::int[]) AND t.height = ANY ($3::int[])
@@ -193,8 +200,8 @@ export async function getLiveEpisodePoolRows(excludePools: string[]): Promise<Ep
 function aggregate({ auxpow = true } = {}): string {
   return `g AS (
        SELECT prev_hash, pool, count(*) AS n,
-              (extract(epoch FROM min(received_at)) * 1000)::bigint AS first_ms,
-              (extract(epoch FROM max(received_at)) * 1000)::bigint AS last_ms,
+              (extract(epoch FROM coalesce(min(received_at) FILTER (WHERE timing), min(received_at))) * 1000)::bigint AS first_ms,
+              (extract(epoch FROM coalesce(max(received_at) FILTER (WHERE timing), max(received_at))) * 1000)::bigint AS last_ms,
               ${auxpow ? `count(*) FILTER (WHERE ${AUXPOW('d')})` : 'NULL::bigint'} AS auxpow
          FROM d GROUP BY 1, 2
      ), hc AS (
@@ -286,7 +293,7 @@ export async function getLiveStaleEpisodePoolRows(excludePools: string[], range:
     params.push(b.height, b.w_from, b.w_to, b.parent);
     const n = params.length;
     return `SELECT t.height, t.source_id, t.prev_hash, t.received_at, t.merkle_branches, t.version, t.nbits, t.ntime,
-                   t.job_id, s.name AS pool, s.conn
+                   t.job_id, s.name AS pool, s.conn, s.timing
               FROM templates t JOIN src s ON s.id = t.source_id
              WHERE t.height = $${n - 3}::int AND t.received_at >= $${n - 2}::timestamptz AND t.received_at <= $${n - 1}::timestamptz
                AND t.prev_hash = stratum_prev_hash_to_block_hash(decode($${n}::text, 'hex'))`;
@@ -452,7 +459,7 @@ export async function getDrillRows(q: DrillQuery, ex: RealtimeExclusion): Promis
     `SELECT id FROM sources WHERE name = ANY ($1::text[])`, [pools])).rows.map(r => r.id);
   const ms = (p: string) => `(timestamptz 'epoch' + ${p}::bigint * interval '1 millisecond')`;
   const templates = ids.length === 0 ? [] : (await pool.query<DrillTemplateRow>(
-    `WITH ${dedup(`SELECT t.*, s.name AS pool, s.conn FROM templates t JOIN src s ON s.id = t.source_id
+    `WITH ${dedup(`SELECT t.*, s.name AS pool, s.conn, s.timing FROM templates t JOIN src s ON s.id = t.source_id
                     WHERE t.source_id = ANY ($2::int[]) AND t.height BETWEEN $3::int - 1 AND $3::int + 1
                       AND t.received_at >= ${ms('$4')} AND t.received_at <= ${ms('$5')}
                       AND (s.name <> ALL ($9::text[]) OR t.height <= $8::int)`)}

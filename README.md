@@ -122,7 +122,7 @@ These are local development credentials: don't expose the ports to an untrusted 
 | `POSTGRES_PORT` | `5432` | Host port of the Postgres service |
 | `COLLECTOR_PG_*` / `BACKEND_PG_*` / `WEB_PG_*` | the local `postgres` service, each as its own user | Point a component at another database (`_HOST`, `_PORT`, `_DATABASE`, `_USER`, `_PASSWORD`, and `_SSLMODE` for collectors and web) |
 | `COLLECTOR_SITE` / `COLLECTOR_REPLICA` | `local` / `a` | Collector identity in `sources` |
-| `COLLECTOR_SOURCE_KIND` | *(empty)* | Optional label stored as the source's `kind` (`--source-kind`, e.g. `relay`), so collectors of one pool and site that collect differently can be told apart; give a labelled collector its own replica name. Empty = no label (unchanged) |
+| `COLLECTOR_SOURCE_KIND` | *(empty)* | Optional label stored as the source's `kind` (`--source-kind`, e.g. `relay`), so collectors of one pool and site that collect differently can be told apart; give a labelled collector its own replica name. `vpn`: a connection through a VPN exit, whose templates count but whose receive times never enter timing ([methodology](docs/methodology.md#several-connections-per-pool)). Empty = no label (unchanged) |
 | `COLLECTOR_NODE` | *(empty)* | The machine whose clock stamps `received_at`, recorded in its `ingest_events` `start` row (in Kubernetes, the pod's `spec.nodeName`) |
 | `STREAM_POOL_RATE` / `STREAM_POOL_BURST` | `5` / `20` | Per-pool live display limit (every template is still stored) |
 | `HEIGHT_RATE_LIMIT` / `_WINDOW_S` / `_BURST` | *(off)* / `600` / the limit | Web: past heights each client may read per window from the per-height template routes, up to `_BURST` at once ([public API](#public-api)); unset or `0` = no limit |
@@ -265,7 +265,7 @@ All in [`db/migrations`](db/migrations); the [design doc](docs/design/postgres-t
 
 | Object | What |
 |---|---|
-| `sources` | One row per collector connection: `name` (the pool), `site`, `replica`, and an optional `kind` label (`--source-kind`, e.g. `relay`; NULL = not labelled) |
+| `sources` | One row per collector connection: `name` (the pool), `site`, `replica`, and an optional `kind` label (`--source-kind`, e.g. `relay`; `vpn` keeps the source out of every timing read, `timing_source()`; NULL = not labelled) |
 | `templates` | Every template, one row per `mining.notify`, whatever chain it is for (hypertable on `received_at`, indexed on `(height, source_id, received_at)`). `prev_hash` is in Stratum's word order; `height` is as the pool sent it (0 if unparseable) |
 | `bitcoin_parents` | The blocks we know (`blocks` and `stale_blocks`) by `prev_hash` in Stratum's order: a template whose `prev_hash` isn't here doesn't build on our Bitcoin chain |
 | `unknown_parent_pools` | The backend's summary of templates on a parent that was no known block, per (`prev_hash`, `pool`): de-duplicated count `n`, `first_received` / `last_received`, `auxpow`, connection ranks `conns`, `heights` and `nbits` (jsonb value → templates). Facts only: join `bitcoin_parents` at read time to keep the still-unknown ones ([methodology](docs/methodology.md#forks)) |

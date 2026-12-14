@@ -121,6 +121,15 @@ class CountTests(unittest.TestCase):
         self.assertEqual([f[:4] for f in feeds], [(100, "F1", 7, 1), (101, "F1", 7, 1), (101, "F2", 7, 1)])
         self.assertEqual(pairs, [(101, "F1", 7, "F2", 7, 1)])
 
+    def test_vpn_rows_count_but_time_only_a_node_without_timeable_rows(self):
+        t = [T0 + timedelta(seconds=i) for i in range(6)]
+        vpn = lambda *a: row(*a) + (False,)   # noqa: E731  a kind 'vpn' source's row (timing_source() false)
+        _, feeds, _ = ts.count_heights([vpn(100, "F1", "x", "7", t[0]), row(100, "F1", "x", "7", t[2]),
+                                        row(100, "F1", "y", "7", t[3]), vpn(100, "F1", "z", "7", t[5]),
+                                        vpn(100, "F2", "x", "7", t[1]), vpn(100, "F2", "y", "7", t[4])], self.ident)
+        # F1: 3 sets and 4 templates, timed by its timeable rows; F2 has only kind 'vpn' rows: their times
+        self.assertEqual(feeds, [(100, "F1", 7, 3, 4, t[2], t[3]), (100, "F2", 7, 2, 2, t[1], t[4])])
+
     def test_unidentified_sorts_first_in_a_pair(self):
         _, _, pairs = ts.count_heights([row(5, "F", "x", "3", T0), row(5, "F", "x", "", T0)], self.ident)
         self.assertEqual(pairs, [(5, "F", None, "F", 3, 1)])

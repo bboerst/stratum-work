@@ -33,10 +33,19 @@ describe('blockMatches', () => {
     ]);
     expect(b.state).toBe('verified');
     expect(b.matches).toEqual([
-      { pool: 'A', connection: 'a', first_us: '999100000', lat_ms: 12.5, lat_m: 'tcp', templates: 2, coinbase: 'coinbase' },
-      { pool: 'B', connection: 'b', first_us: '999500000', lat_ms: null, lat_m: null, templates: 2, coinbase: 'merkle' },
+      { pool: 'A', connection: 'a', first_us: '999100000', timing: true, lat_ms: 12.5, lat_m: 'tcp', templates: 2, coinbase: 'coinbase' },
+      { pool: 'B', connection: 'b', first_us: '999500000', timing: true, lat_ms: null, lat_m: null, templates: 2, coinbase: 'merkle' },
     ]);
     expect(b).toMatchObject({ pool: 'Miner', seen_ms: 1_000_000, closest: null, transactions_known: true });
+  });
+
+  it('a kind vpn connection\'s match is listed, after the timeable ones, even when it arrived first', () => {
+    const [b] = blockMatches([block()], [
+      row({ pool: 'A', conn: 3, source_id: 9, first_us: '998000000', timing: false }),
+      row({ pool: 'A', conn: 1, source_id: 3, first_us: '999100000', timing: true }),
+    ], []);
+    expect(b.state).toBe('verified');
+    expect(b.matches.map(m => [m.connection, m.timing])).toEqual([['a', true], ['c', false]]);
   });
 
   it('a full match needs the block\'s branch count (a template with extra branches is not the block\'s set)', () => {
@@ -74,8 +83,8 @@ describe('matchTimeMs', () => {
 });
 
 describe('matchesByPool', () => {
-  const m = (pool: string, connection: string, first_us: string, coinbase: 'coinbase' | 'layout' | 'merkle' | null, lat_ms: number | null = null) =>
-    ({ pool, connection, first_us, lat_ms, lat_m: null, templates: 1, coinbase });
+  const m = (pool: string, connection: string, first_us: string, coinbase: 'coinbase' | 'layout' | 'merkle' | null, lat_ms: number | null = null,
+    timing = true) => ({ pool, connection, first_us, timing, lat_ms, lat_m: null, templates: 1, coinbase });
   it('one row per pool: its earliest connection\'s time, the best fit, the rest kept; pools by time', () => {
     const rows = matchesByPool([
       m('A', 'c', '3000000', 'merkle'), m('B', 'b', '2000000', 'layout'), m('A', 'b', '1000000', 'layout'), m('A', 'd', '4000000', 'layout'),
@@ -88,5 +97,16 @@ describe('matchesByPool', () => {
   it('picks the earliest by the shown (latency adjusted) time; no fit without coinbase bytes', () => {
     const rows = matchesByPool([m('A', 'b', '1000000', null, 0), m('A', 'c', '1005000', null, 10)], true);
     expect([rows[0].first.connection, rows[0].t_ms, rows[0].coinbase, rows[0].mixed]).toEqual(['c', 995, null, false]);
+  });
+  it('a kind vpn connection is listed but never first, never sets the time; a pool seen only through one has no time, last', () => {
+    const rows = matchesByPool([
+      m('A', 'c', '500000', 'coinbase', null, false), m('A', 'b', '2000000', 'layout'),
+      m('V', 'b', '100000', 'merkle', null, false), m('B', 'a', '3000000', 'merkle'),
+    ], true);
+    expect(rows.map(r => [r.pool, r.first.connection, r.t_ms, r.connections.map(c => c.connection), r.coinbase])).toEqual([
+      ['A', 'b', 2000, ['b', 'c'], 'coinbase'],
+      ['B', 'a', 3000, ['a'], 'merkle'],
+      ['V', 'b', null, ['b'], 'merkle'],
+    ]);
   });
 });

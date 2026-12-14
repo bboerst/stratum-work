@@ -30,7 +30,7 @@ const usual = (value: string, base: string | null) => (base === null ? value : `
 const orDash = <T,>(v: T | null, f: (v: T) => string) => (v === null ? '-' : f(v));
 
 function feedRow(f: DigestFeed): string {
-  const first = f.reliable ? usual(`+${span(f.first_ms)}`, f.base.first_ms === null ? null : `+${span(f.base.first_ms)}`) : 'n/a';
+  const first = f.reliable && f.first_ms !== null ? usual(`+${span(f.first_ms)}`, f.base.first_ms === null ? null : `+${span(f.base.first_ms)}`) : 'n/a';
   const empty = f.empty_ms === null ? 'all of it' : f.empty_ms === 0 ? 'none' : span(f.empty_ms);
   const perMin = (now: number | null, before: number | null) => `${orDash(now, dec)}; ${orDash(before, dec)}`;
   return `| ${f.feed} | ${f.connections} | ${int(f.templates)} (${perMin(f.templates_per_min, f.base.templates_per_min)}) | ${int(f.sets)} (${perMin(f.sets_per_min, f.base.sets_per_min)}) | `

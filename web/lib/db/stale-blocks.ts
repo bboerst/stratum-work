@@ -39,8 +39,8 @@ export interface StaleTemplateRow {
   height: number;
   pool: string;
   templates: string | number;
-  first_ms: string | number;
-  last_ms: string | number;
+  first_ms: string | number | null;
+  last_ms: string | number | null;
   switch_ms: string | number | null;
 }
 
@@ -48,8 +48,10 @@ export interface StaleTemplateSummary {
   pool: string;
   height: number;
   templates: number;
-  first_template_at: number;       // ms since the epoch
-  last_template_at: number;
+  // ms since the epoch, over timeable connections only; null when only kind 'vpn' connections (timing_source() false:
+  // their receive times include a tunnel) had the pool's templates on this block
+  first_template_at: number | null;
+  last_template_at: number | null;
   node_switch_at: number | null;   // when our node moved past this block (reorg detection, or the winner's arrival)
   mined_after_switch_ms: number | null;   // last_template_at - node_switch_at (negative: moved on before our node)
 }
@@ -81,8 +83,8 @@ export function templateRowToSummary(r: StaleTemplateRow): StaleTemplateSummary 
   const sw = numOrNull(r.switch_ms);
   return {
     pool: r.pool, height: r.height, templates: num(r.templates),
-    first_template_at: num(r.first_ms), last_template_at: num(r.last_ms),
-    node_switch_at: sw, mined_after_switch_ms: sw === null ? null : num(r.last_ms) - sw,
+    first_template_at: numOrNull(r.first_ms), last_template_at: numOrNull(r.last_ms),
+    node_switch_at: sw, mined_after_switch_ms: sw === null || r.last_ms === null ? null : num(r.last_ms) - sw,
   };
 }
 

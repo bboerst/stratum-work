@@ -213,6 +213,24 @@ describe('StreamHub connection messages', () => {
     expect(JSON.parse(all[1])).toEqual({ type: 'connection_copy', pool_name: 'P', connection: 'b', height: 10 });
   });
 
+  it('drops a template from a source known as kind vpn: never the pool\'s stream, never a connection message', async () => {
+    const { StreamHub } = await import('../streamHub');
+    const ranks = new ConnectionRanks(async () => [
+      { name: 'P', site: 's1', replica: 'a', conn: 1, kind: null }, { name: 'P', site: 's1', replica: 'b', conn: 2, kind: 'vpn' }]);
+    const hub = new StreamHub(1_000, ranks);
+    const plain: string[] = [];
+    const all: string[] = [];
+    await hub.subscribe({ onMessage: m => plain.push(m.data), onConnection: m => all.push(m.data), onEnd: () => {} });
+    await vi.advanceTimersByTimeAsync(H);
+    send(tpl('b', { ntime: '01' }));                     // vpn, while a is silent: still not shown
+    send(tpl('a', { ntime: '02' }));
+    send(tpl('b', { ntime: '03' }));                     // vpn's own work: no connection message
+    await vi.advanceTimersByTimeAsync(H + 500);
+    expect(plain.map(d => JSON.parse(d).ntime)).toEqual(['02']);
+    expect(all).toEqual([]);
+    expect(hub.droppedVpn).toBe(2);
+  });
+
   it('runs its timer only while a viewer wants connection messages', async () => {
     const { StreamHub } = await import('../streamHub');
     const hub = new StreamHub(60_000, new ConnectionRanks(async () => []));

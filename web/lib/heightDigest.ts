@@ -70,11 +70,12 @@ export const MAX_PAIRS = 60;
 
 interface FeedCount {
   feed: string; templates: number; sets: number; empty_templates: number; connections: number;
-  first_us: number; first_empty_us: number | null; first_set_us: number | null;
+  // times over timeable connections only; null: only kind 'vpn' connections had its templates (lib/db/height-digest.ts)
+  first_us: number | null; first_empty_us: number | null; first_set_us: number | null;
 }
 interface ParentCount { feed: string; parent: string | null; templates: number }
 interface PairCount { a: string; b: string; shared: number }
-interface MatchCount { feed: string; connections: number; templates: number; first_us: number }
+interface MatchCount { feed: string; connections: number; templates: number; first_us: number | null }
 
 /** One height's template counts (every feed; exclusion is applied when a digest is made). */
 export interface HeightCounts {
@@ -101,7 +102,7 @@ export function countsByHeight(rows: readonly TemplateCountSql[], from: number, 
     if (!c) continue;
     if (r.kind === 'feed') {
       c.feeds.push({ feed: r.feed, templates: r.templates ?? 0, sets: r.sets ?? 0, empty_templates: r.empty_templates ?? 0,
-        connections: r.conns ?? 0, first_us: Number(r.first_us), first_empty_us: num(r.first_empty_us), first_set_us: num(r.first_set_us) });
+        connections: r.conns ?? 0, first_us: num(r.first_us), first_empty_us: num(r.first_empty_us), first_set_us: num(r.first_set_us) });
     } else if (r.kind === 'parent') {
       c.parents.push({ feed: r.feed, parent: r.parent, templates: r.templates ?? 0 });
     } else if (r.kind === 'pair' && r.other !== null) {
@@ -109,7 +110,7 @@ export function countsByHeight(rows: readonly TemplateCountSql[], from: number, 
       const [a, b] = r.feed < r.other ? [r.feed, r.other] : [r.other, r.feed];
       c.pairs.push({ a, b, shared: r.sets ?? 0 });
     } else if (r.kind === 'match') {
-      c.matches.push({ feed: r.feed, connections: r.conns ?? 0, templates: r.templates ?? 0, first_us: Number(r.first_us) });
+      c.matches.push({ feed: r.feed, connections: r.conns ?? 0, templates: r.templates ?? 0, first_us: num(r.first_us) });
     } else if (r.kind === 'block') {
       c.branches = r.sets;
     }
@@ -138,7 +139,8 @@ export interface DigestFinding {
 export interface DigestMatchFeed {
   feed: string;
   connections: string[];         // a, b, …: every connection that received the set, the first to receive it first
-  lead_ms: number | null;        // its first copy arrived this long before the block reached our node (null: no arrival time)
+  lead_ms: number | null;        // its first copy arrived this long before the block reached our node (null: no arrival time,
+                                 // or only kind 'vpn' connections had it: their times are never compared)
   templates: number;
   coinbase: CoinbaseFit | null;  // the best fit over its connections (lib/blockTemplateMatches.ts)
 }
@@ -171,8 +173,9 @@ export interface DigestFeed {
   /** How long it sent only empty templates: from its first template, if empty, to its first non-empty one; 0 when
    * its first template had transactions; null when it sent no non-empty template at all. */
   empty_ms: number | null;
-  /** Its first template after the earliest reliable feed's (ms; receive times, not adjusted for network delay). */
-  first_ms: number;
+  /** Its first template after the earliest reliable feed's (ms; receive times, not adjusted for network delay); null
+   * when only kind 'vpn' connections had its templates (their receive times include a tunnel: never compared). */
+  first_ms: number | null;
   /** Whether we also have a template from it at the height before: only then is first_ms its first template. */
   reliable: boolean;
   parents: number;               // parents it built on
@@ -276,29 +279,31 @@ function arrival(b: DigestBlockSql | undefined): number | null {
 
 interface FeedNumbers {
   feed: string; connections: number; templates: number; sets: number; empty_templates: number;
-  empty_ms: number | null; first_ms: number; reliable: boolean; parents: number;
+  empty_ms: number | null; first_ms: number | null; reliable: boolean; parents: number;
   templates_per_min: number | null; sets_per_min: number | null;
 }
 
 /** One height's numbers per feed: `prev` is the height before (for reliability), `durationMs` the height's length. */
 export function feedNumbers(c: HeightCounts, prev: HeightCounts | undefined, durationMs: number | null): FeedNumbers[] {
   const before = new Set((prev?.feeds ?? []).map(f => f.feed));
-  const reliable = c.feeds.filter(f => before.has(f.feed));
+  // a feed without a time (only kind 'vpn' connections had its templates) is never first, nor reliable
+  const timed = c.feeds.filter((f): f is FeedCount & { first_us: number } => f.first_us !== null);
+  const reliable = timed.filter(f => before.has(f.feed));
   // only a reliable feed can be "first" (utils/poolTiming.ts computePoolTiming): without one, the earliest observed
-  const zero = Math.min(...(reliable.length ? reliable : c.feeds).map(f => f.first_us));
+  const zero = Math.min(...(reliable.length ? reliable : timed).map(f => f.first_us));
   const minutes = durationMs !== null && durationMs > 0 ? durationMs / 60_000 : null;
   return c.feeds.map(f => {
     const emptyFirst = f.first_empty_us !== null && (f.first_set_us === null || f.first_empty_us < f.first_set_us);
     return {
       feed: f.feed, connections: f.connections, templates: f.templates, sets: f.sets, empty_templates: f.empty_templates,
       empty_ms: f.first_set_us === null ? null : emptyFirst ? round((f.first_set_us - (f.first_empty_us as number)) / 1000, 0) : 0,
-      first_ms: round((f.first_us - zero) / 1000, 0),
-      reliable: before.has(f.feed),
+      first_ms: f.first_us === null ? null : round((f.first_us - zero) / 1000, 0),
+      reliable: before.has(f.feed) && f.first_us !== null,
       parents: c.parents.filter(p => p.feed === f.feed).length,
       templates_per_min: minutes === null ? null : round(f.templates / minutes),
       sets_per_min: minutes === null ? null : round(f.sets / minutes),
     };
-  }).sort((a, b) => a.first_ms - b.first_ms || (a.feed < b.feed ? -1 : 1));
+  }).sort((a, b) => (a.first_ms ?? Infinity) - (b.first_ms ?? Infinity) || (a.feed < b.feed ? -1 : 1));
 }
 
 /**
@@ -395,7 +400,8 @@ export function buildDigest(i: DigestInputs): HeightDigest {
       const state = matchState(raw(h));
       b.match[state]++;
       const at = arrival(blk);
-      if (state === 'verified' && at !== null) b.lead.push((at - Math.min(...raw(h).matches.map(m => m.first_us)) / 1000) / 1000);
+      const firsts = raw(h).matches.flatMap(m => (m.first_us === null ? [] : [m.first_us]));
+      if (state === 'verified' && at !== null && firsts.length > 0) b.lead.push((at - Math.min(...firsts) / 1000) / 1000);
     }
     if (c.feeds.length === 0) continue;
     b.heights++;
@@ -409,7 +415,7 @@ export function buildDigest(i: DigestInputs): HeightDigest {
       p.heights++;
       if (d !== null && d >= BASE_RATE_MIN_MS) { p.tpm.push(f.templates_per_min as number); p.spm.push(f.sets_per_min as number); }
       if (f.empty_ms !== null) p.empty.push(f.empty_ms);
-      if (f.reliable) p.first.push(f.first_ms);
+      if (f.reliable && f.first_ms !== null) p.first.push(f.first_ms);
       if (f.sets > 0) setHeights.set(f.feed, (setHeights.get(f.feed) ?? new Set()).add(h));
     }
     for (const p of c.pairs) pairPrev.set(`${p.a}\0${p.b}`, (pairPrev.get(`${p.a}\0${p.b}`) ?? 0) + 1);
@@ -444,7 +450,7 @@ export function buildDigest(i: DigestInputs): HeightDigest {
       match: {
         state: m ? (m.state === 'verified' && byFeed.length === 0 ? 'no_match' : m.state) : matchState(c),
         feeds: byFeed.map(p => ({ feed: p.pool, connections: p.connections.map(x => x.connection),
-          lead_ms: at === null ? null : round(at - p.t_ms, 0), templates: p.connections.reduce((n, x) => n + x.templates, 0), coinbase: p.coinbase })),
+          lead_ms: at === null || p.t_ms === null ? null : round(at - p.t_ms, 0), templates: p.connections.reduce((n, x) => n + x.templates, 0), coinbase: p.coinbase })),
         closest: m?.closest ? { depth: m.closest.depth, transactions: m.closest.transactions, feeds: m.closest.pools.filter(p => !i.drop.has(p)) } : null,
       },
     };
@@ -482,7 +488,7 @@ export function buildDigest(i: DigestInputs): HeightDigest {
     const p = perFeed.get(f.feed);
     const tpm = stat(p?.tpm ?? []), spm = stat(p?.spm ?? []), em = stat(p?.empty ?? [], 0), first = stat(p?.first ?? [], 0);
     if (enough && p === undefined) departures.push({ kind: 'feed_new', feed: f.feed });
-    if (enough && f.reliable && first && first.n >= MIN_BASE && above(f.first_ms, Math.max(first.max, 0), FLOOR_MS)) {
+    if (enough && f.reliable && f.first_ms !== null && first && first.n >= MIN_BASE && above(f.first_ms, Math.max(first.max, 0), FLOOR_MS)) {
       departures.push({ kind: 'first_template_late', feed: f.feed, value_ms: f.first_ms, median_ms: first.median, max_ms: first.max });
     }
     if (enough && em && em.n >= MIN_BASE) {

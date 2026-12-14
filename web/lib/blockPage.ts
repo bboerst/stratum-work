@@ -50,6 +50,7 @@ export function firstTemplates(feeds: readonly DigestFeed[]): FirstTemplates {
   const rows: FirstTemplateRow[] = [];
   const midHeight: string[] = [];
   for (const f of feeds) {
+    if (f.first_ms === null) continue;   // only kind 'vpn' connections had its templates: no time to place
     if (!f.reliable) { midHeight.push(f.feed); continue; }
     rows.push({
       feed: f.feed, firstMs: f.first_ms, emptyMs: f.empty_ms, withTxMs: f.empty_ms === null ? null : f.first_ms + f.empty_ms,

@@ -202,6 +202,16 @@ hidden, and a pool's "first seen" time is the earliest arrival over all its exac
 connections got it, not when the pool sent it. Since 21 November 2026 our connections are at two sites, so first seen
 can come from either; `site_first_seen` keeps each site's own. The rules are in `db/migrations/20261116200001_one_stream_per_pool.sql`.
 
+Some connections leave through a VPN exit in another region (`sources.kind = 'vpn'`), so the pool hands them work from
+its other servers. Their templates count like any other connection's: matched against blocks, counted, listed among
+every connection's templates. Their receive times include the tunnel (some 100-250 ms, with jitter), so they never
+enter a timing comparison: first seen, which feed or connection was first, the lead before a block, fork lanes, races,
+latency, durations. A VPN connection is never the shown stream or a gap fill, and its letter comes after the feed's
+other connections. A template only VPN connections received is shown without a time where times are compared, and
+with its own receive time only where a row needs one (its row among every connection's templates; a feed's span on a
+parent it was seen on only through VPN connections). The rule is one function, `timing_source()`
+(`db/migrations/20261213000001_vpn_sources.sql`). The live stream doesn't carry VPN connections.
+
 With its Connections setting on (it is off by default), the realtime table also shows a pool's other connections while
 they are on work of their own. Below the pool's row, a row with the connection's letter appears for each connection
 whose latest template matches, exactly, no template any other connection of the pool received within 10 seconds of it

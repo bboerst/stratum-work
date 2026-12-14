@@ -22,5 +22,7 @@ mechanical conventions: run the component's tests before a PR. What they can't c
 - **Several connections per pool:** one raw row per collector is not one template; count through
   `templates_dedup()` (exact-match only).
 - Templates for height `h` are the work for the block *after* tip `h-1`.
+- **VPN sources** (`sources.kind = 'vpn'`): their templates count for contents, their receive times never for timing
+  (first seen, who was first, leads, durations): filter time aggregates with `timing_source(s.kind)`.
 
 Adding a visual: [web/visuals/AGENTS.md](web/visuals/AGENTS.md).

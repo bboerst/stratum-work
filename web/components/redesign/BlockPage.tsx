@@ -160,7 +160,7 @@ function Findings({ height, digest, error, credit }: { height: number; digest: H
 function Matched({ block, adjusted, credit, transactions }: { block: BlockMatches; adjusted: boolean; credit: BlockCredit | undefined; transactions: number | null }) {
   const rows = matchesByPool(block.matches, adjusted);
   const first = rows[0];
-  const lead = block.seen_ms !== null && first ? block.seen_ms - first.t_ms : null;
+  const lead = block.seen_ms !== null && first && first.t_ms !== null ? block.seen_ms - first.t_ms : null;
   const best = rows.find(r => r.coinbase === "coinbase") ?? rows.find(r => r.coinbase === "layout");
   const prov = creditText(credit);
   return (
@@ -194,10 +194,10 @@ function Matched({ block, adjusted, credit, transactions }: { block: BlockMatche
           </thead>
           <tbody>
             {rows.map(r => (
-              <tr key={r.pool} className={s.r} title={r.connections.map(m => `${m.connection}: ${new Date(Number(m.first_us) / 1000).toISOString().slice(11, 23)} UTC, ${plural(m.templates, "template")}${m.coinbase ? `, ${FIT_LABEL[m.coinbase]}` : ""}`).join("\n")}>
+              <tr key={r.pool} className={s.r} title={r.connections.map(m => `${m.connection}: ${m.timing === false ? "VPN, no time" : `${new Date(Number(m.first_us) / 1000).toISOString().slice(11, 23)} UTC`}, ${plural(m.templates, "template")}${m.coinbase ? `, ${FIT_LABEL[m.coinbase]}` : ""}`).join("\n")}>
                 <td>{r.pool}</td>
                 <td className={s.mono}>{r.first.connection}{r.connections.length > 1 && <span className={s.dim}> {r.connections.slice(1).map(m => m.connection).join(" ")}</span>}</td>
-                <td className={`${s.num} ${s.right}`}>{block.seen_ms === null ? "–" : block.seen_ms >= r.t_ms ? `−${shortSpan(block.seen_ms - r.t_ms)}` : "after"}</td>
+                <td className={`${s.num} ${s.right}`}>{block.seen_ms === null || r.t_ms === null ? "–" : block.seen_ms >= r.t_ms ? `−${shortSpan(block.seen_ms - r.t_ms)}` : "after"}</td>
                 <td title={r.coinbase ? FIT_TITLE[r.coinbase] : "the block's coinbase bytes aren't stored"}>
                   {r.coinbase ? <>{FIT_LABEL[r.coinbase]}{r.mixed ? "*" : ""}</> : <span className={s.dim}>–</span>}
                 </td>

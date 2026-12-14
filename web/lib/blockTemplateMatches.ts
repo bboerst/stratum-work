@@ -17,6 +17,11 @@
  *   null          the block's coinbase bytes aren't stored
  * A matching transaction set identifies the job's transactions, not who mined the block: every match is listed, next
  * to the block's own identification.
+ *
+ * Every connection's match is listed, a kind 'vpn' connection's too (its contents count), but only timeable
+ * connections have a time here (`timing`; a kind 'vpn' connection's receive times include a tunnel): "who had it
+ * first", the shown time and the lead before the block are over timeable connections only. A pool seen with the set
+ * only through kind 'vpn' connections has no time (t_ms null).
  */
 import type { FirstLatencySql, MatchBlockSql, MatchRowSql } from './db/block-template-matches';
 import { connectionLabel } from './parentKind';
@@ -28,6 +33,7 @@ export interface TemplateMatch {
   pool: string;
   connection: string;            // 'a', 'b', … (the pool's connections by site and replica)
   first_us: string;              // the first template with this set on this connection, µs since the epoch
+  timing: boolean;               // false: a kind 'vpn' connection, whose first_us never enters a comparison
   lat_ms: number | null;         // that template's own latency estimate (null: none)
   lat_m: string | null;          // its method
   templates: number;             // templates with this set on this connection (re-sends included)
@@ -41,7 +47,7 @@ export interface BlockMatches {
   transactions_known: boolean;   // its merkle path is stored
   coinbase_known: boolean;
   state: MatchState;
-  matches: TemplateMatch[];      // verified matches, by first receive time
+  matches: TemplateMatch[];      // verified matches, by first receive time (timeable connections first)
   closest: { depth: number; transactions: number; pools: string[] } | null;   // no_match: the nearest sets
 }
 
@@ -68,9 +74,11 @@ export function blockMatches(blocks: readonly MatchBlockSql[], rows: readonly Ma
     if (full.length > 0) {
       const matches = full.map(r => {
         const l = lat.get(`${r.source_id}:${r.first_us}`);
-        return { pool: r.pool, connection: connectionLabel(r.conn), first_us: r.first_us, lat_ms: l?.latency_ms ?? null,
-          lat_m: l?.latency_method ?? null, templates: Number(r.n_rows), coinbase: coinbaseFit(r, b.coinbase_known) };
-      }).sort((x, y) => Number(x.first_us) - Number(y.first_us) || x.pool.localeCompare(y.pool) || x.connection.localeCompare(y.connection));
+        return { pool: r.pool, connection: connectionLabel(r.conn), first_us: r.first_us, timing: r.timing !== false,
+          lat_ms: l?.latency_ms ?? null, lat_m: l?.latency_method ?? null, templates: Number(r.n_rows),
+          coinbase: coinbaseFit(r, b.coinbase_known) };
+      }).sort((x, y) => Number(y.timing) - Number(x.timing) || Number(x.first_us) - Number(y.first_us)
+        || x.pool.localeCompare(y.pool) || x.connection.localeCompare(y.connection));
       return { ...base, state: 'verified' as const, matches, closest: null };
     }
     const depth = Math.max(0, ...mine.map(r => r.match_depth));
@@ -85,9 +93,9 @@ const FIT_RANK: Record<CoinbaseFit, number> = { coinbase: 3, layout: 2, merkle: 
 
 export interface PoolMatch {
   pool: string;
-  first: TemplateMatch;          // the connection that had it first (by the shown time)
-  t_ms: number;                  // its shown time: receive time, latency adjusted when `adjusted`
-  connections: TemplateMatch[];  // every connection with the set, by shown time
+  first: TemplateMatch;          // the timeable connection that had it first (by the shown time); else its first listed
+  t_ms: number | null;           // its shown time: receive time, latency adjusted when `adjusted`; null: no timeable one
+  connections: TemplateMatch[];  // every connection with the set, by shown time, then the kind 'vpn' ones
   coinbase: CoinbaseFit | null;  // the best fit over its connections
   mixed: boolean;                // its connections' fits differ
 }
@@ -95,20 +103,26 @@ export interface PoolMatch {
 /**
  * One row per pool: a pool's connections often each get the job (sometimes with different coinbase bytes), so the
  * matches are grouped by pool. The row's time is its earliest connection's, the fit the best of them; the rest stays
- * in `connections`. Pools by time.
+ * in `connections`. Pools by time; pools with no timeable connection last, by name.
  */
 export function matchesByPool(matches: readonly TemplateMatch[], adjusted: boolean): PoolMatch[] {
-  const by = new Map<string, { m: TemplateMatch; t: number }[]>();
+  const by = new Map<string, { m: TemplateMatch; t: number | null }[]>();
   for (const m of matches) {
     const list = by.get(m.pool) ?? [];
-    list.push({ m, t: matchTimeMs(m, adjusted) });
+    list.push({ m, t: m.timing === false ? null : matchTimeMs(m, adjusted) });
     by.set(m.pool, list);
   }
   return [...by.entries()].map(([pool, list]) => {
-    list.sort((a, b) => a.t - b.t || a.m.connection.localeCompare(b.m.connection));
+    list.sort((a, b) => byTime(a.t, b.t) || a.m.connection.localeCompare(b.m.connection));
     const fits = list.map(x => x.m.coinbase);
     const known = fits.filter((f): f is CoinbaseFit => f !== null);
     const coinbase = known.length ? known.reduce((a, b) => (FIT_RANK[b] > FIT_RANK[a] ? b : a)) : null;
     return { pool, first: list[0].m, t_ms: list[0].t, connections: list.map(x => x.m), coinbase, mixed: new Set(fits).size > 1 };
-  }).sort((a, b) => a.t_ms - b.t_ms || a.pool.localeCompare(b.pool));
+  }).sort((a, b) => byTime(a.t_ms, b.t_ms) || a.pool.localeCompare(b.pool));
+}
+
+/** Earlier first; no time after every time. */
+function byTime(a: number | null, b: number | null): number {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  return a - b;
 }

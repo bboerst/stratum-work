@@ -111,6 +111,8 @@ export class StreamHub {
   private judgedAt = -Infinity;
   /** Connection events dropped because the connection's letter wasn't known (tests, logs). */
   unlabelled = 0;
+  /** Templates dropped because their source is a kind 'vpn' one (tests, logs). */
+  droppedVpn = 0;
   /** Per pool, the templates the current consumer accepted recently, oldest first (Replay above). */
   private readonly tail = new Map<string, { at: number; seq: number; m: HubMessage }[]>();
   private seq = 0;
@@ -233,6 +235,12 @@ export class StreamHub {
     // Only templates (published without a `type`); blocks and other events pass as before.
     if (m.parsed && typeof m.parsed.pool_name === 'string' && m.parsed.type === undefined) {
       const now = Date.now();
+      // a kind 'vpn' source's template is never a pool's timed stream (lib/connectionRanks.ts isVpn): dropped
+      const { site, replica } = m.parsed;
+      if (typeof site === 'string' && typeof replica === 'string' && this.ranks.isVpn(m.parsed.pool_name, site, replica, now)) {
+        this.droppedVpn += 1;
+        return;
+      }
       if (judgeArrival(this.dedup, this.connections, m.parsed, m.data, now)) m.skip = true;
       if (!m.skip) this.remember(m.parsed.pool_name, m);
       if (now - this.judgedAt >= CONNECTIONS_TICK_MS) this.judgeConnections(now);

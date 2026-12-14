@@ -1,7 +1,7 @@
 # Datasets
 
-stratum.work's history as static [Parquet](https://parquet.apache.org/) files, for questions the site's pages and API
-don't answer: any range of blocks, every fork, every difficulty epoch's template providers. Query the files in place
+stratum.work's curated history as static [Parquet](https://parquet.apache.org/) files, for questions the site's
+pages and API don't answer: any range of blocks, every fork, every difficulty epoch's template providers. Query the files in place
 with [DuckDB](https://duckdb.org/) (it reads Parquet over HTTPS, fetching only the columns and row groups a query
 needs), or download them. No database access, and no per-client limit like the API's per-height routes.
 
@@ -119,9 +119,13 @@ template providers ([rules](docs/methodology.md#template-providers)). `provider_
 paid) with its `sets`, `templates` and `provider` (an index into that epoch's `providers`). `providers`: `feeds`,
 `payers`, `nodes`, `blocks` and `block_pools` (JSON) per `provider`.
 
-### What isn't here
+### Publication boundary
 
-Templates themselves (the `mining.notify` messages), per-connection timing and the mempool aren't published yet.
+This is a curated export of the tables above, not a general dump of the data stratum.work collects. Raw templates
+(the `mining.notify` messages), per-connection timing and the mempool are not published. **No raw-template export or
+backfill is planned.** Future additions stay curated and require an explicit scope decision; a raw `templates` table
+or raw `mining.notify` fields must not be added as routine follow-up work.
+
 Pools excluded from the live site are included, as in the API's analysis routes: the files hold heights at or below
 our tip only. No job id (dropped at any depth in the stored JSON, as the API does), extranonce, collector account or
 connection's location is published; connections are letters.

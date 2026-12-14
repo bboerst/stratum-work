@@ -340,7 +340,7 @@
   }
 
   html[data-redesign].dark {
-    --sw-bg: #141414;
+    --sw-bg: #080808;
     --sw-card: #1a1a1a;
     --sw-card-2: #1f1f1f;
     --sw-raise: #242424;
@@ -404,7 +404,7 @@
   }
 
   html[data-redesign].dark {
-    --background: 0 0% 7.8%;
+    --background: 0 0% 3.1%;
     --foreground: 0 0% 95.3%;
     --card: 0 0% 10.2%;
     --card-foreground: 0 0% 95.3%;

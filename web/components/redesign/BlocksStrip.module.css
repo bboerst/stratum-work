@@ -2,9 +2,9 @@
    Loaded only with ENABLE_REDESIGN on (components/BlocksStrip.tsx). No looping animation: an endless one costs every
    page streaming CPU (#440). */
 .strip {
-  --face: #2a2a2a;
-  --top: #4a4a4a;
-  --side: #161616;
+  --face: #1a1a1a;
+  --top: #363636;
+  --side: #0c0c0c;
   --ring: rgba(255, 255, 255, 0.07);
   --ink: #f3f3f3;
   --ink-2: rgba(255, 255, 255, 0.72);
@@ -184,7 +184,8 @@
   color: var(--ink-2);
 }
 
-/* the height being mined: amber outline and fill (in progress, not final); how many feeds build on the tip */
+/* the height being mined: a plain tile with a dashed outline (in progress, not final), the one amber mark its dot;
+   how many feeds build on the tip */
 .next {
   flex: 0 0 auto;
   width: 142px; /* "27/27 feeds on tip" in monospace (#448) */
@@ -196,9 +197,9 @@
   text-align: left;
   font: inherit;
   color: var(--sw-text);
-  background: var(--sw-warn-bg);
-  outline: 2px solid color-mix(in srgb, var(--sw-warn) 60%, var(--sw-bg)); /* softer than the label's amber */
-  outline-offset: -2px;
+  background: var(--sw-card);
+  outline: 1px dashed var(--sw-line-2);
+  outline-offset: -1px;
   cursor: pointer;
 }
 .next .kick {
@@ -210,7 +211,7 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--sw-warn);
+  color: var(--sw-muted);
 }
 .next .kick::before {
   content: "";

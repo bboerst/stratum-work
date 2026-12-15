@@ -3,6 +3,7 @@
 import React, { useEffect, useId, useState } from "react";
 import { columnStart, type ProviderChart, type Segment } from "@/lib/homeProviders";
 import { MINER_BUILT_COLOUR, poolColour, poolFill } from "@/lib/poolPalette";
+import { columnAt, pathsByKey, type Box } from "@/lib/svgBands";
 import s from "./home/Home.module.css";
 
 // The Template providers chart (lib/homeProviders.ts), one component for the Home tile (./home/ProvidersTile.tsx) and
@@ -41,6 +42,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
   selected?: number | null; onPick?: (first: number) => void;
 }) {
   const uid = useId().replace(/:/g, "");
+  const [hover, setHover] = useState<{ i: number; j: number; pick: number } | null>(null);
   const n = chart.columns.length;
   if (!n || w < 120 || h < 80) return null;
   const L = 30, gap = n > 60 ? 1 : 2, top = 16, ch = h - top - 20;
@@ -51,7 +53,9 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
     if (!patterns.has(fill)) patterns.set(fill, `hp${uid}${patterns.size}`);
     return `url(#${patterns.get(fill)})`;
   };
-  const cols: React.ReactNode[] = [];
+  // one path per fill across all columns (not a rect and a title per segment); the hover finds the column and segment
+  // under the pointer (lib/svgBands.ts)
+  const fills: { key: string; box: Box }[] = [];
   const counts: React.ReactNode[] = [];
   let prevK: number | null = null;
   let selX: number | null = null;
@@ -60,28 +64,68 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
     const first = columnStart(c.label);
     if (first !== null && first === selected) selX = x;
     let y = top + ch;
-    const rects = c.segments.map((seg, j) => {
+    for (const seg of c.segments) {
       const hh = (seg.n / c.tot) * ch;
       y -= hh;
       const fill = bandFill(seg.kind, seg.band);
-      const name = seg.kind === "miner" ? "miner-built templates" : seg.band;
-      return (
-        <rect key={j} x={x} y={y} width={cw} height={hh} style={{ fill: seg.notCollected ? hatch(fill) : fill }}>
-          <title>{`${c.title}\n${name}: ${((seg.n / c.tot) * 100).toFixed(1)}% (${fmt(seg.n)} of ${fmt(c.tot)} blocks)${seg.notCollected ? ", template not collected: credited to the pool the blocks paid" : ""}`}</title>
-        </rect>
-      );
-    });
-    cols.push(onPick && first !== null ? (
-      <g key={i} className={s.pickCol} onClick={() => onPick(first)}>
-        <rect x={x - gap / 2} y={top} width={cw + gap} height={ch} fill="transparent" />
-        {rects}
-      </g>
-    ) : <g key={i}>{rects}</g>);
+      fills.push({ key: seg.notCollected ? hatch(fill) : fill, box: { x, y, w: cw, h: hh } });
+    }
     if (c.k !== null && c.k !== prevK) {
       counts.push(<text key={`k${i}`} x={x} y={top - 5} className={s.chartDim}><title>{`${c.title}\nthe fewest template providers that built more than half of these blocks: ${c.k}`}</title>{c.k}</text>);
     }
     prevK = c.k;
   });
+  const paths = pathsByKey(fills);
+  const at = (e: React.PointerEvent<SVGRectElement> | React.MouseEvent<SVGRectElement>) => {
+    const r = e.currentTarget.ownerSVGElement!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const pickable = (i: number) => (i >= 0 && onPick ? columnStart(chart.columns[i].label) : null);
+  // the segment of column i under y: segments stack up from the bottom
+  const segAt = (i: number, y: number) => {
+    if (i < 0) return -1;
+    const c = chart.columns[i];
+    let bottom = top + ch;
+    for (let j = 0; j < c.segments.length; j++) {
+      const hh = (c.segments[j].n / c.tot) * ch;
+      if (y >= bottom - hh && y <= bottom) return j;
+      bottom -= hh;
+    }
+    return -1;
+  };
+  let tip = "";
+  if (hover && hover.i >= 0 && hover.i < n && hover.j >= 0) {
+    const c = chart.columns[hover.i], seg = c.segments[hover.j];
+    if (seg) {
+      const name = seg.kind === "miner" ? "miner-built templates" : seg.band;
+      tip = `${c.title}\n${name}: ${((seg.n / c.tot) * 100).toFixed(1)}% (${fmt(seg.n)} of ${fmt(c.tot)} blocks)${seg.notCollected ? ", template not collected: credited to the pool the blocks paid" : ""}`;
+    }
+  }
+  const hoverPick = hover && hover.pick >= 0 && pickable(hover.pick) !== null ? hover.pick : -1;
+  const cols = (
+    <g key="cols">
+      {[...paths].map(([fill, d]) => <path key={fill} d={d} style={{ fill }} />)}
+      {/* the column a click would pick, dimmed as a hovered column was (0.8 opacity over the card) */}
+      {hoverPick >= 0 && (
+        <rect x={L + hoverPick * (cw + gap)} y={top} width={cw} height={ch} style={{ fill: "var(--sw-card)" }} opacity={0.2} pointerEvents="none" />
+      )}
+      <rect x={L - gap / 2} y={top} width={Math.max(0, w - L + gap / 2)} height={ch} fill="transparent"
+        className={hoverPick >= 0 ? s.pickCol : undefined}
+        onPointerMove={e => {
+          const p = at(e);
+          const i = columnAt(p.x, L, cw, gap, n), j = segAt(i, p.y);
+          const pick = columnAt(p.x, L, cw, gap, n, true);
+          setHover(h => (h && h.i === i && h.j === j && h.pick === pick ? h : { i, j, pick }));
+        }}
+        onPointerLeave={() => setHover(null)}
+        onClick={e => {
+          const first = pickable(columnAt(at(e).x, L, cw, gap, n, true));
+          if (first !== null && onPick) onPick(first);
+        }}>
+        <title>{tip}</title>
+      </rect>
+    </g>
+  );
   const y50 = top + ch / 2, ky = h - 4;
   // the key between the axis labels; on a narrow chart, at the top right instead (the labels would overlap it)
   const narrow = w < 480;

@@ -26,17 +26,20 @@ function writeStorage(key: string, value: string) {
   try { window.localStorage.setItem(key, value); } catch { /* private mode: the choice lasts this visit */ }
 }
 
+/** Restart a one-shot CSS animation: alternate between two classes running identical keyframes (no reflow). */
+function restart(el: HTMLElement, a: string, b: string) {
+  const next = el.classList.contains(a) ? b : a;
+  el.classList.remove(a, b);
+  el.classList.add(next);
+}
+
 /** A feed's chip; lights up when the feed's template changes (a new one arrived), then fades. */
 const FeedChip = memo(function FeedChip({ feed, stamp, slot, title }: { feed: string; stamp: string; slot: number | undefined; title: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    const el = ref.current;
-    if (!el) return;
-    el.classList.add(s.lit);
-    const t = setTimeout(() => el.classList.remove(s.lit), 150);
-    return () => clearTimeout(t);
+    if (ref.current) restart(ref.current, s.litA, s.litB);
   }, [stamp]);
   const colour = slotColour(slot);
   return (
@@ -56,9 +59,7 @@ const FeeCell = memo(function FeeCell({ fees }: { fees: number | null }) {
     const el = delta.current;
     if (!el || was === null || fees === null || fees <= was) return;
     el.textContent = `+${btc4(fees - was)}`;
-    el.classList.add(s.show);
-    const t = setTimeout(() => el.classList.remove(s.show), 900);
-    return () => clearTimeout(t);
+    restart(el, s.showA, s.showB);
   }, [fees]);
   return (
     <td className={`${s.num} ${s.fee}`} title="The coinbase's outputs minus the block subsidy: the fees this template collects, the highest of the row's feeds">
@@ -128,19 +129,27 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause }: P
   useLayoutEffect(() => {
     const el = body.current;
     if (!el) return;
+    // read every row's place first, then move only the rows that moved: one layout, transforms only
     const next = new Map<string, number>();
+    const moved: [HTMLTableRowElement, number][] = [];
     for (const tr of el.querySelectorAll<HTMLTableRowElement>("tr[data-pool]")) {
       const top = tr.getBoundingClientRect().top + window.scrollY;
       next.set(tr.dataset.pool!, top);
       const was = tops.current.get(tr.dataset.pool!);
-      if (was === undefined || Math.abs(was - top) < 1) continue;
-      tr.style.transition = "none";
-      tr.style.transform = `translateY(${was - top}px)`;
-      void tr.offsetHeight;
-      tr.style.transition = "transform .5s ease";
-      tr.style.transform = "";
+      if (was !== undefined && Math.abs(was - top) >= 1) moved.push([tr, was - top]);
     }
     tops.current = next;
+    if (!moved.length) return;
+    for (const [tr, dy] of moved) {
+      tr.style.transition = "none";
+      tr.style.transform = `translateY(${dy}px)`;
+    }
+    void el.offsetHeight;
+    for (const [tr] of moved) {
+      tr.style.transition = "transform .5s ease";
+      tr.style.transform = "";
+      tr.addEventListener("transitionend", () => { tr.style.transition = ""; }, { once: true });
+    }
   }, [order]);
 
   const maxShare = Math.max(1, ...pools.map(p => p.share ?? 0));

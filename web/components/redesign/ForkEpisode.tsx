@@ -1,11 +1,12 @@
 "use client";
 
-import React, { memo, useMemo } from "react";
+import React, { memo, useMemo, useState } from "react";
 import Link from "next/link";
 import { useForkLanes } from "@/visuals/framework/data";
 import type { GroupColumn } from "@/lib/templateProviders";
 import type { FeedShare } from "@/lib/feedShares";
 import { agoText, axisMax, forkViews, logX, type ForkView, type HeightRow, type Mix } from "@/lib/homeForks";
+import { boxesPath, indexAt, type Box } from "@/lib/svgBands";
 import s from "./home/Home.module.css";
 
 // One fork episode as the Home Forks tile draws it (#478; lib/homeForks.ts), shared by the tile and the Forks page so
@@ -29,30 +30,50 @@ const sum = (m: Mix) => m[0] + m[1] + m[2];
 const how = (firstWork: boolean) => (firstWork ? "first template on it (our node's arrival not recorded)" : "reached our node");
 
 function ForkSvg({ v, w, max }: { v: ForkView; w: number; max: number }) {
-  const X = logX(max, w - 8);
+  const X = useMemo(() => logX(max, w - 8), [max, w]);
   const lc = otherColour(v.other.kind);
   const pid = `fk${v.height}`;
   const winName = v.winner.name ?? "the winning block";
+  // the bands: one path per band (not a rect per step), and one hover over them that finds the step under the pointer
+  const { bands, starts } = useMemo(() => {
+    const keys = ["wf", "we", "wi", "of", "oe", "oi"] as const;
+    const boxes: Record<(typeof keys)[number], Box[]> = { wf: [], we: [], wi: [], of: [], oe: [], oi: [] };
+    const starts: number[] = [];
+    v.steps.forEach((st, i) => {
+      const t1 = i + 1 < v.steps.length ? v.steps[i + 1].t : v.end;
+      const x = X(st.t), wd = Math.max(0.5, X(t1) - x);
+      starts.push(x);
+      const [wf, we, wi] = st.win, [of, oe, oi] = st.other;
+      boxes.wf.push({ x, y: MID - wf * K, w: wd, h: wf * K });
+      boxes.we.push({ x, y: MID - (wf + we) * K, w: wd, h: we * K });
+      boxes.wi.push({ x, y: MID - (wf + we + wi) * K, w: wd, h: wi * K });
+      boxes.of.push({ x, y: MID, w: wd, h: of * K });
+      boxes.oe.push({ x, y: MID + of * K, w: wd, h: oe * K });
+      boxes.oi.push({ x, y: MID + (of + oe) * K, w: wd, h: oi * K });
+    });
+    return { bands: Object.fromEntries(keys.map(k => [k, boxesPath(boxes[k])])) as Record<(typeof keys)[number], string>, starts };
+  }, [v, X]);
+  const [hover, setHover] = useState(-1);
+  const st = hover >= 0 ? v.steps[hover] : null;
+  const tip = st
+    ? `${secs(st.t)}: ${sum(st.win).toFixed(1)}% of blocks building on ${winName}, ${sum(st.other).toFixed(1)}% on the other${st.win[2] + st.other[2] ? ` (${(st.win[2] + st.other[2]).toFixed(1)}% invalid work)` : ""}`
+    : "";
   const out: React.ReactNode[] = [];
   for (const t of [1000, 10_000, 60_000, 600_000]) if (t < v.end) out.push(<line key={`g${t}`} x1={X(t)} x2={X(t)} y1={0} y2={H} className={s.grid} />);
-  v.steps.forEach((st, i) => {
-    const t1 = i + 1 < v.steps.length ? v.steps[i + 1].t : v.end;
-    const x0 = X(st.t), wd = Math.max(0.5, X(t1) - x0);
-    const inv = st.win[2] + st.other[2];
-    const tip = `${secs(st.t)}: ${sum(st.win).toFixed(1)}% of blocks building on ${winName}, ${sum(st.other).toFixed(1)}% on the other${inv ? ` (${inv.toFixed(1)}% invalid work)` : ""}`;
-    const [wf, we, wi] = st.win, [of, oe, oi] = st.other;
-    out.push(
-      <g key={`s${i}`}>
-        <title>{tip}</title>
-        <rect x={x0} y={MID - wf * K} width={wd} height={wf * K} fill={BTC} />
-        <rect x={x0} y={MID - (wf + we) * K} width={wd} height={we * K} fill={`url(#${pid}w)`} />
-        <rect x={x0} y={MID - (wf + we + wi) * K} width={wd} height={wi * K} style={{ fill: "var(--sw-bad)" }} />
-        <rect x={x0} y={MID} width={wd} height={of * K} style={{ fill: lc }} />
-        <rect x={x0} y={MID + of * K} width={wd} height={oe * K} fill={`url(#${pid}o)`} />
-        <rect x={x0} y={MID + (of + oe) * K} width={wd} height={oi * K} style={{ fill: "var(--sw-bad)" }} />
-      </g>,
-    );
-  });
+  out.push(
+    <g key="bands"
+      onPointerMove={e => setHover(indexAt(starts, e.clientX - e.currentTarget.ownerSVGElement!.getBoundingClientRect().left))}
+      onPointerLeave={() => setHover(-1)}>
+      <title>{tip}</title>
+      <rect x={0} y={0} width={X(v.end)} height={H} fill="transparent" />
+      <path d={bands.wf} fill={BTC} />
+      <path d={bands.we} fill={`url(#${pid}w)`} />
+      <path d={bands.wi} style={{ fill: "var(--sw-bad)" }} />
+      <path d={bands.of} style={{ fill: lc }} />
+      <path d={bands.oe} fill={`url(#${pid}o)`} />
+      <path d={bands.oi} style={{ fill: "var(--sw-bad)" }} />
+    </g>,
+  );
   out.push(<line key="mid" x1={0} x2={X(v.end)} y1={MID} y2={MID} className={s.midLine} />);
   const nx = X(v.end);
   // the two competing blocks with a block record: a bracket line on their own half where each arrived

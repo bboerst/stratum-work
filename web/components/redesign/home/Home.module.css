@@ -187,9 +187,6 @@
 .pickCol {
   cursor: pointer;
 }
-.pickCol:hover rect + rect {
-  opacity: 0.8;
-}
 
 /* --- forks -------------------------------------------------------------------------------------------------------- */
 .forks {
@@ -483,11 +480,34 @@
   gap: 5px;
   margin: 0 8px 0 -4px;
   padding: 1px 4px;
-  transition: background 1.6s ease;
+  position: relative;
+  isolation: isolate;
 }
-.chip.lit {
+/* a new template: a tint behind the chip lights, holds 0.15 s and fades over 1.6 s. An overlay animating only its
+   opacity (composited), never the chip's background (a fading background repaints the table every frame). Two
+   identical animations alternate, so the next template restarts it without a reflow. */
+.chip::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
   background: color-mix(in srgb, var(--sw-text) 14%, transparent);
-  transition: none;
+  opacity: 0;
+  pointer-events: none;
+}
+.chip.litA::after {
+  animation: chipLitA 1.75s linear;
+}
+.chip.litB::after {
+  animation: chipLitB 1.75s linear;
+}
+@keyframes chipLitA {
+  0%, 8.6% { opacity: 1; animation-timing-function: ease; }
+  100% { opacity: 0; }
+}
+@keyframes chipLitB {
+  0%, 8.6% { opacity: 1; animation-timing-function: ease; }
+  100% { opacity: 0; }
 }
 .chip i {
   width: 11px;
@@ -505,11 +525,21 @@
   font-size: 11px;
   margin-right: 8px;
   opacity: 0;
-  transition: opacity 2.2s ease;
 }
-.delta.show {
-  opacity: 1;
-  transition: none;
+/* a fee rise: the "+" shows for 0.9 s and fades over 2.2 s; opacity only, alternating names as the chips */
+.delta.showA {
+  animation: deltaA 3.1s linear;
+}
+.delta.showB {
+  animation: deltaB 3.1s linear;
+}
+@keyframes deltaA {
+  0%, 29% { opacity: 1; animation-timing-function: ease; }
+  100% { opacity: 0; }
+}
+@keyframes deltaB {
+  0%, 29% { opacity: 1; animation-timing-function: ease; }
+  100% { opacity: 0; }
 }
 
 /* --- phone: the slot above the chain, which scrolls sideways; providers, the table as two-line rows, forks last ------ */

@@ -14,8 +14,8 @@
  *              skipped (counted in `heights_skipped`).
  *   delta      value - reference (sats), and as a share of the reference's fees (reference - subsidy): blocks with
  *              more fees count the same as quiet ones. Positive: that provider's work paid more than the median's.
- * A provider is named by its feed with the most sets in the epoch ("+N" for its other feeds); the same name across
- * epochs is one row. The pools its templates pay are listed with it.
+ * A provider is keyed by the first of its feeds by name; the same key across epochs is one row, named by that feed
+ * with "+N" for its other feeds over the window. The pools its templates pay are listed with it.
  * The coinbase shows in-band fees only: payment outside the block (an accelerator, a side deal) isn't in it.
  */
 import { EPOCH_BLOCKS, groupEpochs, nodeKey, poolNameOf, type EpochGroups, type NodeRow, type PairRow } from "./templateProviders";
@@ -85,23 +85,17 @@ function quantile(sorted: readonly number[], q: number): number | null {
 }
 const median = (xs: readonly number[]) => quantile([...xs].sort((a, b) => a - b), 0.5);
 
+const byName = (x: string, y: string) => x.toLowerCase().localeCompare(y.toLowerCase()) || (x < y ? -1 : x > y ? 1 : 0);
+
 /**
- * Each group's name in one epoch: its feed with the most sets (ties: the name), with "+N" for its other feeds. Feeds
- * are what we observe; the pools a provider's templates pay are listed separately (a proxy pool's feed pays another
- * pool, and the named feed didn't choose the transactions).
+ * Each group's key in one epoch: the first of its feeds by name. A feed is in one group per epoch, so keys are unique
+ * within an epoch, and a provider keeps its row across epochs as long as that feed stays with it (a key by most sets
+ * moved between near-equal feeds from one epoch to the next and split one provider into two rows). Feeds are what we
+ * observe; the pools a provider's templates pay are listed separately (a proxy pool's feed pays another pool, and the
+ * named feed didn't choose the transactions).
  */
-function groupNames(groups: EpochGroups, nodes: readonly NodeRow[]): string[] {
-  const sets = groups.groups.map(() => new Map<string, number>());
-  for (const n of nodes) {
-    const gi = groups.groupOf.get(nodeKey(n.feed, n.pool_id));
-    if (gi === undefined) continue;
-    sets[gi].set(n.feed, (sets[gi].get(n.feed) ?? 0) + n.sets);
-  }
-  return groups.groups.map((g, i) => {
-    const own = [...sets[i]].filter(([f]) => g.feeds.includes(f)).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
-    const lead = own[0]?.[0] ?? g.feeds[0] ?? g.members[0].split("\u0000")[0];
-    return g.feeds.length > 1 ? `${lead} +${g.feeds.length - 1}` : lead;
-  });
+function groupKeys(groups: EpochGroups): string[] {
+  return groups.groups.map(g => [...g.feeds].sort(byName)[0] ?? g.members[0].split("\u0000")[0]);
 }
 
 export function deriveFeeRevenue(input: FeeRevenueInputs, withPoints = input.to_height - input.from_height + 1 <= POINTS_MAX): FeeRevenue {
@@ -109,7 +103,7 @@ export function deriveFeeRevenue(input: FeeRevenueInputs, withPoints = input.to_
   const grouping = groupEpochs(input.nodes, input.pairs, counted);
   const lastCounted = counted.length ? counted[counted.length - 1].epoch : null;
   const names = new Map<number, string[]>();
-  for (const [e, g] of grouping) names.set(e, groupNames(g, input.nodes.filter(n => n.epoch === e)));
+  for (const [e, g] of grouping) names.set(e, groupKeys(g));
   const epochOf = (h: number) => {
     const e = Math.floor(h / EPOCH_BLOCKS);
     return grouping.has(e) ? e : lastCounted !== null && e > lastCounted ? lastCounted : null;
@@ -157,10 +151,12 @@ export function deriveFeeRevenue(input: FeeRevenueInputs, withPoints = input.to_
     }
   }
 
-  const providers: ProviderFees[] = [...acc].map(([name, a]) => {
+  // a row's name: its key, with "+N" for its other feeds over the window
+  const providers: ProviderFees[] = [...acc].map(([key, a]) => {
+    const name = a.feeds.size > 1 ? `${key} +${a.feeds.size - 1}` : key;
     const pct = a.points.map(p => p.delta_pct).filter((x): x is number => x !== null).sort((x, y) => x - y);
     return {
-      name, feeds: [...a.feeds].sort(), pools: [...a.pools].sort(), n: a.points.length,
+      name, feeds: [...a.feeds].sort(byName), pools: [...a.pools].sort(), n: a.points.length,
       median_pct: quantile(pct, 0.5), p10_pct: quantile(pct, 0.1), p90_pct: quantile(pct, 0.9),
       median_sats: Math.round(median(a.points.map(p => p.delta_sats)) ?? 0),
       ...(withPoints ? { points: a.points } : {}),

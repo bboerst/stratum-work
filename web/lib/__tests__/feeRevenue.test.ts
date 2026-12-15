@@ -57,6 +57,20 @@ describe("deriveFeeRevenue", () => {
     expect(r.providers.map(p => p.name)).not.toContain("tiny");
   });
 
+  it("one provider keeps one row across epochs, whichever of its feeds has the most sets", () => {
+    const i = inputs([v("a", 1, 1), v("b", 2, 1), v("c", 3, 1), v("d", 4, 1), v("e", 5, 1),
+      v("a", 1, 1, 90_000, H + 2016), v("b", 2, 1, 90_000, H + 2016), v("c", 3, 1, 90_000, H + 2016),
+      v("d", 4, 1, 90_000, H + 2016), v("e", 5, 1, 90_000, H + 2016)],
+      [{ height: H, seen_ms: 100_000 }, { height: H + 2016, seen_ms: 100_000 }]);
+    // epoch 501: the same feeds, a2 now with more sets than a
+    i.nodes.push(...i.nodes.filter(n => n.epoch === 500).map(n => ({ ...n, epoch: 501, sets: n.feed === "a2" ? 90 : n.sets })));
+    i.pairs.push({ ...i.pairs[0], epoch: 501 });
+    i.counted.push({ epoch: 501, heights: 100 });
+    const r = deriveFeeRevenue({ ...i, to_height: H + 2016 }, true);
+    expect(r.providers.map(p => p.name).sort()).toEqual(["a +1", "b", "c", "d", "e"]);
+    expect(r.providers.find(p => p.name === "a +1")!.n).toBe(2);
+  });
+
   it("leaves out points for long windows", () => {
     const i = inputs([v("a", 1, 1), v("b", 2, 1), v("c", 3, 1), v("d", 4, 1), v("e", 5, 1)]);
     expect(deriveFeeRevenue({ ...i, from_height: H - 2015 }).providers[0].points).toBeUndefined();

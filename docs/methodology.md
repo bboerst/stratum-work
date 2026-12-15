@@ -946,8 +946,8 @@ work have paid, compared with the others'?
   their receive times include a tunnel. Blocks before height 976,000 have no arrival time, so no value.
 - **Per provider** (**modelled**: rests on the template provider grouping): a node counts under its template provider
   in the block's epoch, and the provider's value is that of its latest template before the block. Only groups that are
-  some feed's provider are shown; other nodes' values are counted as "ungrouped". A provider is named after the pool
-  its templates paid in most transaction sets in the epoch.
+  some feed's provider are shown; other nodes' values are counted as "ungrouped". A provider is one row across epochs,
+  named by the first of its feeds by name ("+N" for its other feeds); the pools its templates pay are in its hover.
 - **Compared** (**derived**): at each block with at least 5 providers, each provider's value minus the median
   provider's, in sats and as a share of the median provider's fees (its value minus the subsidy), so busy and quiet
   blocks weigh the same. The visual shows each block as a dot (last 144 blocks), or the 10th to 90th percentile and the

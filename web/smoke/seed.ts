@@ -130,11 +130,13 @@ for (let h = tip - HEIGHTS + 2; h <= tip; h++) {
   f.pools.forEach((p, i) => {
     const mine = at.filter((t) => t.pool_name === p.name);
     if (!mine.length) return;
-    setFeeds.push(`(${h}, ${q(p.name)}, ${i + 1}, 1, ${mine.length}, ${ts(timeOf(mine[0]))}, ${ts(timeOf(mine[mine.length - 1]))})`);
+    // coinbase value at the block (fee revenue): the subsidy plus synthetic fees that differ per pool and height
+    const value = 312_500_000 + 1_000_000 + i * 20_000 + (h % 7) * 5_000;
+    setFeeds.push(`(${h}, ${q(p.name)}, ${i + 1}, 1, ${mine.length}, ${ts(timeOf(mine[0]))}, ${ts(timeOf(mine[mine.length - 1]))}, ${value}, ${ts(timeOf(mine[mine.length - 1]))})`);
   });
 }
 out.push(`INSERT INTO template_set_heights (height, templates) VALUES ${setHeights.join(", ")};`);
-out.push(`INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received) VALUES\n  ${setFeeds.join(",\n  ")};`);
+out.push(`INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received, value_at_block, value_at_block_received) VALUES\n  ${setFeeds.join(",\n  ")};`);
 
 out.push("COMMIT;");
 // Summary for the log: what the smoke test can sample from.

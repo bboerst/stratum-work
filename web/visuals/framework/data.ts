@@ -24,6 +24,7 @@ import { tableLatencySettingKey } from "@/utils/latencySettingKey";
 import type { ForkEpisode } from "@/lib/forksPage";
 import type { ForkLanes } from "@/lib/forkLanes";
 import type { ArrivalBlock } from "@/lib/forkTimelineAxis";
+import type { FeeRevenue } from "@/lib/feeRevenue";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -637,4 +638,35 @@ export function useForkProviders(): Record<number, string[][]> | null {
     return () => { live = false; };
   }, []);
   return p;
+}
+
+// --- fee revenue per template provider (/api/fee-revenue; lib/feeRevenue.ts) ----------------------------------------
+
+/** How often the fee revenue is read again: the API recomputes it at most every 5 minutes. */
+const FEE_REVENUE_REFRESH_MS = 5 * 60_000;
+
+export interface FeeRevenueView {
+  data: FeeRevenue | null;
+  loading: boolean;
+  error: string | null;
+}
+
+/** Each template provider's coinbase value at each block against the median provider's, over the last `n` blocks. */
+export function useFeeRevenue(n: number): FeeRevenueView {
+  const [state, setState] = useState<{ n: number; data: FeeRevenue | null; error: string | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => fetchWithRetry(`/api/fee-revenue?n=${n}`)
+      .then(r => (r.status === 404 ? null : r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((b: FeeRevenue | null) => {
+        if (!live) return;
+        setState({ n, data: b && Array.isArray(b.providers) ? b : null, error: b ? null : "No coinbase values counted yet" });
+      })
+      .catch(e => { if (live) setState(s => ({ n, data: s?.n === n ? s.data : null, error: `Couldn't load fee revenue (${e instanceof Error ? e.message : String(e)})` })); });
+    read();
+    const t = setInterval(read, FEE_REVENUE_REFRESH_MS);
+    return () => { live = false; clearInterval(t); };
+  }, [n]);
+  const current = state?.n === n ? state : null;
+  return { data: current?.data ?? null, loading: current === null, error: current?.error ?? null };
 }

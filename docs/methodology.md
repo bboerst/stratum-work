@@ -25,6 +25,7 @@ details are in the other files in [`docs/`](./).
 - [Template providers](#template-providers)
 - [Template positions 1-15](#template-positions-1-15)
 - [First transaction fee rate](#first-transaction-fee-rate)
+- [Fee revenue](#fee-revenue)
 - [Reported hashrate](#reported-hashrate)
 - [Height digest](#height-digest)
 - [Older history](#older-history)
@@ -931,6 +932,33 @@ does and saw the same mempool our node saw, so it's shown beside the own rate ra
 
 Only the first transaction can be identified from a template: the merkle path reveals its id and commits to the rest
 without revealing them. See [first_transaction](first_transaction.md).
+
+## Fee revenue
+
+[/v/fee-revenue](https://stratum.work/v/fee-revenue). When a block was found, how much would each template provider's
+work have paid, compared with the others'?
+
+- **Value at the block** (**observed**): per height and node (feed, pool paid), the total output value of the coinbase
+  (subsidy plus fees) of the node's last template received before the active chain's block at that height arrived
+  ([Arrival times](#arrival-times)), over the templates [Template providers](#template-providers) counts (non-empty,
+  inside the height's window, on the Bitcoin block below). The backend stores it with the other per-height counts
+  (`template_set_feeds.value_at_block`, `value_at_block_received`). Templates from VPN collector sessions are left out:
+  their receive times include a tunnel. Blocks before height 976,000 have no arrival time, so no value.
+- **Per provider** (**modelled**: rests on the template provider grouping): a node counts under its template provider
+  in the block's epoch, and the provider's value is that of its latest template before the block. Only groups that are
+  some feed's provider are shown; other nodes' values are counted as "ungrouped". A provider is named after the pool
+  its templates paid in most transaction sets in the epoch.
+- **Compared** (**derived**): at each block with at least 5 providers, each provider's value minus the median
+  provider's, in sats and as a share of the median provider's fees (its value minus the subsidy), so busy and quiet
+  blocks weigh the same. The visual shows each block as a dot (last 144 blocks), or the 10th to 90th percentile and the
+  median (last 2,016). The window ends at the highest counted height: a height is counted once its receive window has
+  closed, about 2 hours after its block, so the newest dozen or so blocks aren't in it yet. The axis is cut at the 2nd and 98th percentile of all values shown; values beyond it are drawn
+  hollow at the edge.
+
+What it doesn't show: payments made outside the block (accelerators, side deals) aren't in the coinbase, so a
+provider mining transactions paid that way shows less here, not more. A provider's position mixes what it selects and
+how fresh its template is at the moment a block arrives (a provider that refreshes every 30 s is on average further
+behind); the hover gives each template's age. Excluded pools count here, as on the Template providers page.
 
 ## Reported hashrate
 

@@ -30,6 +30,8 @@ const CONSOLE_ALLOW = [
 const RESPONSE_ALLOW = [
   { match: /^\/api\/template-providers(\?|$)/, status: 404, noData: true,
     reason: "no difficulty epoch is counted yet; the Template providers page shows its empty state" },
+  { match: /^\/api\/fee-revenue(\?|$)/, status: 404, noData: true,
+    reason: "no coinbase value is counted yet; the Fee revenue visual shows its empty state" },
 ];
 
 // --- options -------------------------------------------------------------------------------------------------------
@@ -129,6 +131,7 @@ const API_SAMPLES = {
     `?after=${(c.tip ?? FALLBACK_HEIGHT) - 3}`],
   "/api/forks": (c) => ["", "?range=6e", "?range=26e", "?range=all", "?range=6e&providers=0", "?view=strip", "?view=providers",
     ...(c.fork ? [`?parent=${c.fork.parent}`] : [])],
+  "/api/fee-revenue": () => ["", "?n=144", "?n=2016"],
   "/api/forks/timeline": (c) => [`?height=${c.fork?.height ?? c.tip ?? FALLBACK_HEIGHT}`],
   "/api/height-digest": (c) => [`?height=${c.tip ?? FALLBACK_HEIGHT}`],
   "/api/mining-notify": (c) => [`?height=${c.tip ?? FALLBACK_HEIGHT}`, `?height=${c.tip ?? FALLBACK_HEIGHT}&connections=all`],

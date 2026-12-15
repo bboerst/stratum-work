@@ -211,6 +211,10 @@ function cases(): Record<string, Case[]> {
     // share of blocks per feed (#446): the live table's feeds only, so an excluded feed is left out of `feeds`; the pools
     // a feed's templates pay are named, like the blocks they mined
     'feed-shares': [{}],
+    // fee revenue per template provider: counted per finished height, history like the template providers page
+    'fee-revenue': [{ allow: [
+      { path: '$.providers[*].feeds[*]', why: PROVIDERS_HISTORY }, { path: '$.providers[*].pools[*]', why: PROVIDERS_HISTORY },
+    ] }],
     // the height page's template table: full templates, so the excluded pool is left out at every height (#301)
     'mining-notify': [{ qs: `height=${H}` }, { qs: `height=${H + 1}` }, { qs: `height=${H}&connections=all` }],
     // the coinbase output labels' address map (#344): an excluded pool's name never labels live work
@@ -470,10 +474,15 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
     const T = NOW - 1000;
     for (const h of [H - 1, H]) {
       await admin.query(`INSERT INTO template_set_heights (height, templates) VALUES ($1, 30)`, [h]);
-      for (const [feed, pool, sets] of [[EXCLUDED, PX, 10], [CONTROL, PY, 10], [CONTROL, PX, 5]] as const) {
+      // with a coinbase value at the block (fee revenue), and four other feeds of their own (unidentified payers), so
+      // the block has the five providers fee revenue needs
+      for (const [feed, pool, sets] of [[EXCLUDED, PX, 10], [CONTROL, PY, 10], [CONTROL, PX, 5],
+        ...['FeeA', 'FeeB', 'FeeC', 'FeeD'].map(f => [`${f}-${SITE}`, null, 10] as const)] as const) {
         await admin.query(
-          `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
-           VALUES ($1, $2, $3, $4, $4, to_timestamp($5), to_timestamp($5))`, [h, feed, pool, sets, T]);
+          `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received,
+                                           value_at_block, value_at_block_received)
+           VALUES ($1, $2, $3, $4, $4, to_timestamp($5), to_timestamp($5), 312500000 + $4 * 1000, to_timestamp($5))`,
+          [h, feed, pool, sets, T]);
       }
       // a < b in (feed, pool_id) order: ControlPoolY < ExcludedPoolX
       for (const [fa, pa, fb, pb, shared] of [[CONTROL, PY, EXCLUDED, PX, 8], [CONTROL, PX, EXCLUDED, PX, 5], [CONTROL, PX, CONTROL, PY, 4]] as const) {

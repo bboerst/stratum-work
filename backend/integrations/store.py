@@ -488,13 +488,15 @@ class PostgresStore:
              WHERE height BETWEEN %(h_from)s - 1 AND %(h_to)s - 1
             UNION
             SELECT height + 1, stratum_prev_hash_to_block_hash(block_hash) FROM stale_blocks
-             WHERE height BETWEEN %(h_from)s - 1 AND %(h_to)s - 1)
+             WHERE height BETWEEN %(h_from)s - 1 AND %(h_to)s - 1),
+        arr AS MATERIALIZED (SELECT height, seen_at FROM blocks_best WHERE height BETWEEN %(h_from)s AND %(h_to)s)
         SELECT t.height, s.name, sha256(t.merkle_branches), t.coinbase1, t.extranonce1, t.extranonce2_length,
-               t.coinbase2, t.received_at, timing_source(s.kind)
+               t.coinbase2, t.received_at, timing_source(s.kind), arr.seen_at
           FROM templates t
           JOIN sources s ON s.id = t.source_id
           JOIN w ON w.height = t.height
           JOIN par ON par.height = t.height AND par.prev_hash = t.prev_hash
+          LEFT JOIN arr ON arr.height = t.height
          WHERE t.height BETWEEN %(h_from)s AND %(h_to)s AND t.received_at >= %(t_from)s AND t.received_at <= %(t_to)s
            AND t.received_at >= w.w_from AND t.received_at <= w.w_to AND length(t.merkle_branches) > 0"""
 
@@ -504,7 +506,8 @@ class PostgresStore:
         """consume(rows) over the non-empty templates counted at heights [h_from, h_to], streamed (a server-side cursor,
         TEMPLATE_SET_ITERSIZE rows at a time, so neither libpq nor Python holds a chunk's ~200k rows at once): each row
         (height, feed, sha256 of the merkle branches, coinbase1 hex, extranonce1 hex, extranonce2_length, coinbase2
-        hex, received_at, timing: False for a kind 'vpn' source). Returns what consume returns."""
+        hex, received_at, timing: False for a kind 'vpn' source, block_seen_at: when the active chain's block at the
+        height arrived, None without one). Returns what consume returns."""
         def run(c):
             t_from, t_to = c.execute("SELECT t_from::text, t_to::text FROM height_window(%s, %s)", (h_from, h_to),
                                      prepare=False).fetchone()
@@ -513,8 +516,9 @@ class PostgresStore:
             with c.cursor(name="template_set_rows") as cur:
                 cur.itersize = self.TEMPLATE_SET_ITERSIZE
                 cur.execute(self._TEMPLATE_SET_ROWS, dict(h_from=h_from, h_to=h_to, t_from=t_from, t_to=t_to))
-                return consume((h, feed, bytes(sh), bytes(cb1).hex(), bytes(en1).hex(), en2len, bytes(cb2).hex(), ra, tm)
-                               for h, feed, sh, cb1, en1, en2len, cb2, ra, tm in cur)
+                return consume((h, feed, bytes(sh), bytes(cb1).hex(), bytes(en1).hex(), en2len, bytes(cb2).hex(), ra, tm,
+                                seen)
+                               for h, feed, sh, cb1, en1, en2len, cb2, ra, tm, seen in cur)
         return self._run(run)
 
     def template_set_lowest_counted(self) -> Optional[int]:
@@ -524,8 +528,8 @@ class PostgresStore:
     def replace_template_sets(self, h_from: int, h_to: int, heights: List[tuple], feeds: List[tuple],
                               pairs: List[tuple]) -> None:
         """Replace every row of heights [h_from, h_to] in one transaction: heights (height, templates), feeds
-        (height, feed, pool_id, sets, templates, first_received, last_received), pairs (height, feed_a, pool_a,
-        feed_b, pool_b, shared)."""
+        (height, feed, pool_id, sets, templates, first_received, last_received, value_at_block,
+        value_at_block_received), pairs (height, feed_a, pool_a, feed_b, pool_b, shared)."""
         def tx(c):
             # one writer at a time (the backend's filler and a backfill may overlap): delete + insert can't collide
             c.execute("SELECT pg_advisory_xact_lock(%s)", (self.TEMPLATE_SETS_LOCK,))
@@ -535,7 +539,7 @@ class PostgresStore:
                 for sql, rows in (
                         ("COPY template_set_heights (height, templates) FROM STDIN", heights),
                         ("COPY template_set_feeds (height, feed, pool_id, sets, templates, first_received,"
-                         " last_received) FROM STDIN", feeds),
+                         " last_received, value_at_block, value_at_block_received) FROM STDIN", feeds),
                         ("COPY template_set_pairs (height, feed_a, pool_a, feed_b, pool_b, shared) FROM STDIN", pairs)):
                     if rows:
                         with cur.copy(sql) as cp:

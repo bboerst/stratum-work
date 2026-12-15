@@ -30,6 +30,8 @@ const CONSOLE_ALLOW = [
 const RESPONSE_ALLOW = [
   { match: /^\/api\/template-providers(\?|$)/, status: 404, noData: true,
     reason: "no difficulty epoch is counted yet; the Template providers page shows its empty state" },
+  { match: /^\/api\/fee-revenue(\?|$)/, status: 404, noData: true,
+    reason: "no coinbase value is counted yet; the Fee revenue visual shows its empty state" },
 ];
 
 // --- options -------------------------------------------------------------------------------------------------------

@@ -116,7 +116,7 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
               <th className={h.num} title="Every coinbase output added up (not minus the subsidy)">coinbase out btc</th>
               <th>coinbase tag</th>
               <th className={h.num} title="Merkle branches">branches</th>
-              <th title="A colour: two or more feeds sent this identical transaction set at this height. The first merkle branch beside it.">transaction set</th>
+              <th title="A colour: two or more feeds sent this identical transaction set at this height (exact match of every merkle branch). Open a row for its branches.">transaction set</th>
             </tr>
           </thead>
           <tbody>
@@ -151,7 +151,9 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
                       {x.set ? (
                         <span className={b.setc} title={colour ? `the identical set as ${(sets.get(x.set) ?? []).filter(f => f !== x.feed).join(", ")}` : "a set no other feed sent at this height"}>
                           <i className={colour ? undefined : b.solo} style={colour ? { background: colour } : undefined} />
-                          <span className={h.dim} title="first merkle branch">{x.firstBranch?.slice(0, 8)}…</span>
+                          {/* no branch text: the first branch is the same in nearly every template (the first transaction), so it
+                              looks like one set; the box is the exact comparison, the branches are in the row's detail */}
+                          <span className={h.dim}>{colour ? "shared" : "own"}</span>
                         </span>
                       ) : <span className={h.dim}>empty</span>}
                     </td>

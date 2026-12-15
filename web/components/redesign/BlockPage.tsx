@@ -7,8 +7,9 @@ import CompactBlocksStrip from "./BlocksStrip";
 import BlockTimeline from "./BlockTimeline";
 import BlockForkLanes from "./BlockForkLanes";
 import BlockRawList from "./BlockRawList";
+import BlockCoinbase from "./BlockCoinbase";
 import {
-  useBlockCredits, useBlockTemplateMatches, useFeedShares, useHeightDigest, useHeightTemplateRows, useTemplateProviders,
+  useBlockCoinbase, useBlockCredits, useBlockTemplateMatches, useFeedShares, useHeightDigest, useHeightTemplateRows, useTemplateProviders,
 } from "@/visuals/framework/data";
 import { blockSetKey, compactSpan, epochOf, findingLines, hasFork, shortSpan, zeroFromRows } from "@/lib/blockPage";
 import { matchesByPool, type BlockMatches, type CoinbaseFit } from "@/lib/blockTemplateMatches";
@@ -21,7 +22,8 @@ import b from "./BlockPage.module.css";
 // The redesign's Block page (#459, #478; mockup docs/design/redesign/block-simple.html), shown instead of today's
 // height page with ENABLE_REDESIGN on (app/height/[height]/page.tsx). Top to bottom: the chain around this height; the
 // block's heading; the timeline of the height's templates beside the block's facts and the template that became it;
-// findings (only when there are some) and the fork's timeline (only at a fork); every template, raw. Data only through
+// findings (only when there are some); the block's own coinbase, decoded; the fork's timeline (only at a fork); every
+// template, raw. Data only through
 // visuals/framework/data.ts; docs/methodology.md, "The Block page".
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -184,6 +186,7 @@ export default function BlockPage({ height }: { height: number }) {
   const providers = useTemplateProviders();
   const { rows, loading, error: rowsError } = useHeightTemplateRows(height);
   const { blocks, error: matchError } = useBlockTemplateMatches(height);
+  const coinbase = useBlockCoinbase(height);
   const onBlockClick = useCallback((x: number) => router.push(x > 0 ? `/height/${x}` : "/"), [router]);
   const blockSeenMs = digest?.block?.seen_via === "zmq" ? digest.block.seen_ms : null;
   // the timeline's zero as received; an API without it: from the height's templates
@@ -211,6 +214,8 @@ export default function BlockPage({ height }: { height: number }) {
         </div>
       </div>
       {digest && <Findings digest={digest} />}
+      <BlockCoinbase height={height} blocks={coinbase.blocks} error={coinbase.error} activeHash={digest?.block?.hash ?? null}
+        rows={rows} matches={blocks} ntime={digest?.block ? Math.floor(digest.block.time_ms / 1000) : undefined} />
       {digest && hasFork(digest) && <BlockForkLanes height={height} digest={digest} zeroMs={zeroMs} forksHref={digest.links.forks ?? null} />}
       <BlockRawList height={height} rows={rows} loading={loading} error={rowsError} blockSeenMs={blockSeenMs} blockSet={blockSet} />
     </main>

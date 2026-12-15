@@ -122,6 +122,7 @@ const ZERO_TXID = "0".repeat(64);
 // Route handlers: the URLs to GET. A static route without an entry is called bare; a dynamic one needs an entry.
 const API_SAMPLES = {
   "/api/analysis-data": (c) => ["", `?height=${c.tip ?? FALLBACK_HEIGHT}`, "?interesting=true"],
+  "/api/block-coinbase": (c) => [`?height=${c.tip ?? FALLBACK_HEIGHT}`],
   "/api/block-pool-first-seen": (c) => [`?height=${c.tip ?? FALLBACK_HEIGHT}`],
   "/api/block-providers": (c) => ["", `?from=${Math.floor(((c.tip ?? FALLBACK_HEIGHT) - 15) / 16) * 16}`],
   "/api/block-template-matches": (c) => [`?height=${c.tip ?? FALLBACK_HEIGHT}`],

@@ -491,6 +491,34 @@ export function useBlockTemplateMatches(height: number): BlockMatchesView {
   return got?.height === height ? { blocks: got.blocks, error: got.error } : { blocks: null, error: null };
 }
 
+/** A block's coinbase as stored: its txid and bytes (hex, witness stripped); null where not stored yet. */
+export interface StoredCoinbase { hash: string; txid: string | null; coinbase: string | null }
+export interface BlockCoinbaseView {
+  /** The blocks stored at the height (the active chain's, and any stale one). */
+  blocks: StoredCoinbase[] | null;
+  error: string | null;
+}
+
+/** The coinbase transaction of each block at a height (/api/block-coinbase; the Block page's Coinbase card, #478). */
+export function useBlockCoinbase(height: number): BlockCoinbaseView {
+  const [got, setGot] = useState<{ height: number; blocks: StoredCoinbase[] | null; error: string | null } | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetchWithRetry(`/api/block-coinbase?height=${height}`, { signal: ctl.signal })
+      .then(async r => {
+        const limited = rateLimitedMessage(r);
+        if (limited) throw new Error(limited);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const b = (await r.json()) as { blocks?: StoredCoinbase[]; enabled?: boolean };
+        if (b.enabled === false) throw new Error("Historical data is disabled on this deployment");
+        setGot({ height, blocks: Array.isArray(b.blocks) ? b.blocks : [], error: null });
+      })
+      .catch(e => { if (!ctl.signal.aborted) setGot({ height, blocks: null, error: e instanceof Error ? e.message : String(e) }); });
+    return () => ctl.abort();
+  }, [height]);
+  return got?.height === height ? { blocks: got.blocks, error: got.error } : { blocks: null, error: null };
+}
+
 export interface HeightTemplateRowsView {
   /** Every template at the height (/api/mining-notify; one stream per pool, or every connection's with Every
    *  connection on), with the same derived fields as the live table, oldest first. */

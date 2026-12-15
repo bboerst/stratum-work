@@ -465,7 +465,8 @@ into shares (`/api/reported-hashrate`, read once an hour on the server).
 With the redesign on, `/height/H` shows one block height. Its numbers are the [height digest](#height-digest)'s,
 counted over every connection of each feed from the templates received inside the height's window, and the height's
 stored templates; nothing new is measured. Top to bottom: the chain around H (the selected block outlined), the block's
-heading, the timeline beside the block's facts and the template that became it, findings, and every template.
+heading, the timeline beside the block's facts and the template that became it, findings, the block's coinbase, and every
+template.
 
 - **Templates over H (the timeline):** from the earliest *reliable* feed's first template for H (the zero) to the
   block reaching our node, on a log time axis (the [Forks tile](#forks-on-home)'s). One row per reliable feed, by first
@@ -497,6 +498,21 @@ heading, the timeline beside the block's facts and the template that became it, 
 - **Findings** (shown only when there is one): the block's stored findings, templates on more than one parent, and the
   digest's departures from the 20 heights before (**modelled** thresholds, as in the [height digest](#height-digest)),
   each in one line.
+- **Coinbase:** the block's own coinbase transaction, decoded from its bytes as stored (`/api/block-coinbase`; the
+  stored copy is witness-stripped, and a mined block's coinbase is public, so nothing is masked). Its txid (hashed from
+  the bytes and checked against the stored one), version, locktime, the input (null prevout, sequence) and its
+  scriptSig as a byte map with the template detail's parser: the BIP34 height, the pool's text, a pushed time, an
+  AuxPoW merge-mining commitment (`fabe6d6d`: root, tree size, nonce, and the slot each known chain would take if it
+  is in the tree: the coinbase alone can't say which chains are), other pushes as hex. Where the extranonce sits isn't
+  in the bytes: it is **observed** when a stored template's coinbase1 and coinbase2 frame the coinbase byte for byte,
+  **inferred** from the lengths of a matched template whose coinbase has the same layout, else not shown. With a
+  witness commitment output, BIP141 requires exactly one 32-byte witness item, so the wtxid (all zeros for any
+  coinbase), the marker and flag and the full size, vsize and weight follow from it; the 32 bytes themselves aren't
+  stored. Every output: value, script type, address, the pool it pays ([Who a template pays](#who-a-template-pays)),
+  and OP_RETURN data decoded per protocol (witness commitment, RSK, CoreDAO, exSat, Syscoin, Hathor, Stacks, Omni,
+  Runestone, OCB1; anything else as hex with its leading text). Then the total, the subsidy at H, and their
+  difference: the fees **the coinbase claims** (it may claim less than the block's fees, never more). The raw bytes are
+  collapsed, with a copy button.
 - **Templates on more than one parent** (only at such a height), linked to the height on [Forks](#forks): one row per
   feed that worked at H, from the height's runs (`/api/forks/timeline`, as on the Forks page), on the timeline's axis
   (its zero and end; a run before the zero starts at it). Each run is coloured by the parent it built on: the active

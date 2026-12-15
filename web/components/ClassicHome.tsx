@@ -13,12 +13,14 @@ import PanelTab from "./PanelTab";
 import BlockTemplateCard from "./BlockTemplateCard";
 import { showDetailsOnPhone } from "@/lib/showDetailsOnPhone";
 
-// The redesign's blocks strip (tall cubes, #478), loaded only where it renders: /table with ENABLE_REDESIGN on.
-const RedesignBlocksStrip = dynamic(() => import("./redesign/BlocksStrip"));
+// The redesign's blocks strip (tall cubes) with Home's "latest changes" in front (#478), loaded only where it renders:
+// /table with ENABLE_REDESIGN on.
+const RedesignChain = dynamic(() => import("./redesign/home/TableChain"));
 
 /**
  * Today's Home: the blocks strip, the realtime table and its panels. `/` shows it with ENABLE_REDESIGN off; with it on,
- * `/` is the redesign's Home and this page lives on at /table, with the redesign's blocks strip on top (#478).
+ * `/` is the redesign's Home and this page lives on at /table, with the redesign's chain on top and no analytics side
+ * panel (#478).
  */
 export default function ClassicHome({ redesignStrip = false }: { redesignStrip?: boolean }) {
   const router = useRouter();
@@ -75,7 +77,7 @@ export default function ClassicHome({ redesignStrip = false }: { redesignStrip?:
       <header className="p-4 shrink-0 flex flex-col gap-2 md:flex-row md:items-center md:gap-4">
         <div className="min-w-0 md:flex-1">
           {redesignStrip ? (
-            <RedesignBlocksStrip onBlockClick={handleBlockClick} selectedBlockHeight={selectedBlock} tall />
+            <RedesignChain onBlockClick={handleBlockClick} />
           ) : (
             <BlocksStrip
               onBlockClick={handleBlockClick}
@@ -100,7 +102,7 @@ export default function ClassicHome({ redesignStrip = false }: { redesignStrip?:
       <div className="flex flex-1 items-start">
         {/* Main Content */}
         {/* On a phone an open panel takes the full width in place of the table (its toggle switches back). */}
-        <div className={`flex-1 min-w-0 ${isPanelVisible || detailsOpen ? "max-md:hidden" : ""}`}>
+        <div className={`flex-1 min-w-0 ${(isPanelVisible && !redesignStrip) || detailsOpen ? "max-md:hidden" : ""}`}>
           <RealtimeTable 
             paused={paused}
             showSettings={showSettings}
@@ -128,10 +130,10 @@ export default function ClassicHome({ redesignStrip = false }: { redesignStrip?:
           </div>
         )}
         
-        {!detailsOpen && <PanelTab />}
+        {!detailsOpen && !redesignStrip && <PanelTab />}
 
         {/* Visualization Panel */}
-        {isPanelVisible && (
+        {isPanelVisible && !redesignStrip && (
           <div className={detailsOpen ? "contents max-md:hidden" : "contents"}>
           <VisualizationPanel 
             paused={paused}

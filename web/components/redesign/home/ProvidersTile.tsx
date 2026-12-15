@@ -68,7 +68,10 @@ function Chart({ columns, w, h }: { columns: readonly GroupColumn[]; w: number; 
     }
     prevK = c.k;
   });
-  const y50 = top + ch / 2, ky = h - 4, kx = L + (w - L) / 2;
+  const y50 = top + ch / 2, ky = h - 4;
+  // the key between the axis labels; on a narrow chart, at the top right instead (the labels would overlap it)
+  const narrow = w < 480;
+  const kx = narrow ? w - 140 : L + (w - L) / 2 - 70, kyy = narrow ? top - 5 : ky;
   const first = chart.columns[0].label;
   const key = hatch("var(--sw-muted)");
   return (
@@ -88,8 +91,8 @@ function Chart({ columns, w, h }: { columns: readonly GroupColumn[]; w: number; 
       <text x={0} y={y50 + 4} className={s.halfText}>50%</text>
       <text x={L} y={ky} className={s.chartDim}>since {first}</text>
       <text x={w} y={ky} textAnchor="end" className={s.chartDim}>now</text>
-      <rect x={kx - 70} y={ky - 8} width={9} height={9} style={{ fill: key }} />
-      <text x={kx - 56} y={ky} className={s.chartDim}>template not collected</text>
+      <rect x={kx} y={kyy - 8} width={9} height={9} style={{ fill: key }} />
+      <text x={kx + 14} y={kyy} className={s.chartDim}>template not collected</text>
     </svg>
   );
 }

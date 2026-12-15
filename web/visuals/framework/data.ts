@@ -24,6 +24,9 @@ import { tableLatencySettingKey } from "@/utils/latencySettingKey";
 import type { ForkEpisode } from "@/lib/forksPage";
 import type { ForkLanes } from "@/lib/forkLanes";
 import type { ArrivalBlock } from "@/lib/forkTimelineAxis";
+import { TemplateChangeTracker } from "@/utils/templateChangeDetection";
+import { changeEvent, pushEvents, type ChangeEvent } from "@/lib/changeFeed";
+import type { ReportedHashrate } from "@/lib/reportedHashrate";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -637,4 +640,68 @@ export function useForkProviders(): Record<number, string[][]> | null {
     return () => { live = false; };
   }, []);
   return p;
+}
+
+// --- the redesign's Home (#478): latest changes, reported hashrate -----------------------------------------------------
+
+/** How many change rows are kept (the slot shows about five). */
+const CHANGES_KEPT = 12;
+
+/**
+ * What changed in each feed's newest templates (lib/changeFeed.ts), newest first: every template entering the buffer
+ * is compared with the feed's previous one (TemplateChangeTracker, in receive order; a template after a gap isn't
+ * compared). Only the viewer's selected feeds are listed.
+ */
+export function useTemplateChanges(): ChangeEvent[] {
+  const { entries } = useTemplateBuffer();
+  const { isPoolVisible } = usePoolFilter();
+  const ref = useRef<{ tracker: TemplateChangeTracker; seq: number } | null>(null);
+  const [events, setEvents] = useState<ChangeEvent[]>([]);
+  useEffect(() => {
+    const state = (ref.current ??= { tracker: new TemplateChangeTracker(), seq: -1 });
+    const fresh = entries.filter(e => e.seq > state.seq);
+    if (!fresh.length) return;
+    state.seq = Math.max(state.seq, ...fresh.map(e => e.seq));
+    const byPool = new Map<string, BufferedTemplate[]>();
+    for (const e of fresh) {
+      const list = byPool.get(e.data.pool_name);
+      if (list) list.push(e); else byPool.set(e.data.pool_name, [e]);
+    }
+    const add: ChangeEvent[] = [];
+    for (const [pool, list] of byPool) {
+      list.sort((a, b) => a.recvMs - b.recvMs);
+      for (const e of list) {
+        const ev = changeEvent(e.key, pool, e.recvMs, state.tracker.process(e.data, { gapBefore: !!(e.gapBefore || e.cut) }));
+        if (ev) add.push(ev);
+      }
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (add.length) setEvents(prev => pushEvents(prev, add, CHANGES_KEPT * 4));
+  }, [entries]);
+  return useMemo(() => events.filter(e => isPoolVisible(e.feed)).slice(0, CHANGES_KEPT), [events, isPoolVisible]);
+}
+
+/** Re-read the reported hashrate this often: the source is written once a day. */
+const REPORTED_REFRESH_MS = 60 * 60_000;
+
+/**
+ * Hashrate as each pool reports it (/api/reported-hashrate; lib/reportedHashrate.ts), per feed, the last 7 days;
+ * read only when `enabled` (the live table's option is on). A claim, never a measurement: never mix it into shares.
+ */
+export function useReportedHashrate(enabled: boolean): ReportedHashrate | null {
+  const [data, setData] = useState<ReportedHashrate | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    const read = () => fetchWithRetry("/api/reported-hashrate")
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((b: Partial<ReportedHashrate>) => {
+        if (live && b && typeof b.feeds === "object" && b.feeds !== null && !Array.isArray(b.feeds)) setData({ to: b.to ?? null, feeds: b.feeds });
+      })
+      .catch(() => { /* the column stays empty; its hover says there is no report */ });
+    read();
+    const t = setInterval(read, REPORTED_REFRESH_MS);
+    return () => { live = false; clearInterval(t); };
+  }, [enabled]);
+  return enabled ? data : null;
 }

@@ -459,3 +459,14 @@ html[data-redesign] [data-sankey-panel] {
   border-color: var(--sw-line-2) !important;
   border-radius: 0 !important;
 }
+
+/* The shared Pause button (Sankey, the bare table) with the redesign on (#478): the card colour and lines like the
+   other controls, not the light grey fill its utility classes give it */
+html[data-redesign] button.pause-button {
+  background-color: var(--sw-card) !important;
+  border: 1px solid var(--sw-line-2) !important;
+  color: var(--sw-text) !important;
+  border-radius: 0 !important;
+}
+html[data-redesign] button.pause-button:hover { background-color: var(--sw-raise) !important; }
+html[data-redesign] button.pause-button svg { fill: currentColor; color: currentColor; }

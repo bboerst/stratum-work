@@ -382,7 +382,7 @@ agrees with that page:
 The newest fork episodes of Bitcoin's chain ([Forks](#forks): stale, invalid parent, never appeared, unknown block,
 invalid coinbase; another chain's episodes are left out), newest first, as many as fit beside the table. Each row is
 one height *h* (the templates' height) with the two blocks competing at *h* − 1, drawn from the height's runs
-(`/api/forks/timeline`, as on the Forks page):
+(`/api/forks/timeline`); the Forks page draws every episode the same way:
 
 - **The two blocks.** The winner is our active chain's block at *h* − 1 (Bitcoin orange). The other is the episode's
   parent: a stale block (its pool), an invalid parent (red), a parent that never appeared or a block we never got
@@ -794,28 +794,16 @@ next height's, while a race at the tip is still open). Forks fails closed in one
 left out of another chain's work, whose heights aren't Bitcoin's. The tip used is the one the summary was read at (at
 most five minutes old): never ahead of ours, so it can only leave out more.
 
-**The Forks page (redesigned).** With the redesign on, `/forks` lists every episode we hold (all history; another
-chain's episodes hidden until chosen), newest first, from the same summary and runs; nothing new is measured or
-inferred. An invalid parent and an invalid coinbase on our own chain share one filter, "Invalid". Each row, and the
-selected episode's details, name who mined the blocks at the parent's height: the active chain's block ("won" in a
-race) and the stale one, as identified from their coinbases (unidentified when no pool matches). The details read the
-height's runs:
-
-- **Who built on each parent:** at the fork's first height, each parent other than the block before (the active
-  chain's block, a stale one, or the unknown parent), its miner when it is a block, and the pools whose work was on it
-  at any time (a pool that switched counts on both), counted as pools and as [template providers](#template-providers)
-  of the epoch our tip was in when the episode began (modelled, as in "Providers per episode" below; a pool with no
-  provider is counted apart as unknown). The active chain's block also names the template provider whose template it
-  was built from, by its own transaction set, as on the Block page ([block credit](#template-providers)); a stale
-  block's transactions aren't stored, so its template isn't checked.
-
-- **Templates over time:** each pool's runs on a logarithmic axis of time after the height's first template (from
-  10 ms, gridlines at 1, 2 and 5 of each step), coloured by parent; an empty run is drawn as an outline, invalid work
-  red. Lines mark where each block at height − 1 and at the height reached our node, with its miner (dashed: where it
-  was first built on, as above). Hovering or tapping a row reads the run out exactly. By default only the pools that
-  worked on a parent other than the active chain's block or the block before; "all pools" adds the rest.
-- **Why it has its kind:** one sentence from the facts that decided it (the recorded stale block and its miner, the
-  parent's proof of work, the templates' difficulty bits against Bitcoin's), saying when the kind is inferred.
+**The Forks page (redesigned).** With the redesign on, `/forks` lists every fork episode of Bitcoin's chain we hold
+(all history), newest first, one row per height, each drawn exactly as on Home ([Forks on Home](#forks-on-home): the
+two competing blocks, the share of blocks building on each over time, the next block), on one time axis shared by
+the rows; nothing new is measured or inferred. Rows are shown twenty at a time, and a row's runs are read when it is
+shown. The filters are the episode kinds (race, unrecorded block, never appeared, invalid, undetermined; an invalid
+parent and an invalid coinbase on our own chain share "Invalid"): a height is listed when any of its episodes is of a
+chosen kind, and its row draws all of them. Another chain's episodes have no blocks of ours to compete with, so they
+are off by default and, when chosen, listed one line each (height on that chain, pools, how long, the parent hash).
+A short link to an episode (`/forks/<height>`, `/forks/<height>/<kind>`) opens the page at its row, marked; the
+height's Block page has the templates on more than one parent and the findings.
 
 ## Template providers
 

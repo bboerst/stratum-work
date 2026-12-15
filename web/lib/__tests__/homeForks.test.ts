@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { agoText, feedWeights, forkView, logX, tileHeights, type Lanes } from "../homeForks";
+import { agoText, axisMax, feedWeights, forkView, forkViews, listHeights, logX, poolShares, tileHeights, type Lanes } from "../homeForks";
+import type { GroupColumn, TemplateGroup } from "../templateProviders";
+import type { FeedShare } from "../feedShares";
 
 // synthetic feeds and pools only (public repository)
 const W = "a".repeat(64), L = "b".repeat(64), N = "c".repeat(64), PREV = "d".repeat(64);
@@ -73,5 +75,48 @@ describe("fork tile rows", () => {
     expect(x(1000)).toBeLessThan(x(10_000));
     expect(agoText(0, 29 * 86_400_000 + 5)).toBe("29d");
     expect(agoText(0, 3 * 3_600_000)).toBe("3h");
+  });
+});
+
+describe("the Forks page's list", () => {
+  const eps = [
+    ep({ height: 9, kind: "other_chain" }),
+    ep({ height: 8, kind: "undetermined" }),
+    ep({ height: 7 }), ep({ height: 7, kind: "invalid_coinbase", parent: W }),
+    ep({ height: 5, kind: "never_appeared" }),
+    ep({ height: 4, kind: "invalid_parent" }),
+  ];
+  it("lists a height when any of its episodes is in a chosen group, with all of its episodes; counts heights per group", () => {
+    const all = listHeights(eps, new Set(["stale", "bitcoin_block", "never_appeared", "invalid", "undetermined"] as const));
+    expect(all.rows.map(r => [r.height, r.episodes.length])).toEqual([[8, 1], [7, 2], [5, 1], [4, 1]]);
+    expect(all.counts).toEqual({ undetermined: 1, stale: 1, invalid: 2, never_appeared: 1 });
+    const invalid = listHeights(eps, new Set(["invalid"] as const));
+    expect(invalid.rows.map(r => [r.height, r.episodes.map(e => e.kind)])).toEqual([[7, ["stale", "invalid_coinbase"]], [4, ["invalid_parent"]]]);
+    expect(invalid.counts).toEqual(all.counts);
+  });
+
+  const feed = (f: string, pool: string | null, blocks: number | null): FeedShare => ({ feed: f, pool, blocks, paid_fraction: 1 });
+  const group = (pool: string, n: number): TemplateGroup =>
+    ({ name: pool, n, colour: "#123456", hatched: false, pools: [pool], payers: [pool], feeds: [], kind: "producer", creators: [], via: [] });
+  const cols: GroupColumn[] = [{ label: "0", title: "0", tot: 100, groups: [group("PA", 40), group("PB", 60)] }];
+  const byFeed = new Map([["F1", feed("F1", "PA", 201.6)], ["F2", feed("F2", "PC", 403.2)], ["F3", feed("F3", null, null)]]);
+
+  it("takes a pool's share in the fork's epoch, else of the last 2,016 blocks", () => {
+    const share = poolShares(cols, byFeed);
+    expect(share(101, "PA")).toBe(40);                    // the epoch holding 100
+    expect(share(101, "PC")).toBe(0);                     // no blocks in that epoch
+    expect(share(5000, "PA")).toBeCloseTo(10);            // no column for the epoch: the last 2,016 blocks
+    expect(share(5000, "PC")).toBeCloseTo(20);
+    expect(share(5000, "PZ")).toBeNull();
+    expect(poolShares(null, null)(101, "PA")).toBeNull();
+  });
+
+  it("views only the rows whose runs were read, on an axis of at least ten minutes", () => {
+    const rows = [{ height: 101, episodes: [ep()] }, { height: 99, episodes: [ep({ height: 99 })] }, { height: 98, episodes: [ep({ height: 98 })] }];
+    const views = forkViews(rows, new Map([[101, lanes()], [99, null]]), cols, byFeed);
+    expect(views.map(v => v.height)).toEqual([101]);
+    expect(views[0].endShares[0]).toBe(40);   // F1 (PA, 40 in the epoch) and F2 (PC, none in the epoch)
+    expect(axisMax(views)).toBe(600_000);
+    expect(axisMax([{ end: 900_000 }])).toBe(900_000);
   });
 });

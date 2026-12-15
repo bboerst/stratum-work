@@ -576,70 +576,22 @@ function readForkLanes(height: number): Promise<ForkLanesData | null> {
   return p;
 }
 
-/** The runs of each of a row's heights; null while any is loading, a height's value null when it couldn't be read. */
-export function useForkLanes(heights: readonly number[] | null): Map<number, ForkLanesData | null> | null {
+/**
+ * The runs of each of a row's heights; null while any is loading, a height's value null when it couldn't be read. With
+ * keep, the heights already read stay while new ones load (null only before the first read).
+ */
+export function useForkLanes(heights: readonly number[] | null, { keep = false }: { keep?: boolean } = {}): Map<number, ForkLanesData | null> | null {
   const key = heights?.join(",") ?? "";
   const [got, setGot] = useState<{ key: string; lanes: Map<number, ForkLanesData | null> } | null>(null);
   useEffect(() => {
     if (!key) return;
     let live = true;
     Promise.all(key.split(",").map(Number).map(h => readForkLanes(h).then(l => [h, l] as const)))
-      .then(all => { if (live) setGot({ key, lanes: new Map(all) }); });
+      .then(all => { if (live) setGot(prev => ({ key, lanes: keep && prev ? new Map([...prev.lanes, ...all]) : new Map(all) })); });
     return () => { live = false; };
-  }, [key]);
-  return got?.key === key ? got.lanes : null;
-}
-
-export interface ForkTemplate {
-  id: string;
-  pool_name: string;
-  parent: "this" | "best" | "stale" | "other";
-  connections: string[];
-  height: number;
-  received_at: number;
-  vpn?: true;                    // only VPN connections received it: its time is never compared (listed last)
-  prev_hash: string;
-  nbits: string;
-  coinbase_tags: string;
-  auxpow: boolean;
-  outputs: { value: number; address?: string; protocol?: string; script_hex: string }[];
-}
-
-export interface ForkTemplatesView {
-  templates: ForkTemplate[] | null;
-  truncated: boolean;
-  clipped: boolean;
-  error: string | null;
-}
-
-/** An episode's templates (/api/forks?parent=…), read only when `enabled` (the list is opened). */
-export function useForkTemplates(parent: string, range: ForksRange, enabled: boolean): ForkTemplatesView {
-  const [got, setGot] = useState<{ key: string; view: ForkTemplatesView } | null>(null);
-  const key = `${parent}:${range}`;
-  useEffect(() => {
-    if (!enabled) return;
-    const ctl = new AbortController();
-    fetch(`/api/forks?parent=${parent}&range=${range}&providers=0`, { signal: ctl.signal })
-      .then(r => r.json())
-      .then((d: { templates?: ForkTemplate[]; truncated?: boolean; clipped?: boolean; error?: string }) =>
-        setGot({ key, view: { templates: d.templates ?? [], truncated: !!d.truncated, clipped: !!d.clipped, error: d.error ?? null } }))
-      .catch(e => { if (e?.name !== "AbortError") setGot({ key, view: { templates: null, truncated: false, clipped: false, error: String(e) } }); });
-    return () => ctl.abort();
-  }, [key, parent, range, enabled]);
-  return got?.key === key ? got.view : { templates: null, truncated: false, clipped: false, error: null };
-}
-
-/** Pools that share a template provider, per difficulty epoch (/api/forks?view=providers); null until read. */
-export function useForkProviders(): Record<number, string[][]> | null {
-  const [p, setP] = useState<Record<number, string[][]> | null>(null);
-  useEffect(() => {
-    let live = true;
-    fetch("/api/forks?view=providers").then(r => r.json())
-      .then((d: { epochs?: Record<number, string[][]> }) => { if (live) setP(d.epochs ?? {}); })
-      .catch(() => { if (live) setP({}); });
-    return () => { live = false; };
-  }, []);
-  return p;
+  }, [key, keep]);
+  // keep: the heights read so far stay while more are read (a list that grows), so this is null only before the first
+  return got && (keep || got.key === key) ? got.lanes : null;
 }
 
 // --- the redesign's Home (#478): latest changes, reported hashrate -----------------------------------------------------

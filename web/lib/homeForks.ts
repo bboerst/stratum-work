@@ -20,6 +20,10 @@
  */
 import type { ForkLanes, LaneRun } from "./forkLanes";
 import { markerBlocks, type ArrivalBlock } from "./forkTimelineAxis";
+import { groupOf, type ForkGroup } from "./forksPage";
+import { SHARE_WINDOW, type FeedShare } from "./feedShares";
+import { poolShareAt } from "./homeProviders";
+import type { GroupColumn } from "./templateProviders";
 
 export type ForkTileKind = "stale" | "invalid_parent" | "never_appeared" | "bitcoin_block" | "invalid_coinbase" | "undetermined";
 export const TILE_KINDS: ReadonlySet<string> = new Set(["stale", "invalid_parent", "never_appeared", "bitcoin_block", "invalid_coinbase"]);
@@ -45,15 +49,58 @@ export interface ForkView {
   endShares: [number, number];
 }
 
-/** Episodes grouped by height, newest first, only the tile's kinds. */
-export function tileHeights(episodes: readonly TileEpisode[]): { height: number; episodes: TileEpisode[] }[] {
-  const by = new Map<number, TileEpisode[]>();
+/** The Forks page's kinds: the tile's, and an undetermined parent (drawn dim, labelled "undetermined"). */
+export const PAGE_KINDS: ReadonlySet<string> = new Set([...TILE_KINDS, "undetermined"]);
+
+export interface HeightRow<E extends TileEpisode = TileEpisode> { height: number; episodes: E[] }
+
+/** Episodes grouped by height, newest first, only the given kinds (the tile's by default). */
+export function tileHeights<E extends TileEpisode>(episodes: readonly E[], kinds: ReadonlySet<string> = TILE_KINDS): HeightRow<E>[] {
+  const by = new Map<number, E[]>();
   for (const e of episodes) {
-    if (!TILE_KINDS.has(e.kind)) continue;
+    if (!kinds.has(e.kind)) continue;
     if (!by.has(e.height)) by.set(e.height, []);
     by.get(e.height)!.push(e);
   }
   return [...by].sort((a, b) => b[0] - a[0]).map(([height, eps]) => ({ height, episodes: eps }));
+}
+
+/**
+ * The Forks page's list (components/redesign/ForksPage.tsx): the tile's rows over every kind of Bitcoin episode, a
+ * height shown when any of its episodes is in a chosen filter group (lib/forksPage.ts groupOf; the row then draws all
+ * of them, as the tile does). counts: per group, the heights with an episode of it.
+ */
+export function listHeights<E extends TileEpisode>(episodes: readonly E[], on: ReadonlySet<ForkGroup>): { rows: HeightRow<E>[]; counts: Partial<Record<ForkGroup, number>> } {
+  const all = tileHeights(episodes, PAGE_KINDS);
+  const counts: Partial<Record<ForkGroup, number>> = {};
+  for (const r of all) for (const g of new Set(r.episodes.map(groupOf))) counts[g] = (counts[g] ?? 0) + 1;
+  return { rows: all.filter(r => r.episodes.some(e => on.has(groupOf(e)))), counts };
+}
+
+/**
+ * A pool's share of blocks (percent) for a fork at `height`: in the fork's epoch (the Template providers column holding
+ * height - 1), else its share of the last 2,016 blocks from the feeds' shares; null when neither says.
+ */
+export function poolShares(columns: readonly GroupColumn[] | null, byFeed: ReadonlyMap<string, FeedShare> | null): (height: number, pool: string) => number | null {
+  const recent = new Map<string, number>();
+  for (const f of byFeed?.values() ?? []) if (f.pool && f.blocks !== null) recent.set(f.pool, (f.blocks / SHARE_WINDOW) * 100);
+  return (height, pool) => (columns ? poolShareAt(columns, height - 1, pool) : null) ?? recent.get(pool) ?? null;
+}
+
+/** The rows' views, for the rows whose lanes are read (a row whose read failed or is pending is left out). */
+export function forkViews(rows: readonly HeightRow[], lanes: ReadonlyMap<number, Lanes | null>, columns: readonly GroupColumn[] | null,
+  byFeed: ReadonlyMap<string, FeedShare> | null): ForkView[] {
+  const payer = (f: string) => byFeed?.get(f)?.pool ?? null;
+  const share = poolShares(columns, byFeed);
+  return rows.flatMap(r => {
+    const l = lanes.get(r.height);
+    return l ? [forkView(r.episodes, l, feedWeights(l.lanes.map(x => x.pool), payer, p => share(r.height, p)))] : [];
+  });
+}
+
+/** The time axis's end shared by every row: ten minutes, or the longest row. */
+export function axisMax(views: readonly Pick<ForkView, "end">[]): number {
+  return Math.max(600_000, ...views.map(v => v.end));
 }
 
 /**

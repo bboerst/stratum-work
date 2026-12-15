@@ -276,8 +276,28 @@
   font-size: 10px;
   fill: var(--sw-muted);
 }
+/* the shared time axis: in the rows' grid (.fb), so its chart column lines up with theirs */
 .fax {
-  padding: 4px 58px 0 156px;
+  padding: 4px 18px 0;
+}
+/* a row a link opened */
+.fkHit {
+  margin: 0 -10px;
+  padding-left: 10px;
+  padding-right: 10px;
+  background: color-mix(in srgb, var(--sw-text) 5%, transparent);
+  box-shadow: inset 2px 0 0 var(--sw-text-2);
+}
+.fkHit .hs {
+  background: none;
+}
+/* a row whose runs are being read: the chart's space kept */
+.fPending {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  color: var(--sw-dim);
+  font-size: 11px;
 }
 .viewMore {
   display: block;
@@ -558,8 +578,5 @@
   .fb {
     grid-template-columns: 104px minmax(0, 1fr) 30px;
     gap: 8px;
-  }
-  .fax {
-    padding-left: 130px;
   }
 }

@@ -56,6 +56,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
   // one path per fill across all columns (not a rect and a title per segment); the hover finds the column and segment
   // under the pointer (lib/svgBands.ts)
   const fills: { key: string; box: Box }[] = [];
+  const segBoxes: Box[][] = []; // per column, per segment: where it's drawn (the hovered one gets an outline)
   const counts: React.ReactNode[] = [];
   let prevK: number | null = null;
   let selX: number | null = null;
@@ -64,12 +65,16 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
     const first = columnStart(c.label);
     if (first !== null && first === selected) selX = x;
     let y = top + ch;
+    const boxes: Box[] = [];
     for (const seg of c.segments) {
       const hh = (seg.n / c.tot) * ch;
       y -= hh;
       const fill = bandFill(seg.kind, seg.band);
-      fills.push({ key: seg.notCollected ? hatch(fill) : fill, box: { x, y, w: cw, h: hh } });
+      const box = { x, y, w: cw, h: hh };
+      boxes.push(box);
+      fills.push({ key: seg.notCollected ? hatch(fill) : fill, box });
     }
+    segBoxes.push(boxes);
     if (c.k !== null && c.k !== prevK) {
       counts.push(<text key={`k${i}`} x={x} y={top - 5} className={s.chartDim}><title>{`${c.title}\nthe fewest template providers that built more than half of these blocks: ${c.k}`}</title>{c.k}</text>);
     }
@@ -109,6 +114,10 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
       {hoverPick >= 0 && (
         <rect x={L + hoverPick * (cw + gap)} y={top} width={cw} height={ch} style={{ fill: "var(--sw-card)" }} opacity={0.2} pointerEvents="none" />
       )}
+      {/* the hovered pool's bar, outlined */}
+      {hover && hover.j >= 0 && segBoxes[hover.i]?.[hover.j] && (() => { const b = segBoxes[hover.i][hover.j];
+        return <rect x={b.x + 0.5} y={b.y + 0.5} width={Math.max(0, b.w - 1)} height={Math.max(0, b.h - 1)} fill="none"
+          style={{ stroke: "var(--sw-text)" }} strokeWidth={1} pointerEvents="none" />; })()}
       <rect x={L - gap / 2} y={top} width={Math.max(0, w - L + gap / 2)} height={ch} fill="transparent"
         className={hoverPick >= 0 ? s.pickCol : undefined}
         onPointerMove={e => {

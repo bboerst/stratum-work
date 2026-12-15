@@ -114,6 +114,7 @@ type StratumConfig struct {
 	ProbeInterval    time.Duration // latency probes; 0 disables
 	KeepAlive        bool          // re-subscribe every KeepAliveEvery
 	KeepAliveEvery   time.Duration
+	TCPInfoEvery     time.Duration // TCP connection facts in ingest_events (conninfo.go); 0 disables
 	// Configure, when set, is sent as mining.configure's params before mining.subscribe on every connection
 	// (e.g. version rolling), and recorded with the pool's reply in ingest_events (kind "configure"). nil = not sent.
 	Configure *pyValue
@@ -139,7 +140,8 @@ type Collector struct {
 
 	sendMu  sync.Mutex
 	nextID  int64
-	conn    net.Conn // current pool connection, nil between connections (guarded by sendMu)
+	conn    net.Conn  // current pool connection, nil between connections (guarded by sendMu)
+	connAt  time.Time // when conn was connected (guarded by sendMu)
 	lastSub time.Time
 
 	// Read-goroutine state (Python Watcher attributes).
@@ -214,9 +216,9 @@ func (c *Collector) dial(ctx context.Context) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", net.JoinHostPort(c.host, strconv.Itoa(c.port)))
 }
 
-func (c *Collector) setConn(conn net.Conn) {
+func (c *Collector) setConn(conn net.Conn, at time.Time) {
 	c.sendMu.Lock()
-	c.conn = conn
+	c.conn, c.connAt = conn, at
 	c.sendMu.Unlock()
 }
 
@@ -514,22 +516,38 @@ func (c *Collector) Run(ctx context.Context) {
 func (c *Collector) session(ctx context.Context) (err error) {
 	c.tracker.Reset()
 	c.log.Info("connecting", "host", c.host, "port", c.port, "proxy", c.cfg.UseProxy)
+	dialStart := time.Now()
 	conn, err := c.dial(ctx)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
 	connected, subscribed := time.Now(), time.Time{}
+	if c.tcpInfoOn() { // snapshot now; the DNS lookup for its record runs beside the handshake
+		info, at := tcpInfoFields(conn), time.Now()
+		go func() {
+			c.emitTCP(info, connected, at, "connect", c.connectFacts(ctx, conn, connected.Sub(dialStart)))
+		}()
+	}
 	c.sessionTemplates = 0
 	c.lastResub = nil
 	defer func() { c.event(c.sessionEvent(ctx, connected, subscribed, err, false)) }()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	defer conn.Close()
+	if c.tcpInfoOn() { // runs before the Close above: the socket's state as the connection ends
+		defer func() {
+			end := "shutdown"
+			if ctx.Err() == nil && err != nil {
+				end = truncate(err.Error(), 200)
+			}
+			c.tcpEvent(conn, connected, "end", map[string]any{"end": end})
+		}()
+	}
 	r := newLineReader(conn)
 	c.metrics.KernelTimestamps.Store(r.rx != nil)
 	c.log.Info("connected", "kernel_rx_timestamps", r.rx != nil)
-	c.setConn(conn)
-	defer c.setConn(nil)
+	c.setConn(conn, connected)
+	defer c.setConn(nil, time.Time{})
 
 	pending, err := c.handshake(r)
 	if err != nil {
@@ -569,6 +587,7 @@ func (c *Collector) background(ctx context.Context) {
 	tick := time.NewTicker(period)
 	defer tick.Stop()
 	nextProbe := time.Now().Add(c.cfg.ProbeInterval)
+	nextTCP := time.Now().Add(c.cfg.TCPInfoEvery)
 	for {
 		select {
 		case <-ctx.Done():
@@ -580,6 +599,15 @@ func (c *Collector) background(ctx context.Context) {
 					c.tracker.PrunePending(monoNs(), int64(2*c.cfg.ProbeInterval))
 				} else {
 					c.log.Debug("latency probe send failed", "err", err)
+				}
+			}
+			if c.tcpInfoOn() && !now.Before(nextTCP) {
+				nextTCP = now.Add(c.cfg.TCPInfoEvery)
+				c.sendMu.Lock()
+				conn, at := c.conn, c.connAt
+				c.sendMu.Unlock()
+				if conn != nil && !at.IsZero() {
+					c.tcpEvent(conn, at, "sample", nil)
 				}
 			}
 			if c.cfg.KeepAlive && now.Sub(c.lastSub) > c.cfg.KeepAliveEvery {
@@ -664,8 +692,8 @@ func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err erro
 		c.event(e)
 	}()
 	defer pool.Close()
-	c.setConn(pool)
-	defer c.setConn(nil)
+	c.setConn(pool, time.Time{}) // no "tcp" records in relay mode
+	defer c.setConn(nil, time.Time{})
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	context.AfterFunc(sctx, func() { pool.Close(); client.Close() })

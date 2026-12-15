@@ -40,6 +40,7 @@ type Config struct {
 	SourceKind                                                string   // sources.kind label; "" = none
 	Configure                                                 *pyValue // mining.configure params sent on connect; nil = none
 	ProbeInterval                                             float64
+	TCPInfoInterval                                           float64
 	HandshakeTimeout, ReadTimeout                             float64
 	ReplicaStagger                                            float64
 	BurstThreshold                                            int     // templates per second that make a burst second; 0 = off
@@ -143,6 +144,8 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 	}
 	str(&rpcPassFlag, []string{"bitcoin-rpc-password"}, "", "not accepted (and no longer used)")
 	fs.Float64Var(&c.ProbeInterval, "latency-probe-interval", 60.0, "seconds between latency probes (0 disables)")
+	fs.Float64Var(&c.TCPInfoInterval, "tcp-info-interval", envFloat("COLLECTOR_TCP_INFO_INTERVAL", 0),
+		"seconds between snapshots of the pool connection's kernel TCP state, recorded in ingest_events (kind tcp) with one at connect and one at the end; direct connections only; 0 = off (env COLLECTOR_TCP_INFO_INTERVAL)")
 	integer(&c.BurstThreshold, []string{"burst-threshold"}, envInt("COLLECTOR_BURST_THRESHOLD", defaultBurstConfig.Threshold),
 		"templates in one second that make it a burst second, recorded in ingest_events; templates are stored regardless; 0 = off (env COLLECTOR_BURST_THRESHOLD)")
 	fs.Float64Var(&c.BurstGap, "burst-gap", envFloat("COLLECTOR_BURST_GAP", defaultBurstConfig.Gap.Seconds()),
@@ -307,7 +310,7 @@ func run(cfg *Config) int {
 		HandshakeTimeout: secs(cfg.HandshakeTimeout), ReadTimeout: secs(cfg.ReadTimeout), RetryDelay: 5 * time.Second,
 		StartDelay:    replicaStartDelay(cfg.Replica, secs(cfg.ReplicaStagger)),
 		ProbeInterval: secs(cfg.ProbeInterval), KeepAlive: cfg.KeepAlive, KeepAliveEvery: 480 * time.Second,
-		Configure: cfg.Configure,
+		Configure: cfg.Configure, TCPInfoEvery: secs(cfg.TCPInfoInterval),
 	}, log, metrics, toSinks)
 	if err != nil {
 		log.Error("invalid configuration", "err", err)

@@ -2,7 +2,7 @@
    Square corners, monospace (font-ui), no looping animation (#440): one-shot fades and glides only. */
 .page {
   /* pool colours drawn this much of their own hue over the card (lib/poolPalette.ts poolFill) */
-  --home-pool-mix: 68%;
+  --home-pool-mix: 85%;
   --home-others: #4a4a4a;
   --home-unid: #2e2e2e;
   --home-miner: #e5e5e5;
@@ -14,7 +14,7 @@
   line-height: 1.4;
 }
 :global(html:not(.dark)) .page {
-  --home-pool-mix: 78%;
+  --home-pool-mix: 92%;
   --home-others: #bdbdbd;
   --home-unid: #dadada;
   --home-miner: #6b6b6b;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  AXIS_MIN_MS, bandSteps, blockSetKey, blockTimeline, compactSpan, coverage, epochOf, findingLines, firstRawUs, hasFork,
+  AXIS_MIN_MS, bandSteps, blockSetKey, blockTimeline, compactSpan, coverage, epochOf, findingLines, hasFork,
   logAxis, logGrid, offChainFeeds, rawRow, rawTemplates, rawUs, shortSpan, zeroFromRows,
 } from '../blockPage';
 import { feedWeights } from '../homeForks';
@@ -158,7 +158,6 @@ describe('the raw list', () => {
     expect(rawTemplates(rows, 'all', null).map(r => [r.pool_name, ms(r)])).toEqual([
       ['A', 1000], ['B', 1100], ['A', 2000], ['A', 3000], ['B', 9000], ['V', 500],
     ]);
-    expect(firstRawUs(rows)).toBe(1_000_000);
   });
   it('first per feed, last per feed before the block reached our node', () => {
     expect(rawTemplates(rows, 'first', null).map(ms)).toEqual([1000, 1100, 500]);
@@ -177,14 +176,13 @@ describe('the raw list', () => {
   const cb1 = le(2, 4) + '01' + '00'.repeat(32) + 'ffffffff' + sigLen.toString(16).padStart(2, '0') + sigBefore;
   const out = (v: number) => le(v, 8) + '16' + '0014' + '11'.repeat(20);
   const cb2 = 'ffffffff' + '02' + out(312_500_000) + out(1_234_567) + '00000000';
-  it('formats a template: UTC with ms, +ms, the coinbase outputs added up, its tag, ntime decoded', () => {
+  it('formats a template: UTC with ms, the coinbase outputs added up, its tag, ntime decoded', () => {
     const r = row('A', 1_797_354_101_566, {
       coinbase1: cb1, coinbase2: cb2, extranonce1: 'a1b2c3d4', extranonce2_length: 8, ntime: '6b2c3a75', nbits: '17021709',
       prev_hash: '0'.repeat(56) + '04596e97', clean_jobs: true, merkle_branches: ['b1', 'b2'], conns: ['e', 'd'],
     });
-    const x = rawRow(r, 1_797_354_101_000_000);
+    const x = rawRow(r);
     expect(x.utc).toBe(new Date(1_797_354_101_566).toISOString().slice(11, 23));
-    expect(x.plusMs).toBe(566);
     expect(x.outputBtc).toBe('3.13734567');
     expect(x.tag).toContain('/TestPool/');
     expect(x.ntime).toBe('6b2c3a75');
@@ -192,10 +190,9 @@ describe('the raw list', () => {
     expect([x.cleanJobs, x.branches, x.set, x.firstBranch, x.conns]).toEqual([true, 2, 'b1,b2', 'b1', ['e', 'd']]);
     expect(x.nbits).toBe('17021709');
   });
-  it('has no output total for a coinbase that does not parse, and no +ms for a VPN-only row', () => {
-    const x = rawRow(row('A', 2000, { vpn: true, merkle_branches: [] }), 1_000_000);
+  it('has no output total for a coinbase that does not parse', () => {
+    const x = rawRow(row('A', 2000, { vpn: true, merkle_branches: [] }));
     expect(x.outputBtc).toBeNull();
-    expect(x.plusMs).toBeNull();
     expect([x.set, x.firstBranch]).toEqual(['', null]);
   });
   it('finds the block\'s set among the rows: the matched feed\'s template nearest its first receive time', () => {

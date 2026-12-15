@@ -5,7 +5,7 @@ import { useStreamStatus } from "@/lib/DataStreamContext";
 import { usePoolFilter } from "../PoolFilterContext";
 import { usePoolAddresses } from "@/visuals/framework/data";
 import { assignSetSlots, feedsBySet, setKey, slotColour } from "@/lib/liveTable";
-import { firstRawUs, rawRow, rawTemplates, type RawMode, type RawRow } from "@/lib/blockPage";
+import { rawRow, rawTemplates, type RawMode, type RawRow } from "@/lib/blockPage";
 import type { SortedRow } from "@/types/tableTypes";
 import TemplateDetail from "./TemplateDetail";
 import h from "./home/Home.module.css";
@@ -25,13 +25,11 @@ const MODES: { value: RawMode; label: string }[] = [
   { value: "first", label: "first per feed" },
   { value: "last", label: "last per feed (before the block)" },
 ];
-/** rawRow per template, kept while the list's zero is the same (a busy height lists thousands; each decodes its coinbase). */
-const cache = new WeakMap<SortedRow, { zero: number | null; x: RawRow }>();
-function rawOf(r: SortedRow, zero: number | null): RawRow {
-  const c = cache.get(r);
-  if (c && c.zero === zero) return c.x;
-  const x = rawRow(r, zero);
-  cache.set(r, { zero, x });
+/** rawRow per template, kept (a busy height lists thousands; each decodes its coinbase). */
+const cache = new WeakMap<SortedRow, RawRow>();
+function rawOf(r: SortedRow): RawRow {
+  let x = cache.get(r);
+  if (!x) { x = rawRow(r); cache.set(r, x); }
   return x;
 }
 const rowKeyOf = (r: SortedRow) => `${r.pool_name}\0${r.source_id ?? ""}\0${r.raw_timestamp}\0${r.job_id ?? ""}\0${(r.conns ?? []).join("")}`;
@@ -56,7 +54,6 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
   const menu = useRef<HTMLDetailsElement>(null);
 
   const list = useMemo(() => rawTemplates(rows, mode, blockSeenMs), [rows, mode, blockSeenMs]);
-  const zero = useMemo(() => firstRawUs(rows), [rows]);
   // a set two or more feeds sent (identical, non-empty) gets a set colour, over every template of the height
   const sets = useMemo(() => feedsBySet(rows, height, true), [rows, height]);
   const slots = useMemo(() => assignSetSlots(null, sets).slots, [sets]);
@@ -71,7 +68,7 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
   const shown = all ? list : list.slice(0, FIRST);
   const choose = (m: RawMode) => { setMode(m); if (menu.current) menu.current.open = false; };
   const select = useCallback((k: string) => setSelected(p => (p === k ? null : k)), []);
-  const COLS = 13;
+  const COLS = 12;
 
   return (
     <section className={`${h.card} ${b.rawCard}`} aria-label={`Templates for ${fmt(height)}`}>
@@ -105,7 +102,6 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
           <thead>
             <tr>
               <th title="When our collector received it (UTC), not latency adjusted">received utc</th>
-              <th className={h.num} title="ms after the first template listed for this height">+ms</th>
               <th>feed</th>
               <th title="Our connection(s) that received an exact copy, earliest first (every connection on)">conn</th>
               <th title="The parent it builds on (display order)">prev_hash</th>
@@ -122,7 +118,7 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
           <tbody>
             {shown.map(r => {
               const k = rowKeyOf(r);
-              const x = rawOf(r, zero);
+              const x = rawOf(r);
               const slot = x.set ? slots.get(x.set) : undefined;
               const colour = slotColour(slot);
               const isBlock = blockSet !== null && x.set === blockSet;
@@ -131,9 +127,6 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
                   <tr className={selected === k ? b.sel : undefined} tabIndex={0} onClick={() => select(k)}
                     onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(k); } }}>
                     <td className={h.dim}>{x.utc}</td>
-                    <td className={h.num} title={r.vpn ? "Received through a VPN connection only: its time includes the tunnel and is never compared" : undefined}>
-                      {x.plusMs === null ? "–" : `+${x.plusMs.toFixed(1)}`}
-                    </td>
                     <td>
                       {x.feed}
                       {isBlock && <span style={{ color: BTC }} title="This template carried exactly the block's transactions (verified)"> ◆</span>}

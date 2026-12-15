@@ -237,18 +237,9 @@ export function rawTemplates(rows: readonly SortedRow[], mode: RawMode, blockSee
   return out.sort((a, b) => Number(!!a.vpn) - Number(!!b.vpn) || t(a) - t(b) || a.pool_name.localeCompare(b.pool_name));
 }
 
-/** The list's zero: the earliest receive time among rows (µs), never a VPN-only row's; null for none. */
-export function firstRawUs(rows: readonly SortedRow[]): number | null {
-  let first: number | null = null;
-  for (const r of rows) { if (r.vpn) continue; const t = rawUs(r); if (t !== null && (first === null || t < first)) first = t; }
-  return first;
-}
-
 export interface RawRow {
   /** Received, UTC with ms ("14:21:41.566"); "" when unreadable. */
   utc: string;
-  /** ms after the list's zero, one decimal; null: no zero or no time (a VPN-only row: never compared). */
-  plusMs: number | null;
   feed: string;
   /** Connections that received an exact copy, earliest first (with every connection read); [] otherwise. */
   conns: string[];
@@ -268,8 +259,8 @@ export interface RawRow {
 
 const hexOf = (v: unknown) => (typeof v === "string" ? v.replace(/^0x/i, "") : "");
 
-/** A template as the raw list shows it. `zeroUs`: the list's zero (firstRawUs). */
-export function rawRow(r: SortedRow, zeroUs: number | null): RawRow {
+/** A template as the raw list shows it. */
+export function rawRow(r: SortedRow): RawRow {
   const us = rawUs(r);
   const ntime = hexOf(r.ntime);
   const nt = /^[0-9a-f]{1,8}$/i.test(ntime) ? parseInt(ntime, 16) : null;
@@ -278,7 +269,6 @@ export function rawRow(r: SortedRow, zeroUs: number | null): RawRow {
   const branches = r.merkle_branches?.length ?? 0;
   return {
     utc: us === null ? "" : new Date(us / 1000).toISOString().slice(11, 23),
-    plusMs: us === null || zeroUs === null || r.vpn ? null : Math.round((us - zeroUs) / 100) / 10,
     feed: r.pool_name,
     conns: r.conns ?? [],
     prevHash: r.prev_hash ? formatPrevBlockHash(r.prev_hash) : "",

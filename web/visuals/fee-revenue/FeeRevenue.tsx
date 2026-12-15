@@ -13,7 +13,9 @@ import type { feeRevenueSettings } from "./settings";
 type Settings = SettingsOf<typeof feeRevenueSettings>;
 
 const ROW = 26;
-const MARGIN = { top: 22, right: 64, bottom: 36, left: 150 };
+const MARGIN = { top: 22, right: 56, bottom: 36, left: 150 };
+/** Narrow screens (phones): a shorter label column. */
+const NARROW = 520;
 
 const fmtSats = (v: number) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(v).toLocaleString("en-US")} sats`;
 const fmtAge = (ms: number) => (ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`);
@@ -25,11 +27,17 @@ export default function FeeRevenue({ settings, instanceKey }: VisualProps<typeof
   const { ref, width } = useElementWidth<HTMLDivElement>();
   const shaped = useMemo(() => (data ? feeRows(data, unit) : null), [data, unit]);
 
-  if (loading) return <VisualMessage>Loading coinbase values…</VisualMessage>;
-  if (!data || !shaped || shaped.rows.length === 0) return <VisualMessage>{error ?? "No coinbase values counted yet."}</VisualMessage>;
+  // the measured wrapper is rendered in every state: useElementWidth attaches once, on the first render
+  if (loading) return <div ref={ref} className="w-full"><VisualMessage>Loading coinbase values…</VisualMessage></div>;
+  if (!data || !shaped || shaped.rows.length === 0) {
+    return <div ref={ref} className="w-full"><VisualMessage>{error ?? "No coinbase values counted yet."}</VisualMessage></div>;
+  }
 
   const { rows, domain } = shaped;
-  const innerW = Math.max(200, width - MARGIN.left - MARGIN.right);
+  const narrow = width < NARROW;
+  const left = narrow ? 96 : MARGIN.left;
+  const maxLabel = narrow ? 12 : 20;
+  const innerW = Math.max(120, width - left - MARGIN.right);
   const plotH = rows.length * ROW;
   const height = MARGIN.top + MARGIN.bottom + plotH;
   const x = d3.scaleLinear().domain(domain).range([0, innerW]);
@@ -44,8 +52,8 @@ export default function FeeRevenue({ settings, instanceKey }: VisualProps<typeof
           with the median provider&apos;s, in {unit === "pct" ? "percent of the block's fees" : "sats"}. Dots are blocks, the bar
           spans the 10th to 90th percentile, the tick is the median.
         </desc>
-        <g transform={`translate(${MARGIN.left},${MARGIN.top})`}>
-          {x.ticks(8).map((t) => (
+        <g transform={`translate(${left},${MARGIN.top})`}>
+          {x.ticks(narrow ? 4 : 8).map((t) => (
             <g key={t} transform={`translate(${x(t)},0)`}>
               <line y1={-6} y2={plotH} stroke="currentColor" strokeOpacity={t === 0 ? 0.6 : 0.12} strokeDasharray={t === 0 ? "4 3" : undefined} />
               <text y={plotH + 16} textAnchor="middle" fontSize={10} fill="currentColor" opacity={0.7}>
@@ -70,9 +78,9 @@ export default function FeeRevenue({ settings, instanceKey }: VisualProps<typeof
                   <title>
                     {`${r.name}: ${r.n} blocks compared` +
                       (r.median !== null ? `, median ${fmtDelta(r.median, unit)}` : "") +
-                      `\nFeeds: ${r.feeds.join(", ")}\nPools paid: ${r.pools.join(", ")}`}
+                      `\nFeeds: ${r.feeds.join(", ")}\nPools paid: ${r.pools.length ? r.pools.join(", ") : "unidentified"}`}
                   </title>
-                  {r.name.length > 20 ? r.name.slice(0, 19) + "…" : r.name}
+                  {r.name.length > maxLabel ? r.name.slice(0, maxLabel - 1) + "…" : r.name}
                 </text>
                 {r.p10 !== null && r.p90 !== null && (
                   <line x1={x(Math.max(domain[0], r.p10))} x2={x(Math.min(domain[1], r.p90))} y1={cy} y2={cy}

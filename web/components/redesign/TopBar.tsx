@@ -19,7 +19,7 @@ import { RedesignVisualsMenu } from "./VisualsMenu";
 
 export default function TopBar({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const home = pathname === "/" || pathname === "/table";
+  const home = pathname === "/"; // /table is the Table, reached from Visuals (#478)
   const hasCrumbs = breadcrumbFor(pathname).length > 0;
 
   return (

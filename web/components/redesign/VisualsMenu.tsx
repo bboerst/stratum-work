@@ -6,6 +6,7 @@ import Link from "next/link";
 import { LayoutGrid, Search, X } from "lucide-react";
 import type { VisualStatus } from "@/visuals/framework/types";
 import { STATUS_HELP } from "@/visuals/framework/StatusBadge";
+import { entryHref } from "@/visuals/catalog";
 import { useVisualsMenu } from "../useVisualsMenu";
 
 // The redesign's Visuals menu (#438): the same catalog, search and keys as the current view switcher
@@ -107,7 +108,7 @@ export function RedesignVisualsMenu() {
                         <Link
                           key={e.id}
                           id={`${listId}-${i}`}
-                          href={e.href}
+                          href={entryHref(e, true)}
                           role="option"
                           aria-selected={i === active}
                           aria-current={here ? "page" : undefined}

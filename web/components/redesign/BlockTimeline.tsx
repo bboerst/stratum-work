@@ -106,7 +106,7 @@ function BlockTimeline({ height, digest, error, zeroMs, byFeed, columns }: Props
         <span className={`${h.dim} ${b.small} ${b.wideOnly}`} title={CLOCKS}>from the first template to the block</span>
       </div>
       <div className={b.tl}>
-        <div className={b.rows} style={{ marginBottom: 8 }}>
+        <div className={b.rows}>
           <div className={b.bandLabel} title="Each feed weighs the share of blocks of the pool its templates pay, split over that pool's feeds here (modelled: share of blocks stands in for hashrate). Solid: building with transactions; dim: on an empty template.">
             share of blocks<br />building on it
           </div>
@@ -132,6 +132,7 @@ function BlockTimeline({ height, digest, error, zeroMs, byFeed, columns }: Props
           </div>
           <div />
         </div>
+        <div className={b.bandSep} aria-hidden="true" />
         {!tl && <p className={h.note}>{error ?? "Loading…"}</p>}
         {tl && tl.rows.length === 0 && (
           <p className={h.note}>{tl.midHeight.length ? "Every feed's collector may have connected after this height started, so no first template can be placed." : "No templates were collected for this height."}</p>

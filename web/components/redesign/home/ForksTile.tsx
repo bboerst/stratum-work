@@ -101,7 +101,7 @@ function ForkRow({ v, w, max, now }: { v: ForkView; w: number; max: number; now:
   const red = v.other.kind === "invalid_parent" || v.other.kind === "invalid_coinbase";
   return (
     <div className={s.fk}>
-      <div className={s.fh}><Link href={`/height/${v.height - 1}`}><b>{fmt(v.height - 1)}</b></Link>{v.firstMs !== null && <span className={s.dim}>{agoText(v.firstMs, now)} ago</span>}</div>
+      <div className={s.fh}><Link href={`/height/${v.height}`} title={`templates for ${fmt(v.height)} on more than one parent`}><b>{fmt(v.height - 1)}</b></Link>{v.firstMs !== null && <span className={s.dim}>{agoText(v.firstMs, now)} ago</span>}</div>
       <div className={s.fb}>
         <div className={s.fn}>
           <div className={s.fnWin} title="the block that stayed in the chain"><i style={{ background: BTC }} />{v.winner.name ?? "?"}</div>

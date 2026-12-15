@@ -402,7 +402,8 @@ one height *h* (the templates' height) with the two blocks competing at *h* − 
 - **Marks.** Each competing block we hold a record of has a short line on its half where it arrived, and the next
   block (*h*) a full-height line with its height and pool: our node's arrival where recorded, else our feeds' first
   template on it (the hover says which; the Forks page's rule). On the right, the share of blocks building on each
-  block just before the first feed moved on to the next height.
+  block just before the first feed moved on to the next height. A row's height (*h* − 1) links to height *h*'s Block
+  page, where the templates on more than one parent are drawn.
 
 ### The live templates table
 
@@ -498,7 +499,7 @@ heading, the timeline beside the block's facts and the template that became it, 
   each in one line. At a height with templates on more than one parent the fork's own timeline follows (as on the
   classic page), linked to the height on [Forks](#forks).
 - **Templates for H (the raw list):** every stored template for H, one row each, oldest first as received: no grouping
-  and no rollups. Per row its receive time (UTC, ms) and ms after the first listed, the feed, the connections that
+  and no rollups. Per row its receive time (UTC, ms), the feed, the connections that
   received an exact copy (with every connection read), prev_hash (display order), version, nbits, ntime (hex as sent,
   decoded on hover), clean_jobs, the coinbase's outputs added up (all of them, not minus the subsidy), its text tags,
   the number of merkle branches and the transaction set: a colour when two or more feeds sent the identical non-empty

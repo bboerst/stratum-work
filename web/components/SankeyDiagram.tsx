@@ -141,6 +141,7 @@ export default function SankeyDiagram({
   return (
     <div 
       ref={containerRef} 
+      data-sankey-panel
       className="w-full h-full relative bg-white dark:bg-gray-900 rounded-lg overflow-hidden"
       style={{ height: `${height}px` }} 
     >

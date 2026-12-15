@@ -452,3 +452,10 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
 }
+
+/* Sankey with the redesign on (#478): its panels on the redesign's card colour and lines, square corners */
+html[data-redesign] [data-sankey-panel] {
+  background-color: var(--sw-card) !important;
+  border-color: var(--sw-line-2) !important;
+  border-radius: 0 !important;
+}

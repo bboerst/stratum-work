@@ -64,6 +64,23 @@ function Lane({ r, X, blockMs, endMs }: { r: TimelineRow; X: (t: number) => numb
   return <>{out}</>;
 }
 
+/** The time axis's labels under a chart on this axis (the timeline's, and the fork card's under it). */
+export function TimeTicks({ W, X, end, endLabel }: { W: number; X: (t: number) => number; end: number; endLabel: string }) {
+  return (
+    <svg width={W} height={12} className={b.svg} aria-hidden="true">
+      {TICKS.filter(([t]) => t < end && X(end) - X(t) > endLabel.length * 6.2 + 14).map(([t, l]) => (
+        <text key={l} x={X(t)} y={10} textAnchor={t ? "middle" : "start"} className={b.tick}>{l}</text>
+      ))}
+      <text x={X(end)} y={10} textAnchor="end" className={b.tickEnd}>{endLabel}</text>
+    </svg>
+  );
+}
+
+/** Faint gridlines at the axis's ticks, under `end`, `h` px tall. */
+export function GridLines({ X, end, h }: { X: (t: number) => number; end: number; h: number }) {
+  return <>{TICKS.filter(([t]) => t > 0 && t < end).map(([t]) => <line key={t} x1={X(t)} x2={X(t)} y1={0} y2={h} className={b.grid} />)}</>;
+}
+
 interface Props {
   height: number;
   digest: HeightDigest | null;
@@ -151,12 +168,7 @@ function BlockTimeline({ height, digest, error, zeroMs, byFeed, columns }: Props
         {tl && W > 0 && tl.rows.length > 0 && (
           <div className={b.rows} style={{ marginTop: 6 }}>
             <div />
-            <svg width={W} height={12} className={b.svg} aria-hidden="true">
-              {TICKS.filter(([t]) => t < end && X(end) - X(t) > endLabel.length * 6.2 + 14).map(([t, l]) => (
-                <text key={l} x={X(t)} y={10} textAnchor={t ? "middle" : "start"} className={b.tick}>{l}</text>
-              ))}
-              <text x={X(end)} y={10} textAnchor="end" className={b.tickEnd}>{endLabel}</text>
-            </svg>
+            <TimeTicks W={W} X={X} end={end} endLabel={endLabel} />
             <div />
           </div>
         )}

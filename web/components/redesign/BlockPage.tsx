@@ -4,8 +4,8 @@ import React, { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CompactBlocksStrip from "./BlocksStrip";
-import HeightForkTimeline from "../HeightForkTimeline";
 import BlockTimeline from "./BlockTimeline";
+import BlockForkLanes from "./BlockForkLanes";
 import BlockRawList from "./BlockRawList";
 import {
   useBlockCredits, useBlockTemplateMatches, useFeedShares, useHeightDigest, useHeightTemplateRows, useTemplateProviders,
@@ -211,18 +211,7 @@ export default function BlockPage({ height }: { height: number }) {
         </div>
       </div>
       {digest && <Findings digest={digest} />}
-      {digest && hasFork(digest) && (
-        <section className={`${h.card} ${b.findings}`} aria-label={`Fork at ${fmt(height)}`}>
-          <div className={h.cardHead}>
-            <h2>Templates on more than one parent</h2>
-            {digest.links.forks && <Link href={digest.links.forks} className={h.more} title="This height on Forks">›</Link>}
-          </div>
-          <div className={b.forkBody}>
-            <HeightForkTimeline height={height}
-              invalidCoinbasePools={digest.block?.findings.find(f => f.key === "invalid_coinbase_no_merkle")?.pools?.map(p => p.pool) ?? null} />
-          </div>
-        </section>
-      )}
+      {digest && hasFork(digest) && <BlockForkLanes height={height} digest={digest} zeroMs={zeroMs} forksHref={digest.links.forks ?? null} />}
       <BlockRawList height={height} rows={rows} loading={loading} error={rowsError} blockSeenMs={blockSeenMs} blockSet={blockSet} />
     </main>
   );

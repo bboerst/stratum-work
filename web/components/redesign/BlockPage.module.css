@@ -252,8 +252,29 @@
   font-size: 11px;
   margin: 2px 0 8px 14px;
 }
-.forkBody {
-  padding: 0 18px 14px;
+/* the fork card's key under its title, and the competing blocks' lines */
+.forkKey {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 0 18px 6px;
+  font-size: 11px;
+  color: var(--sw-muted);
+}
+.forkKey span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.forkKey i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+}
+.forkMark {
+  stroke: var(--sw-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
 }
 
 /* --- the raw list: a research table, scrolled sideways on a narrow screen rather than squeezed ---------------------- */

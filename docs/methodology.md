@@ -496,8 +496,14 @@ heading, the timeline beside the block's facts and the template that became it, 
   and the closest sets.
 - **Findings** (shown only when there is one): the block's stored findings, templates on more than one parent, and the
   digest's departures from the 20 heights before (**modelled** thresholds, as in the [height digest](#height-digest)),
-  each in one line. At a height with templates on more than one parent the fork's own timeline follows (as on the
-  classic page), linked to the height on [Forks](#forks).
+  each in one line.
+- **Templates on more than one parent** (only at such a height), linked to the height on [Forks](#forks): one row per
+  feed that worked at H, from the height's runs (`/api/forks/timeline`, as on the Forks page), on the timeline's axis
+  (its zero and end; a run before the zero starts at it). Each run is coloured by the parent it built on: the active
+  chain's block at H − 1 Bitcoin orange, a stale block grey, an invalid parent or invalid work red, another unknown
+  parent dim, the block before (going back) dimmer. A run of empty templates is the same colour, soft; one with
+  transactions solid. Lines mark where the competing blocks at H − 1 and the block at H reached our node, else our
+  feeds' first template on them (labelled "first built on"; the Forks page's rule). All feeds are shown.
 - **Templates for H (the raw list):** every stored template for H, one row each, oldest first as received: no grouping
   and no rollups. Per row its receive time (UTC, ms), the feed, the connections that
   received an exact copy (with every connection read), prev_hash (display order), version, nbits, ntime (hex as sent,

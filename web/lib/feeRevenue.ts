@@ -14,7 +14,8 @@
  *              skipped (counted in `heights_skipped`).
  *   delta      value - reference (sats), and as a share of the reference's fees (reference - subsidy): blocks with
  *              more fees count the same as quiet ones. Positive: that provider's work paid more than the median's.
- * A provider is named by the pool its nodes paid in most sets in the epoch; the same name across epochs is one row.
+ * A provider is named by its feed with the most sets in the epoch ("+N" for its other feeds); the same name across
+ * epochs is one row. The pools its templates pay are listed with it.
  * The coinbase shows in-band fees only: payment outside the block (an accelerator, a side deal) isn't in it.
  */
 import { EPOCH_BLOCKS, groupEpochs, nodeKey, poolNameOf, type EpochGroups, type NodeRow, type PairRow } from "./templateProviders";
@@ -84,22 +85,23 @@ function quantile(sorted: readonly number[], q: number): number | null {
 }
 const median = (xs: readonly number[]) => quantile([...xs].sort((a, b) => a - b), 0.5);
 
-/** Each group's name in one epoch: the pool its nodes paid in most sets (ties: the name), else its first feed. */
-function groupNames(groups: EpochGroups, nodes: readonly NodeRow[], poolNames: ReadonlyMap<number, string>): string[] {
+/**
+ * Each group's name in one epoch: its feed with the most sets (ties: the name), with "+N" for its other feeds. Feeds
+ * are what we observe; the pools a provider's templates pay are listed separately (a proxy pool's feed pays another
+ * pool, and the named feed didn't choose the transactions).
+ */
+function groupNames(groups: EpochGroups, nodes: readonly NodeRow[]): string[] {
   const sets = groups.groups.map(() => new Map<string, number>());
   for (const n of nodes) {
     const gi = groups.groupOf.get(nodeKey(n.feed, n.pool_id));
-    if (gi === undefined || n.pool_id === null) continue;
-    const name = poolNameOf(n.pool_id, poolNames);
-    sets[gi].set(name, (sets[gi].get(name) ?? 0) + n.sets);
+    if (gi === undefined) continue;
+    sets[gi].set(n.feed, (sets[gi].get(n.feed) ?? 0) + n.sets);
   }
-  const names = groups.groups.map((g, i) => {
-    const best = [...sets[i]].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
-    return best ? best[0] : g.feeds[0] ?? g.members[0].split("\u0000")[0];
+  return groups.groups.map((g, i) => {
+    const own = [...sets[i]].filter(([f]) => g.feeds.includes(f)).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    const lead = own[0]?.[0] ?? g.feeds[0] ?? g.members[0].split("\u0000")[0];
+    return g.feeds.length > 1 ? `${lead} +${g.feeds.length - 1}` : lead;
   });
-  // two groups of one epoch with one name: number the later ones, so neither is merged with the other
-  const seen = new Map<string, number>();
-  return names.map(n => { const k = (seen.get(n) ?? 0) + 1; seen.set(n, k); return k === 1 ? n : `${n} (${k})`; });
 }
 
 export function deriveFeeRevenue(input: FeeRevenueInputs, withPoints = input.to_height - input.from_height + 1 <= POINTS_MAX): FeeRevenue {
@@ -107,7 +109,7 @@ export function deriveFeeRevenue(input: FeeRevenueInputs, withPoints = input.to_
   const grouping = groupEpochs(input.nodes, input.pairs, counted);
   const lastCounted = counted.length ? counted[counted.length - 1].epoch : null;
   const names = new Map<number, string[]>();
-  for (const [e, g] of grouping) names.set(e, groupNames(g, input.nodes.filter(n => n.epoch === e), input.poolNames));
+  for (const [e, g] of grouping) names.set(e, groupNames(g, input.nodes.filter(n => n.epoch === e)));
   const epochOf = (h: number) => {
     const e = Math.floor(h / EPOCH_BLOCKS);
     return grouping.has(e) ? e : lastCounted !== null && e > lastCounted ? lastCounted : null;

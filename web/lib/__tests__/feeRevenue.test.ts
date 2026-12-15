@@ -25,17 +25,18 @@ describe("deriveFeeRevenue", () => {
     expect(r.heights_compared).toBe(1);
     expect(r.median_fees_sats).toBe(1_200_000);
     const byName = Object.fromEntries(r.providers.map(p => [p.name, p]));
-    expect(byName["Pool A"].points).toEqual([{ height: H, delta_sats: -200_000, delta_pct: -200_000 / 1_200_000 * 100, age_ms: 10_000 }]);
-    expect(byName["Pool C"].median_sats).toBe(0);
+    expect(byName["a +1"].points).toEqual([{ height: H, delta_sats: -200_000, delta_pct: -200_000 / 1_200_000 * 100, age_ms: 10_000 }]);
+    expect(byName["c"].median_sats).toBe(0);
     // highest median first
-    expect(r.providers.map(p => p.name)).toEqual(["Pool E", "Pool D", "Pool C", "Pool B", "Pool A"]);
+    expect(r.providers.map(p => p.name)).toEqual(["e", "d", "c", "b", "a +1"]);
   });
 
   it("a provider behind two feeds counts once, with its latest template", () => {
     const r = deriveFeeRevenue(inputs([v("a", 1, 900_000, 80_000), v("a2", 1, 1_500_000, 95_000), v("b", 2, 1_000_000),
       v("c", 3, 1_000_000), v("d", 4, 1_000_000), v("e", 5, 1_000_000)]));
-    const a = r.providers.find(p => p.name === "Pool A")!;
+    const a = r.providers.find(p => p.name === "a +1")!;
     expect(a.feeds).toEqual(["a", "a2"]);
+    expect(a.pools).toEqual(["Pool A"]);
     expect(a.points![0]).toMatchObject({ delta_sats: 500_000, age_ms: 5_000 });
     expect(r.providers).toHaveLength(5);
   });
@@ -53,7 +54,7 @@ describe("deriveFeeRevenue", () => {
     i.nodes.push({ epoch: 500, feed: "tiny", pool_id: 6, sets: 2, templates: 2 });   // under SETS_MIN: no provider
     const r = deriveFeeRevenue(i);
     expect(r.ungrouped).toBe(1);
-    expect(r.providers.map(p => p.name)).not.toContain("Pool F");
+    expect(r.providers.map(p => p.name)).not.toContain("tiny");
   });
 
   it("leaves out points for long windows", () => {

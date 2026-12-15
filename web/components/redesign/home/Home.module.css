@@ -183,6 +183,13 @@
   font-size: 10px;
   fill: var(--sw-warn);
 }
+/* a column the Template providers page lets you pick (components/redesign/ProvidersChart.tsx) */
+.pickCol {
+  cursor: pointer;
+}
+.pickCol:hover rect + rect {
+  opacity: 0.8;
+}
 
 /* --- forks -------------------------------------------------------------------------------------------------------- */
 .forks {

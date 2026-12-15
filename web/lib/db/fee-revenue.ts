@@ -1,5 +1,5 @@
 /**
- * The reads behind /api/fee-revenue (lib/feeRevenue.ts derives it): over the last `n` blocks of our active chain, the
+ * The reads behind /api/fee-revenue (lib/feeRevenue.ts derives it): over the last `n` counted heights (template_set_heights), the
  * blocks' arrival times, every node's coinbase value at its height's block (template_set_feeds.value_at_block, kept by
  * backend/template_sets.py), and the epochs' node and pair rows for grouping into template providers (the shared
  * cached read in lib/db/template-providers.ts). Excluded pools count, as on the Template providers page: they are
@@ -12,7 +12,9 @@ import type { FeeRevenueInputs } from '../feeRevenue';
 
 export async function getFeeRevenueInputs(n: number): Promise<FeeRevenueInputs | null> {
   const pool = getPgPool();
-  const { rows: [tip] } = await pool.query<{ tip: number | null }>('SELECT max(height) AS tip FROM blocks_best');
+  // the window ends at the highest counted height: a height is counted once its receive window has closed, about
+  // 2 hours (~12 blocks) after its block, so the newest blocks aren't in yet
+  const { rows: [tip] } = await pool.query<{ tip: number | null }>('SELECT max(height) AS tip FROM template_set_heights');
   if (tip?.tip === null || tip?.tip === undefined) return null;
   const to = Number(tip.tip);
   const from = Math.max(0, to - n + 1);

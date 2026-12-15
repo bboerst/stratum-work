@@ -951,7 +951,8 @@ work have paid, compared with the others'?
 - **Compared** (**derived**): at each block with at least 5 providers, each provider's value minus the median
   provider's, in sats and as a share of the median provider's fees (its value minus the subsidy), so busy and quiet
   blocks weigh the same. The visual shows each block as a dot (last 144 blocks), or the 10th to 90th percentile and the
-  median (last 2,016). The axis is cut at the 2nd and 98th percentile of all values shown; values beyond it are drawn
+  median (last 2,016). The window ends at the highest counted height: a height is counted once its receive window has
+  closed, about 2 hours after its block, so the newest dozen or so blocks aren't in it yet. The axis is cut at the 2nd and 98th percentile of all values shown; values beyond it are drawn
   hollow at the edge.
 
 What it doesn't show: payments made outside the block (accelerators, side deals) aren't in the coinbase, so a

@@ -1,0 +1,565 @@
+/* The redesign's Home (#478; mockup docs/design/redesign/home-simple-2.html). Loaded only with ENABLE_REDESIGN on.
+   Square corners, monospace (font-ui), no looping animation (#440): one-shot fades and glides only. */
+.page {
+  /* pool colours drawn this much of their own hue over the card (lib/poolPalette.ts poolFill) */
+  --home-pool-mix: 68%;
+  --home-others: #4a4a4a;
+  --home-unid: #2e2e2e;
+  --home-miner: #e5e5e5;
+  --home-row-line: color-mix(in srgb, var(--sw-text) 7%, transparent);
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 8px 16px 48px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+:global(html:not(.dark)) .page {
+  --home-pool-mix: 78%;
+  --home-others: #bdbdbd;
+  --home-unid: #dadada;
+  --home-miner: #6b6b6b;
+}
+
+.card {
+  background: var(--sw-card);
+  border: 1px solid var(--sw-line-2);
+  min-width: 0;
+}
+.cardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px 6px;
+}
+.cardHead h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+.more {
+  color: var(--sw-muted);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.more:hover {
+  color: var(--sw-text);
+}
+.note {
+  margin: 0;
+  padding: 10px 18px 14px;
+  color: var(--sw-muted);
+  font-size: 12px;
+}
+.dim {
+  color: var(--sw-dim);
+}
+
+/* --- the chain, and the slot in front of it ----------------------------------------------------------------------- */
+.chain {
+  padding: 6px 0 4px;
+}
+.phoneSlot {
+  display: none;
+}
+.slot {
+  flex: 0 0 auto;
+  width: 250px;
+  height: 104px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 4px 0 0;
+}
+.slotHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--sw-muted);
+  white-space: nowrap;
+}
+.slotHead i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sw-warn);
+}
+.roll {
+  position: relative;
+  height: 90px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 55%, transparent);
+  mask-image: linear-gradient(#000 55%, transparent);
+}
+.rollRow {
+  display: grid;
+  grid-template-columns: 92px 1fr auto;
+  gap: 8px;
+  height: 16px;
+  align-items: center;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.rollFeed {
+  color: var(--sw-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rollWhat {
+  color: var(--sw-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rollWhat b {
+  font-weight: 400;
+  color: var(--sw-text);
+}
+.rollAge {
+  color: var(--sw-dim);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.rollEmpty {
+  font-size: 11px;
+  color: var(--sw-dim);
+}
+.rollIn {
+  animation: rollIn 0.45s ease both;
+}
+@keyframes rollIn {
+  from { opacity: 0; transform: translateY(-8px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rollIn { animation: none; }
+}
+
+/* --- main grid: providers over the table on the left, forks as tall as both on the right ---------------------------- */
+.main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 16px;
+  margin: 16px 0;
+  align-items: start;
+}
+.left {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+@media (max-width: 1000px) {
+  .main { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* --- template providers ------------------------------------------------------------------------------------------- */
+.providers {
+  height: 320px;
+  display: flex;
+  flex-direction: column;
+}
+.chartBox {
+  flex: 1;
+  min-height: 0;
+  margin: 4px 18px 16px;
+}
+.chart,
+.forkSvg {
+  display: block;
+  overflow: visible;
+  font-family: inherit;
+}
+.chartDim {
+  font-size: 10px;
+  fill: var(--sw-dim);
+}
+.half {
+  stroke: var(--sw-warn);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.halfText {
+  font-size: 10px;
+  fill: var(--sw-warn);
+}
+
+/* --- forks -------------------------------------------------------------------------------------------------------- */
+.forks {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.fks {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  padding: 2px 18px 0;
+}
+.fk {
+  padding: 10px 0 16px;
+  border-bottom: 1px dotted var(--sw-line);
+}
+.fh {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.fh a {
+  color: inherit;
+}
+.fh a:hover {
+  text-decoration: underline;
+}
+.fb {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr) 30px;
+  gap: 10px;
+  align-items: center;
+}
+.fn > div,
+.fc > div {
+  position: relative;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.fn i {
+  width: 8px;
+  height: 8px;
+  display: inline-block;
+  margin-right: 6px;
+  flex: none;
+}
+.fnWin {
+  color: var(--sw-text);
+}
+.fnOther {
+  color: var(--sw-muted);
+}
+/* a parent with no block record: its full hash under its label, on the card so the chart's lines don't cross it */
+.hs {
+  position: absolute;
+  left: 14px;
+  top: 16px;
+  font-size: 9px;
+  letter-spacing: -0.3px;
+  color: var(--sw-dim);
+  white-space: nowrap;
+  z-index: 1;
+  background: var(--sw-card);
+  padding-right: 4px;
+}
+.fs {
+  min-width: 0;
+}
+.fc > div {
+  justify-content: flex-end;
+  color: var(--sw-muted);
+  font-variant-numeric: tabular-nums;
+}
+.grid {
+  stroke: var(--sw-line);
+}
+.midLine {
+  stroke: var(--sw-line-2);
+}
+.nextH {
+  font-size: 11px;
+  fill: var(--sw-text-2);
+}
+.nextP {
+  font-size: 10px;
+  fill: var(--sw-muted);
+}
+.fax {
+  padding: 4px 58px 0 156px;
+}
+.viewMore {
+  display: block;
+  text-align: center;
+  padding: 10px 0 14px;
+  color: var(--sw-muted);
+  font-size: 12px;
+}
+.viewMore:hover {
+  color: var(--sw-text);
+}
+
+/* --- the live table ----------------------------------------------------------------------------------------------- */
+.tableCard {
+  padding-bottom: 6px;
+}
+.hd {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.menu {
+  position: relative;
+}
+.menu summary {
+  list-style: none;
+  cursor: pointer;
+  color: var(--sw-muted);
+  font-size: 14px;
+  line-height: 1;
+}
+.menu summary::-webkit-details-marker {
+  display: none;
+}
+.pop {
+  position: absolute;
+  right: 0;
+  top: 20px;
+  z-index: 5;
+  background: var(--sw-card-2);
+  border: 1px solid var(--sw-line-2);
+  padding: 8px 12px;
+  min-width: 190px;
+  font-size: 12px;
+}
+.ph {
+  color: var(--sw-dim);
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+.pop label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 0;
+  color: var(--sw-text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pop input {
+  accent-color: var(--sw-text-2);
+  margin: 0;
+}
+.freeze {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--sw-muted);
+  cursor: pointer;
+}
+.freeze[aria-pressed="true"] {
+  color: var(--sw-warn);
+}
+.tbl {
+  width: 100%;
+  border-collapse: collapse;
+}
+.tbl th {
+  text-align: left;
+  font-weight: 400;
+  color: var(--sw-dim);
+  font-size: 11px;
+  padding: 6px 9px;
+  border-bottom: 1px solid var(--sw-line);
+  white-space: nowrap;
+}
+.tbl td {
+  height: 34px;
+  padding: 6px 9px;
+  box-shadow: inset 0 -1px 0 var(--home-row-line);
+  white-space: nowrap;
+}
+.tbl th:first-child,
+.tbl td:first-child {
+  padding-left: 18px;
+}
+.tbl th:last-child,
+.tbl td:last-child {
+  padding-right: 18px;
+}
+.tbl tbody tr {
+  position: relative;
+  background: var(--sw-card);
+}
+.tbl tbody tr:hover td {
+  background: var(--sw-raise);
+}
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.tbl:not(.withHr) .hr {
+  display: none;
+}
+.pool {
+  width: 1%;
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tg {
+  margin-left: 8px;
+  font-size: 10.5px;
+  color: var(--sw-dim);
+  display: inline-block;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+.sh {
+  width: 1%;
+  padding-right: 14px !important;
+}
+.share {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.bar {
+  display: inline-block;
+  height: 8px;
+  background: var(--sw-text-2);
+}
+.hr {
+  width: 1%;
+  padding-right: 22px !important;
+}
+.hr svg {
+  width: 40px;
+  height: 14px;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.hr polyline {
+  fill: none;
+  stroke: var(--sw-muted);
+  stroke-width: 1;
+}
+.hr span {
+  color: var(--sw-text-2);
+  font-size: 11px;
+  display: inline-block;
+  min-width: 24px;
+  text-align: right;
+}
+.feeds {
+  width: 99%;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0 8px 0 -4px;
+  padding: 1px 4px;
+  transition: background 1.6s ease;
+}
+.chip.lit {
+  background: color-mix(in srgb, var(--sw-text) 14%, transparent);
+  transition: none;
+}
+.chip i {
+  width: 11px;
+  height: 11px;
+  display: inline-block;
+}
+.chip i.solo {
+  border: 1px solid var(--sw-dim);
+}
+.fee {
+  width: 1%;
+}
+.delta {
+  color: var(--sw-ok);
+  font-size: 11px;
+  margin-right: 8px;
+  opacity: 0;
+  transition: opacity 2.2s ease;
+}
+.delta.show {
+  opacity: 1;
+  transition: none;
+}
+
+/* --- phone: the slot above the chain, which scrolls sideways; providers, the table as two-line rows, forks last ------ */
+@media (max-width: 700px) {
+  .phoneSlot {
+    display: block;
+    padding: 6px 0 2px;
+  }
+  .phoneSlot .slot {
+    width: auto;
+    max-width: calc(100vw - 32px);
+  }
+  .providers {
+    height: auto;
+  }
+  .chartBox {
+    flex: none;
+    height: 220px;
+  }
+  .tbl thead {
+    display: none;
+  }
+  .tbl,
+  .tbl tbody {
+    display: block;
+  }
+  .tbl tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+    padding: 7px 0;
+    box-shadow: inset 0 -1px 0 var(--home-row-line);
+  }
+  .tbl td {
+    height: auto;
+    box-shadow: none;
+    padding: 1px 12px !important;
+  }
+  .tbl td.pool {
+    grid-column: 1;
+    grid-row: 1;
+    width: auto;
+    max-width: none;
+  }
+  .tbl td.sh {
+    grid-column: 2;
+    grid-row: 1;
+    width: auto;
+    justify-self: end;
+  }
+  .tbl td.feeds {
+    grid-column: 1;
+    grid-row: 2;
+    white-space: normal;
+    width: auto;
+    font-size: 12px;
+  }
+  .tbl td.fee {
+    grid-column: 2;
+    grid-row: 2;
+    width: auto;
+    align-self: start;
+  }
+  .tbl td.hr {
+    display: none !important;
+  }
+  .tg {
+    max-width: 120px;
+  }
+  .chip {
+    margin: 1px 10px 1px 0;
+  }
+  .fb {
+    grid-template-columns: 104px minmax(0, 1fr) 30px;
+    gap: 8px;
+  }
+  .fax {
+    padding-left: 130px;
+  }
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SortedRow } from "@/types/tableTypes";
 import { assignSetSlots, feedsBySet, setKey, slotColour, type SetSlots } from "@/lib/liveTable";
 import { btc4, poolRows, sortPoolRows, type PoolRow, type PoolSort } from "@/lib/homeTable";
@@ -37,7 +37,8 @@ function restart(el: HTMLElement, a: string, b: string) {
 const FeedChip = memo(function FeedChip({ feed, stamp, slot, title }: { feed: string; stamp: string; slot: number | undefined; title: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const first = useRef(true);
-  useEffect(() => {
+  // before paint, so the restart lands in the frame that drew the new template (no extra style pass)
+  useLayoutEffect(() => {
     if (first.current) { first.current = false; return; }
     if (ref.current) restart(ref.current, s.litA, s.litB);
   }, [stamp]);
@@ -53,7 +54,7 @@ const FeedChip = memo(function FeedChip({ feed, stamp, slot, title }: { feed: st
 const FeeCell = memo(function FeeCell({ fees }: { fees: number | null }) {
   const prev = useRef(fees);
   const delta = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const was = prev.current;
     prev.current = fees;
     const el = delta.current;
@@ -86,6 +87,27 @@ function HashrateCell({ feeds, data }: { feeds: string[]; data: ReturnType<typeo
   );
 }
 
+/** The table's options. Its own memo: React re-sets a radio's name and type on every render, and the table renders
+ * for every template. */
+const TableMenu = memo(function TableMenu({ sort, showHr, onSort, onToggleHr }: {
+  sort: PoolSort; showHr: boolean; onSort: (v: PoolSort) => void; onToggleHr: () => void;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const choose = (v: PoolSort) => { onSort(v); if (menu.current) menu.current.open = false; };
+  return (
+    <details className={s.menu} ref={menu}>
+      <summary title="options" aria-label="Table options">⋯</summary>
+      <div className={s.pop}>
+        <div className={s.ph}>sort by</div>
+        <label><input type="radio" name="home-sort" checked={sort === "share"} onChange={() => choose("share")} /> share of blocks</label>
+        <label><input type="radio" name="home-sort" checked={sort === "latest"} onChange={() => choose("latest")} /> latest template</label>
+        <div className={s.ph} style={{ marginTop: 8 }}>show</div>
+        <label><input type="checkbox" checked={showHr} onChange={onToggleHr} /> reported hashrate</label>
+      </div>
+    </details>
+  );
+});
+
 const stampOf = (r: SortedRow) => `${r.timestamp}|${r.job_id ?? ""}`;
 
 interface Props {
@@ -108,9 +130,8 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause }: P
     if (st === "share" || st === "latest") setSort(st);
     if (hr === "1") setShowHr(true);
   }, []);
-  const menu = useRef<HTMLDetailsElement>(null);
-  const chooseSort = (v: PoolSort) => { setSort(v); writeStorage(SORT_KEY, v); if (menu.current) menu.current.open = false; };
-  const toggleHr = () => setShowHr(v => { writeStorage(HR_KEY, v ? "0" : "1"); return !v; });
+  const chooseSort = useCallback((v: PoolSort) => { setSort(v); writeStorage(SORT_KEY, v); }, []);
+  const toggleHr = useCallback(() => setShowHr(v => { writeStorage(HR_KEY, v ? "0" : "1"); return !v; }), []);
   const hr = useReportedHashrate(showHr);
 
   const pools = useMemo(() => sortPoolRows(poolRows(rows, f => byFeed?.get(f), shares?.blocks ?? null), sort), [rows, byFeed, shares, sort]);
@@ -171,16 +192,7 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause }: P
       <div className={s.cardHead}>
         <h2>{height !== null ? `Templates for ${fmt(height)}` : "Templates"}</h2>
         <span className={s.hd}>
-          <details className={s.menu} ref={menu}>
-            <summary title="options" aria-label="Table options">⋯</summary>
-            <div className={s.pop}>
-              <div className={s.ph}>sort by</div>
-              <label><input type="radio" name="home-sort" checked={sort === "share"} onChange={() => chooseSort("share")} /> share of blocks</label>
-              <label><input type="radio" name="home-sort" checked={sort === "latest"} onChange={() => chooseSort("latest")} /> latest template</label>
-              <div className={s.ph} style={{ marginTop: 8 }}>show</div>
-              <label><input type="checkbox" checked={showHr} onChange={toggleHr} /> reported hashrate</label>
-            </div>
-          </details>
+          <TableMenu sort={sort} showHr={showHr} onSort={chooseSort} onToggleHr={toggleHr} />
           <button type="button" className={s.freeze} aria-pressed={paused} onClick={onPause}
             title={paused ? "Show new templates again" : "Freeze the table; templates keep arriving in the background"}>
             {paused ? "▶" : "❚❚"}

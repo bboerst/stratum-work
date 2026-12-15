@@ -415,8 +415,8 @@ by the newest template (the viewer's choice, kept in the browser). Pause freezes
 
 A template doesn't say how many transactions it holds. Its merkle branches bound the count: with *b* branches the
 merkle tree has more than 2^(b−1) and at most 2^b leaves, so the template holds 2^(b−1)+1 to 2^b transactions, the
-coinbase included (**observed** bound, exact count unknown). The Block page's table shows the upper bound, "≤ 4,096
-tx" for 12 branches; hover for the range. No branches means an empty template: the coinbase alone.
+coinbase included (**observed** bound, exact count unknown). A template's details on the Block page (a row of its
+list, opened) show the upper bound, "≤ 4,096 tx" for 12 branches; hover for the range. No branches means an empty template: the coinbase alone.
 
 ### Transaction set colour
 
@@ -439,8 +439,7 @@ A feed's templates and blocks are joined by what the feed's templates pay: the p
 transaction sets over the last 2,016 blocks of our active chain (the backend's per-height counts, each template's pool
 identified like a block's: its output addresses, else its coinbase tags, as in [Blocks](#blocks)), and that pool's
 blocks in the same 2,016 (**inferred**: both rest on that identification). On Home a row is that pool, so a proxy
-pool's feeds sit in the row of the pool they pay; on the Block page a row is a feed and shows the paid pool's share
-with its name beside it. A feed whose templates pay no identified pool, or with no counted sets yet, shows "–". The
+pool's feeds sit in the row of the pool they pay; on the Block page it weighs each feed in the timeline's band. A feed whose templates pay no identified pool, or with no counted sets yet, shows "–". The
 column's hover gives the coverage: blocks of pools none of our feeds pay, and of unidentified pools. Read once per 5
 minutes on the server (`/api/feed-shares`); excluded pools' feeds are left out of the answer but still count as
 collecting the pool they pay.
@@ -460,45 +459,54 @@ the ones without). Feeds are matched to the statistics site's pools by the pool'
 checked-in map (`web/lib/reportedHashrate.ts`); a feed not in it has no report. It is its own column and never mixed
 into shares (`/api/reported-hashrate`, read once an hour on the server).
 
-### Parent and received
-
-On the Block page's table, the parent ring is white for the block most feeds at the height build on, grey for a row
-still on the previous height, amber for a different block at the same height than most feeds build on (observed; what
-that block is, the [Forks](#forks) page judges). **Received** is the row's receive time relative to the first template
-we received for its height from the pools the viewer selected (latency adjusted when that setting is on; the clock
-time is on hover).
-
 ## The Block page (redesigned)
 
 With the redesign on, `/height/H` shows one block height. Its numbers are the [height digest](#height-digest)'s,
-counted over every connection of each feed from the templates received inside the height's window; nothing new is
-measured.
+counted over every connection of each feed from the templates received inside the height's window, and the height's
+stored templates; nothing new is measured. Top to bottom: the chain around H (the selected block outlined), the block's
+heading, the timeline beside the block's facts and the template that became it, findings, and every template.
 
-- **Time to first template:** per feed, its first template for H and its first template with transactions, both
-  after the earliest *reliable* feed's first template (**observed** receive times, not latency adjusted: the zero is
-  our own collectors' receive time, not the block's arrival at our node). A feed is reliable when we also hold a
-  template from it at H − 1, so our collector was connected before H began; any other feed's first template is only
-  an upper bound, so it is listed apart and not placed. The axis is logarithmic from 10 ms: two of our machines'
-  clocks can differ by about that much ([Clocks](#clocks)), so anything closer to the earliest feed is drawn at the
-  left edge. The tick is the feed's median over the 20 heights before; hovering or tapping a row reads its times out
-  exactly.
-- **Empty templates first** (under the time to first template): for the reliable feeds whose first template for H was empty (the coinbase alone), how
-  long until their first with transactions; feeds that sent only empty templates are named. This is what we received,
-  nothing more: why a pool sends empty work first (for example, mining on a new block before it has validated it) is
-  not established by our data.
-- **Findings:** only what was found: the block's stored findings, templates on more than one parent, and the
-  digest's departures from the 20 heights before (**modelled** thresholds, as in the [height digest](#height-digest)).
-  An ordinary block gets one line saying so. Under it, coverage: how many feeds sent templates, how many are reliable,
-  and which usual feeds sent none (a gap in our collection looks the same).
+- **Templates over H (the timeline):** from the earliest *reliable* feed's first template for H (the zero) to the
+  block reaching our node, on a log time axis (the [Forks tile](#forks-on-home)'s). One row per reliable feed, by first
+  template: a hollow dot at its first template when that was empty (the coinbase alone), a soft grey bar while it sent
+  only empty templates, a solid dot at its first template with transactions, then a faint line to the block. An orange
+  diamond marks where a feed first received the block's transaction set (**verified**, as below). The time at the right
+  of a row is its first template after the zero. All **observed** receive times, not latency adjusted; the zero and the
+  feeds' marks are our collectors' clocks, the block line our node's ([Clocks](#clocks): differences of tens of ms
+  between them aren't meaningful). A feed is reliable when we also hold a template from it at H − 1, so our collector
+  was connected before H began; any other feed's first template is only an upper bound, so it is named under the
+  timeline and not placed, as are feeds only VPN connections received templates from (no comparable time) and usual
+  feeds that sent nothing (a gap in our collection looks the same). Why a pool sends empty work first is not
+  established by our data.
+- **The band over the timeline:** at each moment, the share of blocks of the feeds building with transactions (solid
+  Bitcoin orange) and of those still on empty templates (dim orange). Each feed weighs the share of blocks of the pool
+  its templates pay in H's difficulty epoch, split evenly over that pool's feeds on the timeline, by the
+  [Forks tile](#forks-on-home)'s rule (**modelled**: share of blocks stands in for hashrate). A feed counts from its
+  first template; a feed that built only on another parent than the active chain's block at H − 1 is left out (one on
+  both is counted from its first template: the digest can't split its time between them).
+- **Block:** the block's pool (**inferred** from its coinbase, and by what: an output address or a tag), transactions,
+  size, weight, time after H − 1 (between the two blocks reaching our node), its place in the difficulty epoch and its
+  hash.
 - **The template that became the block:** the feeds whose stored templates carried exactly its transaction set
-  (**verified**, as in [Blocks](#blocks)), each with how long before the block reached our node it first received the
-  set (two machines' clocks), and its template provider as in [A block's template provider](#a-blocks-template-provider).
-- **The template list:** the height's templates as the live table shows them ([above](#the-live-templates-table)),
-  without the share of blocks (that is today's, not the block's). *First per pool* is each pool's earliest template,
-  *Last per pool* its latest received before the block reached our node (every template when that time is unknown),
-  *All* every template. Transaction set colours mark sets two or more
-  feeds carry among the templates listed. **Received** is relative to the earliest template for H from the pools the
-  viewer selected (latency adjusted when that setting is on).
+  (**verified**, as in [Blocks](#blocks)); the large figure is how long before the block reached our node the first of
+  them received the set (as received, like the timeline), with each feed's connections and how the block's coinbase
+  fits its template, and the block's template provider as in [A block's template
+  provider](#a-blocks-template-provider). Without a match: why (not checked yet, an empty block, no stored template)
+  and the closest sets.
+- **Findings** (shown only when there is one): the block's stored findings, templates on more than one parent, and the
+  digest's departures from the 20 heights before (**modelled** thresholds, as in the [height digest](#height-digest)),
+  each in one line. At a height with templates on more than one parent the fork's own timeline follows (as on the
+  classic page), linked to the height on [Forks](#forks).
+- **Templates for H (the raw list):** every stored template for H, one row each, oldest first as received: no grouping
+  and no rollups. Per row its receive time (UTC, ms) and ms after the first listed, the feed, the connections that
+  received an exact copy (with every connection read), prev_hash (display order), version, nbits, ntime (hex as sent,
+  decoded on hover), clean_jobs, the coinbase's outputs added up (all of them, not minus the subsidy), its text tags,
+  the number of merkle branches and the transaction set: a colour when two or more feeds sent the identical non-empty
+  set at H ([Transaction set colour](#transaction-set-colour), over the height's templates), else an empty box, with
+  its first merkle branch. A ◆ marks the templates carrying exactly the block's transaction set. The options pick every
+  template, each feed's first, or each feed's last received before the block reached our node, and every connection's
+  templates; the Feeds filter applies. No share of blocks (that is today's, not the block's) and no transaction-count
+  estimate.
 
 ## Pools excluded from the live site
 

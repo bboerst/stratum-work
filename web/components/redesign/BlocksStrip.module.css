@@ -316,6 +316,16 @@
   width: 8px;
   clip-path: polygon(0 8px, 100% 0, 100% calc(100% - 8px), 0 100%);
 }
+/* the selected tall cube (the Block page): a 1px line on its outer silhouette only (face, the top's and the side's outer
+   edges), no inner edges (mockup block-simple.html) */
+.tall .ring {
+  inset: -8px -8px 0 0;
+  z-index: 1;
+  clip-path: polygon(evenodd,
+    0 100%, 0 8px, 8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%,
+    1px calc(100% - 1px), calc(100% - 8.4px) calc(100% - 1px), calc(100% - 1px) calc(100% - 8.4px),
+    calc(100% - 1px) 1px, 8.4px 1px, 1px 8.4px, 1px calc(100% - 1px));
+}
 .tall .h {
   font-size: 14px;
   font-weight: 700;

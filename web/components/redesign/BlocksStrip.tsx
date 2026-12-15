@@ -176,9 +176,11 @@ export interface CompactStripProps extends BlocksStripProps {
   slot?: React.ReactNode;
   /** Taller cubes (Home, #478): height, provider and age on three lines. */
   tall?: boolean;
+  /** Nothing in front of the blocks: no live tile, no slot (the Block page, #478). */
+  bare?: boolean;
 }
 
-export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight, slot, tall }: CompactStripProps) {
+export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight, slot, tall, bare }: CompactStripProps) {
   const around = selectedBlockHeight !== null && selectedBlockHeight !== undefined && selectedBlockHeight > 0 ? selectedBlockHeight : null;
   const { blocks, error, loading, hasOlder, loadOlder, hasNewer, loadNewer } = useRecentBlocks({ around });
   const heights = useMemo(() => blocks.map(b => b.height), [blocks]);
@@ -322,10 +324,12 @@ export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight, 
   return (
     <div className={`${s.strip} ${tall ? s.tall : ""} font-ui`} data-testid="blocks-container">
       <div ref={scroller} className={s.scroller}>
-        <div className={`${s.nextWrap} ${slot ? s.slotWrap : ""}`}>
-          {slot ?? <NextTile tip={tip} selected={selectedNext} onEnter={onEnter} onLeave={onLeave} onActivate={onActivate} />}
-          <span className={s.sep} aria-hidden="true" />
-        </div>
+        {!bare && (
+          <div className={`${s.nextWrap} ${slot ? s.slotWrap : ""}`}>
+            {slot ?? <NextTile tip={tip} selected={selectedNext} onEnter={onEnter} onLeave={onLeave} onActivate={onActivate} />}
+            <span className={s.sep} aria-hidden="true" />
+          </div>
+        )}
         {hasNewer && <div ref={newerEdge} className={s.edge} aria-hidden="true" />}
         {blocks.map(b => (
           <BlockTile key={b.height} block={b} credit={credits.get(b.height)} selected={b.height === selectedBlockHeight}

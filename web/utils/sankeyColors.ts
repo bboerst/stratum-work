@@ -27,7 +27,8 @@ export function getSankeyColors(theme: string | undefined): SankeyColors {
   const isDark = theme === 'dark';
   
   return {
-    background: isDark ? '#1e1e2f' : '#ffffff',
+    // with the redesign on, its card colour (#478); the token only exists there, so off it falls back to today's
+    background: isDark ? 'var(--sw-card, #1e1e2f)' : 'var(--sw-card, #ffffff)',
     text: isDark ? '#e2e8f0' : '#1a202c',
     poolNode: isDark ? '#3182ce' : '#2563eb',
     nodeStroke: isDark ? '#4a5568' : '#2d3748',

@@ -212,6 +212,10 @@ git clone --depth 1 https://github.com/bitcoin-data/stale-blocks /tmp/stale-bloc
 cd backend && python -m stale_import --csv /tmp/stale-blocks/stale-blocks.csv --blocks-dir /tmp/stale-blocks/blocks --dry-run
 # then without --dry-run; --from-height / --to-height bound the template heights read, --chunk the heights per query
 ```
+A stale block no collected template built on leaves nothing to find in the templates, and our node rarely receives a block that lost (peers announce only their own best tip). `--listed` starts from the dataset instead: every dataset block in the height range that we don't know, each with the templates built on it (one height and one parent per block, an index read; no scan of every template), checked the same way. One no template built on (or only VPN connections did) is stored with `first_seen` NULL: no time of ours. Its cost grows with the dataset blocks we don't know yet, not with the heights covered, so a scheduled run can cover all history. `--fetch` reads the dataset over HTTPS instead of a clone (`STALE_BLOCKS_DATASET_URL`, default the dataset's GitHub raw files: `stale-blocks.csv`, then the block file of each validated block only; a failed block fetch skips that block until the next run and exits 1); `--recent N` reads only the last N template heights. A scheduled run:
+```bash
+cd backend && python -m stale_import --fetch --listed --dry-run
+```
 Stale blocks our node did see are in `blocks`, and peers don't serve them once the node has pruned them, so the coinbase fill can leave them without coinbase data. `--coinbase-fill` takes it from the dataset's block files instead: each file's header must hash to the stored block hash, the block must parse exactly, its transactions must fold to the stored merkle root and its coinbase must hash to its txid; only then are the merkle branches, coinbase txid and bytes (and size, weight, transaction count where empty) filled, never overwriting a value. The summary lists every block as filled, not in the dataset, or failed (with the check):
 ```bash
 cd backend && python -m stale_import --coinbase-fill --blocks-dir /tmp/stale-blocks/blocks --dry-run

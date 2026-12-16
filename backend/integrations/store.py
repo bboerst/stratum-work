@@ -927,6 +927,40 @@ class PostgresStore:
             out.setdefault(h, []).append({"block_hash": bh, "bits": bits})
         return out
 
+    def blocks_or_stale_hashes(self, hashes: List[str]) -> Set[str]:
+        """Which of these hashes (hex as RPC displays them) are blocks we know: in blocks or stale_blocks (the
+        importer's --unbuilt candidates, #495)."""
+        if not hashes:
+            return set()
+        keys = [_to_bytes(h) for h in hashes]
+        rows = self._run(lambda c: c.execute(
+            "SELECT encode(block_hash, 'hex') FROM blocks WHERE block_hash = ANY(%(k)s)"
+            " UNION SELECT encode(block_hash, 'hex') FROM stale_blocks WHERE block_hash = ANY(%(k)s)",
+            dict(k=keys)).fetchall())
+        return {r[0] for r in rows}
+
+    def templates_on_parent(self, height: int, block_hash: str) -> Dict[str, Any]:
+        """unknown_parent_candidates' evidence for one parent: templates at `height` received inside its window whose
+        prev_hash is block_hash (hex as RPC displays it): {pools: distinct sources.name, first_seen: earliest receive
+        time over timeable sources, None when none}. One height through the templates height index (#495)."""
+        def tx(c):
+            t_from, t_to = c.execute("SELECT t_from::text, t_to::text FROM height_window(%s, %s)", (height, height),
+                                     prepare=False).fetchone()
+            if t_from is None:
+                return (0, None)
+            return c.execute("""
+                SELECT count(DISTINCT s.name), min(t.received_at) FILTER (WHERE timing_source(s.kind))
+                  FROM templates t
+                  JOIN sources s ON s.id = t.source_id
+                  JOIN template_height_windows(%(h)s, %(h)s) w ON w.height = t.height
+                 WHERE t.height = %(h)s
+                   AND t.received_at >= %(tf)s::timestamptz AND t.received_at <= %(tt)s::timestamptz
+                   AND t.received_at BETWEEN w.w_from AND w.w_to
+                   AND t.prev_hash = stratum_prev_hash_to_block_hash(%(bh)s)""",
+                dict(h=height, tf=t_from, tt=t_to, bh=_to_bytes(block_hash)), prepare=False).fetchone()
+        pools, first = self._run(tx)
+        return {"pools": pools, "first_seen": first}
+
     def insert_imported_stale_block(self, r: Dict[str, Any]) -> bool:
         """One imported stale block (header_source 'bitcoin-data/stale-blocks'). An existing row is left as it is
         (never updated); returns whether it was inserted."""

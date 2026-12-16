@@ -206,7 +206,7 @@ class FakeStore:
 
     def __init__(self, candidates, best, lo=100_000, hi=980_000):
         self.candidates, self.best, self.range = candidates, best, (lo, hi)
-        self.rows, self.queries = {}, []
+        self.rows, self.queries, self.parent_reads = {}, [], []
 
     def block_height_range(self):
         return self.range
@@ -217,6 +217,14 @@ class FakeStore:
 
     def best_blocks_at(self, heights):
         return {h: self.best[h] for h in heights if h in self.best}
+
+    def blocks_or_stale_hashes(self, hashes):
+        return {h for h in hashes if h in self.rows or h in getattr(self, "known", ())}
+
+    def templates_on_parent(self, height, block_hash):
+        self.parent_reads.append((height, block_hash))
+        c = [c for c in self.candidates if c["height"] == height and c["block_hash"] == block_hash]
+        return {"pools": c[0]["pools"], "first_seen": c[0]["first_seen"]} if c else {"pools": 0, "first_seen": None}
 
     def insert_imported_stale_block(self, row):
         if row["block_hash"] in self.rows:
@@ -301,6 +309,120 @@ class RunTests(unittest.TestCase):
         return d
 
 
+class ListedTests(unittest.TestCase):
+    """#495: starting from the dataset (--listed), also blocks no collected template built on."""
+
+    def setUp(self):
+        best = {}
+        for bh in (H813, H188, H974):
+            best.update(best_for(bh))
+        self.store = FakeStore([], best)            # no template built on any dataset block
+
+    def test_off_by_default_nothing_is_stored(self):
+        s = si.run(self.store, DATASET, str(FIX / "blocks"), chunk=50_000)
+        self.assertEqual((s["candidates_listed"], s["stored"]), (0, 0))
+
+    def test_unbuilt_blocks_are_checked_and_stored_without_a_time(self):
+        s = si.run(self.store, DATASET, str(FIX / "blocks"), chunk=50_000, listed=True)
+        # 813210 and 188175 pass; 974400 is checked at its own height, so it passes too; 527471 has no header
+        self.assertEqual((s["candidates_listed"], s["listed_built_on"]), (4, 0))
+        self.assertEqual((s["validated"], s["stored"], s["full_blocks"]), (3, 3, 2))
+        self.assertEqual([(r["block_hash"], r["reason"], r["pools"]) for r in s["rejected"]], [(NOHEADER, "no_header", 0)])
+        self.assertEqual(self.store.queries, [])                                # no scan of every template
+        self.assertEqual(sorted(self.store.parent_reads), sorted([(188176, H188), (527472, NOHEADER), (813211, H813),
+                                                                  (974401, H974)]))
+        row = self.store.rows[H813]
+        self.assertIsNone(row["first_seen"])
+        self.assertEqual((row["height"], row["fork_height"], row["prev_hash"], row["tx_count"]), (813210, 813209, PREV813, 1))
+        again = si.run(self.store, DATASET, str(FIX / "blocks"), chunk=50_000, listed=True)
+        self.assertEqual((again["candidates_listed"], again["stored"]), (1, 0))  # only the headerless one is left
+
+    def test_still_needs_our_chain(self):
+        self.store.best = {}                       # no best block below it: the parent check fails
+        s = si.run(self.store, DATASET, str(FIX / "blocks"), chunk=50_000, listed=True)
+        self.assertEqual(s["stored"], 0)
+        self.assertEqual({r["reason"] for r in s["rejected"]}, {"prev_mismatch", "no_header"})
+
+    def test_known_blocks_and_the_height_range_are_left_out(self):
+        self.store.known = {H188}
+        s = si.run(self.store, DATASET, str(FIX / "blocks"), chunk=50_000, listed=True, from_height=800_000)
+        self.assertEqual(s["candidates_listed"], 2)                           # 813210 and 974400
+        self.assertEqual(sorted(self.store.rows), sorted([H813, H974]))
+
+    def test_built_on_keeps_its_time_and_vpn_only_is_stored_without_one(self):
+        self.store.candidates = [candidate(H813, 813211, pools=2), dict(candidate(H188, 188176, pools=1), first_seen=None)]
+        s = si.run(self.store, DATASET, str(FIX / "blocks"), chunk=50_000, listed=True)
+        self.assertEqual((s["candidates_listed"], s["listed_built_on"]), (4, 2))
+        self.assertEqual(self.store.rows[H813]["first_seen"], T0)
+        self.assertIsNone(self.store.rows[H188]["first_seen"])
+
+
+class FetchTests(unittest.TestCase):
+    """--fetch: the dataset over HTTPS, the block file of a validated block only."""
+
+    def setUp(self):
+        best = {}
+        for bh in (H813, H188, H974):
+            best.update(best_for(bh))
+        self.store = FakeStore([], best)
+        self.urls = []
+
+    def get(self, url, max_bytes):
+        self.urls.append(url)
+        name = url[len("https://x/"):]
+        path = FIX / name
+        if name == "blocks/188175-" + H188 + ".bin":
+            raise OSError("connection reset")
+        return path.read_bytes() if path.is_file() else None
+
+    def test_csv_and_only_the_blocks_needed(self):
+        dataset = si.fetch_dataset("https://x/", self.get)
+        self.assertEqual(dataset, DATASET)
+        s = si.run(self.store, dataset, chunk=50_000, listed=True, read_block=si.block_fetcher("https://x/", self.get))
+        # 813210: full block; 974400: no file (header only); 188175: a failed fetch skips it until the next run
+        self.assertEqual((s["stored"], s["full_blocks"]), (2, 1))
+        self.assertEqual([b["block_hash"] for b in s["block_fetch_failed"]], [H188])
+        self.assertNotIn(H188, self.store.rows)
+        self.assertTrue(self.store.rows[H813]["full_block"])
+        self.assertFalse(self.store.rows[H974]["full_block"])
+        self.assertEqual(sorted(u.rsplit("/", 1)[1].split("-")[0] for u in self.urls[1:]), ["188175", "813210", "974400"])
+
+    def test_a_missing_csv_fails(self):
+        with self.assertRaises(RuntimeError):
+            si.fetch_dataset("https://nowhere/", lambda url, n: None)
+
+    def test_http_get_limits_the_size(self):
+        import http.server
+        import threading
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path == "/missing":
+                    self.send_error(404)
+                    return
+                if self.path == "/error":
+                    self.send_error(500)
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"x" * 100)
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.shutdown)
+        base = f"http://127.0.0.1:{srv.server_port}"
+        self.assertEqual(si.http_get(base + "/ok", 100), b"x" * 100)
+        self.assertIsNone(si.http_get(base + "/missing", 100))
+        with self.assertRaises(ValueError):
+            si.http_get(base + "/ok", 99)
+        import urllib.error
+        with self.assertRaises(urllib.error.HTTPError):
+            si.http_get(base + "/error", 100)
+
+
 class CoinbaseFillStore:
     """stale_blocks_missing_coinbase + the coinbase fill's two store methods."""
     def __init__(self, rows):
@@ -377,7 +499,8 @@ class CoinbaseFillTests(unittest.TestCase):
     def test_cli_arguments(self):
         import contextlib
         import io
-        for args in (["--coinbase-fill"], []):                              # no --blocks-dir; no --csv
+        for args in (["--coinbase-fill"], [], ["--fetch", "--csv", "x"], ["--fetch", "--recent", "0"],
+                     ["--fetch", "--recent", "5", "--from-height", "1"]):   # no --blocks-dir; no --csv; bad mixes
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 si.main(args)
 
@@ -467,6 +590,31 @@ class PostgresImportTests(unittest.TestCase):
         self.assertFalse(self.store.insert_imported_stale_block(dict(
             si.parse_header(DATASET[H813]["header"]), height=813210, block_time=self.block_time, tip_hash=H813,
             fork_height=813209, first_seen=self.block_time)))
+
+    def test_listed_block_is_stored_without_a_time(self):
+        """#495: with --listed the block is found from the dataset; without templates on it, first_seen NULL."""
+        # with the seeded templates on it: their evidence (2 pools, first at +3 s), read for that one parent
+        self.assertEqual(self.store.templates_on_parent(813211, H813),
+                         {"pools": 2, "first_seen": self.block_time + timedelta(seconds=3)})
+        self.assertEqual(self.store.templates_on_parent(813211, OTHER), {"pools": 0, "first_seen": None})
+        dry = si.run(self.store, DATASET, str(FIX / "blocks"), dry_run=True, from_height=813211, to_height=813211,
+                     listed=True)
+        self.assertEqual((dry["candidates_listed"], dry["listed_built_on"], dry["validated"]), (1, 1, 1))
+        with self.psycopg.connect(self.admin) as c:
+            c.execute("DELETE FROM templates WHERE height = 813211")
+        self.assertEqual(self.store.blocks_or_stale_hashes([H813, PREV813, OTHER]), {PREV813, OTHER})
+        off = si.run(self.store, DATASET, str(FIX / "blocks"), from_height=813211, to_height=813211)
+        self.assertEqual((off["candidates_multi_pool"], off["candidates_listed"], off["stored"]), (0, 0, 0))
+        s = si.run(self.store, DATASET, str(FIX / "blocks"), from_height=813211, to_height=813211, listed=True)
+        self.assertEqual((s["candidates_listed"], s["validated"], s["stored"], s["full_blocks"], s["rejected"]),
+                         (1, 1, 1, 1, []))
+        with self.psycopg.connect(self.admin) as c:
+            self.assertEqual(c.execute("SELECT height, first_seen, header_source, full_block FROM stale_blocks "
+                                       "WHERE block_hash = %s", (bytes.fromhex(H813),)).fetchone(),
+                             (813210, None, "bitcoin-data/stale-blocks", True))
+        self.assertEqual(self.store.blocks_or_stale_hashes([H813]), {H813})
+        again = si.run(self.store, DATASET, str(FIX / "blocks"), from_height=813211, to_height=813211, listed=True)
+        self.assertEqual((again["candidates_listed"], again["stored"]), (0, 0))
 
     def test_cli(self):
         import contextlib

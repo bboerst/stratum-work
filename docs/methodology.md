@@ -1057,6 +1057,30 @@ provider mining transactions paid that way shows less here, not more. A provider
 how fresh its template is at the moment a block arrives (a provider that refreshes every 30 s is on average further
 behind); the hover gives each template's age. Excluded pools count here, as on the Template providers page.
 
+## Connections
+
+[/v/connections](https://stratum.work/v/connections). What does each pool's connection to our collectors look like, and
+which connections fail?
+
+- **TCP state** (**observed**): each collector session reached directly (not through a VPN or a relay) records the
+  kernel's `TCP_INFO` for its socket right after connecting, every 30 minutes, and just before it closes. Shown: the
+  window scale the pool's side announced (set by its server's or front end's operating system and buffers), the minimum
+  and median round trip per collection site, the round-trip variance, and retransmitted segments per 1,000 sent. The
+  maximum segment size and path MTU are recorded but not shown: our own network caps them, so they are the same for
+  every pool.
+- **How connections ended** (**observed**): connections that ended in the window, by class: closed by the pool (EOF),
+  reset, timed out, no answer to a request, other errors. Our own restarts are not counted.
+- **Host** (**derived**): who owns the address a connection reached, from public data only: the routing registry
+  (the AS announcing the address) and the address ranges cloud and CDN providers publish (AWS, Google Cloud,
+  Cloudflare, Oracle Cloud, with region and service where given). A pool behind a CDN or an accelerator shows that
+  front end, not its own servers. Nothing is sent to the pools beyond the collectors' normal sessions.
+- **Same address as** (**observed**): other pools whose feeds reached one of the same addresses in the window. Two pools
+  behind one CDN address share its front end, not necessarily an operator.
+- **What it doesn't show**: addresses, ports, host names and DNS answers are collection details and are never shown.
+  Equal window scales or hosts are likenesses, not proof that two pools are run by the same operator. A round trip of a
+  few milliseconds from two distant sites means the address is served from many places (anycast); the visual leaves
+  that reading to the hover. Excluded pools count here: this is history, not live work.
+
 ## Reported hashrate
 
 `reported_hashrate` holds each pool's hashrate **as the pool reports it**, collected once a day from a third-party

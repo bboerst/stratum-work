@@ -113,6 +113,9 @@ STALE_PARENTS_ENABLED = os.getenv("STALE_PARENTS_ENABLED", "true").strip().lower
 TEMPLATE_SETS_ENABLED = os.getenv("TEMPLATE_SETS_ENABLED", "true").strip().lower() not in ("n", "no", "f", "false", "off", "0")
 TEMPLATE_SETS_BACKFILL = os.getenv("TEMPLATE_SETS_BACKFILL", "false").strip().lower() in ("y", "yes", "t", "true", "on", "1")
 TEMPLATE_SETS_BACKFILL_CHUNK = int(os.getenv("TEMPLATE_SETS_BACKFILL_CHUNK", "144"))
+# Address owners (address_owners.py): every ADDRESS_OWNERS_INTERVAL_S seconds, who owns each address the collectors'
+# pool connections reached (public registry and provider ranges), for the Connections visual. 0 = off.
+ADDRESS_OWNERS_INTERVAL_S = float(os.getenv("ADDRESS_OWNERS_INTERVAL_S", "0"))
 # Template positions 1-15 (resolver.py): every RESOLVER_INTERVAL_S, every height of the last RESOLVER_LOOKBACK below the
 # tip whose receive window has closed and that isn't read yet gets its templates' hash-verified positions 1-15 against
 # the recorded mempool (template_decodes), a batch of heights per mempool read. Its own thread and connection. Off
@@ -1002,6 +1005,23 @@ def start_stale_parents_refresher():
     logger.info("Stale-parents summary started")
 
 
+def start_address_owners():
+    """Who owns the addresses the collectors reached, every ADDRESS_OWNERS_INTERVAL_S, on its own thread and
+    connection."""
+    if not (ADDRESS_OWNERS_INTERVAL_S > 0 and store.enabled):
+        logger.info("Address owners off (ADDRESS_OWNERS_INTERVAL_S=%s, storage enabled=%s)",
+                    ADDRESS_OWNERS_INTERVAL_S, store.enabled)
+        return
+    try:
+        from address_owners import AddressOwners
+        job = AddressOwners(type(store).from_env(), ADDRESS_OWNERS_INTERVAL_S)
+    except Exception as e:
+        logger.error("Address owners not started: %s", e)
+        return
+    threading.Thread(target=job.run_forever, daemon=True, name="address_owners").start()
+    logger.info("Address owners started (every %s s)", ADDRESS_OWNERS_INTERVAL_S)
+
+
 # --- Transaction-set facts (template_sets.py) ---
 template_sets_filler = None
 
@@ -1052,6 +1072,7 @@ def sync_then_fill_gaps():
     start_unknown_parents_refresher()
     start_stale_parents_refresher()
     start_template_sets_filler()
+    start_address_owners()
     start_resolver()
     fill = BLOCK_GAP_FILL_INTERVAL_S > 0 and store.enabled
     check = BEST_CHAIN_HISTORY_INTERVAL_S > 0 and store.enabled

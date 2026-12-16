@@ -462,6 +462,31 @@ class PostgresStore:
         """Every stale block at heights [h_from, h_to] (the backfill)."""
         return self._stale_parent_blocks("true", {"h_from": h_from, "h_to": h_to})
 
+    # address owners (address_owners.py; db/migrations/20261216000001_connection_facts.sql)
+    def connection_addresses(self, since: datetime) -> List[str]:
+        """The distinct addresses the collectors' direct pool connections reached since `since` (ingest_events kind
+        tcp, connect snapshots)."""
+        return [r[0] for r in self._run(lambda c: c.execute(
+            "SELECT DISTINCT host(connection_addr(detail->>'remote_addr')) FROM ingest_events "
+            "WHERE kind = 'tcp' AND ended_at >= %s AND detail->>'phase' = 'connect' AND detail ? 'remote_addr'",
+            (since,)).fetchall())]
+
+    def upsert_address_owners(self, rows: List[Dict[str, Any]]) -> int:
+        """Insert or replace address_owners rows ({addr, asn, as_name, prefix, provider, region, service})."""
+        if not rows:
+            return 0
+
+        def write(c):
+            with c.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO address_owners (addr, asn, as_name, prefix, provider, region, service, looked_up_at) "
+                    "VALUES (%(addr)s, %(asn)s, %(as_name)s, %(prefix)s, %(provider)s, %(region)s, %(service)s, now()) "
+                    "ON CONFLICT (addr) DO UPDATE SET asn = EXCLUDED.asn, as_name = EXCLUDED.as_name, "
+                    "prefix = EXCLUDED.prefix, provider = EXCLUDED.provider, region = EXCLUDED.region, "
+                    "service = EXCLUDED.service, looked_up_at = EXCLUDED.looked_up_at", rows)
+            return len(rows)
+        return self._run(write)
+
     def stale_block_heights(self) -> Optional[Tuple[int, int]]:
         row = self._run(lambda c: c.execute("SELECT min(height), max(height) FROM stale_blocks").fetchone())
         return None if row[0] is None else (row[0], row[1])

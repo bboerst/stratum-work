@@ -20,7 +20,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON address_owners TO stratum_backend;
 
 CREATE INDEX ingest_events_tcp_ended ON ingest_events (ended_at) WHERE kind = 'tcp';
 
--- connection_addr: the address part of a Go host:port ("1.2.3.4:3333", "[2001:db8::1]:3333").
+-- connection_addr: the address part of a Go host:port ("192.0.2.1:3333", "[2001:db8::1]:3333").
 CREATE FUNCTION connection_addr(hostport text) RETURNS inet
 LANGUAGE sql IMMUTABLE AS $$
     SELECT CASE WHEN hostport IS NULL THEN NULL

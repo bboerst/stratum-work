@@ -55,18 +55,27 @@ const FeedChip = memo(function FeedChip({ feed, stamp, slot, title }: { feed: st
 /** Labels left off the tiles: the transaction set changes with nearly every template, and the chip's flash and the
  * fee rise already show it. */
 const NO_TILE = new Set(["tx"]);
+/** How long a template's tiles stay. */
+const TILES_MS = 1600;
 
 /** What changed in the row's newest template, as tiles that flash and fade (none for the changes there at mount). */
 const ChangeTiles = memo(function ChangeTiles({ ev }: { ev: ChangeEvent | undefined }) {
   const [initial] = useState(ev?.key);
-  // the last one shown stays (faded) when its event leaves the short "latest changes" list
+  // the newest event shown, and the last one taken down; a template's tiles show once
   const [shown, setShown] = useState<ChangeEvent | undefined>(undefined);
-  if (ev && ev.key !== initial && ev.key !== shown?.key) setShown(ev);
+  const [gone, setGone] = useState<string | undefined>(undefined);
+  if (ev && ev.key !== initial && ev.key !== shown?.key && ev.key !== gone) setShown(ev);
+  // taken off the page after TILES_MS by a timer, not hidden by a CSS animation: a running or pending animation
+  // keeps the browser drawing frames (a fade measured +7 CPU points on Home, a delayed hide +3; #493)
+  useEffect(() => {
+    if (!shown) return;
+    const id = window.setTimeout(() => { setGone(shown.key); setShown(undefined); }, TILES_MS);
+    return () => window.clearTimeout(id);
+  }, [shown]);
   const labels = shown ? shown.labels.filter(l => !NO_TILE.has(l.short)) : [];
   if (!shown || !labels.length) return null;
-  // keyed by the template: a new one remounts the tiles, which restarts their animation
   return (
-    <span key={shown.key} className={s.tiles} aria-hidden="true">
+    <span className={s.tiles} aria-hidden="true">
       {labels.map(l => <i key={l.short}>{l.short}</i>)}
     </span>
   );

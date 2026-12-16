@@ -534,8 +534,7 @@
 }
 
 /* what else changed in the row's newest template: tiles left of the fees, over the end of the feeds cell (no layout
-   change). They show for 1.6 s and then vanish in one step: a zero-length animation after a delay, so nothing is
-   drawn in between (a fade measured +7 CPU points on Home, #493). Remounted per template. */
+   change). Static: PoolTable.tsx takes them off the page after 1.6 s (no CSS animation, which costs frames; #493). */
 .feeIn {
   position: relative;
   display: inline-block;
@@ -550,7 +549,6 @@
   gap: 3px;
   white-space: nowrap;
   pointer-events: none;
-  animation: tilesOff 0s 1.6s forwards;
 }
 .tiles i {
   font-style: normal;
@@ -561,10 +559,6 @@
   background: var(--sw-raise);
   color: var(--sw-text);
 }
-@keyframes tilesOff {
-  to { visibility: hidden; }
-}
-
 /* --- phone: the slot above the chain, which scrolls sideways; providers, the table as two-line rows, forks last ------ */
 @media (max-width: 700px) {
   .phoneSlot {

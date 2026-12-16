@@ -374,14 +374,20 @@
   margin-bottom: 16px;
   padding-bottom: 6px;
 }
-.cbFacts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 32px;
-  align-items: start;
+/* the coinbase's one summary line: txid, size, version, locktime, sequence, witness, merge mining; details in hovers */
+.cbLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 2px 18px 4px;
+  font-size: 12px;
+  color: var(--sw-text-2);
 }
-.cbFacts .kvr > span:last-child {
-  min-width: 0;
+.cbLine > span {
+  cursor: help;
+}
+.cbOdd {
+  color: var(--sw-warn, var(--sw-text));
 }
 /* long hex (ids, scripts, data) breaks anywhere instead of widening the page */
 .brk {
@@ -440,22 +446,13 @@
   margin-top: 2px;
 }
 .sums {
-  padding: 6px 18px 4px;
-}
-.sums > div {
   display: grid;
   grid-template-columns: 28px 112px minmax(0, 1fr);
   column-gap: 12px;
-  padding: 2px 0;
+  padding: 8px 18px 4px;
 }
-.sums > div > span:first-child {
-  grid-column: 3;
-  grid-row: 1;
-  color: var(--sw-muted);
-}
-.sums > div > span:last-child {
+.sums > span:first-child {
   grid-column: 2;
-  grid-row: 1;
 }
 .cbRaw {
   padding: 8px 18px 10px;

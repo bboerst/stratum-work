@@ -73,46 +73,50 @@ function One({ stored, height, rows, match, ntime }: {
   const cb = useMemo(() => blockCoinbase(hex, height, layout, stored.txid, ntime), [hex, height, layout, stored.txid, ntime]);
   const sig = cb.parsed.scriptSig;
 
-  const facts: [string, React.ReactNode, string?][] = [
-    ["txid", <span key="t" className={b.brk}>{cb.txid ?? stored.txid ?? "–"} {cb.txid && <Copy text={cb.txid} label="the txid" />}</span>,
-      cb.txidMatches === false ? "The bytes don't hash to the stored txid" : cb.txidMatches ? "Hashed from the bytes; equals the stored txid" : undefined],
-    ...(cb.segwit ? [["wtxid", <span key="w" className={`${b.brk} ${h.dim}`}>{ZERO}</span>, "A coinbase's wtxid is all zeros by definition (BIP141)"] as [string, React.ReactNode, string]] : []),
-    ["size", `${fmt(cb.size)} B · ${fmt(cb.vsize)} vB · ${fmt(cb.weight)} WU`, cb.segwit ? `${fmt(cb.strippedSize)} B without the witness. ${WITNESS_HINT}` : "No witness"],
-    ["version", cb.version !== null ? `${cb.version} (0x${hex8(cb.version)})` : "–"],
-    ["locktime", cb.locktime !== null ? locktimeText(cb.locktime) : "–"],
-    ["segwit marker, flag", cb.segwit ? "00 01" : "none (no witness)", cb.segwit ? WITNESS_HINT : "No witness commitment output, so the coinbase carries no witness"],
-    ["witness reserved value", cb.segwit ? "32 bytes, not stored" : "–", cb.segwit ? WITNESS_HINT : undefined],
-    ["input", cb.nullPrevout ? `null prevout (${ZERO.slice(0, 8)}…:ffffffff)` : "not a null prevout", "A coinbase spends nothing: its one input's prevout is all zeros, index ffffffff"],
-    ["sequence", cb.sequence !== null ? `0x${hex8(cb.sequence)}${cb.sequence === 0xffffffff ? " (final)" : ""}` : "–"],
-    ["scriptSig", sig ? `${fmt(sig.end - sig.start)} bytes${sig.height !== null ? ` · height ${fmt(sig.height)}${sig.height !== height ? " (not this height)" : ""}` : " · no BIP34 height"}` : "–"],
-    ["extranonce", cb.layout
-      ? `bytes ${cb.layout.start}–${cb.layout.start + cb.layout.en1 + cb.layout.en2} · extranonce1 ${cb.layout.en1} B + extranonce2 ${cb.layout.en2} B`
-      : "position not known",
-      cb.layout ? (cb.layout.exact ? `From ${cb.layout.pool}'s template at this height: its coinbase1 and coinbase2 frame this coinbase byte for byte (observed)`
-        : `From the layout of ${cb.layout.pool}'s template at this height, whose transactions match the block (inferred: same lengths, other bytes differ)`)
-        : "No template at this height has this coinbase's layout, so the extranonce bytes can't be told from the rest"],
-    ["merge mining", cb.mergeMining || "none"],
-  ];
   const aux = cb.auxpow;
+  const sigBytes = sig ? sig.end - sig.start : 0;
+  // one summary line; the definitional fields (wtxid, marker and flag, the null prevout) only in hovers, and a line
+  // of their own only when they aren't what a coinbase must have
+  const items: [string, React.ReactNode, string?][] = [
+    ["size", `${fmt(cb.size)} B · ${fmt(cb.vsize)} vB`, `${fmt(cb.weight)} WU${cb.segwit ? ` · ${fmt(cb.strippedSize)} B without the witness. ${WITNESS_HINT}` : " · no witness"}`],
+    ["version", `version ${cb.version !== null ? (cb.version > 0xffff ? `0x${hex8(cb.version)}` : cb.version) : "–"}`, cb.version !== null ? `Transaction version ${cb.version} (0x${hex8(cb.version)})` : undefined],
+    ["locktime", `locktime ${cb.locktime !== null ? fmt(cb.locktime) : "–"}`, cb.locktime !== null ? `Locktime ${locktimeText(cb.locktime)}` : undefined],
+    ["sequence", `seq ${cb.sequence !== null ? hex8(cb.sequence) : "–"}`, cb.sequence !== null ? `Input sequence 0x${hex8(cb.sequence)}${cb.sequence === 0xffffffff ? " (final)" : ""}` : undefined],
+    ["segwit", cb.segwit ? "segwit" : "no witness", cb.segwit ? `Marker and flag 00 01; wtxid ${ZERO.slice(0, 8)}… (all zeros, BIP141). ${WITNESS_HINT}` : "No witness commitment output, so the coinbase carries no witness"],
+    ...(cb.mergeMining ? [["merge", `merge mining: ${cb.mergeMining}`, aux
+      ? `AuxPoW root ${aux.root}${aux.merkleSize !== undefined ? ` · tree size ${aux.merkleSize}` : ""}${aux.nonce !== undefined ? ` · nonce ${aux.nonce}` : ""}`
+        + `${aux.knownSlots.length ? ` · slots if present: ${aux.knownSlots.map(k => `${k.name} ${k.slot}`).join(", ")}` : ""}${aux.problems.length ? ` · ${aux.problems.join("; ")}` : ""}`
+      : undefined] as [string, React.ReactNode, string?]] : []),
+  ];
+  const odd: string[] = [];
+  if (cb.txidMatches === false) odd.push("the bytes don't hash to the stored txid");
+  if (!cb.nullPrevout) odd.push("the input is not a null prevout");
+  if (sig && sig.height === null) odd.push("no BIP34 height in the scriptSig");
+  else if (sig && sig.height !== height) odd.push(`the scriptSig's height is ${fmt(sig.height!)}, not this height`);
+  if (aux?.problems.length) odd.push(`AuxPoW: ${aux.problems.join("; ")}`);
+  const enText = cb.layout ? `extranonce ${cb.layout.en1} + ${cb.layout.en2} B` : "extranonce position not known";
+  const enTitle = cb.layout
+    ? `Bytes ${cb.layout.start}–${cb.layout.start + cb.layout.en1 + cb.layout.en2}: extranonce1 ${cb.layout.en1} B + extranonce2 ${cb.layout.en2} B. `
+      + (cb.layout.exact ? `From ${cb.layout.pool}'s template at this height: its coinbase1 and coinbase2 frame this coinbase byte for byte (observed)`
+        : `From the layout of ${cb.layout.pool}'s template at this height, whose transactions match the block (inferred: same lengths, other bytes differ)`)
+    : "No template at this height has this coinbase's layout, so the extranonce bytes can't be told from the rest";
 
   return (
     <div className={b.cb}>
-      <div className={`${b.kv} ${b.cbFacts}`}>
-        {facts.map(([k, v, t]) => <div key={k} className={b.kvr} title={t}><span>{k}</span><span>{v}</span></div>)}
-        {aux && (
-          <div className={b.kvr} title="The merge-mining commitment in the scriptSig (magic fabe6d6d): which chains it commits to isn't in the coinbase; the slots are where each known chain would sit if it is in the tree">
-            <span>AuxPoW</span>
-            <span className={b.brk}>
-              root {aux.root}{aux.merkleSize !== undefined ? ` · tree size ${aux.merkleSize}` : ""}{aux.nonce !== undefined ? ` · nonce ${aux.nonce}` : ""}
-              {aux.knownSlots.length > 0 && <><br /><span className={h.dim}>slots if present: {aux.knownSlots.map(k => `${k.name} ${k.slot}`).join(", ")}</span></>}
-              {aux.problems.length > 0 && <><br /><span className={h.dim}>{aux.problems.join("; ")}</span></>}
-            </span>
-          </div>
-        )}
+      <div className={b.cbLine}>
+        <span title={cb.txidMatches ? `txid ${cb.txid}: hashed from the bytes; equals the stored txid` : `txid ${cb.txid ?? stored.txid ?? "–"}`}>
+          <span className={h.dim}>txid</span> <span className={b.mono}>{(cb.txid ?? stored.txid ?? "–").slice(0, 16)}…</span>
+          {cb.txid && <Copy text={cb.txid} label="the txid" />}
+        </span>
+        {items.map(([k, v, title]) => <span key={k} title={title}>{v}</span>)}
       </div>
+      {odd.length > 0 && <p className={`${h.note} ${b.cbOdd}`}>Unusual: {odd.join(" · ")}</p>}
 
-      <div className={b.cbSub}>scriptSig</div>
-      <ScriptMap hex={cb.hex} parsed={cb.parsed} segments={cb.segments} ntimeSec={ntime} mined />
+      <div className={b.cbSub}>
+        scriptSig <span className={h.dim}>{fmt(sigBytes)} B{sigBytes > 100 ? " (over the 100-byte limit)" : ""} · </span>
+        <span className={h.dim} title={enTitle}>{enText}</span>
+      </div>
+      <ScriptMap hex={cb.hex} parsed={cb.parsed} segments={cb.segments} ntimeSec={ntime} mined compact />
 
       <div className={b.cbSub}>outputs <span className={h.dim}>{cb.outputs.length}</span></div>
       <div className={b.outs} role="table" aria-label="Coinbase outputs">
@@ -132,12 +136,9 @@ function One({ stored, height, rows, match, ntime }: {
             </div>
           );
         })}
-        <div className={b.sums}>
-          <div><span>total</span><span className={b.num}>{btc8(cb.totalSats)}</span></div>
-          <div title="The block subsidy at this height: 50 BTC halved every 210,000 blocks"><span>subsidy at {fmt(height)}</span><span className={b.num}>{btc8(cb.subsidySats)}</span></div>
-          <div title="Total output minus the subsidy: the fees the coinbase claims (a coinbase may claim less than the block's fees, never more)">
-            <span>fees the coinbase claims</span><span className={b.num}>{btc8(cb.feesSats)}</span>
-          </div>
+        <div className={b.sums} title="Total output minus the block subsidy (50 BTC halved every 210,000 blocks): the fees the coinbase claims (a coinbase may claim less than the block's fees, never more)">
+          <span className={b.num}>{btc8(cb.totalSats)}</span>
+          <span><span className={h.dim}>total = subsidy</span> {btc8(cb.subsidySats)} <span className={h.dim}>+ fees</span> {btc8(cb.feesSats)}</span>
         </div>
       </div>
 

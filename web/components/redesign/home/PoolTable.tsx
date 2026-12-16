@@ -3,17 +3,19 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SortedRow } from "@/types/tableTypes";
 import { assignSetSlots, feedsBySet, setKey, slotColour, type SetSlots } from "@/lib/liveTable";
-import { btc4, poolRows, sortPoolRows, type PoolRow, type PoolSort } from "@/lib/homeTable";
+import { btc4, feeRiseText, poolRows, sortPoolRows, type PoolRow, type PoolSort } from "@/lib/homeTable";
 import type { FeedShare, FeedShares } from "@/lib/feedShares";
 import { poolColour, poolFill } from "@/lib/poolPalette";
 import { ehText, sumSeries, POINTS, SERIES_DAYS } from "@/lib/reportedHashrate";
 import { useReportedHashrate } from "@/visuals/framework/data";
+import type { ChangeEvent } from "@/lib/changeFeed";
 import s from "./Home.module.css";
 
 // The live template table on the redesign's Home (#478): one row per pool paid (lib/homeTable.ts), its coinbase tags,
 // share of blocks, the feeds mining for it as chips (a coloured square when two or more feeds carry the same
 // transaction set), and the fees in its best template. Liveness without pulsing: a feed's chip lights and fades when it
-// sends a template, a fee rise shows its "+" for a moment, rows glide when the order changes.
+// sends a template, a fee rise shows its "+" for a moment, what else changed (rsk, auxpow, txver, ...; the labels of
+// "latest changes", lib/changeFeed.ts) shows as small tiles that flash and fade, rows glide when the order changes.
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const SORT_KEY = "sw-home-sort";
@@ -50,8 +52,37 @@ const FeedChip = memo(function FeedChip({ feed, stamp, slot, title }: { feed: st
   );
 });
 
-/** The fees cell; a rise shows its "+" in green for a moment. */
-const FeeCell = memo(function FeeCell({ fees }: { fees: number | null }) {
+/** Labels left off the tiles: the transaction set changes with nearly every template, and the chip's flash and the
+ * fee rise already show it. */
+const NO_TILE = new Set(["tx"]);
+/** How long a template's tiles stay. */
+const TILES_MS = 1600;
+
+/** What changed in the row's newest template, as tiles that flash and fade (none for the changes there at mount). */
+const ChangeTiles = memo(function ChangeTiles({ ev }: { ev: ChangeEvent | undefined }) {
+  const [initial] = useState(ev?.key);
+  // the newest event shown, and the last one taken down; a template's tiles show once
+  const [shown, setShown] = useState<ChangeEvent | undefined>(undefined);
+  const [gone, setGone] = useState<string | undefined>(undefined);
+  if (ev && ev.key !== initial && ev.key !== shown?.key && ev.key !== gone) setShown(ev);
+  // taken off the page after TILES_MS by a timer, not hidden by a CSS animation: a running or pending animation
+  // keeps the browser drawing frames (a fade measured +7 CPU points on Home, a delayed hide +3; #493)
+  useEffect(() => {
+    if (!shown) return;
+    const id = window.setTimeout(() => { setGone(shown.key); setShown(undefined); }, TILES_MS);
+    return () => window.clearTimeout(id);
+  }, [shown]);
+  const labels = shown ? shown.labels.filter(l => !NO_TILE.has(l.short)) : [];
+  if (!shown || !labels.length) return null;
+  return (
+    <span className={s.tiles} aria-hidden="true">
+      {labels.map(l => <i key={l.short}>{l.short}</i>)}
+    </span>
+  );
+});
+
+/** The fees cell; a rise shows its "+" in green for a moment, the other changes as tiles beside it. */
+const FeeCell = memo(function FeeCell({ fees, ev }: { fees: number | null; ev: ChangeEvent | undefined }) {
   const prev = useRef(fees);
   const delta = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -59,15 +90,14 @@ const FeeCell = memo(function FeeCell({ fees }: { fees: number | null }) {
     prev.current = fees;
     const el = delta.current;
     if (!el || was === null || fees === null) return;
-    // the rise as shown: the difference of the two displayed values, so a rise below 0.00005 never shows "+0.0000"
-    const shown = Number(btc4(fees)) - Number(btc4(was));
-    if (shown <= 0) return;
-    el.textContent = `+${btc4(shown)}`;
+    const rise = feeRiseText(was, fees);
+    if (!rise) return;
+    el.textContent = rise;
     restart(el, s.showA, s.showB);
   }, [fees]);
   return (
     <td className={`${s.num} ${s.fee}`} title="The coinbase's outputs minus the block subsidy: the fees this template collects, the highest of the row's feeds">
-      <span ref={delta} className={s.delta} aria-hidden="true" />{fees === null ? "–" : btc4(fees)}
+      <span className={s.feeIn}><ChangeTiles ev={ev} /><span ref={delta} className={s.delta} aria-hidden="true" />{fees === null ? "–" : btc4(fees)}</span>
     </td>
   );
 });
@@ -121,9 +151,11 @@ interface Props {
   byFeed: ReadonlyMap<string, FeedShare> | null;
   paused: boolean;
   onPause: () => void;
+  /** "Latest changes" events, newest first: each row's newest one flashes as tiles. */
+  changes: readonly ChangeEvent[];
 }
 
-function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause }: Props) {
+function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, changes }: Props) {
   const [sort, setSort] = useState<PoolSort>("share");
   const [showHr, setShowHr] = useState(false);
   useEffect(() => {
@@ -138,6 +170,18 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause }: P
   const hr = useReportedHashrate(showHr);
 
   const pools = useMemo(() => sortPoolRows(poolRows(rows, f => byFeed?.get(f), shares?.blocks ?? null), sort), [rows, byFeed, shares, sort]);
+  // each feed's newest change; none while the table is frozen
+  const latest = useMemo(() => {
+    const m = new Map<string, ChangeEvent>();
+    if (!paused) for (const e of changes) if (!m.has(e.feed)) m.set(e.feed, e);
+    return m;
+  }, [changes, paused]);
+  const newestFor = (p: PoolRow) => {
+    let best: ChangeEvent | undefined;
+    for (const f of p.feeds) { const e = latest.get(f.pool_name); if (e && (!best || e.at > best.at)) best = e; }
+    return best;
+  };
+
   // colour slots for sets two or more feeds share now, kept from update to update while the set stays shared
   const [slotState] = useState(() => new Map<"last", SetSlots>());
   const slots = useMemo(() => {
@@ -232,7 +276,7 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause }: P
                     return <FeedChip key={f.pool_name} feed={f.pool_name} stamp={stampOf(f)} slot={slot} title={chipTitle(f, slot)} />;
                   })}
                 </td>
-                <FeeCell fees={p.fees} />
+                <FeeCell fees={p.fees} ev={newestFor(p)} />
               </tr>
             );
           })}

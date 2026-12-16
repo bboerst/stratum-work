@@ -51,8 +51,10 @@ const EXTRANONCE_MINED: Partial<Record<ScriptSegmentKind, { label: string; hint:
  * The byte map of a parsed coinbase's scriptSig: `segments` (the parser's, or a mined block's with its extranonce
  * split, lib/blockCoinbase.ts). `mined`: the bytes are a mined block's, shown as they are (nothing masked).
  */
-export function ScriptMap({ hex, parsed, segments, ntimeSec, mined = false, note }: {
+export function ScriptMap({ hex, parsed, segments, ntimeSec, mined = false, note, compact = false }: {
   hex: string; parsed: ParsedCoinbase; segments: readonly ScriptSegment[]; ntimeSec?: number; mined?: boolean; note?: React.ReactNode;
+  /** One line under the bytes: the legend, replaced by the decoded part while one is hovered; no size/text line. */
+  compact?: boolean;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const sig = parsed.scriptSig;
@@ -87,6 +89,9 @@ export function ScriptMap({ hex, parsed, segments, ntimeSec, mined = false, note
   const used = new Set(segments.map(x => x.kind));
   const size = sig.end - sig.start;
   const shown = active !== null ? segments[active] : null;
+  const legend = (Object.keys(KINDS) as ScriptSegmentKind[]).filter(k => used.has(k)).map(k => (
+    <span key={k} className={s.lg} title={kind(k).hint}><i className={`${s.sw} ${s[k]}`} />{kind(k).label}</span>
+  ));
   return (
     <div className={s.wrap}>
       <div className={s.bytes} onMouseLeave={() => setActive(null)}>
@@ -102,21 +107,25 @@ export function ScriptMap({ hex, parsed, segments, ntimeSec, mined = false, note
           </span>
         ))}
       </div>
-      <div className={s.decoded} aria-live="polite">
-        {shown ? <><b>{kind(shown.kind).label}</b> {decode(shown)}</> : <span className={s.dimText}>Hover or tap a part to decode it</span>}
-      </div>
-      <div className={s.legend}>
-        {(Object.keys(KINDS) as ScriptSegmentKind[]).filter(k => used.has(k)).map(k => (
-          <span key={k} title={kind(k).hint}><i className={`${s.sw} ${s[k]}`} />{kind(k).label}</span>
-        ))}
-      </div>
-      <div className={s.meta}>
-        {size} bytes{size > 100 ? " (over Bitcoin's 100-byte limit)" : ""}
-        {sig.tags.length > 0 && <> · text: {sig.tags.map(t => t.text).join(" · ")}</>}
-        {parsed.extranonceIn.length > 0 && <> · extranonce in {parsed.extranonceIn.join(" + ")}</>}
-        {!parsed.ok && parsed.error && <> · {parsed.error}</>}
-        {note}
-      </div>
+      {compact ? (
+        <div className={`${s.decoded} ${s.compact}`} aria-live="polite">
+          {shown ? <><b>{kind(shown.kind).label}</b> {decode(shown)}</> : legend}
+        </div>
+      ) : (
+        <>
+          <div className={s.decoded} aria-live="polite">
+            {shown ? <><b>{kind(shown.kind).label}</b> {decode(shown)}</> : <span className={s.dimText}>Hover or tap a part to decode it</span>}
+          </div>
+          <div className={s.legend}>{legend}</div>
+          <div className={s.meta}>
+            {size} bytes{size > 100 ? " (over Bitcoin's 100-byte limit)" : ""}
+            {sig.tags.length > 0 && <> · text: {sig.tags.map(t => t.text).join(" · ")}</>}
+            {parsed.extranonceIn.length > 0 && <> · extranonce in {parsed.extranonceIn.join(" + ")}</>}
+            {!parsed.ok && parsed.error && <> · {parsed.error}</>}
+            {note}
+          </div>
+        </>
+      )}
     </div>
   );
 }

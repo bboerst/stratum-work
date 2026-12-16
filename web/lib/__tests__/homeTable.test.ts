@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SortedRow } from "@/types/tableTypes";
-import { btc4, feesOf, poolRows, sortPoolRows, subsidyAt } from "../homeTable";
+import { btc4, feeRiseText, feesOf, poolRows, sortPoolRows, subsidyAt } from "../homeTable";
 
 // synthetic feeds and pools only (public repository)
 const ts = (ms: number) => (BigInt(ms) * BigInt(1_000_000)).toString(16);
@@ -35,5 +35,16 @@ describe("pool rows", () => {
     expect(sortPoolRows(rows, "share").map(r => r.pool)).toEqual(["PA", "F3", "F4"]);
     rows[2].latest = 9000;
     expect(sortPoolRows(rows, "latest").map(r => r.pool)).toEqual(["F4", "PA", "F3"]);
+  });
+});
+
+describe("feeRiseText", () => {
+  it("shows the rise of the displayed values", () => {
+    expect(feeRiseText(4_980_000, 4_990_000)).toBe("+0.0001");
+    expect(feeRiseText(4_900_000, 5_012_345)).toBe("+0.0011");
+  });
+  it("shows nothing when the displayed value didn't rise", () => {
+    expect(feeRiseText(4_980_000, 4_984_000)).toBeNull(); // both 0.0498
+    expect(feeRiseText(5_000_000, 4_990_000)).toBeNull();
   });
 });

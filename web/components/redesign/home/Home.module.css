@@ -533,6 +533,32 @@
   100% { opacity: 0; }
 }
 
+/* what else changed in the row's newest template: tiles left of the fees, over the end of the feeds cell (no layout
+   change). Static: PoolTable.tsx takes them off the page after 1.6 s (no CSS animation, which costs frames; #493). */
+.feeIn {
+  position: relative;
+  display: inline-block;
+}
+.tiles {
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-right: 8px;
+  display: flex;
+  gap: 3px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tiles i {
+  font-style: normal;
+  font-size: 10.5px;
+  line-height: 15px;
+  padding: 0 5px;
+  border: 1px solid var(--sw-line-2);
+  background: var(--sw-raise);
+  color: var(--sw-text);
+}
 /* --- phone: the slot above the chain, which scrolls sideways; providers, the table as two-line rows, forks last ------ */
 @media (max-width: 700px) {
   .phoneSlot {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GroupColumn, TemplateGroup } from "../templateProviders";
 import { NOT_ON_FEEDS, UNIDENTIFIED } from "../templateProviders";
-import { baseName, poolShareAt, providerChart } from "../homeProviders";
+import { baseName, poolShareAt, providerChart, segmentInfo, shortDates } from "../homeProviders";
 import { POOL_COLOURS, SPARE_COLOURS, poolColour } from "../poolPalette";
 
 // synthetic groups only (public repository): providers P…, pools X…
@@ -92,5 +92,38 @@ describe("pool colours", () => {
     expect(SPARE_COLOURS).toContain(poolColour("XQ"));
     const named = Object.keys(POOL_COLOURS)[0];
     expect(poolColour(named)).toBe(POOL_COLOURS[named]);
+  });
+});
+
+describe("segment hover", () => {
+  const chart = providerChart([
+    col("0", [g("producer", "PA", 400), g("producer", "PC", 600)]),
+    col("2,016", [
+      g("producer", "PA +1", 500, { pools: ["PA", "XB"], payers: ["PA", "XB"], feeds: ["fb", "fa"], pool_n: [480, 20] }),
+      g("producer", "PC", 400, { feeds: ["fc"] }),
+      g("other", NOT_ON_FEEDS, 70, { pools: [NOT_ON_FEEDS], payers: [], via: [["XB", 40], ["XZ", 30]] }),
+      g("miner", "Miner-built", 30, { pools: [], payers: [], creators: [["M1", 20], ["M2", 10]], via: [["XO", 30]] }),
+    ]),
+  ]);
+  const at = (band: string, notCollected = false) => chart.columns[1].segments.findIndex(s => s.band === band && s.notCollected === notCollected);
+
+  it("names a grouped provider's pools with their blocks, its feeds, and the band's change from the epoch before", () => {
+    const info = segmentInfo(chart, 1, at("PA"))!;
+    expect(info).toMatchObject({ name: "PA", n: 500, tot: 1000, share: 50, pools: [["PA", 480], ["XB", 20]], feeds: ["fa", "fb"], epoch: 1 });
+    // PA: 40% in the first epoch; 500 collected + 40 not collected of 1,000 in the second
+    expect(info.delta).toBeCloseTo(14);
+  });
+
+  it("names the pools a not-collected segment's blocks paid, and miner-built blocks' creators", () => {
+    expect(segmentInfo(chart, 1, at("PA", true))).toMatchObject({ notCollected: true, n: 40, pools: [["XB", 40]], feeds: [] });
+    expect(segmentInfo(chart, 1, at("miner-built"))).toMatchObject({ name: "Miner-built templates", creators: [["M1", 20], ["M2", 10]], pools: [["XO", 30]] });
+    expect(segmentInfo(chart, 0, 0)!.delta).toBeNull();
+    expect(segmentInfo(chart, 1, 99)).toBeNull();
+  });
+
+  it("shortens a column title's dates", () => {
+    expect(shortDates("blocks 1–2, 2026-12-12 to 2026-12-16")).toBe("Dec 12 – Dec 16, 2026");
+    expect(shortDates("x 2025-12-30 to 2026-01-08")).toBe("Dec 30, 2025 – Jan 8, 2026");
+    expect(shortDates("now")).toBe("");
   });
 });

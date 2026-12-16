@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useId, useState } from "react";
-import { columnStart, type ProviderChart, type Segment } from "@/lib/homeProviders";
+import { columnStart, segmentInfo, type ProviderChart, type Segment, type SegmentInfo } from "@/lib/homeProviders";
 import { MINER_BUILT_COLOUR, poolColour, poolFill } from "@/lib/poolPalette";
 import { columnAt, pathsByKey, type Box } from "@/lib/svgBands";
 import s from "./home/Home.module.css";
@@ -42,7 +42,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
   selected?: number | null; onPick?: (first: number) => void;
 }) {
   const uid = useId().replace(/:/g, "");
-  const [hover, setHover] = useState<{ i: number; j: number; pick: number } | null>(null);
+  const [hover, setHover] = useState<{ i: number; j: number; pick: number; x: number; y: number } | null>(null);
   const n = chart.columns.length;
   if (!n || w < 120 || h < 80) return null;
   const L = 30, gap = n > 60 ? 1 : 2, top = 16, ch = h - top - 20;
@@ -98,14 +98,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
     }
     return -1;
   };
-  let tip = "";
-  if (hover && hover.i >= 0 && hover.i < n && hover.j >= 0) {
-    const c = chart.columns[hover.i], seg = c.segments[hover.j];
-    if (seg) {
-      const name = seg.kind === "miner" ? "miner-built templates" : seg.band;
-      tip = `${c.title}\n${name}: ${((seg.n / c.tot) * 100).toFixed(1)}% (${fmt(seg.n)} of ${fmt(c.tot)} blocks)${seg.notCollected ? ", template not collected: credited to the pool the blocks paid" : ""}`;
-    }
-  }
+  const info = hover && hover.i >= 0 && hover.i < n && hover.j >= 0 ? segmentInfo(chart, hover.i, hover.j) : null;
   const hoverPick = hover && hover.pick >= 0 && pickable(hover.pick) !== null ? hover.pick : -1;
   const cols = (
     <g key="cols">
@@ -124,15 +117,13 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
           const p = at(e);
           const i = columnAt(p.x, L, cw, gap, n), j = segAt(i, p.y);
           const pick = columnAt(p.x, L, cw, gap, n, true);
-          setHover(h => (h && h.i === i && h.j === j && h.pick === pick ? h : { i, j, pick }));
+          setHover({ i, j, pick, x: p.x, y: p.y });
         }}
         onPointerLeave={() => setHover(null)}
         onClick={e => {
           const first = pickable(columnAt(at(e).x, L, cw, gap, n, true));
           if (first !== null && onPick) onPick(first);
-        }}>
-        <title>{tip}</title>
-      </rect>
+        }} />
     </g>
   );
   const y50 = top + ch / 2, ky = h - 4;
@@ -141,28 +132,80 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
   const kx = narrow ? w - 140 : L + (w - L) / 2 - 70, kyy = narrow ? top - 5 : ky;
   const first = chart.columns[0].label;
   const key = hatch("var(--sw-muted)");
+  const fill = info && hover && hover.j >= 0 ? (() => { const sg = chart.columns[hover.i].segments[hover.j]; return bandFill(sg.kind, sg.band); })() : "";
   return (
-    <svg width={w} height={h} shapeRendering="crispEdges" className={s.chart} role="img"
-      aria-label={`Template providers' share of blocks per difficulty epoch since ${first}`}>
-      <defs>
-        {[...patterns].map(([fill, id]) => (
-          <pattern key={id} id={id} width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="4" height="4" style={{ fill }} />
-            <rect width="1" height="4" style={{ fill: "var(--sw-card)" }} opacity="0.45" />
-          </pattern>
-        ))}
-      </defs>
-      {cols}
-      {selX !== null && (
-        <rect x={selX - 2.5} y={top - 2.5} width={cw + 5} height={ch + 5} fill="none" stroke="var(--sw-text)" strokeWidth={1} pointerEvents="none" />
+    <div className={s.chartWrap} style={{ width: w, height: h }}>
+      <svg width={w} height={h} shapeRendering="crispEdges" className={s.chart} role="img"
+        aria-label={`Template providers' share of blocks per difficulty epoch since ${first}`}>
+        <defs>
+          {[...patterns].map(([fill, id]) => (
+            <pattern key={id} id={id} width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <rect width="4" height="4" style={{ fill }} />
+              <rect width="1" height="4" style={{ fill: "var(--sw-card)" }} opacity="0.45" />
+            </pattern>
+          ))}
+        </defs>
+        {cols}
+        {selX !== null && (
+          <rect x={selX - 2.5} y={top - 2.5} width={cw + 5} height={ch + 5} fill="none" stroke="var(--sw-text)" strokeWidth={1} pointerEvents="none" />
+        )}
+        {counts}
+        <line x1={L} x2={w} y1={y50} y2={y50} className={s.half} pointerEvents="none" />
+        <text x={0} y={y50 + 4} className={s.halfText}>50%</text>
+        <text x={L} y={ky} className={s.chartDim}>since {first}</text>
+        <text x={w} y={ky} textAnchor="end" className={s.chartDim}>now</text>
+        <rect x={kx} y={kyy - 8} width={9} height={9} style={{ fill: key }} />
+        <text x={kx + 14} y={kyy} className={s.chartDim}>template not collected</text>
+      </svg>
+      {info && hover && <ChartTip info={info} fill={fill} x={hover.x} y={hover.y} w={w} h={h} pick={!!onPick} />}
+    </div>
+  );
+}
+
+const sign = (d: number) => (d > 0 ? "+" : d < 0 ? "−" : "±");
+const list = (xs: [string, number][], max: number) => {
+  const shown = xs.slice(0, max).map(([p, c]) => `${p} ${fmt(c)}`).join(" · ");
+  return xs.length > max ? `${shown} · +${xs.length - max} more` : shown;
+};
+
+/** The hover: the provider and its share of the epoch, how that moved, who is in it, and the epoch. */
+function ChartTip({ info, fill, x, y, w, h, pick }: { info: SegmentInfo; fill: string; x: number; y: number; w: number; h: number; pick: boolean }) {
+  const left = x > w - 340 ? undefined : x + 14, right = x > w - 340 ? w - x + 14 : undefined;
+  // above the pointer in the chart's lower part, below it in the upper: the hover stays over the chart's card
+  const style: React.CSSProperties = y > h * 0.45 ? { left, right, bottom: h - y + 12 } : { left, right, top: y + 12 };
+  const grouped = info.kind === "provider" && !info.notCollected && info.pools.length > 1;
+  return (
+    <div className={s.tip} style={style} role="tooltip">
+      <div className={s.tipHead}>
+        <i style={{ background: fill }} className={info.notCollected ? s.tipHatch : undefined} />
+        <b>{info.name}</b>
+        <span className={s.tipShare}>{info.share.toFixed(1)}%</span>
+      </div>
+      <div className={s.tipSub}>
+        {fmt(info.n)} of {fmt(info.tot)} blocks
+        {info.delta !== null && info.kind === "provider" && info.epoch !== null && <><br />{sign(info.delta)}{Math.abs(info.delta).toFixed(1)} pts from epoch {info.epoch - 1}</>}
+      </div>
+      {info.notCollected && <div className={s.tipNote}>Template not collected: credited to the pool these blocks paid</div>}
+      {info.kind === "provider" && !info.notCollected && (
+        <dl className={s.tipList}>
+          <dt>{grouped ? "one provider for" : "pays"}</dt><dd>{list(info.pools, 4)}</dd>
+          {info.feeds.length > 0 && <><dt>feeds</dt><dd>{info.feeds.join(", ")}</dd></>}
+        </dl>
       )}
-      {counts}
-      <line x1={L} x2={w} y1={y50} y2={y50} className={s.half} pointerEvents="none" />
-      <text x={0} y={y50 + 4} className={s.halfText}>50%</text>
-      <text x={L} y={ky} className={s.chartDim}>since {first}</text>
-      <text x={w} y={ky} textAnchor="end" className={s.chartDim}>now</text>
-      <rect x={kx} y={kyy - 8} width={9} height={9} style={{ fill: key }} />
-      <text x={kx + 14} y={kyy} className={s.chartDim}>template not collected</text>
-    </svg>
+      {(info.notCollected || info.kind === "others") && info.pools.length > 0 && (
+        <dl className={s.tipList}><dt>{info.notCollected ? "paid" : "providers"}</dt><dd>{list(info.pools, 5)}</dd></dl>
+      )}
+      {info.kind === "miner" && (
+        <dl className={s.tipList}>
+          {info.creators.length > 0 && <><dt>built by</dt><dd>{list(info.creators, 4)}</dd></>}
+          {info.pools.length > 0 && <><dt>via</dt><dd>{list(info.pools, 3)}</dd></>}
+        </dl>
+      )}
+      <div className={s.tipFoot}>
+        Epoch {info.epoch ?? "–"}{info.dates ? ` · ${info.dates}` : ""}
+        {info.k !== null && <><br />fewest providers above half: {info.k}</>}
+        {pick && <><br /><span className={s.tipAct}>click to open this epoch</span></>}
+      </div>
+    </div>
   );
 }

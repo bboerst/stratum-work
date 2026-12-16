@@ -1,7 +1,9 @@
 "use client";
 
-import React, { memo, useMemo } from "react";
+import React, { memo, useCallback, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { epochPath } from "@/lib/providersPage";
 import type { GroupColumn } from "@/lib/templateProviders";
 import { providerChart } from "@/lib/homeProviders";
 import ProvidersChart, { useBox } from "../ProvidersChart";
@@ -10,11 +12,14 @@ import s from "./Home.module.css";
 // The Template providers tile on the redesign's Home (#478): one stacked bar per difficulty epoch since the data
 // starts (lib/homeProviders.ts), each provider in its own fixed colour, blocks whose template we didn't collect
 // hatched in the colour of the pool they paid, a dashed 50% line, and the fewest providers above half written where
-// it changes. Details in the hovers. The chart is ../ProvidersChart.tsx, which the Template providers page draws too.
+// it changes. Details in the hover; a click opens that epoch on the Template providers page. The chart is ../ProvidersChart.tsx, which the Template providers page draws too.
 
 function ProvidersTile({ columns, error }: { columns: readonly GroupColumn[] | null; error: string | null }) {
   const { ref: boxRef, w: boxW, h: boxH } = useBox<HTMLDivElement>();
   const chart = useMemo(() => (columns ? providerChart(columns) : null), [columns]);
+  const router = useRouter();
+  // a click on an epoch's bar opens the Template providers page with that epoch selected
+  const open = useCallback((first: number) => router.push(epochPath(first)), [router]);
   return (
     <section className={`${s.card} ${s.providers}`} aria-label="Template providers">
       <div className={s.cardHead}>
@@ -22,7 +27,7 @@ function ProvidersTile({ columns, error }: { columns: readonly GroupColumn[] | n
         <Link href="/providers" className={s.more} title="Template providers">›</Link>
       </div>
       <div className={s.chartBox} ref={boxRef}>
-        {chart ? <ProvidersChart chart={chart} w={boxW} h={boxH} />
+        {chart ? <ProvidersChart chart={chart} w={boxW} h={boxH} onPick={open} />
           : <p className={s.note}>{error ?? "Loading template providers…"}</p>}
       </div>
     </section>

@@ -39,6 +39,8 @@ export interface ProviderColumn {
   tot: number;
   k: number | null;       // fewest providers above half
   segments: Segment[];    // bottom up
+  /** The API's column, for the hover's detail (segmentInfo). */
+  src: GroupColumn;
 }
 
 export interface ProviderChart {
@@ -93,7 +95,7 @@ export function providerChart(columns: readonly GroupColumn[]): ProviderChart {
     push(OTHERS, "others", rest(missed), true);
     push(UNIDENTIFIED, "unidentified", unidentified, false);
     push(MINER_BUILT, "miner", miner, false);
-    return { label: col.label, title: col.title, tot: col.tot, k: coalition(col).k, segments };
+    return { label: col.label, title: col.title, tot: col.tot, k: coalition(col).k, segments, src: col };
   });
   return { bands, columns: out };
 }
@@ -129,4 +131,93 @@ export function poolShareAt(columns: readonly GroupColumn[], height: number, poo
     }
   }
   return (n / col.tot) * 100;
+}
+
+// --- the hover ------------------------------------------------------------------------------------------------------
+
+/** What a segment's hover says: who it is, how much of the epoch, how that moved, and who is in it. */
+export interface SegmentInfo {
+  name: string;
+  kind: Segment["kind"];
+  notCollected: boolean;
+  n: number;
+  tot: number;
+  /** Percent of the epoch's blocks. */
+  share: number;
+  /** Change in percentage points from the epoch before, for the band as a whole (collected and not); null for the first. */
+  delta: number | null;
+  /** The pools whose blocks are in it, with their blocks, most first (for a provider: the pools its templates paid). */
+  pools: [string, number][];
+  /** The feeds it served templates to (providers only). */
+  feeds: string[];
+  /** For miner-built: the template creators, most blocks first. */
+  creators: [string, number][];
+  /** The epoch: its number, dates and the fewest providers above half. */
+  epoch: number | null;
+  dates: string;
+  k: number | null;
+}
+
+const byCount = (m: Map<string, number>): [string, number][] => [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+
+/** A band's share (percent) of a column, collected and not collected together. */
+function bandShare(c: ProviderColumn, band: string): number {
+  const n = c.segments.filter(s => s.band === band).reduce((a, s) => a + s.n, 0);
+  return c.tot > 0 ? (n / c.tot) * 100 : 0;
+}
+
+/** "2026-12-12 to 2026-12-16" in a column's title → "Dec 12 – Dec 16, 2026"; "" when the title has no dates. */
+export function shortDates(title: string): string {
+  const m = /(\d{4})-(\d{2})-(\d{2}) to (\d{4})-(\d{2})-(\d{2})$/.exec(title);
+  if (!m) return "";
+  const mon = (x: string) => ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(x) - 1];
+  const a = `${mon(m[2])} ${Number(m[3])}`, b = `${mon(m[5])} ${Number(m[6])}`;
+  return m[1] === m[4] ? `${a} – ${b}, ${m[4]}` : `${a}, ${m[1]} – ${b}, ${m[4]}`;
+}
+
+/** The hover of column i's segment j, from the API's groups: null if there is no such segment. */
+export function segmentInfo(chart: ProviderChart, i: number, j: number): SegmentInfo | null {
+  const c = chart.columns[i], seg = c?.segments[j];
+  if (!seg) return null;
+  const kept = new Set(chart.bands);
+  // the bands a producer group and a not-collected pool are drawn in (as columnCounts assigns them)
+  const bandOfPool = new Map<string, string>();
+  for (const g of c.src.groups) if (g.kind === "producer") for (const p of [...g.pools, ...g.payers]) if (!bandOfPool.has(p)) bandOfPool.set(p, baseName(g.name));
+  const shown = (b: string) => (kept.has(b) ? b : OTHERS);
+  const pools = new Map<string, number>();
+  const feeds = new Set<string>();
+  let creators: [string, number][] = [];
+  const add = (p: string, n: number) => { if (n > 0) pools.set(p, (pools.get(p) ?? 0) + n); };
+  for (const g of c.src.groups) {
+    if (g.kind === "producer" && !seg.notCollected && (seg.kind === "provider" || seg.kind === "others") && shown(baseName(g.name)) === seg.band) {
+      if (seg.kind === "others") add(g.name, g.n);
+      else {
+        g.pools.forEach((p, x) => add(p, g.pool_n?.[x] ?? (g.pools.length === 1 ? g.n : 0)));
+        g.feeds.forEach(f => feeds.add(f));
+      }
+    } else if (g.kind === "other" && g.name !== UNIDENTIFIED && seg.notCollected) {
+      for (const [p, n] of g.via) if (shown(bandOfPool.get(p) ?? p) === seg.band) add(p, n);
+    } else if (g.kind === "miner" && seg.kind === "miner") {
+      for (const [p, n] of g.via) add(p, n);
+      creators = g.creators;
+    }
+  }
+  const first = columnStart(c.label);
+  const prev = chart.columns[i - 1];
+  const share = c.tot > 0 ? (seg.n / c.tot) * 100 : 0;
+  return {
+    name: seg.kind === "miner" ? "Miner-built templates" : seg.kind === "unidentified" ? "Unidentified pool" : seg.kind === "others" ? "Other providers" : seg.band,
+    kind: seg.kind,
+    notCollected: seg.notCollected,
+    n: seg.n,
+    tot: c.tot,
+    share,
+    delta: prev ? bandShare(c, seg.band) - bandShare(prev, seg.band) : null,
+    pools: byCount(pools),
+    feeds: [...feeds].sort(),
+    creators,
+    epoch: first !== null ? Math.floor(first / 2016) : null,
+    dates: shortDates(c.title),
+    k: c.k,
+  };
 }

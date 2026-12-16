@@ -124,16 +124,7 @@
   font-size: 11px;
   color: var(--sw-dim);
 }
-.rollIn {
-  animation: rollIn 0.45s ease both;
-}
-@keyframes rollIn {
-  from { opacity: 0; transform: translateY(-8px); }
-  to { opacity: 1; transform: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .rollIn { animation: none; }
-}
+/* new rows appear without a roll-in: starting an animation on every template restyled Home ~60 times a second (#488) */
 
 /* --- main grid: providers over the table on the left, forks as tall as both on the right ---------------------------- */
 .main {

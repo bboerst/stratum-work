@@ -16,12 +16,6 @@ function ChangeFeed({ height, events }: { height: number | null; events: readonl
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
-  // rows already there when the page opened don't slide in
-  const [first, setFirst] = useState<Set<string> | null>(null);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (first === null && events.length) setFirst(new Set(events.map(e => e.key)));
-  }, [events, first]);
   return (
     <div className={s.slot} aria-label="Latest changes in the templates">
       <span className={s.slotHead}>
@@ -30,7 +24,7 @@ function ChangeFeed({ height, events }: { height: number | null; events: readonl
       </span>
       <div className={s.roll}>
         {events.slice(0, ROWS).map(e => (
-          <div key={e.key} className={`${s.rollRow} ${first && !first.has(e.key) ? s.rollIn : ""}`}
+          <div key={e.key} className={s.rollRow}
             title={`${e.feed}: ${e.labels.map(l => l.full).join("; ")} (compared with its previous template)`}>
             <span className={s.rollFeed}>{e.feed}</span>
             <span className={s.rollWhat}>{e.labels.map((l, i) => <React.Fragment key={l.short}>{i > 0 && ", "}<b>{l.short}</b></React.Fragment>)}</span>

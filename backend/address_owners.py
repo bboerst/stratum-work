@@ -122,7 +122,7 @@ def run_once(store: Any, now: datetime, get: Callable[..., Any] = _get, lookback
     rows, registry_failed = [], 0
     for addr in addrs:
         row = {"addr": addr, "asn": None, "as_name": None, "prefix": None, "provider": None, "region": None,
-               "service": None}
+               "service": None, "registry_ok": True, "ranges_ok": not failed}
         p = provider_of(addr, ranges)
         if p:
             row["provider"], row["region"], row["service"] = p
@@ -130,6 +130,7 @@ def run_once(store: Any, now: datetime, get: Callable[..., Any] = _get, lookback
             row.update(registry_of(addr, get))
         except Exception as e:
             registry_failed += 1
+            row["registry_ok"] = False
             logger.warning("address owners: registry lookup failed: %s", e)
         rows.append(row)
         if pause_s:

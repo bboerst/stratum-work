@@ -66,6 +66,30 @@ class PostgresStoreIntegrationTests(unittest.TestCase):
         return {"block_hash": hash_byte * 32, "height": h, "timestamp": 1_794_437_000, "coinbase_script_sig": "0393e20e",
                 "mining_pool": pool or {"id": 111, "name": "Foundry USA"}, "analysis": {"pool_identification": {"method": "address"}}}
 
+    def test_address_owners_keep_stored_fields_when_their_lookup_failed(self):
+        addr = "192.0.2.%d" % (self.h % 250 + 1)
+        full = {"addr": addr, "asn": 64500, "as_name": "EXAMPLE-NET", "prefix": "192.0.2.0/24", "provider": "AWS",
+                "region": "us-east-1", "service": "EC2"}
+        empty = dict(full, asn=None, as_name=None, prefix=None, provider=None, region=None, service=None)
+
+        def stored():
+            with self.psycopg.connect(self.admin) as c:
+                return c.execute("SELECT asn, as_name, prefix::text, provider, region, service FROM address_owners "
+                                 "WHERE addr = %s", (addr,)).fetchone()
+        try:
+            self.assertEqual(self.store.upsert_address_owners([full]), 1)
+            want = (64500, "EXAMPLE-NET", "192.0.2.0/24", "AWS", "us-east-1", "EC2")
+            self.assertEqual(stored(), want)
+            self.store.upsert_address_owners([dict(empty, registry_ok=False, ranges_ok=False)])  # both failed: kept
+            self.assertEqual(stored(), want)
+            self.store.upsert_address_owners([dict(empty, registry_ok=False, ranges_ok=True)])   # no provider range now
+            self.assertEqual(stored(), want[:3] + (None, None, None))
+            self.store.upsert_address_owners([empty])                                              # not announced now
+            self.assertEqual(stored(), (None,) * 6)
+        finally:
+            with self.psycopg.connect(self.admin) as c:
+                c.execute("DELETE FROM address_owners WHERE addr = %s", (addr,))
+
     def test_blocks(self):
         h = self.h
         self.store.save_block(self._block(h, "a1"), is_new_block=True)

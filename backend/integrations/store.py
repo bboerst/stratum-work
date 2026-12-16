@@ -472,18 +472,25 @@ class PostgresStore:
             (since,)).fetchall())]
 
     def upsert_address_owners(self, rows: List[Dict[str, Any]]) -> int:
-        """Insert or replace address_owners rows ({addr, asn, as_name, prefix, provider, region, service})."""
+        """Insert or replace address_owners rows ({addr, asn, as_name, prefix, provider, region, service, registry_ok,
+        ranges_ok}). A row whose registry lookup failed (registry_ok false) keeps the stored asn, as_name and prefix; one
+        looked up while a provider's ranges didn't load (ranges_ok false) keeps the stored provider, region and service."""
         if not rows:
             return 0
+        rows = [{"registry_ok": True, "ranges_ok": True, **r} for r in rows]
+
+        def keep(col, ok):
+            return f"{col} = CASE WHEN %({ok})s THEN EXCLUDED.{col} ELSE address_owners.{col} END"
 
         def write(c):
             with c.cursor() as cur:
                 cur.executemany(
                     "INSERT INTO address_owners (addr, asn, as_name, prefix, provider, region, service, looked_up_at) "
                     "VALUES (%(addr)s, %(asn)s, %(as_name)s, %(prefix)s, %(provider)s, %(region)s, %(service)s, now()) "
-                    "ON CONFLICT (addr) DO UPDATE SET asn = EXCLUDED.asn, as_name = EXCLUDED.as_name, "
-                    "prefix = EXCLUDED.prefix, provider = EXCLUDED.provider, region = EXCLUDED.region, "
-                    "service = EXCLUDED.service, looked_up_at = EXCLUDED.looked_up_at", rows)
+                    "ON CONFLICT (addr) DO UPDATE SET "
+                    + ", ".join([keep(col, "registry_ok") for col in ("asn", "as_name", "prefix")]
+                                + [keep(col, "ranges_ok") for col in ("provider", "region", "service")])
+                    + ", looked_up_at = EXCLUDED.looked_up_at", rows)
             return len(rows)
         return self._run(write)
 

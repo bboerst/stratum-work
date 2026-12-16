@@ -85,8 +85,10 @@ class AddressOwnerTests(unittest.TestCase):
                           by["192.0.2.5"]["asn"]), ("AWS", "us-east-1", "EC2", 64501))
         # in Oracle's range, but Oracle's list didn't load: no provider; not announced: no AS
         self.assertEqual((by["198.51.100.200"]["provider"], by["198.51.100.200"]["asn"]), (None, None))
+        # a provider's ranges failed: every row keeps its stored provider; the registry answered for all
+        self.assertEqual({(r["ranges_ok"], r["registry_ok"]) for r in store.rows}, {(False, True)})
 
-    def test_registry_failure_leaves_the_registry_fields_empty(self):
+    def test_registry_failure_marks_the_row_to_keep_stored_registry_fields(self):
         def get(url, params=None):
             if url == ao.RIPE_URL:
                 raise TimeoutError("slow")
@@ -95,6 +97,8 @@ class AddressOwnerTests(unittest.TestCase):
         out = ao.run_once(store, datetime(2026, 12, 16, tzinfo=timezone.utc), get=get, pause_s=0)
         self.assertEqual(out["registry_failed"], 1)
         self.assertEqual((store.rows[0]["provider"], store.rows[0]["asn"]), ("AWS", None))
+        # the store keeps this row's stored registry fields (and its provider: fake_get fails Oracle's list)
+        self.assertEqual((store.rows[0]["registry_ok"], store.rows[0]["ranges_ok"]), (False, False))
 
     def test_no_addresses_fetches_nothing(self):
         def get(url, params=None):

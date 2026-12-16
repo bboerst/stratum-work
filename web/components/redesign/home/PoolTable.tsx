@@ -58,8 +58,11 @@ const FeeCell = memo(function FeeCell({ fees }: { fees: number | null }) {
     const was = prev.current;
     prev.current = fees;
     const el = delta.current;
-    if (!el || was === null || fees === null || fees <= was) return;
-    el.textContent = `+${btc4(fees - was)}`;
+    if (!el || was === null || fees === null) return;
+    // the rise as shown: the difference of the two displayed values, so a rise below 0.00005 never shows "+0.0000"
+    const shown = Number(btc4(fees)) - Number(btc4(was));
+    if (shown <= 0) return;
+    el.textContent = `+${btc4(shown)}`;
     restart(el, s.showA, s.showB);
   }, [fees]);
   return (

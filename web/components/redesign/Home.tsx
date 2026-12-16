@@ -38,7 +38,7 @@ export default function RedesignHome() {
       <div className={s.main}>
         <div className={s.left} ref={left}>
           <ProvidersTile columns={columns} error={providers.missing ? "No template providers counted here" : providers.error} />
-          <PoolTable rows={rows} height={height} loading={loading} shares={shares} byFeed={byFeed} paused={paused} onPause={onPause} />
+          <PoolTable rows={rows} height={height} loading={loading} shares={shares} byFeed={byFeed} paused={paused} onPause={onPause} changes={changes} />
         </div>
         <ForksTile columns={columns} byFeed={byFeed} matchRef={left} />
       </div>

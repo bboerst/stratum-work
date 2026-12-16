@@ -55,6 +55,10 @@
   color: var(--sw-text);
   margin-right: 4px;
 }
+.decoded.compact {
+  min-height: 0;
+  line-height: 18px;
+}
 .dimText {
   color: var(--sw-dim);
 }
@@ -66,11 +70,17 @@
   font-size: var(--text-sw-label);
   color: var(--sw-muted);
 }
-.legend span {
+.lg {
   cursor: help;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-right: 14px;
+  font-size: var(--text-sw-label);
+  color: var(--sw-muted);
+}
+.legend .lg {
+  margin-right: 0;
 }
 .sw {
   display: inline-block;

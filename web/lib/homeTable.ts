@@ -76,3 +76,9 @@ export function sortPoolRows(rows: readonly PoolRow[], sort: PoolSort): PoolRow[
 
 /** Sats as BTC with 4 decimals ("0.0490"). */
 export const btc4 = (sats: number) => (sats / 1e8).toFixed(4);
+
+/** The "+" a fee rise shows, as the difference of the two displayed values (so never "+0.0000"); null if they didn't rise. */
+export function feeRiseText(wasSats: number, nowSats: number): string | null {
+  const steps = Math.round(Number(btc4(nowSats)) * 1e4) - Math.round(Number(btc4(wasSats)) * 1e4);
+  return steps > 0 ? `+${btc4(steps * 1e4)}` : null;
+}

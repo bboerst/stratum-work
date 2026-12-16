@@ -1,10 +1,10 @@
 /**
- * The redesign's Forks page (#462; components/redesign/ForksPage.tsx): what it draws, worked out from the Forks
- * summary's rows (lib/forkRaces.ts) and a height's runs (/api/forks/timeline, lib/forkLanes.ts). Pure and client-safe:
- * unit-tested in lib/__tests__/forksPage.test.ts. Nothing here infers anything new: the kinds are the summary's, the
- * parents' statuses the timeline's (docs/methodology.md, "Forks").
+ * The redesign's fork words and filter groups (the Forks page, components/redesign/ForksPage.tsx; the Block page's
+ * lanes, lib/blockFork.ts): the summary's episode, its kinds and groups, and a height's runs (/api/forks/timeline,
+ * lib/forkLanes.ts) with their parents' roles. Pure and client-safe: unit-tested in lib/__tests__/forksPage.test.ts.
+ * Nothing here infers anything new: the kinds are the summary's, the parents' statuses the timeline's
+ * (docs/methodology.md, "Forks").
  */
-import type { RaceRow } from './forkRaces';
 import type { LaneRun, LaneParent } from './forkLanes';
 import type { ParentKind } from './parentKind';
 
@@ -50,23 +50,8 @@ export const KIND_LABEL: Record<ForkKind, string> = {
   invalid_parent: 'Invalid parent', invalid_coinbase: 'Invalid coinbase', undetermined: 'Undetermined',
 };
 
-export function groupOf(row: Pick<RaceRow, 'kind'>): ForkGroup {
+export function groupOf(row: { kind: string }): ForkGroup {
   return row.kind === 'invalid_parent' || row.kind === 'invalid_coinbase' ? 'invalid' : row.kind as ForkGroup;
-}
-
-/** Recorded (a stale block we hold) or inferred (every other kind of parent); an invalid coinbase is a recorded finding. */
-export function isRecorded(kind: string): boolean {
-  return kind === 'stale' || kind === 'invalid_coinbase';
-}
-
-/** Whether a row has an invalid-coinbase finding (an episode of its own, or a badge on a race). */
-export function hasInvalidCoinbase(row: RaceRow<ForkEpisode>): boolean {
-  return row.episodes.some(e => e.kind === 'invalid_coinbase' || e.invalid_coinbase !== null);
-}
-
-/** The pools whose work is in a row, each once, in the order of their first appearance. */
-export function rowPools(row: RaceRow<ForkEpisode>): string[] {
-  return [...new Set(row.episodes.flatMap(e => e.pools.map(p => p.pool)))];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -119,43 +104,6 @@ export function laneRuns(lane: { runs: readonly LaneRun[]; end: number }, parent
   }));
 }
 
-/** Whether a lane did any work on a parent other than the active chain's block or the block before. */
-export function onFork(runs: readonly Run[]): boolean {
-  return runs.some(r => r.role !== 'canonical' && r.role !== 'previous');
-}
-
-/** The run a time falls in (hover readout), or null past the lane's end. */
-export function runAt(runs: readonly Run[], ms: number): Run | null {
-  for (let i = runs.length - 1; i >= 0; i--) if (ms >= runs[i].from) return ms <= runs[i].to ? runs[i] : null;
-  return null;
-}
-
-/**
- * Who mined the blocks at the parent's height (h - 1): the active chain's block and any stale ones, from the blocks
- * we know there (/api/forks/timeline's `blocks`); a stale block's miner falls back to the summary's record. The miner
- * is the pool its coinbase identifies (inferred from the coinbase, as everywhere on the site); null when unidentified.
- */
-export interface HeightMiners { active: { miner: string | null; hash: string } | null; stale: { miner: string | null; hash: string }[] }
-
-export function heightMiners(
-  blocks: readonly { hash: string; height: number; best: boolean; miner?: string | null }[] | null,
-  row: Pick<RaceRow<ForkEpisode>, 'heights' | 'episodes'>,
-): HeightMiners {
-  const ph = row.heights[0] - 1;
-  const at = (blocks ?? []).filter(b => b.height === ph);
-  const best = at.find(b => b.best);
-  const stale = new Map<string, { miner: string | null; hash: string }>();
-  for (const b of at) if (!b.best) stale.set(b.hash, { miner: b.miner ?? null, hash: b.hash });
-  for (const e of row.episodes) {
-    const sb = e.facts.stale_block;
-    if (e.kind !== 'stale' || !sb || sb.height !== ph) continue;
-    const known = stale.get(e.parent);
-    if (!known) stale.set(e.parent, { miner: sb.miner, hash: e.parent });
-    else if (!known.miner) known.miner = sb.miner;
-  }
-  return { active: best ? { miner: best.miner ?? null, hash: best.hash } : null, stale: [...stale.values()] };
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // Words
 
@@ -167,90 +115,4 @@ export function fmtDuration(ms: number | null): string {
   if (s < 90) return `${Math.round(s)} s`;
   if (s < 5400) return `${Math.round(s / 60)} min`;
   return `${(s / 3600).toFixed(1)} h`;
-}
-
-const btc = (sats: number) => `${(sats / 1e8).toFixed(8)} BTC`;
-
-/**
- * Why an episode has its kind, as one sentence from the summary's facts (the checks that decided it, not every check).
- * Inferred kinds say so.
- */
-export function evidence(e: ForkEpisode): string {
-  const f = e.facts, ph = e.height - 1;
-  const tip = f.tip_at_first;
-  switch (e.kind) {
-    case 'stale': {
-      const sb = f.stale_block;
-      return `Built on a stale block we recorded at ${fmt(sb?.height ?? ph)}${sb?.miner ? `, mined by ${sb.miner}` : ''}.`;
-    }
-    case 'bitcoin_block':
-      return `Built on a block at ${fmt(ph)} that neither our node nor the stale-block records hold; its hash meets Bitcoin's difficulty (bits ${f.pow_bits}), so it is inferred to be a real block we never saw.`;
-    case 'never_appeared':
-      return `Built on a block at ${fmt(ph)} that no node we know of accepted: its hash meets Bitcoin's difficulty, but every template on it was empty and pools went back to the block before. Inferred.`;
-    case 'other_chain': {
-      const away = tip === null ? '' : ` Its height, ${fmt(ph)}, is ${fmt(Math.abs(ph - tip))} blocks ${ph < tip ? 'below' : 'above'} our tip then.`;
-      return `Another chain's block: the templates' difficulty bits ${f.nbits[0] ?? '?'} aren't Bitcoin's (${f.bitcoin_bits ?? 'unknown'}) at that height. Inferred.${away}`;
-    }
-    case 'invalid_parent':
-      return `The parent's hash misses the target of its own bits (${f.pow_bits}): it can't be a valid block, so no work on it could ever be.`;
-    case 'invalid_coinbase':
-      return `Built on the active chain's block ${fmt(ph)}, with a coinbase that pays more than the block can: ${invalidPays(e)}.`;
-    case 'undetermined':
-      return `The parent is in neither our node's chain nor the stale-block records, and the facts don't decide what it is.`;
-  }
-}
-
-/** Where a stale block's header came from (stale_blocks.header_source): our node, or a public dataset (with its link). */
-export function headerSource(source: string | null | undefined): { text: string; href?: string } | null {
-  if (!source) return null;
-  if (source === 'node') return { text: 'our node' };
-  if (source === 'bitcoin-data/stale-blocks') return { text: source, href: 'https://github.com/bitcoin-data/stale-blocks' };
-  return { text: source };
-}
-
-/** Who paid what in an invalid-coinbase finding. */
-export function invalidPays(e: Pick<ForkEpisode, 'invalid_coinbase'>): string {
-  return (e.invalid_coinbase?.pools ?? [])
-    .map(p => `${p.pool} ${btc(p.total_sats)}${p.subsidy_sats != null ? ` against a subsidy of ${btc(p.subsidy_sats)}` : ''}`)
-    .join('; ');
-}
-
-/**
- * The sides of a fork at one height: each parent other than the block before, with the pools whose work was on it at
- * any time (a pool that switched counts on both sides) and how many template providers those pools are, by the epoch's
- * grouping (pools with identical transaction sets; modelled). A pool in no group has an unknown provider and isn't
- * counted as one.
- */
-export interface Side {
-  parent: number;
-  role: ParentRole;
-  hash: string;
-  pools: string[];
-  providers: string[][];   // the groups among its pools (each the side's pools in that group)
-  unknown: string[];       // its pools with no provider
-}
-
-export function sides(
-  lanes: { pool: string; runs: readonly Run[] }[],
-  parents: readonly Pick<LaneParent, 'hash' | 'status' | 'kind'>[],
-  groups: readonly (readonly string[])[] | null,
-): Side[] {
-  const groupOf = new Map<string, number>();
-  (groups ?? []).forEach((g, i) => g.forEach(p => groupOf.set(p, i)));
-  const order: ParentRole[] = ['canonical', 'stale', 'bitcoin_block', 'never_appeared', 'invalid_parent', 'other_chain', 'undetermined'];
-  const out: Side[] = [];
-  parents.forEach((p, i) => {
-    const role = roleOf(p);
-    if (role === 'previous') return;
-    const pools = lanes.filter(l => l.runs.some(r => r.parent === i)).map(l => l.pool);
-    if (pools.length === 0) return;
-    const by = new Map<number, string[]>();
-    const unknown: string[] = [];
-    for (const pool of pools) {
-      const g = groupOf.get(pool);
-      if (g === undefined) unknown.push(pool); else by.set(g, [...(by.get(g) ?? []), pool]);
-    }
-    out.push({ parent: i, role, hash: p.hash, pools, providers: [...by.values()].sort((a, b) => b.length - a.length), unknown });
-  });
-  return out.sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role));
 }

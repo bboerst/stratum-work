@@ -20,6 +20,7 @@ details are in the other files in [`docs/`](./).
 - [Several connections per pool](#several-connections-per-pool)
 - [What changed between templates](#what-changed-between-templates)
 - [Who a template pays](#who-a-template-pays)
+- [The redesigned Home](#the-redesigned-home)
 - [Blocks](#blocks)
 - [Forks](#forks)
 - [Template providers](#template-providers)
@@ -312,80 +313,64 @@ address and value.
 The server rebuilds the list at most every 10 minutes; the browser fetches it once per page load (`/api/pool-addresses`) and labels outputs from it in memory
 (`web/lib/poolAddresses.ts`).
 
-## The live templates table (redesigned Home)
+## The redesigned Home
 
-With the redesign on, Home shows one row per pool: its latest template. What its columns derive, and from what:
+With the redesign on, Home shows, top to bottom: the chain of recent blocks with the [latest
+changes](#latest-changes) in front of it; the [Template providers tile](#template-providers-on-home) above the [live
+templates table](#the-live-templates-table); and beside both the [Forks tile](#forks-on-home). Nothing on it is
+measured anew: each part reads what the sections named here describe.
 
-### Transactions in a template
+### Latest changes
 
-A template doesn't say how many transactions it holds. Its merkle branches bound the count: with *b* branches the
-merkle tree has more than 2^(b−1) and at most 2^b leaves, so the template holds 2^(b−1)+1 to 2^b transactions, the
-coinbase included (**observed** bound, exact count unknown). The table shows the upper bound, "≤ 4,096 tx" for 12
-branches; hover for the range. No branches means an empty template: the coinbase alone.
+In front of the newest block, one line per template that changed something visible, newest on top: the feed, what
+changed compared with the same feed's previous template, and how long ago we received it. The comparison is the one
+in [What changed between templates](#what-changed-between-templates) (**observed** bytes, compared at read time in the
+browser, from the templates the page has received):
 
-### Transaction set colour
+- **Only compared templates.** A feed's first template, one after a gap in what the page received, one received on
+  another of our connections, or one out of order isn't compared, and adds no line.
+- **Noise left out.** The per-job changes the timing chart doesn't draw either (nTime, the reward, scriptSig nonces and
+  clocks, the coinbase text, the witness commitment, OCB1) and a new session on our own connection (extranonce1: our
+  connection, not the pool's work). A template whose only changes are those adds no line.
+- **Short labels**: `tx` for the merkle branches (the transaction set), `parent` and `height` for a new block,
+  `clean`, `version`, `auxpow`, and each merge-mined chain by a short name (`rsk`, `sys`, `coredao`, `hathor`,
+  `exsat`, `stacks`, …); the full names are in the hover. Only the feeds the viewer selected are listed.
 
-A transaction set is a template's exact merkle branches, as [above](#template-providers): the same branches, the same
-transactions in the same order. A colour marks a set that two or more feeds' latest templates for the current height
-carry right now (**observed**, exact match; a pool's other connections count for that pool): rows in one colour carry
-exactly the same set, and two different colours are always two different sets. The colours come from a fixed palette
-of six, chosen so that every pair stays apart in both themes (under common colour blindness some pairs come closer, so
-the hover and the highlight of the rows sharing a set are the second cue); a set keeps its colour while it stays
-shared, and a colour freed by a set that is gone is reused last. A set only one feed carries gets a neutral mark, as
-does a shared set past the six (the hover says which). Colours carry no meaning across heights or visits, and none on
-their own: the hover lists the feeds carrying the set. A row still on the previous height, or with an empty template,
-has no set to compare.
+### Template providers on Home
 
-That feeds received the same set **right now** says nothing on its own about a shared template provider: the
-[provider](#template-providers) rule needs most of a feed's sets over a difficulty epoch.
+One stacked bar per difficulty epoch since the data starts, oldest left, from the [Template
+providers](#template-providers) columns (the current epoch counts its blocks so far):
 
-### Share of blocks
-
-A row is a feed; blocks are credited to pools ([Blocks](#blocks)). The share joins them by what the feed's templates
-pay: the pool its templates paid in the most transaction sets over the last 2,016 blocks of our active chain (the
-backend's per-height counts, each template's pool identified like a block's: its output addresses, else its coinbase
-tags, as in [Blocks](#blocks)), and that pool's blocks in the same 2,016 (**inferred**: both rest on that
-identification). A proxy pool's row, or a
-second feed of one pool, shows the paid pool's share with its name beside it, so shares of different rows can be the
-same blocks and don't add up to 100%. A feed whose templates pay no identified pool, or with no counted sets yet, shows
-"–". The column's hover and the detail panel give the coverage: blocks of pools none of our feeds pay, and of
-unidentified pools. Read once per 5 minutes on the server (`/api/feed-shares`); excluded pools' feeds are left out of
-the answer but still count as collecting the pool they pay.
-
-### Parent and received
-
-The parent ring is white for the block most feeds at the current height build on, grey for a row still on the previous
-height, amber for a different block at the same height than most feeds build on (observed; what that block is, the
-[Forks](#forks) page judges).
-**Received** is the row's receive time relative to the first template we received for its height from the pools the
-viewer selected (latency adjusted when that setting is on; the clock time is on hover).
-
-### Same transactions, right now
-
-The card under the table groups the same rows by transaction set (**observed**, exact match, as in [Transaction set
-colour](#transaction-set-colour)): one line per set that two or more feeds' latest templates for the current height
-carry, most feeds first, in the table's colour; then the sets only one feed carries, the feeds whose latest template is
-empty, and the feeds with no template for the height yet. A pool's other connections add the sets they carry; a pool
-counts once per set. The counts above the list (feeds on the height, distinct sets, the most feeds on one set) are of
-the feeds shown, so the Feeds filter applies, and the card freezes with the table's Pause. As in the table, feeds
-carrying the same set right now is not on its own a shared template provider.
+- **One band per provider name.** A provider whose templates several pools pay ("X +2") and a provider named X are
+  one band, X.
+- **Blocks whose template we didn't collect** (pools none of our feeds pay, "not on our feeds") are drawn **hatched**
+  in the band of the provider whose pools or paying pools include the pool each block paid, in that epoch, else in a
+  band of that pool's own name (**inferred**: credited to the pool the block paid, not to a measured provider).
+  Unidentified blocks are one neutral band, miner-built blocks one band at the top.
+- **Fixed bands.** Every band with more than 1% of all blocks shown keeps its own band and colour, in one order for
+  every column (most blocks over the whole history first, at the bottom); the rest is one "others" band. A pool's
+  colour is fixed by its name (never orange or red, which mark the winning block and invalid work in the Forks tile)
+  and the live table's share bars use the same colours.
+- **Half.** A dashed line at 50%; above a column, where it changes, the fewest providers above half ([Who would have
+  to cooperate](#who-would-have-to-cooperate)). Heights on the axis, dates only in the hovers.
 
 ### Who would have to cooperate
 
-The card beside it counts, per difficulty epoch, the fewest units that together built **more than half** of the
-epoch's blocks (1,008 of 2,016 is not enough; the current epoch counts its blocks so far and is drawn as provisional).
-It reads the [Template providers](#template-providers) columns, so it agrees with that page:
+The count written above the Template providers columns (on Home and on the Template providers page): per difficulty
+epoch, the fewest units that together built **more than half** of the epoch's blocks (1,008 of 2,016 is not enough;
+the current epoch counts its blocks so far). It reads the [Template providers](#template-providers) columns, so it
+agrees with that page:
 
 - **Units.** Each template provider. Miner-built blocks one unit per template creator. Blocks "not on our feeds" one
   unit per pool (we didn't collect its templates, so its provider is unknown), and every unidentified block a unit of
   its own.
 - **The count** (**inferred**): providers credited by the [Template providers rule](#template-providers) ("Which blocks
-  count for a provider": by the pool the block pays), largest first. The headline is the last full epoch; one stacked
-  column per epoch shows the last 12 and the current one, with the count above each.
-- **The range** (**modelled**). The blocks we can't place (pools none of our feeds pay, unidentified pools) are moved
-  to the least concentrated place they could belong (each its own unit) and to the most concentrated (all with the
-  largest unit, or all one hidden unit). When that changes the count the card shows the range, "2–3"; otherwise one
-  number. In a pre-registered check over epochs 472–483 these blocks never moved the count at one half.
+  count for a provider": by the pool the block pays), largest first.
+- **The range** (**modelled**, on the Template providers page). The blocks we can't place (pools none of our feeds
+  pay, unidentified pools) are moved to the least concentrated place they could belong (each its own unit) and to the
+  most concentrated (all with the largest unit, or all one hidden unit). When that changes the count the page shows
+  the range, "2–3"; otherwise one number. In a pre-registered check over epochs 472–483 these blocks never moved the
+  count at one half.
 - **What the range does not cover.** A block counts for a provider by the pool it pays, not by its own transaction
   set. The same check (epochs 478–483) found 39–43% of blocks proven by a matching set on the credited provider's
   feeds, and moving the unproven ones could give anything from 1 to over 100, so the count rests on that crediting rule ([A block's template
@@ -393,37 +378,159 @@ It reads the [Template providers](#template-providers) columns, so it agrees wit
   counted apart: whether some are one decision-maker is being tested. A provider is never an operator: it is feeds
   receiving identical transaction sets.
 
+### Forks on Home
+
+The newest fork episodes of Bitcoin's chain ([Forks](#forks): stale, invalid parent, never appeared, unknown block,
+invalid coinbase; another chain's episodes are left out), newest first, as many as fit beside the table. Each row is
+one height *h* (the templates' height) with the two blocks competing at *h* − 1, drawn from the height's runs
+(`/api/forks/timeline`); the Forks page draws every episode the same way:
+
+- **The two blocks.** The winner is our active chain's block at *h* − 1 (Bitcoin orange). The other is the episode's
+  parent: a stale block (its pool), an invalid parent (red), a parent that never appeared or a block we never got
+  (dim), with its full hash when we hold no block record of it. An invalid coinbase on our own chain has no other
+  block; its invalid work is drawn red on the winner's side.
+- **Thickness is share of blocks** (**modelled**: share of blocks stands in for hashrate). Each feed weighs the share
+  of blocks of the pool its templates pay (the pool from [Share of blocks](#share-of-blocks)) in the fork's difficulty
+  epoch (that pool's blocks in the epoch's [Template providers](#template-providers) column, the blocks of every
+  provider it is in, plus its blocks whose template we didn't collect; the last 2,016 blocks where the column can't
+  say), split evenly over that pool's feeds in the episode, so a pool with three feeds counts once. A feed paying no
+  identified pool weighs nothing. 100% would be half the row's height: the winner's band grows up from the centre
+  line, the other's down.
+- **When.** A feed counts on a block from its first template on it until it switches or its lane ends (its first
+  template for the next height). Empty templates are hatched in the band's colour, runs marked invalid ([Forks](#forks))
+  red. Runs on any other parent (the block before, a third block) aren't drawn. Time is on a log scale shared by
+  every row, from the episode's first template to the next block.
+- **Marks.** Each competing block we hold a record of has a short line on its half where it arrived, and the next
+  block (*h*) a full-height line with its height and pool: our node's arrival where recorded, else our feeds' first
+  template on it (the hover says which; the Forks page's rule). On the right, the share of blocks building on each
+  block just before the first feed moved on to the next height. A row's height (*h* − 1) links to height *h*'s Block
+  page, where the templates on more than one parent are drawn.
+
+### The live templates table
+
+One row per **pool paid**: the feeds whose templates pay the same pool (the pool from [Share of
+blocks](#share-of-blocks)) are one row, each feed a chip; a feed paying no identified pool is a row of its own. The
+pool's coinbase text tags (as the pools write them, from the byte map) follow its name. Sorted by share of blocks, or
+by the newest template (the viewer's choice, kept in the browser). Pause freezes the rows; the stream keeps buffering.
+
+### Transactions in a template
+
+A template doesn't say how many transactions it holds. Its merkle branches bound the count: with *b* branches the
+merkle tree has more than 2^(b−1) and at most 2^b leaves, so the template holds 2^(b−1)+1 to 2^b transactions, the
+coinbase included (**observed** bound, exact count unknown). A template's details on the Block page (a row of its
+list, opened) show the upper bound, "≤ 4,096 tx" for 12 branches; hover for the range. No branches means an empty template: the coinbase alone.
+
+### Transaction set colour
+
+A transaction set is a template's exact merkle branches, as [above](#template-providers): the same branches, the same
+transactions in the same order. A colour marks a set that two or more feeds' latest templates for the current height
+carry right now (**observed**, exact match; a pool's other connections count for that pool): chips in one colour carry
+exactly the same set, and two different colours are always two different sets. The colours come from a fixed palette
+of six, chosen so that every pair stays apart in both themes (under common colour blindness some pairs come closer, so
+the hover is the second cue); a set keeps its colour while it stays shared, and a colour freed by a set that is gone
+is reused last. A set only one feed carries gets a neutral mark, as does a shared set past the six. Colours carry no
+meaning across heights or visits. A feed still on the previous height, or with an empty template, has no set to
+compare.
+
+That feeds received the same set **right now** says nothing on its own about a shared template provider: the
+[provider](#template-providers) rule needs most of a feed's sets over a difficulty epoch.
+
+### Share of blocks
+
+A feed's templates and blocks are joined by what the feed's templates pay: the pool its templates paid in the most
+transaction sets over the last 2,016 blocks of our active chain (the backend's per-height counts, each template's pool
+identified like a block's: its output addresses, else its coinbase tags, as in [Blocks](#blocks)), and that pool's
+blocks in the same 2,016 (**inferred**: both rest on that identification). On Home a row is that pool, so a proxy
+pool's feeds sit in the row of the pool they pay; on the Block page it weighs each feed in the timeline's band. A feed whose templates pay no identified pool, or with no counted sets yet, shows "–". The
+column's hover gives the coverage: blocks of pools none of our feeds pay, and of unidentified pools. Read once per 5
+minutes on the server (`/api/feed-shares`); excluded pools' feeds are left out of the answer but still count as
+collecting the pool they pay.
+
+### Fees in a template
+
+A row's fees are what its template's coinbase pays minus the block subsidy at the template's height (**observed**
+outputs, the subsidy by the halving schedule): the fees the template would collect, the highest of the row's feeds,
+in BTC with four decimals. When they rise, the rise shows beside them for a moment.
+
+### Reported hashrate on Home
+
+Off by default; the table's options turn it on (kept in the browser). Per row, the hashrate its feeds' pools
+**report** about themselves ([Reported hashrate](#reported-hashrate): a claim, not measured here) over the last 7 days
+in 3-hour averages, as a small line and today's EH/s, summed over the row's feeds that have a report (the hover names
+the ones without). Feeds are matched to the statistics site's pools by the pool's website as the site lists it, in a
+checked-in map (`web/lib/reportedHashrate.ts`); a feed not in it has no report. It is its own column and never mixed
+into shares (`/api/reported-hashrate`, read once an hour on the server).
+
 ## The Block page (redesigned)
 
 With the redesign on, `/height/H` shows one block height. Its numbers are the [height digest](#height-digest)'s,
-counted over every connection of each feed from the templates received inside the height's window; nothing new is
-measured.
+counted over every connection of each feed from the templates received inside the height's window, and the height's
+stored templates; nothing new is measured. Top to bottom: the chain around H (the selected block outlined), the block's
+heading, the timeline beside the block's facts and the template that became it, findings, the block's coinbase, and every
+template.
 
-- **Time to first template:** per feed, its first template for H and its first template with transactions, both
-  after the earliest *reliable* feed's first template (**observed** receive times, not latency adjusted: the zero is
-  our own collectors' receive time, not the block's arrival at our node). A feed is reliable when we also hold a
-  template from it at H − 1, so our collector was connected before H began; any other feed's first template is only
-  an upper bound, so it is listed apart and not placed. The axis is logarithmic from 10 ms: two of our machines'
-  clocks can differ by about that much ([Clocks](#clocks)), so anything closer to the earliest feed is drawn at the
-  left edge. The tick is the feed's median over the 20 heights before; hovering or tapping a row reads its times out
-  exactly.
-- **Empty templates first** (under the time to first template): for the reliable feeds whose first template for H was empty (the coinbase alone), how
-  long until their first with transactions; feeds that sent only empty templates are named. This is what we received,
-  nothing more: why a pool sends empty work first (for example, mining on a new block before it has validated it) is
-  not established by our data.
-- **Findings:** only what was found: the block's stored findings, templates on more than one parent, and the
-  digest's departures from the 20 heights before (**modelled** thresholds, as in the [height digest](#height-digest)).
-  An ordinary block gets one line saying so. Under it, coverage: how many feeds sent templates, how many are reliable,
-  and which usual feeds sent none (a gap in our collection looks the same).
+- **Templates over H (the timeline):** from the earliest *reliable* feed's first template for H (the zero) to the
+  block reaching our node, on a log time axis (the [Forks tile](#forks-on-home)'s). One row per reliable feed, by first
+  template: a hollow dot at its first template when that was empty (the coinbase alone), a soft grey bar while it sent
+  only empty templates, a solid dot at its first template with transactions, then a faint line to the block. An orange
+  diamond marks where a feed first received the block's transaction set (**verified**, as below). The time at the right
+  of a row is its first template after the zero. All **observed** receive times, not latency adjusted; the zero and the
+  feeds' marks are our collectors' clocks, the block line our node's ([Clocks](#clocks): differences of tens of ms
+  between them aren't meaningful). A feed is reliable when we also hold a template from it at H − 1, so our collector
+  was connected before H began; any other feed's first template is only an upper bound, so it is named under the
+  timeline and not placed, as are feeds only VPN connections received templates from (no comparable time) and usual
+  feeds that sent nothing (a gap in our collection looks the same). Why a pool sends empty work first is not
+  established by our data.
+- **The band over the timeline:** at each moment, the share of blocks of the feeds building with transactions (solid
+  Bitcoin orange) and of those still on empty templates (dim orange). Each feed weighs the share of blocks of the pool
+  its templates pay in H's difficulty epoch, split evenly over that pool's feeds on the timeline, by the
+  [Forks tile](#forks-on-home)'s rule (**modelled**: share of blocks stands in for hashrate). A feed counts from its
+  first template; a feed that built only on another parent than the active chain's block at H − 1 is left out (one on
+  both is counted from its first template: the digest can't split its time between them).
+- **Block:** the block's pool (**inferred** from its coinbase, and by what: an output address or a tag), transactions,
+  size, weight, time after H − 1 (between the two blocks reaching our node), its place in the difficulty epoch and its
+  hash.
 - **The template that became the block:** the feeds whose stored templates carried exactly its transaction set
-  (**verified**, as in [Blocks](#blocks)), each with how long before the block reached our node it first received the
-  set (two machines' clocks), and its template provider as in [A block's template provider](#a-blocks-template-provider).
-- **The template list:** the height's templates as the live table shows them ([above](#the-live-templates-table-redesigned-home)),
-  without the share of blocks (that is today's, not the block's). *First per pool* is each pool's earliest template,
-  *Last per pool* its latest received before the block reached our node (every template when that time is unknown),
-  *All* every template. Transaction set colours mark sets two or more
-  feeds carry among the templates listed. **Received** is relative to the earliest template for H from the pools the
-  viewer selected (latency adjusted when that setting is on).
+  (**verified**, as in [Blocks](#blocks)); the large figure is how long before the block reached our node the first of
+  them received the set (as received, like the timeline), with each feed's connections and how the block's coinbase
+  fits its template, and the block's template provider as in [A block's template
+  provider](#a-blocks-template-provider). Without a match: why (not checked yet, an empty block, no stored template)
+  and the closest sets.
+- **Findings** (shown only when there is one): the block's stored findings, templates on more than one parent, and the
+  digest's departures from the 20 heights before (**modelled** thresholds, as in the [height digest](#height-digest)),
+  each in one line.
+- **Coinbase:** the block's own coinbase transaction, decoded from its bytes as stored (`/api/block-coinbase`; the
+  stored copy is witness-stripped, and a mined block's coinbase is public, so nothing is masked). Its txid (hashed from
+  the bytes and checked against the stored one), version, locktime, the input (null prevout, sequence) and its
+  scriptSig as a byte map with the template detail's parser: the BIP34 height, the pool's text, a pushed time, an
+  AuxPoW merge-mining commitment (`fabe6d6d`: root, tree size, nonce, and the slot each known chain would take if it
+  is in the tree: the coinbase alone can't say which chains are), other pushes as hex. Where the extranonce sits isn't
+  in the bytes: it is **observed** when a stored template's coinbase1 and coinbase2 frame the coinbase byte for byte,
+  **inferred** from the lengths of a matched template whose coinbase has the same layout, else not shown. With a
+  witness commitment output, BIP141 requires exactly one 32-byte witness item, so the wtxid (all zeros for any
+  coinbase), the marker and flag and the full size, vsize and weight follow from it; the 32 bytes themselves aren't
+  stored. Every output: value, script type, address, the pool it pays ([Who a template pays](#who-a-template-pays)),
+  and OP_RETURN data decoded per protocol (witness commitment, RSK, CoreDAO, exSat, Syscoin, Hathor, Stacks, Omni,
+  Runestone, OCB1; anything else as hex with its leading text). Then the total, the subsidy at H, and their
+  difference: the fees **the coinbase claims** (it may claim less than the block's fees, never more). The raw bytes are
+  collapsed, with a copy button.
+- **Templates on more than one parent** (only at such a height), linked to the height on [Forks](#forks): one row per
+  feed that worked at H, from the height's runs (`/api/forks/timeline`, as on the Forks page), on the timeline's axis
+  (its zero and end; a run before the zero starts at it). Each run is coloured by the parent it built on: the active
+  chain's block at H − 1 Bitcoin orange, a stale block grey, an invalid parent or invalid work red, another unknown
+  parent dim, the block before (going back) dimmer. A run of empty templates is the same colour, soft; one with
+  transactions solid. Lines mark where the competing blocks at H − 1 and the block at H reached our node, else our
+  feeds' first template on them (labelled "first built on"; the Forks page's rule). All feeds are shown.
+- **Templates for H (the raw list):** every stored template for H, one row each, oldest first as received: no grouping
+  and no rollups. Per row its receive time (UTC, ms), the feed, the connections that
+  received an exact copy (with every connection read), prev_hash (display order), version, nbits, ntime (hex as sent,
+  decoded on hover), clean_jobs, the coinbase's outputs added up (all of them, not minus the subsidy), its text tags,
+  the number of merkle branches and the transaction set: a colour when two or more feeds sent the identical non-empty
+  set at H ([Transaction set colour](#transaction-set-colour), over the height's templates), else an empty box, with
+  its first merkle branch. A ◆ marks the templates carrying exactly the block's transaction set. The options pick every
+  template, each feed's first, or each feed's last received before the block reached our node, and every connection's
+  templates; the Feeds filter applies. No share of blocks (that is today's, not the block's) and no transaction-count
+  estimate.
 
 ## Pools excluded from the live site
 
@@ -704,28 +811,16 @@ next height's, while a race at the tip is still open). Forks fails closed in one
 left out of another chain's work, whose heights aren't Bitcoin's. The tip used is the one the summary was read at (at
 most five minutes old): never ahead of ours, so it can only leave out more.
 
-**The Forks page (redesigned).** With the redesign on, `/forks` lists every episode we hold (all history; another
-chain's episodes hidden until chosen), newest first, from the same summary and runs; nothing new is measured or
-inferred. An invalid parent and an invalid coinbase on our own chain share one filter, "Invalid". Each row, and the
-selected episode's details, name who mined the blocks at the parent's height: the active chain's block ("won" in a
-race) and the stale one, as identified from their coinbases (unidentified when no pool matches). The details read the
-height's runs:
-
-- **Who built on each parent:** at the fork's first height, each parent other than the block before (the active
-  chain's block, a stale one, or the unknown parent), its miner when it is a block, and the pools whose work was on it
-  at any time (a pool that switched counts on both), counted as pools and as [template providers](#template-providers)
-  of the epoch our tip was in when the episode began (modelled, as in "Providers per episode" below; a pool with no
-  provider is counted apart as unknown). The active chain's block also names the template provider whose template it
-  was built from, by its own transaction set, as on the Block page ([block credit](#template-providers)); a stale
-  block's transactions aren't stored, so its template isn't checked.
-
-- **Templates over time:** each pool's runs on a logarithmic axis of time after the height's first template (from
-  10 ms, gridlines at 1, 2 and 5 of each step), coloured by parent; an empty run is drawn as an outline, invalid work
-  red. Lines mark where each block at height − 1 and at the height reached our node, with its miner (dashed: where it
-  was first built on, as above). Hovering or tapping a row reads the run out exactly. By default only the pools that
-  worked on a parent other than the active chain's block or the block before; "all pools" adds the rest.
-- **Why it has its kind:** one sentence from the facts that decided it (the recorded stale block and its miner, the
-  parent's proof of work, the templates' difficulty bits against Bitcoin's), saying when the kind is inferred.
+**The Forks page (redesigned).** With the redesign on, `/forks` lists every fork episode of Bitcoin's chain we hold
+(all history), newest first, one row per height, each drawn exactly as on Home ([Forks on Home](#forks-on-home): the
+two competing blocks, the share of blocks building on each over time, the next block), on one time axis shared by
+the rows; nothing new is measured or inferred. Rows are shown twenty at a time, and a row's runs are read when it is
+shown. The filters are the episode kinds (race, unrecorded block, never appeared, invalid, undetermined; an invalid
+parent and an invalid coinbase on our own chain share "Invalid"): a height is listed when any of its episodes is of a
+chosen kind, and its row draws all of them. Another chain's episodes have no blocks of ours to compete with, so they
+are off by default and, when chosen, listed one line each (height on that chain, pools, how long, the parent hash).
+A short link to an episode (`/forks/<height>`, `/forks/<height>/<kind>`) opens the page at its row, marked; the
+height's Block page has the templates on more than one parent and the findings.
 
 ## Template providers
 
@@ -818,11 +913,13 @@ its blocks, the feeds it serves and the pools its templates pay. A provider's na
 block in the epoch isn't listed. A template creator whose name is a Bitcoin address is counted but not named: the
 page and the image show no payout address or script.
 
-With the redesign on (`ENABLE_REDESIGN`), the page shows the same columns and rows with two changes. Marks are solid:
-a provider whose templates pay more than one pool is not hatched (the pools it pays are listed in its row), and the
-blocks we can't place are one neutral band. Above each column is the number of template providers needed for 50% of
-that epoch's blocks, with its range, as on Home ([Who would have to cooperate](#who-would-have-to-cooperate)). There is
-no range to choose: all counted history is one read.
+With the redesign on (`ENABLE_REDESIGN`), the page draws the chart of [Template providers on
+Home](#template-providers-on-home), larger: the same bands, colours and hatching, the 50% line and the fewest providers
+above half where it changes. There is no range to choose: all counted history is one read. Clicking a column (or ‹ ›,
+or the arrow keys) selects its epoch; below the chart its rows are listed in the chart's colours, with the number of
+template providers needed for 50% of that epoch's blocks and its range ([Who would have to
+cooperate](#who-would-have-to-cooperate)). "Not on our feeds" stays one row there, listing the pools it paid; the chart
+draws those blocks hatched in the band of the provider whose templates pay each pool.
 
 **What it does not claim:**
 

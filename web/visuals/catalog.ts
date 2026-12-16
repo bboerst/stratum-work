@@ -14,7 +14,7 @@ export interface CatalogEntry extends VisualMeta {
 }
 
 const pages: CatalogEntry[] = [
-  { id: "table", href: "/", alsoAt: ["/height", "/template"], title: "Table", icon: Table, status: "stable", category: "live",
+  { id: "table", href: "/", alsoAt: ["/table", "/height", "/template"], title: "Table", icon: Table, status: "stable", category: "live",
     description: "Every template as it arrives, with the timing chart." },
   { id: "timing", href: "/timing", title: "Timing", icon: ScatterChart, status: "stable", category: "live",
     description: "When each pool sent each template, full screen." },
@@ -53,4 +53,12 @@ export function groupByCategory(entries: CatalogEntry[]): { id: VisualCategory; 
   return CATEGORIES.map((c) => ({ id: c.id, label: c.label, entries: entries.filter((e) => e.category === c.id) })).filter(
     (g) => g.entries.length > 0,
   );
+}
+
+/**
+ * Where an entry opens. With the redesign on, `/` is the redesign's Home, so the Table (today's Home) lives at /table
+ * (#478); everything else opens at its own href.
+ */
+export function entryHref(entry: CatalogEntry, redesign: boolean): string {
+  return redesign && entry.id === "table" ? "/table" : entry.href;
 }

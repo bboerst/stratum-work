@@ -340,13 +340,13 @@
   }
 
   html[data-redesign].dark {
-    --sw-bg: #141414;
-    --sw-card: #1a1a1a;
-    --sw-card-2: #1f1f1f;
-    --sw-raise: #242424;
-    --sw-inset: #101010;
-    --sw-line: #262626;
-    --sw-line-2: #363636;
+    --sw-bg: #080808;
+    --sw-card: #0c0c0c;
+    --sw-card-2: #101010;
+    --sw-raise: #161616;
+    --sw-inset: #050505;
+    --sw-line: #1e1e1e;
+    --sw-line-2: #2a2a2a;
     --sw-text: #f3f3f3;
     --sw-text-2: #cfcfcf;
     --sw-muted: #8e8e8e;
@@ -404,23 +404,23 @@
   }
 
   html[data-redesign].dark {
-    --background: 0 0% 7.8%;
+    --background: 0 0% 3.1%;
     --foreground: 0 0% 95.3%;
-    --card: 0 0% 10.2%;
+    --card: 0 0% 4.7%;
     --card-foreground: 0 0% 95.3%;
-    --popover: 0 0% 10.6%;
+    --popover: 0 0% 6.3%;
     --popover-foreground: 0 0% 95.3%;
-    --muted: 0 0% 14.1%;
+    --muted: 0 0% 8.6%;
     --muted-foreground: 0 0% 55.7%;
-    --accent: 0 0% 14.1%;
+    --accent: 0 0% 8.6%;
     --accent-foreground: 0 0% 95.3%;
-    --secondary: 0 0% 14.1%;
+    --secondary: 0 0% 8.6%;
     --secondary-foreground: 0 0% 95.3%;
-    --border: 0 0% 14.9%;
-    --input: 0 0% 21.2%;
+    --border: 0 0% 11.8%;
+    --input: 0 0% 16.5%;
     --ring: 0 0% 55.7%;
-    --table-row-border-color: #262626;
-    --nav-active-bg: #262626;
+    --table-row-border-color: #1e1e1e;
+    --nav-active-bg: #1e1e1e;
     --nav-active-color: #f3f3f3;
   }
 
@@ -452,3 +452,21 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
 }
+
+/* Sankey with the redesign on (#478): its panels on the redesign's card colour and lines, square corners */
+html[data-redesign] [data-sankey-panel] {
+  background-color: var(--sw-card) !important;
+  border-color: var(--sw-line-2) !important;
+  border-radius: 0 !important;
+}
+
+/* The shared Pause button (Sankey, the bare table) with the redesign on (#478): the card colour and lines like the
+   other controls, not the light grey fill its utility classes give it */
+html[data-redesign] button.pause-button {
+  background-color: var(--sw-card) !important;
+  border: 1px solid var(--sw-line-2) !important;
+  color: var(--sw-text) !important;
+  border-radius: 0 !important;
+}
+html[data-redesign] button.pause-button:hover { background-color: var(--sw-raise) !important; }
+html[data-redesign] button.pause-button svg { fill: currentColor; color: currentColor; }

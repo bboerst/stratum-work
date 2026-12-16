@@ -2,7 +2,8 @@
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { entryForPath, groupByCategory, searchCatalog, type CatalogEntry } from "@/visuals/catalog";
+import { entryForPath, entryHref, groupByCategory, searchCatalog, type CatalogEntry } from "@/visuals/catalog";
+import { useRedesign } from "@/lib/RedesignContext";
 
 // The Visuals menu's state and keyboard handling (#338, #386), shared by the current top bar's view switcher and the
 // redesign's Visuals menu (#438), which only draw it differently. `/` opens it from any page; arrow keys move, Enter
@@ -21,6 +22,7 @@ function typingIn(target: EventTarget | null): boolean {
 export function useVisualsMenu(anchor = "nav") {
   const pathname = usePathname();
   const router = useRouter();
+  const redesign = useRedesign();
   // The path the menu was opened on: following a link changes the path, which closes it.
   const [openOn, setOpenOn] = useState<string | null>(null);
   const open = openOn === pathname;
@@ -36,7 +38,8 @@ export function useVisualsMenu(anchor = "nav") {
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
 
-  const current = entryForPath(pathname);
+  // with the redesign on, `/` is its Home (no catalog entry) and the Table is at /table
+  const current = redesign && pathname === "/" ? undefined : entryForPath(pathname);
 
   const groups = useMemo(() => groupByCategory(searchCatalog(query)), [query]);
   const flat = useMemo(() => groups.flatMap((g) => g.entries), [groups]);
@@ -89,7 +92,7 @@ export function useVisualsMenu(anchor = "nav") {
 
   const go = (entry: CatalogEntry) => {
     close(false);
-    router.push(entry.href);
+    router.push(entryHref(entry, redesign));
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {

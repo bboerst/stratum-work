@@ -166,6 +166,8 @@ function cases(): Record<string, Case[]> {
     ] }],
     'block-template-matches': [{ qs: `height=${H}`, allow: [{ path: '$.blocks[*].matches[*].pool',
       why: 'which stored templates a mined block was built from is analysis at a height at or below our tip (filterBlacklistedAboveTip)' }] }],
+    // a mined block's coinbase bytes (#478, the Block page's Coinbase card): hex only, no pool field
+    'block-coinbase': [{ qs: `height=${H}`, noPoolData: 'the stored coinbase bytes of a mined block, as hex: no pool fields' }],
     'block-pool-first-seen': [{ qs: `height=${H}`, allow: [{ path: '$[*].poolName', why: LIVE_ONLY }] }, { qs: `height=${H + 1}` }],
     'blocks': [
       { qs: 'n=20', allow: [BLOCK_MINER, STALE_SIBLING, BLOCK_FINDING] },
@@ -228,6 +230,9 @@ function cases(): Record<string, Case[]> {
       { qs: 'connections=all', aboveTip: (b: { connections?: { template?: { pool_name?: string } }[] }) =>
         (b.connections ?? []).filter(c => c.template?.pool_name === EXCLUDED) },
     ],
+    // reported hashrate (#478): per feed of a fixed checked-in map (lib/reportedHashrate.ts FEED_URLS), which no seeded
+    // feed is in; an excluded feed in the map would be left out (feedSeries, hidden)
+    'reported-hashrate': [{ noPoolData: 'only the feeds of a checked-in map, none of them seeded' }],
     'runtime-config': [{ noPoolData: 'configuration only (stream endpoint, flags)' }],
     'stale-blocks': [{ qs: 'n=20', allow: [
       { path: '$.stale_blocks[*].mining_pool.name', why: 'a stale block names the pool that mined it, like a block' },

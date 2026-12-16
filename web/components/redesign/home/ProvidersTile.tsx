@@ -1,0 +1,32 @@
+"use client";
+
+import React, { memo, useMemo } from "react";
+import Link from "next/link";
+import type { GroupColumn } from "@/lib/templateProviders";
+import { providerChart } from "@/lib/homeProviders";
+import ProvidersChart, { useBox } from "../ProvidersChart";
+import s from "./Home.module.css";
+
+// The Template providers tile on the redesign's Home (#478): one stacked bar per difficulty epoch since the data
+// starts (lib/homeProviders.ts), each provider in its own fixed colour, blocks whose template we didn't collect
+// hatched in the colour of the pool they paid, a dashed 50% line, and the fewest providers above half written where
+// it changes. Details in the hovers. The chart is ../ProvidersChart.tsx, which the Template providers page draws too.
+
+function ProvidersTile({ columns, error }: { columns: readonly GroupColumn[] | null; error: string | null }) {
+  const { ref: boxRef, w: boxW, h: boxH } = useBox<HTMLDivElement>();
+  const chart = useMemo(() => (columns ? providerChart(columns) : null), [columns]);
+  return (
+    <section className={`${s.card} ${s.providers}`} aria-label="Template providers">
+      <div className={s.cardHead}>
+        <h2>Template providers</h2>
+        <Link href="/providers" className={s.more} title="Template providers">›</Link>
+      </div>
+      <div className={s.chartBox} ref={boxRef}>
+        {chart ? <ProvidersChart chart={chart} w={boxW} h={boxH} />
+          : <p className={s.note}>{error ?? "Loading template providers…"}</p>}
+      </div>
+    </section>
+  );
+}
+
+export default memo(ProvidersTile);

@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+import type { SortedRow } from "@/types/tableTypes";
+import { btc4, feesOf, poolRows, sortPoolRows, subsidyAt } from "../homeTable";
+
+// synthetic feeds and pools only (public repository)
+const ts = (ms: number) => (BigInt(ms) * BigInt(1_000_000)).toString(16);
+const row = (pool_name: string, o: Partial<SortedRow> = {}) => ({
+  pool_name, height: 900_000, coinbaseOutputValue: 312_500_000 + 1_000_000, coinbaseScriptASCII: "", timestamp: ts(1000), ...o,
+}) as SortedRow;
+
+describe("pool rows", () => {
+  it("subsidy and fees", () => {
+    expect(subsidyAt(840_000)).toBe(312_500_000);
+    expect(subsidyAt(839_999)).toBe(625_000_000);
+    expect(feesOf(row("F"))).toBe(1_000_000);
+    expect(feesOf(row("F", { coinbaseOutputValue: NaN }))).toBeNull();
+    expect(btc4(4_900_000)).toBe("0.0490");
+  });
+
+  it("one row per pool paid; a feed paying no known pool is its own row", () => {
+    const pay: Record<string, { pool: string | null; blocks: number | null }> = {
+      F1: { pool: "PA", blocks: 504 }, F2: { pool: "PA", blocks: 504 }, F3: { pool: null, blocks: null },
+    };
+    const rows = poolRows([
+      row("F2", { coinbaseScriptASCII: "/b/", coinbaseOutputValue: 312_500_000 + 3_000_000, timestamp: ts(5000) }),
+      row("F1", { coinbaseScriptASCII: "/a/" }),
+      row("F3"), row("F4"),
+      row("F1", { connection: "b" }),
+    ], f => pay[f], 2016);
+    expect(rows.map(r => [r.pool, r.share, r.feeds.map(f => f.pool_name), r.tags, r.fees, r.latest])).toEqual([
+      ["PA", 25, ["F1", "F2"], ["/a/", "/b/"], 3_000_000, 5000],
+      ["F3", null, ["F3"], [], 1_000_000, 1000],
+      ["F4", null, ["F4"], [], 1_000_000, 1000],
+    ]);
+    expect(sortPoolRows(rows, "share").map(r => r.pool)).toEqual(["PA", "F3", "F4"]);
+    rows[2].latest = 9000;
+    expect(sortPoolRows(rows, "latest").map(r => r.pool)).toEqual(["F4", "PA", "F3"]);
+  });
+});

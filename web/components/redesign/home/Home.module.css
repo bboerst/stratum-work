@@ -534,7 +534,8 @@
 }
 
 /* what else changed in the row's newest template: tiles left of the fees, over the end of the feeds cell (no layout
-   change), shown for 0.9 s and faded over 2.2 s like the fee rise; opacity only. Remounted per template. */
+   change). They show for 1.6 s and then vanish in one step: a zero-length animation after a delay, so nothing is
+   drawn in between (a fade measured +7 CPU points on Home, #493). Remounted per template. */
 .feeIn {
   position: relative;
   display: inline-block;
@@ -549,8 +550,7 @@
   gap: 3px;
   white-space: nowrap;
   pointer-events: none;
-  opacity: 0;
-  animation: tilesOut 3.1s linear;
+  animation: tilesOff 0s 1.6s forwards;
 }
 .tiles i {
   font-style: normal;
@@ -561,9 +561,8 @@
   background: var(--sw-raise);
   color: var(--sw-text);
 }
-@keyframes tilesOut {
-  0%, 29% { opacity: 1; animation-timing-function: ease; }
-  100% { opacity: 0; }
+@keyframes tilesOff {
+  to { visibility: hidden; }
 }
 
 /* --- phone: the slot above the chain, which scrolls sideways; providers, the table as two-line rows, forks last ------ */

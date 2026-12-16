@@ -28,6 +28,7 @@ import { TemplateChangeTracker } from "@/utils/templateChangeDetection";
 import { changeEvent, pushEvents, type ChangeEvent } from "@/lib/changeFeed";
 import type { ReportedHashrate } from "@/lib/reportedHashrate";
 import type { FeeRevenue } from "@/lib/feeRevenue";
+import type { Connections } from "@/lib/connections";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -712,6 +713,35 @@ export function useFeeRevenue(n: number): FeeRevenueView {
       .catch(e => { if (live) setState(s => ({ n, data: s?.n === n ? s.data : null, error: `Couldn't load fee revenue (${e instanceof Error ? e.message : String(e)})` })); });
     read();
     const t = setInterval(read, FEE_REVENUE_REFRESH_MS);
+    return () => { live = false; clearInterval(t); };
+  }, [n]);
+  const current = state?.n === n ? state : null;
+  return { data: current?.data ?? null, loading: current === null, error: current?.error ?? null };
+}
+
+export interface ConnectionsView {
+  data: Connections | null;
+  loading: boolean;
+  error: string | null;
+}
+
+/** Snapshots come every 30 minutes: re-read every 10. */
+const CONNECTIONS_REFRESH_MS = 10 * 60_000;
+
+/** Each feed's TCP connection to its pool over the last `n` blocks (no addresses: owners and address groups only). */
+export function useConnections(n: number): ConnectionsView {
+  const [state, setState] = useState<{ n: number; data: Connections | null; error: string | null } | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () => fetchWithRetry(`/api/connections?n=${n}`)
+      .then(r => (r.status === 404 ? null : r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((b: Connections | null) => {
+        if (!live) return;
+        setState({ n, data: b && Array.isArray(b.feeds) ? b : null, error: b ? null : "No connections recorded yet" });
+      })
+      .catch(e => { if (live) setState(s => ({ n, data: s?.n === n ? s.data : null, error: `Couldn't load connections (${e instanceof Error ? e.message : String(e)})` })); });
+    read();
+    const t = setInterval(read, CONNECTIONS_REFRESH_MS);
     return () => { live = false; clearInterval(t); };
   }, [n]);
   const current = state?.n === n ? state : null;

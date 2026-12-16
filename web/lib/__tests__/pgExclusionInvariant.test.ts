@@ -113,6 +113,8 @@ const FORKS_HISTORY = 'POOL_BLACKLIST is realtime-only: an excluded pool\'s work
   + 'shown in Forks (getEpisodes, getDrill, getForkLanes); above the tip it is left out (aboveTip)';
 const PROVIDERS_HISTORY = 'template providers are counted per finished height: history, so an excluded feed is counted '
   + 'like any other (the template providers page; Forks groups its tile with its provider, left out while the tip is unknown)';
+const CONNECTIONS_HISTORY = 'a feed\'s TCP connection facts over finished heights are history, not live work: every '
+  + 'feed is measured like any other (the Connections visual; docs/methodology.md, "Connections")';
 const FORKS_SUMMARY: Allowed[] = [
   { path: '$.episodes[*].pools[*].pool', why: FORKS_HISTORY },
   { path: '$.episodes[*].invalid_coinbase.pools[*].pool', why: FORKS_HISTORY },
@@ -212,6 +214,7 @@ function cases(): Record<string, Case[]> {
     ],
     // share of blocks per feed (#446): the live table's feeds only, so an excluded feed is left out of `feeds`; the pools
     // a feed's templates pay are named, like the blocks they mined
+    'connections': [{ allow: [{ path: '$.feeds[*].pool', why: CONNECTIONS_HISTORY }, { path: '$.feeds[*].shared_with[*]', why: CONNECTIONS_HISTORY }] }],
     'feed-shares': [{}],
     // fee revenue per template provider: counted per finished height, history like the template providers page
     'fee-revenue': [{ allow: [
@@ -409,6 +412,7 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
       await admin.query(`DELETE FROM ${t} WHERE height BETWEEN $1 AND $2`, [E * 2016, E * 2016 + 2015]);
     }
     await admin.query(`DELETE FROM templates WHERE source_id IN (SELECT id FROM sources WHERE site = $1)`, [SITE]);
+    await admin.query(`DELETE FROM ingest_events WHERE source_id IN (SELECT id FROM sources WHERE site = $1)`, [SITE]);
     await admin.query(`DELETE FROM sources WHERE site = $1`, [SITE]);
     await admin.query(`DELETE FROM stale_blocks WHERE block_hash = decode($1, 'hex')`, [S]);
     await admin.query(`DELETE FROM blocks WHERE height BETWEEN $1 AND $2`, [H - 2, H + 1]);
@@ -429,6 +433,14 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
       // a second connection: the live stream's ?connections=all case labels it 'b'; its one template (below) is work of
       // its own for the pre-fill's ?connections=all
       sidB[feed] = (await admin.query(`INSERT INTO sources (name, site, replica) VALUES ($1, $2, 'b') RETURNING id`, [feed, SITE])).rows[0].id;
+    }
+    // one TCP connection snapshot per feed, both on the same (documentation) address: /api/connections lists each feed and,
+    // in shared_with, the other
+    for (const feed of [EXCLUDED, CONTROL]) {
+      await admin.query(`INSERT INTO ingest_events (source_id, kind, started_at, ended_at, templates, detail)
+        VALUES ($1, 'tcp', now() - interval '20 minutes', now() - interval '20 minutes', 0, $2::jsonb)`,
+        [sid[feed], JSON.stringify({ phase: 'connect', remote_addr: '192.0.2.10:3333', connect_ms: 12,
+          tcp_info: { rtt: 5000, rttvar: 1000, min_rtt: 4800, snd_wscale: 7, options: 7, segs_out: 3 } })]);
     }
     // the chain: the tip B(H) arrived two minutes ago (recent: the realtime pre-fill reads H and H + 1)
     const offenders = [EXCLUDED, CONTROL].map(p => ({ pool_name: p, total_sats: 330_000_000, subsidy_sats: 312_500_000 }));

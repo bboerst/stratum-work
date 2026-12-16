@@ -32,6 +32,8 @@ const RESPONSE_ALLOW = [
     reason: "no difficulty epoch is counted yet; the Template providers page shows its empty state" },
   { match: /^\/api\/fee-revenue(\?|$)/, status: 404, noData: true,
     reason: "no coinbase value is counted yet; the Fee revenue visual shows its empty state" },
+  { match: /^\/api\/connections(\?|$)/, status: 404, noData: true,
+    reason: "no connection is recorded yet; the Connections visual shows its empty state" },
 ];
 
 // --- options -------------------------------------------------------------------------------------------------------
@@ -132,6 +134,7 @@ const API_SAMPLES = {
     `?after=${(c.tip ?? FALLBACK_HEIGHT) - 3}`],
   "/api/forks": (c) => ["", "?range=6e", "?range=26e", "?range=all", "?range=6e&providers=0", "?view=strip", "?view=providers",
     ...(c.fork ? [`?parent=${c.fork.parent}`] : [])],
+  "/api/connections": () => ["", "?n=144", "?n=1008"],
   "/api/fee-revenue": () => ["", "?n=144", "?n=2016"],
   "/api/forks/timeline": (c) => [`?height=${c.fork?.height ?? c.tip ?? FALLBACK_HEIGHT}`],
   "/api/height-digest": (c) => [`?height=${c.tip ?? FALLBACK_HEIGHT}`],

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import {
   createTemplateChangeTracker,
   getChangeTypeDisplay,
+  TemplateChangeTracker,
   TemplateChangeType,
 } from '../templateChangeDetection';
 import { clearProcessedDataCache } from '../templateDataProcessor';
@@ -129,6 +130,20 @@ describe('template change detection', () => {
     const replay = tracker.process(msg);
     expect(replay.changeTypes).toEqual(first.changeTypes);
     expect(replay.changeDetails).toEqual(first.changeDetails);
+  });
+
+  test('maxResultsPerPool bounds the kept results; compared results stay the same', () => {
+    const small = new TemplateChangeTracker({ maxResultsPerPool: 1 });
+    const full = createTemplateChangeTracker();
+    const msgs = [0, 1, 2].map(i => makeData({ job_id: `job${i}`, timestamp: `2024-01-01T00:00:0${i}.000`, height: 100 + i }));
+    for (const m of msgs) {
+      expect(small.process(m)).toEqual(full.process(m));
+    }
+    // the newest result is kept for a re-feed
+    expect(small.process(msgs[2])).toEqual(full.process(msgs[2]));
+    // job1's was evicted: fed again, it's older than the baseline (job2), not its original diff
+    expect(full.process(msgs[1]).changeTypes).toContain(TemplateChangeType.HEIGHT);
+    expect(small.process(msgs[1]).status).toBe('outOfOrder');
   });
 
   // BUG 2: a duplicate job_id with *different* content (common when a pool

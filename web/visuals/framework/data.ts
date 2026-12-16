@@ -628,6 +628,9 @@ export function useForkLanes(heights: readonly number[] | null, { keep = false }
 
 /** How many change rows are kept (the slot shows about five). */
 const CHANGES_KEPT = 12;
+/** Results the change tracker keeps per feed: each template is fed once (by `seq`), so none is needed for re-feeds;
+ * the default (500 per feed, each keyed by the whole message) grew Home's heap by megabytes in minutes (#488). */
+const CHANGE_RESULTS_KEPT = 2;
 
 /**
  * What changed in each feed's newest templates (lib/changeFeed.ts), newest first: every template entering the buffer
@@ -640,7 +643,7 @@ export function useTemplateChanges(): ChangeEvent[] {
   const ref = useRef<{ tracker: TemplateChangeTracker; seq: number } | null>(null);
   const [events, setEvents] = useState<ChangeEvent[]>([]);
   useEffect(() => {
-    const state = (ref.current ??= { tracker: new TemplateChangeTracker(), seq: -1 });
+    const state = (ref.current ??= { tracker: new TemplateChangeTracker({ maxResultsPerPool: CHANGE_RESULTS_KEPT }), seq: -1 });
     const fresh = entries.filter(e => e.seq > state.seq);
     if (!fresh.length) return;
     state.seq = Math.max(state.seq, ...fresh.map(e => e.seq));

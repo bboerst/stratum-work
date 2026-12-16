@@ -433,6 +433,15 @@ const MAX_RESULTS_PER_POOL = 500;
 export class TemplateChangeTracker {
   private baselineByPool = new Map<string, PoolBaseline>();
   private resultsByPool = new Map<string, Map<string, TemplateChangeResult>>();
+  private readonly maxResultsPerPool: number;
+
+  /**
+   * `maxResultsPerPool`: how many results per pool are kept for re-feeds (default 500). Each is keyed by the whole
+   * message (coinbase and merkle branches, a kilobyte or two), so a caller that never feeds a message twice keeps a few.
+   */
+  constructor({ maxResultsPerPool = MAX_RESULTS_PER_POOL }: { maxResultsPerPool?: number } = {}) {
+    this.maxResultsPerPool = Math.max(1, maxResultsPerPool);
+  }
 
   private getPoolResults(pool: string): Map<string, TemplateChangeResult> {
     let results = this.resultsByPool.get(pool);
@@ -445,7 +454,7 @@ export class TemplateChangeTracker {
 
   private cacheResult(pool: string, rawKey: string, result: TemplateChangeResult): TemplateChangeResult {
     const results = this.getPoolResults(pool);
-    if (results.size >= MAX_RESULTS_PER_POOL) {
+    if (results.size >= this.maxResultsPerPool) {
       const firstKey = results.keys().next().value;
       if (firstKey !== undefined) results.delete(firstKey);
     }

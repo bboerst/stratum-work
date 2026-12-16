@@ -178,6 +178,73 @@
 .pickCol {
   cursor: pointer;
 }
+/* the chart's hover: beside the pointer, on the card's raised surface */
+.chartWrap {
+  position: relative;
+}
+.tip {
+  position: absolute;
+  z-index: 5;
+  width: max-content;
+  max-width: 320px;
+  padding: 9px 11px;
+  background: var(--sw-raise);
+  border: 1px solid var(--sw-line-2);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.28);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--sw-text-2);
+  pointer-events: none;
+}
+.tipHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--sw-text);
+}
+.tipHead i {
+  width: 10px;
+  height: 10px;
+  flex: none;
+}
+.tipHead i.tipHatch {
+  background-image: repeating-linear-gradient(45deg, transparent 0 2px, var(--sw-card) 2px 3px) !important;
+}
+.tipShare {
+  margin-left: auto;
+  padding-left: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.tipSub {
+  color: var(--sw-muted);
+  font-variant-numeric: tabular-nums;
+}
+.tipNote {
+  margin-top: 5px;
+  color: var(--sw-muted);
+}
+.tipList {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  margin: 6px 0 0;
+}
+.tipList dt {
+  color: var(--sw-dim);
+}
+.tipList dd {
+  margin: 0;
+}
+.tipFoot {
+  margin-top: 7px;
+  padding-top: 6px;
+  border-top: 1px solid var(--sw-line);
+  color: var(--sw-muted);
+}
+.tipAct {
+  color: var(--sw-text-2);
+}
 
 /* --- forks -------------------------------------------------------------------------------------------------------- */
 .forks {

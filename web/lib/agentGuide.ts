@@ -365,7 +365,7 @@ The last epoch is the current one, still growing (\`complete: false\` in the ind
 1. GET ${base}/llms/forks (its recent forks table, newest first) or ${base}/api/forks?view=strip (its first row is the newest episode); check \`tip_height\`. \`height\` is the height of the templates built on the other parent, one above the rival blocks.
 2. Link ${base}/forks/<height> with that height, and use its card, ${base}/forks/<height>/opengraph-image, as the picture.
 3. GET ${base}/llms/forks/<height> for the episode feed by feed (as JSON: ${base}/api/forks?parent=<key>), and ${base}/api/height-digest?height=<height> for that height against the 20 before.
-4. A stale block our node never had carries the time our first feed built on it, not an arrival time: don't say which rival block was found first.
+4. A stale block our node never had carries the time our first feed built on it, not an arrival time, or no time (\`first_seen\` null) when no feed of ours built on it: don't say which rival block was found first.
 
 ## Limits and manners
 

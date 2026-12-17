@@ -624,8 +624,14 @@ Stale blocks (blocks that lost a race, `stale_blocks`) are known two ways, and e
   transactions must hash to the header's merkle root; its coinbase, size, weight and pool are then filled like our
   node's. A parent seen from only one pool is treated the same way. Such a
   row has status `not-in-node` (no status of our node applies), is never `was_active`, and its `first_seen` is the
-  earliest template built on it: when we first had evidence of the block. A dataset entry that fails a check is
-  reported and not stored. The importer is `backend/stale_import.py`; every candidate and every rejection is in its
+  earliest template built on it: when we first had evidence of the block. A block that no collected pool built on
+  leaves nothing in the templates, so the dataset is then the only source: every dataset block at a height we cover
+  that we don't know is checked the same way, except that no template names its hash; its proof is its work (a
+  header that meets the active chain's difficulty and builds on the active chain's block below can only come from
+  mining a block). It is stored with no `first_seen`, since we have no time of our own for it, and so is a block only
+  VPN connections built on. A block whose parent is itself a stale block (a branch two or more blocks deep) fails
+  the parent check and is not stored yet. A dataset entry that fails a check is reported and not stored. The import is repeated
+  regularly over every height we cover, since the dataset can list a block days or weeks after it happened. The importer is `backend/stale_import.py`; every candidate and every rejection is in its
   summary.
 
 ## Forks

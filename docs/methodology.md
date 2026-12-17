@@ -48,7 +48,7 @@ data is read, from the stored facts, so they can be recomputed and checked.
 Two derived results are stored, for speed, and recomputed rather than trusted:
 - **Per-block analyses** (`blocks.analysis`: the fork and invalid-coinbase flags, and the coinbase parse record) are
   computed when a block is stored. When a check changes, they are recomputed over every stored block
-  (`python -m coinbase_reanalysis` for the coinbase checks). History converted from the earlier database has no fork
+  (`python -m coinbase_reanalysis` for the coinbase checks). Blocks from [older history](#older-history) have no fork
   flag, so a block without one is not evidence that there was no fork; the fork view reads the templates themselves.
 - **The unknown- and stale-parents summaries** (`unknown_parent_pools`, `stale_parent_pools`) are kept up to date
   after each block and rebuilt from the templates with `python -m unknown_parents --backfill` and
@@ -111,7 +111,7 @@ nearby stratum-1 time servers using chrony, which also reports how far off the c
 On the collector machines that bound has a median of about 6 ms per machine and a 99th percentile of up to about 16 ms;
 the largest measured so far is under 20 ms. The clocks are measured continuously.
 
-Since 18 November 2026 the data also records which machine received each template: each collector process writes an
+The data also records which machine received each template (from 18 November 2026): each collector process writes an
 `ingest_events` `start` row with its machine, and a template's machine is the one in the latest `start` row of its
 source at or before its `received_at`. So a timing comparison between two templates can be tied to the clocks behind
 it. Two templates stamped by the same machine share its clock, so its error largely cancels out of the difference
@@ -188,7 +188,7 @@ replica, as everywhere on the site), the first to receive it first, and is shown
 connection's latency estimate. The copies agree on the transaction set and header fields, not necessarily on the
 coinbase: many pools put per-connection data there (counters, timestamps, a server marker), and the row shows the
 first copy's. `/api/mining-notify?height=H&connections=all` returns the same; without the parameter
-it is one stream per pool, as before.
+it is one stream per pool.
 
 "Had nothing" means no template from that connection in the previous 90 seconds. Some pools go longer than 90
 seconds between templates, and one template often reaches our connections at different times: for many pools by more
@@ -201,8 +201,8 @@ A template is treated as a duplicate only when it matches exactly, with no toler
 so two exact copies of one can be two templates built independently (for example by two of a pool's servers); first
 seen takes the earliest. Nothing is deleted: every hidden template is kept and classified with the reason it was
 hidden, and a pool's "first seen" time is the earliest arrival over all its exact copies: when the earliest of our
-connections got it, not when the pool sent it. Since 21 November 2026 our connections are at two sites, so first seen
-can come from either; `site_first_seen` keeps each site's own. The rules are in `db/migrations/20261116200001_one_stream_per_pool.sql`.
+connections got it, not when the pool sent it. Our connections are at more than one site, so first seen can come
+from any of them; `site_first_seen` keeps each site's own. The rules are in `db/migrations/20261116200001_one_stream_per_pool.sql`.
 
 Some connections leave through a VPN exit in another region (`sources.kind = 'vpn'`), so the pool hands them work from
 its other servers. Their templates count like any other connection's: matched against blocks, counted, listed among
@@ -374,7 +374,7 @@ agrees with that page:
 - **What the range does not cover.** A block counts for a provider by the pool it pays, not by its own transaction
   set. The same check (epochs 478–483) found 39–43% of blocks proven by a matching set on the credited provider's
   feeds, and moving the unproven ones could give anything from 1 to over 100, so the count rests on that crediting rule ([A block's template
-  provider](#a-blocks-template-provider) is the rule meant to replace it). Providers that share part of their work are
+  provider](#a-blocks-template-provider) credits each block by its own transaction set instead). Providers that share part of their work are
   counted apart: whether some are one decision-maker is being tested. A provider is never an operator: it is feeds
   receiving identical transaction sets.
 
@@ -557,8 +557,8 @@ announcement arrived (**observed**, `seen_via = 'zmq'`).
   a block that lost a race (it was briefly the tip where it was recorded) while the active chain's block is missing. A block that
   replaces such a block is stored without a seen time: it was found long after it arrived, so the detection time
   would pass for an arrival time. The replaced block stays stored and is marked stale, not deleted.
-- Before 18 November 2026 the seen time was taken when the block had been processed and saved, about 1 s after
-  it arrived (median 0.84 s in one sample). Those rows have `seen_via` NULL and run late by about that much.
+- A seen time with `seen_via` NULL (blocks before 18 November 2026) was taken when the block had been processed and
+  saved, about 1 s after it arrived (median 0.84 s in one sample), so it runs late by about that much.
 
 A block's header time is set by the miner and can be minutes off, so it isn't used as an arrival time.
 
@@ -637,14 +637,13 @@ Stale blocks (blocks that lost a race, `stale_blocks`) are known two ways, and e
 ## Forks
 
 Some pools serve other chains (for example Bitcoin Cash) on the same connections. The collector stores every template
-it receives in `templates`, without judging which chain it belongs to. That judgement used to be made at receipt,
-against our node's tip at that moment, and it went wrong whenever the tip was stale or our block index had a gap; a
-misfiled row then needed a data migration. It's now made when templates are read, from stored facts only: whether a
-template's previous block hash is one of our stored blocks, and whether it arrived within its height's time window
-(derived from when the blocks at that height and the one below arrived). That way another chain's template, or an old
-job re-sent long after its block, isn't shown as a current Bitcoin template, and the judgement corrects itself when
-the stored facts improve ([design](design/one-templates-table.md)). The templates filed under the old rule were moved
-back into `templates`; what the old rule decided for each of them is kept as a fact in `template_routing_labels`.
+it receives in `templates`, without judging which chain it belongs to. That judgement is made when templates are read,
+from stored facts only: whether a template's previous block hash is one of our stored blocks, and whether it arrived
+within its height's time window (derived from when the blocks at that height and the one below arrived). So another
+chain's template, or an old job re-sent long after its block, isn't shown as a current Bitcoin template, and the
+judgement corrects itself when the stored facts improve, for example when a missing block is filled in
+([design](design/one-templates-table.md)). A judgement made at receipt, against our node's tip at that moment, would
+be wrong whenever that tip was stale, and would stay wrong.
 
 The "Forks" page shows every template built on a parent other than the active chain's block, over the last 6 or 26 difficulty
 epochs (12,096 or 52,416 blocks) or all history, grouped by that parent into **episodes**: one parent, the height its
@@ -676,7 +675,7 @@ judgement. Whether a parent is still unknown is checked each time the table is r
 recorded as a block or a stale block (for example from the public stale-blocks dataset) drops out of the page with no
 cleanup, while its row stays as true as the templates it counts. Each row is recomputed from all of the parent's
 stored templates, never added to, so it can always be checked against `templates`; the web's Postgres tests compare
-it field for field with the live read of templates that the page used before the table existed.
+it field for field with a direct read of the templates.
 
 After each new block (once the block is stored) the backend recomputes every unknown parent of the last two hours'
 templates, starting where its previous run ended if that was longer ago, and once over the last seven days after
@@ -689,7 +688,7 @@ after the active-chain block N blocks below the tip did (`coalesce(seen_at, bloc
 templates even if it began before the range. The strip above the list is in block heights too. Another chain's templates
 carry that chain's heights, so an episode is placed by our tip when its first and last templates arrived (the
 heights being mined then), read per episode as `tip_at_first` and `tip_at_last`; dates are only shown on hover.
-Until the table has rows, the default view reads templates directly, over the last 90 days, as it did before.
+While the table is empty, the default view reads templates directly, over the last 90 days.
 
 What each unknown parent is gets **inferred** when the page is read, never stored, from these facts
 (`web/lib/parentKind.ts`):
@@ -968,9 +967,9 @@ the block's own transaction set (`/api/block-providers`, `web/lib/blockProviders
 - **Coverage** (**observed**, 1,008 blocks, heights 978,354 to 979,361, read 2026-12-09, not pre-registered): about
   68% of blocks matched one provider, 7% several, 21% matched none while a feed paying their pool was collected, 4%
   came from pools we don't collect, and one was empty. The strip's hover gives the same split for the blocks it shows.
-- **It can disagree with the Template providers page.** That page still counts a block for the provider of its pool's
-  largest node ("Which blocks count for a provider", above); this rule is meant to replace it once tested on the same
-  blocks. Until then a block's provider in the strip and the provider its block counts for on that page can differ.
+- **It can disagree with the Template providers page.** That page counts a block for the provider of its pool's
+  largest node ("Which blocks count for a provider", above), not by the block's own set, so a block's provider in the
+  strip and the provider it counts for on that page can differ.
 - **Limits.** Matching uses every connection's templates, so work only one connection received still counts. Our
   feeds are the only witnesses: a set built by a provider we don't collect and also sent to one of our feeds credits
   the provider of that feed.
@@ -1145,16 +1144,23 @@ comparison stays like for like.
 
 ## Older history
 
-Templates recorded before mid-November 2026 came from an earlier collector (`collector/`, Python, since removed):
+Templates recorded before mid-November 2026 have weaker timing and, in places, stale extranonce values. They are kept
+as recorded, in UTC (checked for time-zone shifts; none were found).
 
-- Their times were taken by that program right after reading from the network, not by the kernel.
-- Before January 2025 they were taken slightly later still, after the message was parsed.
+**Times.** They were taken by the collecting program right after reading from the network, not by the kernel, and
+before January 2025 after the message was parsed. Treat millisecond-level differences in that period with care.
 
-They were converted as recorded, in UTC, and checked for time-zone shifts; none were found. Treat millisecond-level
-differences in that period with care.
-
-**Extranonce values before January 2025 can be stale.**
-- **The cause.** That collector took `extranonce1` and `extranonce2_length` only from the response to its first request (JSON-RPC id 1). Whenever it reconnected without restarting (keep-alive reconnects and retries, from June 2024 on), the new subscribe had a different id. Templates from the new connection kept the previous connection's values. This was fixed in January 2025 (#26).
-- **The effect.** When the new connection's extranonce sizes differed, `coinbase1 + extranonce1 + extranonce2 + coinbase2` no longer forms a valid transaction. A scan of every feed, sampling the first 15 s of each hour from June 2024 to November 2026, found this for a few feeds from July 2024 until the fix in January 2025, and only for isolated templates after that. One feed's mismatches in late January to early February 2025, after the fix, aren't explained by this defect. When the sizes matched, the stored `extranonce1` is simply the old connection's, and nothing in the data reveals it.
+**Extranonce values from June 2024 to January 2025 can be stale.** In that period a template received after a
+reconnect could carry the previous connection's `extranonce1` and `extranonce2_length`.
+- **The effect.** When the two connections' extranonce sizes differed, `coinbase1 + extranonce1 + extranonce2 +
+  coinbase2` doesn't form a valid transaction. A scan of every feed, sampling the first 15 s of each hour from June
+  2024 to November 2026, found this for a few feeds from July 2024 to January 2025, and only for isolated templates
+  after that; one feed's mismatches in late January to early February 2025 aren't explained by it. When the sizes
+  matched, the stored `extranonce1` is the previous connection's, and nothing in the data reveals it.
 - **What it doesn't affect.** The coinbase outputs sit in `coinbase2` and are unaffected.
-- **How the analysis handles it.** Every template's coinbase is reassembled and parsed strictly: exactly one input spending nothing, at least one output, no bytes missing or left over. If the stored `extranonce2_length` doesn't produce such a transaction, every other length from 0 to 16 is tried, and the coinbase is used only if exactly one length works. Nothing is inferred beyond that. Each block's analysis records, per pool, how many templates needed another length (`coinbase_parse.repaired`) and how many parsed with none (`coinbase_parse.unparsed`, not checked further), so these cases stay visible instead of being dropped.
+- **How the analysis handles it.** Every template's coinbase is reassembled and parsed strictly: exactly one input
+  spending nothing, at least one output, no bytes missing or left over. If the stored `extranonce2_length` doesn't
+  produce such a transaction, every other length from 0 to 16 is tried, and the coinbase is used only if exactly one
+  length works. Nothing is inferred beyond that. Each block's analysis records, per pool, how many templates needed
+  another length (`coinbase_parse.repaired`) and how many parsed with none (`coinbase_parse.unparsed`, not checked
+  further), so these cases stay visible instead of being dropped.

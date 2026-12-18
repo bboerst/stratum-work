@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/btcsuite/btcd/btcec/v2"
 	"log/slog"
 	"net"
 	"net/url"
@@ -149,6 +150,8 @@ type Collector struct {
 	extranonce2 pyValue
 	// The last re-subscribe response recorded on this connection (extranonce.go); reset on every connect.
 	lastResub *[2]pyValue
+	// sv2Authority is the pool's authority key for a stratum2+tcp URL (sv2.go); nil for Stratum V1.
+	sv2Authority *btcec.PublicKey
 }
 
 func parseStratumURL(raw string) (string, int, error) {
@@ -176,12 +179,20 @@ func parseStratumURL(raw string) (string, int, error) {
 }
 
 func NewCollector(cfg StratumConfig, log *slog.Logger, m *Metrics, emit func(*Document)) (*Collector, error) {
-	host, port, err := parseStratumURL(cfg.URL)
+	var host string
+	var port int
+	var authority *btcec.PublicKey
+	var err error
+	if isSV2URL(cfg.URL) {
+		host, port, authority, err = parseSV2URL(cfg.URL)
+	} else {
+		host, port, err = parseStratumURL(cfg.URL)
+	}
 	if err != nil {
 		return nil, err
 	}
 	c := &Collector{cfg: cfg, host: host, port: port, log: log, metrics: m, emit: emit, nextID: 1,
-		tracker: NewLatencyTracker(cfg.UseProxy), lastSub: time.Now()}
+		tracker: NewLatencyTracker(cfg.UseProxy), lastSub: time.Now(), sv2Authority: authority}
 	c.resetExtranonce()
 	return c, nil
 }
@@ -388,22 +399,7 @@ func (c *Collector) process(msg pyValue, l line) {
 				Raw: l.b})
 			return
 		}
-		d := newDocument(params, c.cfg.PoolName, c.extranonce1, c.extranonce2, l.ts, c.tracker.Estimate())
-		d.AppTsNs = l.app
-		d.Site, d.Replica = c.cfg.Site, c.cfg.Replica
-		if params[pCoinbase1].kind != pyStr || d.Height == 0 {
-			c.log.Warn("could not parse BIP34 height from coinbase1 (stored as 0)",
-				"coinbase1", truncate(pyStrOf(params[pCoinbase1]), 80))
-		}
-		c.metrics.Notify(l.ts, l.app)
-		for _, e := range c.Bursts.Observe(l.ts, pyStrOf(params[pJobID]), pyStrOf(params[pPrevHash]), params[pCleanJobs].truthy()) {
-			c.event(e)
-		}
-		c.log.Info("mining.notify", "job_id", truncate(pyStrOf(params[pJobID]), 64),
-			"prev_hash", truncate(pyStrOf(params[pPrevHash]), 16), "clean", pyStrOf(params[pCleanJobs]),
-			"height", d.Height, "app_minus_rx_us", (l.app-l.ts)/1000)
-		c.sessionTemplates++
-		c.emit(d)
+		c.recordTemplate(params, l.ts, l.app)
 	case "mining.set_difficulty":
 		p, _ := msg.get("params")
 		var v pyValue
@@ -417,6 +413,26 @@ func (c *Collector) process(msg pyValue, l line) {
 		p, _ := msg.get("params")
 		c.log.Info("server notification", "method", m.s, "params", truncate(string(pyDumps(p)), 300))
 	}
+}
+
+// recordTemplate stores one template (a mining.notify, or an activated SV2 job in the same shape) received at tsNs.
+func (c *Collector) recordTemplate(params [9]pyValue, tsNs, appNs int64) {
+	d := newDocument(params, c.cfg.PoolName, c.extranonce1, c.extranonce2, tsNs, c.tracker.Estimate())
+	d.AppTsNs = appNs
+	d.Site, d.Replica = c.cfg.Site, c.cfg.Replica
+	if params[pCoinbase1].kind != pyStr || d.Height == 0 {
+		c.log.Warn("could not parse BIP34 height from coinbase1 (stored as 0)",
+			"coinbase1", truncate(pyStrOf(params[pCoinbase1]), 80))
+	}
+	c.metrics.Notify(tsNs, appNs)
+	for _, e := range c.Bursts.Observe(tsNs, pyStrOf(params[pJobID]), pyStrOf(params[pPrevHash]), params[pCleanJobs].truthy()) {
+		c.event(e)
+	}
+	c.log.Info("mining.notify", "job_id", truncate(pyStrOf(params[pJobID]), 64),
+		"prev_hash", truncate(pyStrOf(params[pPrevHash]), 16), "clean", pyStrOf(params[pCleanJobs]),
+		"height", d.Height, "app_minus_rx_us", (appNs-tsNs)/1000)
+	c.sessionTemplates++
+	c.emit(d)
 }
 
 // decode parses a pool line with the pool limits, quarantining what can't be decoded.
@@ -488,7 +504,12 @@ func truncate(s string, n int) string {
 
 // Run collects until ctx is done, reconnecting after every error (Python: get_stratum_work + main loop).
 func (c *Collector) Run(ctx context.Context) {
-	go c.background(ctx)
+	session := c.session
+	if c.sv2Authority != nil {
+		session = c.sv2Session // no latency probes or keep-alives: SV2 has no mining.subscribe
+	} else {
+		go c.background(ctx)
+	}
 	if c.cfg.StartDelay > 0 {
 		c.log.Info("staggered start", "in", c.cfg.StartDelay)
 		select {
@@ -498,7 +519,7 @@ func (c *Collector) Run(ctx context.Context) {
 		}
 	}
 	for ctx.Err() == nil {
-		err := c.session(ctx)
+		err := session(ctx)
 		c.metrics.SetSubscribed(false)
 		if ctx.Err() != nil {
 			return

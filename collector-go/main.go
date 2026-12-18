@@ -99,7 +99,7 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 			fs.BoolVar(p, n, false, usage)
 		}
 	}
-	str(&c.URL, []string{"u", "url"}, "", "stratum server URL, e.g. stratum+tcp://pool.example:3333 (required)")
+	str(&c.URL, []string{"u", "url"}, "", "stratum server URL, e.g. stratum+tcp://pool.example:3333, or stratum2+tcp://pool.example:3336/<authority key> for Stratum V2 (required)")
 	str(&c.UserPass, []string{"up", "userpass"}, "", "user:password for mining.authorize (required)")
 	str(&c.PoolName, []string{"p", "pool-name"}, "", "pool name (default: hostname from --url)")
 	str(&c.RabbitHost, []string{"r", "rabbitmq-host"}, envOr("RABBITMQ_HOST", "localhost"), "RabbitMQ host (env RABBITMQ_HOST)")
@@ -185,7 +185,14 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 	if c.URL == "" || c.UserPass == "" {
 		return nil, errors.New("--url and --userpass are required")
 	}
-	if _, _, err := parseStratumURL(c.URL); err != nil {
+	if isSV2URL(c.URL) {
+		if _, _, _, err := parseSV2URL(c.URL); err != nil {
+			return nil, err
+		}
+		if c.EnableStratumClient {
+			return nil, errors.New("--enable-stratum-client works with stratum+tcp URLs only")
+		}
+	} else if _, _, err := parseStratumURL(c.URL); err != nil {
 		return nil, err
 	}
 	if set["stratum-user-agent"] {
@@ -195,6 +202,9 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 		return nil, errors.New("--source-kind: at most 64 characters")
 	}
 	if set["stratum-configure"] {
+		if isSV2URL(c.URL) {
+			return nil, errors.New("--stratum-configure is a Stratum V1 option")
+		}
 		if c.EnableStratumClient {
 			return nil, errors.New("--stratum-configure can't be used with --enable-stratum-client: the miner does the handshake")
 		}

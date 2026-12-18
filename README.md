@@ -167,7 +167,7 @@ services:
       - --userpass=someuser.worker:x
       - --log-level=INFO
 ```
-`--pool-name` is the name shown in the UI and stored as the source. RabbitMQ and Postgres come from the template's environment (passwords only from the environment: the collector refuses them on the command line). `docker compose run --rm --no-deps collector-f2pool --help` lists every flag with its env fallback (`PG_*`, `RABBITMQ_*`, `COLLECTOR_*`). Use a pool's public endpoint and a username it accepts for anonymous or test mining; respect its terms.
+`--pool-name` is the name shown in the UI and stored as the source. RabbitMQ and Postgres come from the template's environment (passwords only from the environment: the collector refuses them on the command line). `docker compose run --rm --no-deps collector-f2pool --help` lists every flag with its env fallback (`PG_*`, `RABBITMQ_*`, `COLLECTOR_*`). For a Stratum V2 endpoint use `--url=stratum2+tcp://host:port/<authority key>` (the key the pool publishes): the collector opens one extended channel, never submits, and stores each job the pool activates as a template in the same shape as a `mining.notify` (mapping in `collector-go/sv2.go`). Use a pool's public endpoint and a username it accepts for anonymous or test mining; respect its terms.
 
 ### Running on a remote machine
 If the stack runs on another machine, use its hostname instead of `localhost`:

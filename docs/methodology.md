@@ -375,7 +375,9 @@ agrees with that page:
   set. The same check (epochs 478–483) found 39–43% of blocks proven by a matching set on the credited provider's
   feeds, and moving the unproven ones could give anything from 1 to over 100, so the count rests on that crediting rule ([A block's template
   provider](#a-blocks-template-provider) credits each block by its own transaction set instead). Providers that share part of their work are
-  counted apart: whether some are one decision-maker is being tested. A provider is never an operator: it is feeds
+  counted apart. In a pre-registered check (epoch 485, heights 977,760–979,775), every tested pair shared some mined
+  transaction sets above the control ceiling while none reached the bar for one builder; counting any shared sets as
+  one decision-maker would make that epoch's count 2 instead of 3 (a range of 2–3). A provider is never an operator: it is feeds
   receiving identical transaction sets.
 
 ### Forks on Home

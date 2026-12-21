@@ -4,7 +4,7 @@ import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, 
 import Link from "next/link";
 import type { Block } from "@/types/blockTypes";
 import type { BlockCredit } from "@/lib/blockProviders";
-import { ageLabel, stripScrollFor, stripTileMax } from "@/lib/stripBlocks";
+import { ageLabel, knownPoolName, stripScrollFor, stripTileMax, unattributedStatus } from "@/lib/stripBlocks";
 import { useBlockCredits, useRecentBlocks, useTipPools, type BlockCreditsView, type TipPoolsView } from "@/visuals/framework/data";
 import type { BlocksStripProps } from "../BlocksStrip";
 import s from "./BlocksStrip.module.css";
@@ -22,8 +22,8 @@ const METHODOLOGY = "https://github.com/bboerst/stratum-work/blob/main/docs/meth
 const fmt = (n: number) => n.toLocaleString("en-US");
 const list = (xs: readonly string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
-/** The tile's second line: the template provider's swatch and full name (several: each), or what's missing instead. */
-function ProviderMark({ credit }: { credit: BlockCredit | undefined }) {
+/** The tile's second line: the template provider's name (several: each), or what's missing plus the coinbase pool. */
+function ProviderMark({ credit, pool }: { credit: BlockCredit | undefined; pool: string | null }) {
   if (!credit) return <span className={s.pvm} />;
   switch (credit.state) {
     case "provider":
@@ -43,11 +43,16 @@ function ProviderMark({ credit }: { credit: BlockCredit | undefined }) {
         </span>
       );
     }
-    case "matched": return <span className={s.pvm}><b>no provider</b></span>;
-    case "not_matched": return <span className={s.pvm}><b>not matched</b></span>;
-    case "not_collected": return <span className={s.pvm}><b>pool not collected</b></span>;
-    case "empty": return <span className={s.pvm}><b>empty</b></span>;
-    case "pending": return <span className={s.pvm}><b>matching…</b></span>;
+    default: {
+      const status = unattributedStatus(credit.state);
+      const known = knownPoolName(credit.pool) ?? knownPoolName(pool);
+      return (
+        <span className={`${s.pvm} ${known ? s.pvmTwo : ""}`}>
+          <b>{status}</b>
+          {known && <span className={s.pvpool}>({known})</span>}
+        </span>
+      );
+    }
   }
 }
 
@@ -92,7 +97,7 @@ const BlockTile = memo(function BlockTile({ block, credit, selected, age, tall, 
         {(block.analysis?.flags?.length ?? 0) > 0 && <span className={s.flag} aria-label="findings">!</span>}
         {!tall && <small>{age}</small>}
       </span>
-      <ProviderMark credit={credit} />
+      <ProviderMark credit={credit} pool={pool} />
       {tall && <span className={s.age}>{age === "now" ? "now" : `${age} ago`}</span>}
     </Link>
   );

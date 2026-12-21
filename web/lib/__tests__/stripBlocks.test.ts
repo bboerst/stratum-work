@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ageLabel, bucketsToFetch, mergeBlocks, RING_REACH, stripScrollFor, stripTileMax, tipPools, type BucketState } from '../stripBlocks';
+import { ageLabel, bucketsToFetch, knownPoolName, mergeBlocks, RING_REACH, stripScrollFor, stripTileMax, tipPools, unattributedStatus, type BucketState } from '../stripBlocks';
 import type { Block } from '@/types/blockTypes';
 import type { BlockCredit } from '../blockProviders';
 
@@ -100,5 +100,25 @@ describe('stripTileMax', () => {
   });
   it('never goes under the floor on a very narrow strip', () => {
     expect(stripTileMax(169, 200)).toBe(96);
+  });
+});
+
+describe('knownPoolName and unattributedStatus', () => {
+  it('returns the coinbase-identified pool name and omits Unknown or blank values', () => {
+    expect(knownPoolName('Pool A')).toBe('Pool A');
+    expect(knownPoolName('  Pool B  ')).toBe('Pool B');
+    expect(knownPoolName('Unknown')).toBeNull();
+    expect(knownPoolName('unknown')).toBeNull();
+    expect(knownPoolName('')).toBeNull();
+    expect(knownPoolName('   ')).toBeNull();
+    expect(knownPoolName(null)).toBeNull();
+    expect(knownPoolName(undefined)).toBeNull();
+  });
+  it('maps each unattributed credit state to its strip label', () => {
+    expect(unattributedStatus('matched')).toBe('no provider');
+    expect(unattributedStatus('not_matched')).toBe('not matched');
+    expect(unattributedStatus('not_collected')).toBe('pool not collected');
+    expect(unattributedStatus('empty')).toBe('empty');
+    expect(unattributedStatus('pending')).toBe('matching…');
   });
 });

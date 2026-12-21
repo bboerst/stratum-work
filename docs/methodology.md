@@ -965,7 +965,8 @@ the block's own transaction set (`/api/block-providers`, `web/lib/blockProviders
   templates pay the block's pool in that epoch, **pool not collected** when none does or the block's pool is
   unidentified. A matched block whose feeds have no provider that epoch (too few sets) says so. An empty block (coinbase
   only) proves nothing: every empty template matches it. A block whose merkle path isn't stored yet is shown as still
-  being matched, and asked about again.
+  being matched, and asked about again. When the block's coinbase identifies a pool (by payout address or tag), the
+  tile also shows that pool name in parentheses so it stays distinct from a matched template provider.
 - **Coverage** (**observed**, 1,008 blocks, heights 978,354 to 979,361, read 2026-12-09, not pre-registered): about
   68% of blocks matched one provider, 7% several, 21% matched none while a feed paying their pool was collected, 4%
   came from pools we don't collect, and one was empty. The strip's hover gives the same split for the blocks it shows.

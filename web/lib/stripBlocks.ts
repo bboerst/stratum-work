@@ -97,3 +97,23 @@ export function stripScrollFor({ tileLeft, tileWidth, covered, view, maxScroll }
 export function stripTileMax(covered: number, view: number, floor = 96): number {
   return Math.max(floor, Math.floor(view - covered - RING_REACH.left - RING_REACH.right));
 }
+
+export type UnattributedCreditState = Exclude<BlockCredit["state"], "provider" | "several">;
+
+/** A block's pool name when identified by its coinbase (payout address or tag), else null. */
+export function knownPoolName(pool: string | null | undefined): string | null {
+  const name = pool?.trim();
+  if (!name || name.toLowerCase() === "unknown") return null;
+  return name;
+}
+
+/** The status label for a block whose template provider isn't shown on the strip tile. */
+export function unattributedStatus(state: UnattributedCreditState): string {
+  switch (state) {
+    case "matched": return "no provider";
+    case "not_matched": return "not matched";
+    case "not_collected": return "pool not collected";
+    case "empty": return "empty";
+    case "pending": return "matching…";
+  }
+}

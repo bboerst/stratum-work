@@ -123,6 +123,33 @@ class Migrations(unittest.TestCase):
                                     "GRANT SELECT ON t TO stratum_web;")
         self.assertEqual(self.run_on("20270101000001_t.sql", ok), [])
 
+    def _git_repo(self, files):
+        import subprocess
+        root = repo(files)
+        for cmd in (["git", "init", "-q", "-b", "main"],
+                    ["git", "config", "user.email", "t@example.com"],
+                    ["git", "config", "user.name", "test"],
+                    ["git", "add", "-A"],
+                    ["git", "commit", "-q", "-m", "base"]):
+            subprocess.run(cmd, cwd=root, check=True)
+        return root
+
+    def test_append_only_allows_new_migration_and_fails_edit_or_delete(self):
+        root = self._git_repo({"db/migrations/20270101000001_init.sql": GOOD_MIGRATION})
+        # Adding a new migration passes
+        (root / "db/migrations/20270102000001_more.sql").write_text(GOOD_MIGRATION)
+        self.assertEqual(cc.check_migrations_append_only(root, "HEAD"), [])
+        # Editing an existing migration fails
+        (root / "db/migrations/20270101000001_init.sql").write_text(GOOD_MIGRATION + "-- edit\n")
+        out = cc.check_migrations_append_only(root, "HEAD")
+        self.assertEqual(len(out), 1)
+        self.assertIn("migrations-append-only: existing migration was modified", out[0])
+        # Deleting an existing migration fails
+        (root / "db/migrations/20270101000001_init.sql").unlink()
+        out = cc.check_migrations_append_only(root, "HEAD")
+        self.assertEqual(len(out), 1)
+        self.assertIn("migrations-append-only: existing migration was deleted", out[0])
+
 
 class Pinned(unittest.TestCase):
     def wf(self, text):

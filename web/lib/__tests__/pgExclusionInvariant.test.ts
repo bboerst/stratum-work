@@ -41,7 +41,8 @@ const CONTROL = 'ControlPoolY';
 const EXCLUDED_RE = new RegExp(EXCLUDED, 'i');
 const CONTROL_RE = new RegExp(CONTROL, 'i');
 
-const API_DIR = fileURLToPath(new URL('../../app/api', import.meta.url));
+const APP_DIR = fileURLToPath(new URL('../../app', import.meta.url));
+const API_DIR = join(APP_DIR, 'api');
 
 /** Every route under app/api, as its directory relative to app/api ('forks', 'tx/[txid]'). */
 function discoverRoutes(dir = API_DIR): string[] {
@@ -50,6 +51,18 @@ function discoverRoutes(dir = API_DIR): string[] {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) out.push(...discoverRoutes(p));
     else if (name === 'route.ts') out.push(relative(API_DIR, dir).split(sep).join('/'));
+  }
+  return out.sort();
+}
+
+/** Every non-API route.ts under app/ (llms.txt, llms/*, opengraph-image, twitter-image), relative to app/. */
+function discoverNonApiRoutes(dir = APP_DIR): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (p === API_DIR) continue;
+    if (statSync(p).isDirectory()) out.push(...discoverNonApiRoutes(p));
+    else if (name === 'route.ts') out.push(relative(APP_DIR, dir).split(sep).join('/'));
   }
   return out.sort();
 }
@@ -361,12 +374,113 @@ async function call(route: string, c: Case, blacklist: string): Promise<{ status
   }
 }
 
+interface NonApiCase {
+  params?: Record<string, string | string[]>;
+  /** Static text or card with no pool data at all: only "never names excluded pool" is checked. */
+  noPoolData?: string;
+  /** Documented reason why the excluded pool may appear in this non-API text/image response (history at or below tip). */
+  allowText?: string;
+  /** True for opengraph-image / twitter-image routes (mocks next/og ImageResponse to extract all rendered text). */
+  ogImage?: boolean;
+  /** Check by substring/pattern that above-tip work of the excluded pool is present without blacklist and absent with it. */
+  aboveTipText?: (text: string) => boolean;
+}
+
+function nonApiCases(): Record<string, NonApiCase[]> {
+  const ogForksLatest: NonApiCase[] = [{ ogImage: true, noPoolData: 'aggregate counts by episode kind only, no pool names' }];
+  const ogForksHeight: NonApiCase[] = [
+    { ogImage: true, params: { height: String(H) }, allowText: FORKS_HISTORY },
+    { ogImage: true, params: { height: String(H + 1) } },
+  ];
+  const ogForksKind: NonApiCase[] = [
+    { ogImage: true, params: { height: String(H), kind: 'race' }, allowText: FORKS_HISTORY },
+    { ogImage: true, params: { height: String(H + 1), kind: 'never-appeared' } },
+  ];
+  const ogProviders: NonApiCase[] = [{ ogImage: true, allowText: PROVIDERS_HISTORY }];
+  const ogProvidersHeight: NonApiCase[] = [{ ogImage: true, params: { height: String(H) }, allowText: PROVIDERS_HISTORY }];
+  // Recent forks table row for H + 1 (UA): 2 feeds without blacklist, drops to 1 feed with blacklist
+  const hPlus1TwoFeeds = new RegExp(`\\|\\s*${(H + 1).toLocaleString('en-US')}\\s*\\|[^\\n]*\\|\\s*2\\s*\\|`);
+  return {
+    'llms.txt': [{ noPoolData: 'static agent guide, no pool data' }],
+    'llms/guide': [{ noPoolData: 'static reference index, no pool data' }],
+    'llms/guide/[section]': [{ params: { section: 'all' }, noPoolData: 'static reference text, no pool data' }],
+    'llms/height/[height]': [
+      { params: { height: String(H) }, allowText: LIVE_ONLY },
+      { params: { height: String(H + 1) } },
+    ],
+    'llms/forks': [{ allowText: FORKS_HISTORY, aboveTipText: t => hPlus1TwoFeeds.test(t) }],
+    'llms/forks/[...path]': [
+      { params: { path: [String(H)] }, allowText: FORKS_HISTORY },
+      { params: { path: [String(H + 1)] } },
+    ],
+    'llms/providers': [{ allowText: PROVIDERS_HISTORY }],
+    'forks/opengraph-image': ogForksLatest,
+    'forks/twitter-image': ogForksLatest,
+    'forks/[height]/opengraph-image': ogForksHeight,
+    'forks/[height]/twitter-image': ogForksHeight,
+    'forks/[height]/[kind]/opengraph-image': ogForksKind,
+    'forks/[height]/[kind]/twitter-image': ogForksKind,
+    'providers/opengraph-image': ogProviders,
+    'providers/twitter-image': ogProviders,
+    'providers/[height]/opengraph-image': ogProvidersHeight,
+    'providers/[height]/twitter-image': ogProvidersHeight,
+  };
+}
+
+/** Recursively extract visible text from a React element tree rendered into ImageResponse. */
+function elementText(node: unknown): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(elementText).filter(Boolean).join(' ');
+  if (node && typeof node === 'object') {
+    const el = node as { type?: unknown; props?: { children?: unknown } };
+    if (typeof el.type === 'function') return elementText((el.type as (p: unknown) => unknown)(el.props ?? {}));
+    if (el.props) return elementText(el.props.children);
+  }
+  return '';
+}
+
+async function callNonApi(route: string, c: NonApiCase, blacklist: string): Promise<{ status: number; text: string }> {
+  vi.resetModules();
+  const g = globalThis as Record<string, unknown>;
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares']) delete g[k];
+  Object.assign(process.env, {
+    PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
+    PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',
+    POOL_BLACKLIST: blacklist, ENABLE_HISTORICAL_DATA: 'true', EXTRANONCE1_MASK_KEY: 'exclusion-test-key',
+    SITE_URL: 'http://localhost',
+  });
+  if (c.ogImage) {
+    vi.doMock('next/og', () => ({
+      ImageResponse: class {
+        constructor(el: unknown, init?: ResponseInit) {
+          return new Response(elementText(el), { status: init?.status ?? 200, headers: { 'Content-Type': 'text/plain' } });
+        }
+      },
+    }));
+  }
+  try {
+    const file = pathToFileURL(join(APP_DIR, route, 'route.ts')).href;
+    const m = await import(/* @vite-ignore */ file);
+    const req = new NextRequest(`http://localhost/${route}`);
+    const res: Response = await m.GET(req, { params: Promise.resolve(c.params ?? {}) });
+    return { status: res.status, text: await res.text() };
+  } finally {
+    if (c.ogImage) vi.doUnmock('next/og');
+    const pg = (global as unknown as { stratumPgPool?: { end(): Promise<void> } });
+    await pg.stratumPgPool?.end();
+    delete pg.stratumPgPool;
+  }
+}
+
 describe('POOL_BLACKLIST exclusion invariant: route discovery', () => {
   it('finds the routes under app/api', () => {
     expect(discoverRoutes()).toEqual(expect.arrayContaining(['blocks', 'forks', 'template-providers', 'tx/[txid]']));
   });
   it('every route has a case here, and every case a route', () => {
     expect(Object.keys(cases()).sort()).toEqual(discoverRoutes());
+  });
+  it('every non-API route under app/ has a case here, and every case a route', () => {
+    expect(Object.keys(nonApiCases()).sort()).toEqual(discoverNonApiRoutes());
   });
 });
 
@@ -559,6 +673,38 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
         expect(unhit, `${label}: allowlist entries no longer needed (remove them)`).toEqual([]);
         if (!c.noPoolData) expect(CONTROL_RE.test(shut.text), `${label}: the control pool is missing`).toBe(true);
         if (c.aboveTip) expect(c.aboveTip(shut.body), `${label} shows the excluded pool's work above the tip`).toEqual([]);
+      }
+    }, 60_000);
+  }
+
+  for (const route of discoverNonApiRoutes()) {
+    it(`/${route}`, async () => {
+      const cs = nonApiCases()[route];
+      expect(cs, `no case for /${route}: add one to nonApiCases()`).toBeDefined();
+      for (const c of cs) {
+        const label = `/${route}${c.params ? ` ${JSON.stringify(c.params)}` : ''}`;
+        const open = await callNonApi(route, c, '');
+        expect(open.status, `${label} without a blacklist: ${open.text.slice(0, 300)}`).toBe(200);
+        if (!c.noPoolData) {
+          expect(EXCLUDED_RE.test(open.text), `${label}: the seed doesn't reach this case (no ${EXCLUDED} without a blacklist)`).toBe(true);
+        }
+        if (c.aboveTipText) {
+          expect(c.aboveTipText(open.text), `${label}: the seed doesn't reach its work above the tip`).toBe(true);
+        }
+
+        const shut = await callNonApi(route, c, EXCLUDED);
+        expect(shut.status, `${label}: ${shut.text.slice(0, 300)}`).toBe(200);
+        if (c.allowText) {
+          expect(EXCLUDED_RE.test(shut.text), `${label}: allowText entry no longer needed (remove it)`).toBe(true);
+        } else {
+          expect(EXCLUDED_RE.test(shut.text), `${label} names the excluded pool`).toBe(false);
+        }
+        if (!c.noPoolData) {
+          expect(CONTROL_RE.test(shut.text), `${label}: the control pool is missing`).toBe(true);
+        }
+        if (c.aboveTipText) {
+          expect(c.aboveTipText(shut.text), `${label} shows the excluded pool's work above the tip`).toBe(false);
+        }
       }
     }, 60_000);
   }

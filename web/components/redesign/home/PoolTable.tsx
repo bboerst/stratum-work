@@ -1,6 +1,7 @@
 "use client";
 
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import type { SortedRow } from "@/types/tableTypes";
 import { assignSetSlots, feedsBySet, setKey, slotColour, type SetSlots } from "@/lib/liveTable";
 import { btc4, feeRiseText, poolRows, sortPoolRows, type PoolRow, type PoolSort } from "@/lib/homeTable";
@@ -253,7 +254,10 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, cha
   return (
     <section className={`${s.card} ${s.tableCard}`} aria-label="Live templates">
       <div className={s.cardHead}>
-        <h2>{height !== null ? `Templates for ${fmt(height)}` : "Templates"}</h2>
+        <Link href="/table" className={s.tableHeadLink} title="Open full live templates table">
+          <h2>{height !== null ? `Templates for ${fmt(height)}` : "Templates"}</h2>
+          <span className={s.more} aria-hidden="true">›</span>
+        </Link>
         <span className={s.hd}>
           <TableMenu sort={sort} showHr={showHr} onSort={chooseSort} onToggleHr={toggleHr} />
           <button type="button" className={s.freeze} aria-pressed={paused} onClick={onPause}

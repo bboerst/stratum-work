@@ -29,6 +29,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 14px 18px 6px;
 }
 .cardHead h2 {
@@ -36,16 +37,23 @@
   font-size: 13px;
   font-weight: 700;
 }
-.cardHeadLink {
+.cardHeadLink,
+.tableHeadLink {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex: 1;
   min-height: 28px;
   color: inherit;
   text-decoration: none;
 }
-.cardHeadLink:hover .more {
+.cardHeadLink {
+  justify-content: space-between;
+  flex: 1;
+}
+.tableHeadLink {
+  gap: 6px;
+}
+.cardHeadLink:hover .more,
+.tableHeadLink:hover .more {
   color: var(--sw-text);
 }
 .more {
@@ -682,6 +690,9 @@
 }
 /* --- phone: the slot above the chain, which scrolls sideways; providers, the table as two-line rows, forks last ------ */
 @media (max-width: 700px) {
+  .tableHeadLink {
+    min-height: 36px;
+  }
   .menu summary,
   .freeze {
     min-width: 36px;

@@ -18,7 +18,14 @@ jobs:
       image: python:3.13.18-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: Checker's own tests
         run: cd tools && python -m unittest -v test_check_conventions
       - name: Conventions
-        run: python tools/check_conventions.py
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python tools/check_conventions.py --base "origin/${{ github.base_ref }}"
+          else
+            python tools/check_conventions.py
+          fi

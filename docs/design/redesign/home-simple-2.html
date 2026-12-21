@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home, simpler: round 2</title>
+<style>
+/* Round 2 of the simpler Home (#478). Kept from round 1: tall cubes, B's table (one row per pool paid, feeds as set
+   chips). New: the two summary tiles above the table, the cooperate chart with its 50% line, and options
+   for the slot left of the chain and for the forks list. Values: a snapshot of dev at 980,190; per-epoch columns
+   other than 485 and the fork ages are made up. Tokens copied from web/app/globals.css. */
+:root {
+  --bg: #080808; --card: #0c0c0c; --raise: #161616; --inset: #050505; --line: #1e1e1e; --line-2: #2a2a2a;
+  --text: #f3f3f3; --text-2: #cfcfcf; --muted: #8e8e8e; --dim: #5e5e5e;
+  --ok: #4ade80; --bad: #f26b74; --warn: #e9a83d; --hatch: #5a5a5a;
+  --s1: #0072b2; --s2: #4aa9dd; --s3: #d55e00; --s4: #ada000; --s5: #009e73; --s6: #cc79a7;
+  --p1: #3b82f6; --p2: #f59e0b; --p3: #8b5cf6; --p4: #4a4a4a; --p5: #d4c400;
+  --face: #1a1a1a; --top: #363636; --side: #0c0c0c;
+}
+html.light {
+  --bg: #f6f6f6; --card: #fff; --raise: #ededed; --inset: #f1f1f1; --line: #e3e3e3; --line-2: #d2d2d2;
+  --text: #141414; --text-2: #333; --muted: #696969; --dim: #9a9a9a; --hatch: #b5b5b5; --warn: #a86400;
+  --s2: #56b4e9; --s4: #c6b900; --p4: #bdbdbd; --face: #e9e9e9; --top: #fff; --side: #c9c9c9;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+.wrap { max-width: 1400px; margin: 0 auto; padding: 0 16px 48px; }
+.mode { padding: 10px 0; display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); }
+.mode button { font: inherit; background: var(--card); color: var(--text-2); border: 1px solid var(--line-2); padding: 3px 10px; cursor: pointer; }
+.note { color: var(--dim); font-size: 11px; }
+.sec { margin: 44px 0 14px; padding-bottom: 8px; border-bottom: 1px dashed var(--line-2); color: var(--muted); }
+.sec b { color: var(--warn); margin-right: 10px; }
+
+.top { display: flex; align-items: center; gap: 18px; padding: 14px 0; border-bottom: 1px dashed var(--line); margin-bottom: 16px; color: var(--muted); }
+.top b { color: var(--text); }
+.top i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+
+/* chain */
+.chain { display: flex; align-items: flex-end; gap: 14px; overflow: hidden; padding: 6px 0 4px; }
+.cube { position: relative; flex: 0 0 auto; width: 118px; height: 96px; background: var(--face); margin: 8px 8px 0 0; padding: 9px 10px; display: flex; flex-direction: column; justify-content: space-between; }
+.cube::before { content: ""; position: absolute; left: 0; right: -8px; top: -8px; height: 8px; background: var(--top); clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
+.cube::after { content: ""; position: absolute; top: -8px; right: -8px; width: 8px; bottom: 0; background: var(--side); clip-path: polygon(0 8px, 100% 0, 100% calc(100% - 8px), 0 100%); }
+.cube.nm::before { background: repeating-linear-gradient(135deg, var(--hatch) 0 2px, transparent 2px 5px), var(--top); }
+.cube .h { font-weight: 700; font-size: 14px; }
+.cube .p { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cube.nm .p { color: var(--dim); }
+.cube .t { font-size: 11px; color: var(--muted); }
+.divider { align-self: stretch; border-left: 2px dashed var(--line-2); margin: 0 4px; }
+
+/* the slot left of the chain: one big number */
+.lead { flex: 0 0 auto; height: 104px; display: flex; flex-direction: column; justify-content: space-between; padding: 2px 4px 0 0; }
+.lead .k { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
+.lead .k i { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.lead .v { font-size: 40px; font-weight: 700; line-height: 1; }
+.lead .v small { font-size: 13px; color: var(--muted); font-weight: 400; margin-left: 4px; }
+.lead .s { font-size: 11px; color: var(--dim); }
+.chips { display: flex; gap: 2px; height: 12px; align-items: stretch; }
+.chips span { display: block; }
+.leadOpts { display: grid; grid-template-columns: 300px; gap: 16px; }
+.opt { background: var(--card); border: 1px solid var(--line-2); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.opt h3 { margin: 0; font-size: 12px; color: var(--warn); font-weight: 700; }
+.opt p { margin: 0; color: var(--muted); font-size: 11px; }
+
+/* cards */
+.card { background: var(--card); border: 1px solid var(--line-2); }
+.cardHead { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px 6px; }
+.cardHead h2 { margin: 0; font-size: 13px; font-weight: 700; }
+.cardHead a { color: var(--muted); font-size: 12px; }
+.tiles { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin: 16px 0; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+@media (max-width: 1000px) { .tiles, .grid3, .leadOpts, .coop { grid-template-columns: 1fr; } }
+
+/* cooperate tile */
+#coop { display: flex; flex-direction: column; }
+.coop { padding: 4px 18px 16px; flex: 1; display: flex; }
+.coop .bars { flex: 1; }
+#coop { position: relative; }
+.corner { position: absolute; top: 12px; right: 16px; color: var(--muted); }
+.bars { min-width: 0; }
+svg text { font-family: inherit; }
+
+/* slot: what changed in each feed's latest template, newest on top, fading as it rolls down */
+.lead.chg { width: 250px; justify-content: flex-start; gap: 6px; }
+.roll { position: relative; height: 90px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+.roll .r { display: grid; grid-template-columns: 92px 1fr auto; gap: 8px; height: 16px; align-items: center; font-size: 11px; white-space: nowrap; }
+.roll .r .f { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; }
+.roll .r .c { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.roll .r .c b { font-weight: 400; color: var(--text); }
+.roll .r .t { color: var(--dim); font-size: 10px; }
+.roll .r.in { animation: rin .45s ease both; }
+@keyframes rin { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+
+/* experiment: forks a full-height right column; providers and the table stacked on the left */
+.main { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; margin: 16px 0; align-items: start; }
+.main .left { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.main #coop { height: 320px; flex: none; }
+.main #forks { display: flex; flex-direction: column; overflow: hidden; position: relative; }
+.main #forks .fks { flex: 1; overflow: hidden; }
+@media (max-width: 1000px) { .main { grid-template-columns: 1fr; } }
+/* table */
+#table:not(.withHr) .hr { display: none; }
+td.hr { width: 1%; white-space: nowrap; padding-right: 14px; } td.hr svg { width: 40px; height: 14px; vertical-align: middle; } td.hr polyline { fill: none; stroke: var(--muted); stroke-width: 1; } td.hr span { display: inline-block; min-width: 36px; text-align: right; font-size: 10px; color: var(--dim); }
+td.sh { padding-right: 16px; }
+td.sh .hrl { position: absolute; left: 12px; bottom: 2px; width: calc(100% - 84px); height: 16px; }
+td.sh .hrl polyline { fill: none; stroke: var(--muted); stroke-width: 1; opacity: .6; }
+td.sh .share { position: relative; text-shadow: 0 0 3px var(--card), 0 0 3px var(--card), 0 0 2px var(--card); }
+td.sh .hrv { position: absolute; right: 12px; bottom: 4px; width: 66px; text-align: right; font-size: 10px; color: var(--dim); }
+th { white-space: nowrap; }
+td.hr { width: 1%; white-space: nowrap; padding-right: 22px; } td.hr svg { vertical-align: middle; fill: var(--muted); margin-right: 8px; } td.hr span { color: var(--text-2); font-size: 11px; display: inline-block; min-width: 24px; text-align: right; }
+.main td { padding-left: 9px; padding-right: 9px; } .main th { padding-left: 9px; padding-right: 9px; }
+.main td:nth-child(2) { width: 1%; white-space: nowrap; padding-right: 14px; } .main td.fee { width: 1%; white-space: nowrap; }
+.hd { display: flex; align-items: center; gap: 14px; }
+.menu { position: relative; }
+.menu summary { list-style: none; cursor: pointer; color: var(--muted); font-size: 14px; line-height: 1; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu .pop { position: absolute; right: 0; top: 20px; z-index: 5; background: var(--card-2, var(--card)); border: 1px solid var(--line-2); padding: 8px 12px; min-width: 170px; font-size: 12px; }
+.menu .ph { color: var(--dim); font-size: 11px; margin-bottom: 6px; }
+.menu label { display: flex; gap: 8px; align-items: center; padding: 3px 0; color: var(--text-2); cursor: pointer; }
+.menu input { accent-color: var(--text-2); margin: 0; }
+.feed { transition: background 1.6s ease; padding: 1px 4px; margin-left: -4px; }
+.feed.lit { background: color-mix(in srgb, var(--text) 14%, transparent); transition: none; }
+td.pool { width: 1%; white-space: nowrap; max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+td.pool .tg { margin-left: 8px; font-size: 10.5px; color: var(--dim); display: inline-block; max-width: 96px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.fee .d { color: var(--ok); font-size: 11px; margin-right: 8px; opacity: 0; transition: opacity 2.2s ease; }
+.fee .d.show { opacity: 1; transition: none; }
+tbody tr { position: relative; background: var(--card); }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 400; color: var(--dim); font-size: 11px; padding: 6px 18px; border-bottom: 1px solid var(--line); }
+td { padding: 6px 18px; box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--text) 7%, transparent); white-space: nowrap; }
+tbody tr:hover td { background: var(--raise); }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.share { display: inline-flex; align-items: center; gap: 8px; }
+.share .b { display: inline-block; height: 8px; background: var(--text-2); opacity: .75; }
+.feeds { white-space: nowrap; width: 99%; }
+.feed { display: inline-flex; align-items: center; gap: 5px; margin: 0 8px 0 0; }
+.feed i { width: 11px; height: 11px; display: inline-block; }
+.feed i.one { border: 1px solid var(--dim); }
+
+/* forks lists */
+.fks { padding: 2px 18px 0; }
+.fk { padding: 10px 0 16px; border-bottom: 1px dotted var(--line); }
+.fh { display: flex; gap: 10px; align-items: baseline; font-size: 12px; margin-bottom: 4px; }
+.fh .fr { margin-left: auto; font-size: 11px; }
+.fb { display: grid; grid-template-columns: 128px 1fr 30px; gap: 10px; align-items: center; }
+.fn div, .fc div { height: 20px; display: flex; align-items: center; font-size: 11px; white-space: nowrap; overflow: hidden; }
+.fn i { width: 8px; height: 8px; display: inline-block; margin-right: 6px; flex: none; }
+.fn .dim { margin-left: 5px; }
+.fn div { position: relative; overflow: visible; }
+.fn .hs { position: absolute; left: 14px; top: 16px; font-size: 9px; letter-spacing: -.3px; color: var(--dim); white-space: nowrap; z-index: 1; background: var(--card); padding-right: 4px; }
+.fc div { justify-content: flex-end; color: var(--muted); }
+.fax { padding: 4px 58px 0 156px; }
+.fl td { padding: 8px 18px; }
+.kd { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; }
+.dim { color: var(--dim); } .mut { color: var(--muted); } .stale { color: var(--warn); }
+.split { display: flex; height: 8px; width: 120px; gap: 2px; }
+.split span { display: block; height: 100%; }
+.pair { display: grid; grid-template-columns: 10px 1fr auto; gap: 4px 8px; align-items: center; font-size: 12px; }
+.pair i { width: 10px; height: 10px; display: block; }
+.more { display: block; text-align: center; padding: 10px 0 14px; color: var(--muted); font-size: 12px; }
+
+/* phone: the slot above the chain, which scrolls sideways; providers, then the table as two-line rows, then forks */
+@media (max-width: 700px) {
+  .chain { display: grid; grid-auto-flow: column; grid-auto-columns: 118px; column-gap: 8px; row-gap: 10px; overflow-x: auto; align-items: end; }
+  .chain .lead.chg { grid-row: 1; grid-column: 1 / span 3; width: auto; max-width: calc(100vw - 40px); }
+  .chain .divider { display: none; }
+  .chain .cube { grid-row: 2; margin: 8px 0 0; }
+  .main #coop { height: auto; } .main #coop .coop { height: 220px; flex: none; }
+  #table thead { display: none; }
+  #table, #table tbody { display: block; }
+  #table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; padding: 7px 0; box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--text) 7%, transparent); }
+  #table td { box-shadow: none; padding: 1px 12px; }
+  #table td.pool { grid-column: 1; grid-row: 1; width: auto; max-width: none; }
+  #table td.sh { grid-column: 2; grid-row: 1; width: auto; justify-self: end; }
+  #table td.feeds { grid-column: 1; grid-row: 2; white-space: normal; width: auto; font-size: 12px; }
+  #table td.fee { grid-column: 2; grid-row: 2; width: auto; align-self: start; }
+  #table td.hr { display: none !important; }
+  td.pool .tg { max-width: 120px; }
+  .feed { margin: 1px 10px 1px 0; }
+  .fb { grid-template-columns: 104px 1fr 30px; gap: 8px; }
+  .fax { padding-left: 130px; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="mode">
+    <button onclick="document.documentElement.classList.remove('light')">dark</button>
+    <button onclick="document.documentElement.classList.add('light')">light</button>
+    <span class="note">round 5 · snapshot of dev at 980,190 · cooperate chart real (dev, all history) · fork list and slot curves made up</span>
+  </div>
+
+  <div class="sec"><b>Home</b>chain with one number in front · the two tiles · the table grouped by pool paid</div>
+  <div class="top"><b>stratum.work</b><span>Home</span><span>Visuals</span><i></i></div>
+  <div class="chain" id="chain"></div>
+  <div class="main">
+   <div class="left">
+    <div class="card" id="coop"></div>
+    <div class="card">
+    <div class="cardHead"><h2>Templates for 980,190</h2><span class="hd"><details class="menu"><summary title="options">⋯</summary><div class="pop"><div class="ph">sort by</div><label><input type="radio" name="sort" value="share" checked> share of blocks</label><label><input type="radio" name="sort" value="time"> latest template</label><div class="ph" style="margin-top:8px">show</div><label><input type="checkbox" id="showHr"> reported hashrate</label></div></details><a title="freeze the table">❚❚</a></span></div>
+    <table id="table"></table>
+    </div>
+   </div>
+   <div class="card" id="forks"></div>
+  </div>
+
+
+</div>
+
+<script src="forks-all.js"></script>
+<script src="hr-local.js"></script>
+<script>
+const BLOCKS = [[980189, "not matched", "7m"], [980188, "AntPool +2 / SECPOOL", "17m"], [980187, "not matched", "17m"],
+  [980186, "SECPOOL", "44m"], [980185, "SECPOOL", "55m"], [980184, "Foundry USA", "57m"], [980183, "SECPOOL", "1h 9m"],
+  [980182, "Foundry USA", "1h 15m"], [980181, "Foundry USA", "1h 21m"]];
+// feed, pool paid, its share of blocks (2,016), set slot (0 = a set no other feed has), reward, received s
+const ROWS = [
+  ["Antpool", "AntPool", 22.1, 0, "3.1727", 332], ["K8X", "AntPool", 22.1, 1, "3.1726", 333],
+  ["Rawpool", "AntPool", 22.1, 1, "3.1726", 333], ["Tpool", "AntPool", 22.1, 1, "3.1726", 333],
+  ["DogPool", "F2Pool", 15.2, 5, "3.1731", 305], ["F2Pool", "F2Pool", 15.2, 0, "3.1732", 306],
+  ["ntminerPool", "F2Pool", 15.2, 5, "3.1731", 307], ["BitFuFu", "SpiderPool", 8.9, 6, "3.1731", 328],
+  ["Lincoin", "SpiderPool", 8.9, 6, "3.1731", 329], ["SigmaPool", "SpiderPool", 8.9, 0, "3.1731", 326],
+  ["SpiderPool", "SpiderPool", 8.9, 6, "3.1731", 327], ["TrustPool", "ViaBTC", 8.9, 0, "3.1733", 310],
+  ["ViaBTC", "ViaBTC", 8.9, 0, "3.1726", 326], ["MARA Pool", "MARA Pool", 6.2, 0, "3.1740", 325],
+  ["Luxor", "Luxor", 5.4, 0, "3.1726", 333], ["EMCD", "SECPOOL", 3.5, 2, "3.1726", 333],
+  ["SecPool", "SECPOOL", 3.5, 2, "3.1726", 332], ["Braiins", "Braiins Pool", 1.5, 0, "3.1721", 310],
+  ["CloverPool", "CloverPool", 0.3, 4, "3.1723", 319], ["Poolin", "Poolin", 0.2, 4, "3.1723", 319],
+  ["WhiteBIT", "WhitePool", 0.0, 0, "3.1729", 335], ["Braiins Solo", "Braiins Solo", 0.0, 0, "3.1729", 326],
+  ["Ckpool", "Solo CK", 0.0, 0, "3.1732", 309], ["Parasite", "Parasite", 0.0, 0, "3.1736", 321],
+  ["PublicPool", "PublicPool", 0.0, 0, "3.1736", 331], ["AtlasPool", "AtlasPool", null, 0, "3.1733", 310],
+  ["SoloLuck", "SoloLuck", null, 0, "3.1736", 326],
+];
+const slot = n => n ? `var(--s${n})` : null;
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const fmt = n => n.toLocaleString("en-US");
+
+const COOP = {"cols":[["846,720",1981,2,[["Foundry USA",557,0,"#3b82f6"],["AntPool",487,0,"#f59e0b"],["F2Pool",244,0,"#8b5cf6"],["ViaBTC",272,0,"#ef4444"],["SpiderPool",72,0,"#10b981"],["MARA Pool",0,69,"#f472b6"],["SECPOOL",26,0,"#06b6d4"],["Luxor",40,0,"#d6a35c"],["Binance Pool",72,0,"#84cc16"],["SBI Crypto",53,0,"#7dd3fc"],["Braiins Pool",33,0,"#fda4af"],["others",28,26,"grey"],["unidentified",0,2,"grey"],["miner-built",0,0,"#facc15"]]],["848,736",2016,2,[["Foundry USA",579,0,"#3b82f6"],["AntPool",533,0,"#f59e0b"],["F2Pool",224,0,"#8b5cf6"],["ViaBTC",270,0,"#ef4444"],["SpiderPool",78,0,"#10b981"],["MARA Pool",0,89,"#f472b6"],["SECPOOL",31,0,"#06b6d4"],["Luxor",40,0,"#d6a35c"],["Binance Pool",50,0,"#84cc16"],["SBI Crypto",42,0,"#7dd3fc"],["Braiins Pool",36,0,"#fda4af"],["others",7,36,"grey"],["unidentified",0,1,"grey"],["miner-built",0,0,"#facc15"]]],["850,752",2016,2,[["Foundry USA",590,0,"#3b82f6"],["AntPool",504,0,"#f59e0b"],["F2Pool",217,0,"#8b5cf6"],["ViaBTC",261,0,"#ef4444"],["SpiderPool",67,0,"#10b981"],["MARA Pool",0,98,"#f472b6"],["SECPOOL",25,0,"#06b6d4"],["Luxor",59,0,"#d6a35c"],["Binance Pool",68,0,"#84cc16"],["SBI Crypto",34,0,"#7dd3fc"],["Braiins Pool",35,0,"#fda4af"],["others",27,31,"grey"],["unidentified",0,0,"grey"],["miner-built",0,0,"#facc15"]]],["852,768",2016,2,[["Foundry USA",627,0,"#3b82f6"],["AntPool",523,0,"#f59e0b"],["F2Pool",197,0,"#8b5cf6"],["ViaBTC",254,0,"#ef4444"],["SpiderPool",66,0,"#10b981"],["MARA Pool",0,70,"#f472b6"],["SECPOOL",29,0,"#06b6d4"],["Luxor",48,0,"#d6a35c"],["Binance Pool",60,0,"#84cc16"],["SBI Crypto",43,0,"#7dd3fc"],["Braiins Pool",59,0,"#fda4af"],["others",3,37,"grey"],["unidentified",0,0,"grey"],["miner-built",0,0,"#facc15"]]],["854,784",2016,2,[["Foundry USA",559,0,"#3b82f6"],["AntPool",504,0,"#f59e0b"],["F2Pool",205,0,"#8b5cf6"],["ViaBTC",263,0,"#ef4444"],["SpiderPool",95,0,"#10b981"],["MARA Pool",0,96,"#f472b6"],["SECPOOL",34,0,"#06b6d4"],["Luxor",51,0,"#d6a35c"],["Binance Pool",85,0,"#84cc16"],["SBI Crypto",41,0,"#7dd3fc"],["Braiins Pool",37,0,"#fda4af"],["others",5,41,"grey"],["unidentified",0,0,"grey"],["miner-built",0,0,"#facc15"]]],["856,800",2016,2,[["Foundry USA",610,0,"#3b82f6"],["AntPool",520,0,"#f59e0b"],["F2Pool",211,0,"#8b5cf6"],["ViaBTC",254,0,"#ef4444"],["SpiderPool",61,0,"#10b981"],["MARA Pool",0,85,"#f472b6"],["SECPOOL",33,0,"#06b6d4"],["Luxor",39,0,"#d6a35c"],["Binance Pool",86,0,"#84cc16"],["SBI Crypto",25,0,"#7dd3fc"],["Braiins Pool",36,0,"#fda4af"],["others",29,26,"grey"],["unidentified",0,1,"grey"],["miner-built",0,0,"#facc15"]]],["858,816",2016,2,[["Foundry USA",632,0,"#3b82f6"],["AntPool",484,0,"#f59e0b"],["F2Pool",203,0,"#8b5cf6"],["ViaBTC",260,0,"#ef4444"],["SpiderPool",46,0,"#10b981"],["MARA Pool",0,90,"#f472b6"],["SECPOOL",58,0,"#06b6d4"],["Luxor",37,0,"#d6a35c"],["Binance Pool",87,0,"#84cc16"],["SBI Crypto",37,0,"#7dd3fc"],["Braiins Pool",34,0,"#fda4af"],["others",26,22,"grey"],["unidentified",0,0,"grey"],["miner-built",0,0,"#facc15"]]],["860,832",2016,2,[["Foundry USA",609,0,"#3b82f6"],["AntPool",636,0,"#f59e0b"],["F2Pool",197,0,"#8b5cf6"],["ViaBTC",276,0,"#ef4444"],["SpiderPool",58,0,"#10b981"],["MARA Pool",0,102,"#f472b6"],["SECPOOL",23,0,"#06b6d4"],["Luxor",40,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",14,0,"#7dd3fc"],["Braiins Pool",32,0,"#fda4af"],["others",14,11,"grey"],["unidentified",0,4,"grey"],["miner-built",0,0,"#facc15"]]],["862,848",2016,2,[["Foundry USA",587,0,"#3b82f6"],["AntPool",616,0,"#f59e0b"],["F2Pool",222,0,"#8b5cf6"],["ViaBTC",292,0,"#ef4444"],["SpiderPool",53,0,"#10b981"],["MARA Pool",0,84,"#f472b6"],["SECPOOL",37,0,"#06b6d4"],["Luxor",35,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",16,0,"#7dd3fc"],["Braiins Pool",33,0,"#fda4af"],["others",14,13,"grey"],["unidentified",0,7,"grey"],["miner-built",7,0,"#facc15"]]],["864,864",2016,2,[["Foundry USA",625,0,"#3b82f6"],["AntPool",587,0,"#f59e0b"],["F2Pool",205,0,"#8b5cf6"],["ViaBTC",280,0,"#ef4444"],["SpiderPool",56,0,"#10b981"],["MARA Pool",0,75,"#f472b6"],["SECPOOL",44,0,"#06b6d4"],["Luxor",36,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",18,0,"#7dd3fc"],["Braiins Pool",56,0,"#fda4af"],["others",17,7,"grey"],["unidentified",0,4,"grey"],["miner-built",6,0,"#facc15"]]],["866,880",2016,2,[["Foundry USA",0,603,"#3b82f6"],["AntPool",508,0,"#f59e0b"],["F2Pool",197,0,"#8b5cf6"],["ViaBTC",291,0,"#ef4444"],["SpiderPool",67,0,"#10b981"],["MARA Pool",0,101,"#f472b6"],["SECPOOL",72,0,"#06b6d4"],["Luxor",36,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",21,0,"#7dd3fc"],["Braiins Pool",44,0,"#fda4af"],["others",50,17,"grey"],["unidentified",0,1,"grey"],["miner-built",8,0,"#facc15"]]],["868,896",2016,2,[["Foundry USA",0,638,"#3b82f6"],["AntPool",558,0,"#f59e0b"],["F2Pool",199,0,"#8b5cf6"],["ViaBTC",260,0,"#ef4444"],["SpiderPool",57,0,"#10b981"],["MARA Pool",0,118,"#f472b6"],["SECPOOL",70,0,"#06b6d4"],["Luxor",28,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",23,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",41,14,"grey"],["unidentified",0,5,"grey"],["miner-built",5,0,"#facc15"]]],["870,912",2016,2,[["Foundry USA",0,613,"#3b82f6"],["AntPool",533,0,"#f59e0b"],["F2Pool",212,0,"#8b5cf6"],["ViaBTC",289,0,"#ef4444"],["SpiderPool",63,0,"#10b981"],["MARA Pool",0,124,"#f472b6"],["SECPOOL",75,0,"#06b6d4"],["Luxor",33,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",15,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",37,17,"grey"],["unidentified",0,1,"grey"],["miner-built",4,0,"#facc15"]]],["872,928",2016,2,[["Foundry USA",0,634,"#3b82f6"],["AntPool",448,0,"#f59e0b"],["F2Pool",227,0,"#8b5cf6"],["ViaBTC",311,0,"#ef4444"],["SpiderPool",66,0,"#10b981"],["MARA Pool",0,105,"#f472b6"],["SECPOOL",75,0,"#06b6d4"],["Luxor",32,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",13,0,"#7dd3fc"],["Braiins Pool",34,0,"#fda4af"],["others",41,19,"grey"],["unidentified",0,3,"grey"],["miner-built",8,0,"#facc15"]]],["874,944",2016,2,[["Foundry USA",0,699,"#3b82f6"],["AntPool",493,0,"#f59e0b"],["F2Pool",195,0,"#8b5cf6"],["ViaBTC",269,0,"#ef4444"],["SpiderPool",66,0,"#10b981"],["MARA Pool",0,116,"#f472b6"],["SECPOOL",73,0,"#06b6d4"],["Luxor",38,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",24,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",21,10,"grey"],["unidentified",0,6,"grey"],["miner-built",6,0,"#facc15"]]],["876,960",2016,2,[["Foundry USA",0,727,"#3b82f6"],["AntPool",413,0,"#f59e0b"],["F2Pool",216,0,"#8b5cf6"],["ViaBTC",284,0,"#ef4444"],["SpiderPool",59,0,"#10b981"],["MARA Pool",0,85,"#f472b6"],["SECPOOL",84,0,"#06b6d4"],["Luxor",41,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",26,0,"#7dd3fc"],["Braiins Pool",35,0,"#fda4af"],["others",20,16,"grey"],["unidentified",0,3,"grey"],["miner-built",7,0,"#facc15"]]],["878,976",2016,2,[["Foundry USA",0,644,"#3b82f6"],["AntPool",468,0,"#f59e0b"],["F2Pool",250,0,"#8b5cf6"],["ViaBTC",274,0,"#ef4444"],["SpiderPool",67,0,"#10b981"],["MARA Pool",0,108,"#f472b6"],["SECPOOL",89,0,"#06b6d4"],["Luxor",47,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",18,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",19,21,"grey"],["unidentified",0,0,"grey"],["miner-built",11,0,"#facc15"]]],["880,992",2016,2,[["Foundry USA",0,628,"#3b82f6"],["AntPool",435,0,"#f59e0b"],["F2Pool",227,0,"#8b5cf6"],["ViaBTC",307,0,"#ef4444"],["SpiderPool",55,0,"#10b981"],["MARA Pool",0,95,"#f472b6"],["SECPOOL",87,0,"#06b6d4"],["Luxor",0,49,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",32,0,"#7dd3fc"],["Braiins Pool",27,0,"#fda4af"],["others",45,22,"grey"],["unidentified",0,1,"grey"],["miner-built",6,0,"#facc15"]]],["883,008",2016,2,[["Foundry USA",0,607,"#3b82f6"],["AntPool",442,0,"#f59e0b"],["F2Pool",233,0,"#8b5cf6"],["ViaBTC",296,0,"#ef4444"],["SpiderPool",56,0,"#10b981"],["MARA Pool",0,108,"#f472b6"],["SECPOOL",105,0,"#06b6d4"],["Luxor",54,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",25,0,"#7dd3fc"],["Braiins Pool",49,0,"#fda4af"],["others",3,21,"grey"],["unidentified",0,9,"grey"],["miner-built",8,0,"#facc15"]]],["885,024",2016,2,[["Foundry USA",0,655,"#3b82f6"],["AntPool",426,0,"#f59e0b"],["F2Pool",214,0,"#8b5cf6"],["ViaBTC",282,0,"#ef4444"],["SpiderPool",74,0,"#10b981"],["MARA Pool",0,109,"#f472b6"],["SECPOOL",78,0,"#06b6d4"],["Luxor",58,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",22,0,"#7dd3fc"],["Braiins Pool",47,0,"#fda4af"],["others",3,19,"grey"],["unidentified",0,19,"grey"],["miner-built",10,0,"#facc15"]]],["887,040",2016,2,[["Foundry USA",0,660,"#3b82f6"],["AntPool",468,0,"#f59e0b"],["F2Pool",193,0,"#8b5cf6"],["ViaBTC",271,0,"#ef4444"],["SpiderPool",79,0,"#10b981"],["MARA Pool",0,93,"#f472b6"],["SECPOOL",85,0,"#06b6d4"],["Luxor",84,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",20,0,"#7dd3fc"],["Braiins Pool",23,0,"#fda4af"],["others",9,17,"grey"],["unidentified",0,6,"grey"],["miner-built",8,0,"#facc15"]]],["889,056",2016,2,[["Foundry USA",0,622,"#3b82f6"],["AntPool",436,0,"#f59e0b"],["F2Pool",193,0,"#8b5cf6"],["ViaBTC",312,0,"#ef4444"],["SpiderPool",85,0,"#10b981"],["MARA Pool",0,120,"#f472b6"],["SECPOOL",66,0,"#06b6d4"],["Luxor",63,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",22,0,"#7dd3fc"],["Braiins Pool",22,0,"#fda4af"],["others",35,16,"grey"],["unidentified",0,8,"grey"],["miner-built",16,0,"#facc15"]]],["891,072",2016,2,[["Foundry USA",0,626,"#3b82f6"],["AntPool",385,0,"#f59e0b"],["F2Pool",205,0,"#8b5cf6"],["ViaBTC",297,0,"#ef4444"],["SpiderPool",72,0,"#10b981"],["MARA Pool",0,81,"#f472b6"],["SECPOOL",63,0,"#06b6d4"],["Luxor",86,0,"#d6a35c"],["Binance Pool",99,0,"#84cc16"],["SBI Crypto",24,0,"#7dd3fc"],["Braiins Pool",19,0,"#fda4af"],["others",21,21,"grey"],["unidentified",0,5,"grey"],["miner-built",12,0,"#facc15"]]],["893,088",2016,2,[["Foundry USA",0,644,"#3b82f6"],["AntPool",376,0,"#f59e0b"],["F2Pool",204,0,"#8b5cf6"],["ViaBTC",279,0,"#ef4444"],["SpiderPool",91,0,"#10b981"],["MARA Pool",95,0,"#f472b6"],["SECPOOL",58,0,"#06b6d4"],["Luxor",80,0,"#d6a35c"],["Binance Pool",88,0,"#84cc16"],["SBI Crypto",18,0,"#7dd3fc"],["Braiins Pool",15,0,"#fda4af"],["others",22,24,"grey"],["unidentified",0,10,"grey"],["miner-built",12,0,"#facc15"]]],["895,104",2016,3,[["Foundry USA",0,591,"#3b82f6"],["AntPool",372,0,"#f59e0b"],["F2Pool",228,0,"#8b5cf6"],["ViaBTC",239,0,"#ef4444"],["SpiderPool",117,0,"#10b981"],["MARA Pool",136,0,"#f472b6"],["SECPOOL",67,0,"#06b6d4"],["Luxor",68,0,"#d6a35c"],["Binance Pool",99,0,"#84cc16"],["SBI Crypto",20,0,"#7dd3fc"],["Braiins Pool",22,0,"#fda4af"],["others",22,8,"grey"],["unidentified",0,14,"grey"],["miner-built",13,0,"#facc15"]]],["897,120",2016,3,[["Foundry USA",0,598,"#3b82f6"],["AntPool",387,0,"#f59e0b"],["F2Pool",194,0,"#8b5cf6"],["ViaBTC",243,0,"#ef4444"],["SpiderPool",126,0,"#10b981"],["MARA Pool",120,0,"#f472b6"],["SECPOOL",63,0,"#06b6d4"],["Luxor",87,0,"#d6a35c"],["Binance Pool",71,0,"#84cc16"],["SBI Crypto",28,0,"#7dd3fc"],["Braiins Pool",29,0,"#fda4af"],["others",36,19,"grey"],["unidentified",0,8,"grey"],["miner-built",7,0,"#facc15"]]],["899,136",2016,3,[["Foundry USA",0,630,"#3b82f6"],["AntPool",356,0,"#f59e0b"],["F2Pool",192,0,"#8b5cf6"],["ViaBTC",272,0,"#ef4444"],["SpiderPool",153,0,"#10b981"],["MARA Pool",96,0,"#f472b6"],["SECPOOL",56,0,"#06b6d4"],["Luxor",71,0,"#d6a35c"],["Binance Pool",84,0,"#84cc16"],["SBI Crypto",28,0,"#7dd3fc"],["Braiins Pool",27,0,"#fda4af"],["others",20,17,"grey"],["unidentified",0,5,"grey"],["miner-built",9,0,"#facc15"]]],["901,152",2016,3,[["Foundry USA",0,606,"#3b82f6"],["AntPool",402,0,"#f59e0b"],["F2Pool",201,0,"#8b5cf6"],["ViaBTC",240,0,"#ef4444"],["SpiderPool",156,0,"#10b981"],["MARA Pool",112,0,"#f472b6"],["SECPOOL",58,0,"#06b6d4"],["Luxor",65,0,"#d6a35c"],["Binance Pool",88,0,"#84cc16"],["SBI Crypto",34,0,"#7dd3fc"],["Braiins Pool",18,0,"#fda4af"],["others",14,0,"grey"],["unidentified",0,12,"grey"],["miner-built",10,0,"#facc15"]]],["903,168",2016,3,[["Foundry USA",0,613,"#3b82f6"],["AntPool",335,0,"#f59e0b"],["F2Pool",212,0,"#8b5cf6"],["ViaBTC",261,0,"#ef4444"],["SpiderPool",145,0,"#10b981"],["MARA Pool",80,0,"#f472b6"],["SECPOOL",68,0,"#06b6d4"],["Luxor",80,0,"#d6a35c"],["Binance Pool",85,0,"#84cc16"],["SBI Crypto",40,0,"#7dd3fc"],["Braiins Pool",22,0,"#fda4af"],["others",20,8,"grey"],["unidentified",0,17,"grey"],["miner-built",30,0,"#facc15"]]],["905,184",2016,3,[["Foundry USA",0,546,"#3b82f6"],["AntPool",367,0,"#f59e0b"],["F2Pool",215,0,"#8b5cf6"],["ViaBTC",269,0,"#ef4444"],["SpiderPool",163,0,"#10b981"],["MARA Pool",104,0,"#f472b6"],["SECPOOL",77,0,"#06b6d4"],["Luxor",78,0,"#d6a35c"],["Binance Pool",78,0,"#84cc16"],["SBI Crypto",33,0,"#7dd3fc"],["Braiins Pool",25,0,"#fda4af"],["others",15,6,"grey"],["unidentified",0,25,"grey"],["miner-built",15,0,"#facc15"]]],["907,200",2016,3,[["Foundry USA",0,570,"#3b82f6"],["AntPool",368,0,"#f59e0b"],["F2Pool",221,0,"#8b5cf6"],["ViaBTC",258,0,"#ef4444"],["SpiderPool",175,0,"#10b981"],["MARA Pool",90,0,"#f472b6"],["SECPOOL",60,0,"#06b6d4"],["Luxor",78,0,"#d6a35c"],["Binance Pool",93,0,"#84cc16"],["SBI Crypto",24,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",36,8,"grey"],["unidentified",0,18,"grey"],["miner-built",17,0,"#facc15"]]],["909,216",2016,3,[["Foundry USA",0,604,"#3b82f6"],["AntPool",333,0,"#f59e0b"],["F2Pool",222,0,"#8b5cf6"],["ViaBTC",241,0,"#ef4444"],["SpiderPool",174,0,"#10b981"],["MARA Pool",87,0,"#f472b6"],["SECPOOL",62,0,"#06b6d4"],["Luxor",75,0,"#d6a35c"],["Binance Pool",106,0,"#84cc16"],["SBI Crypto",43,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",9,11,"grey"],["unidentified",0,28,"grey"],["miner-built",21,0,"#facc15"]]],["911,232",2016,3,[["Foundry USA",0,564,"#3b82f6"],["AntPool",360,0,"#f59e0b"],["F2Pool",202,0,"#8b5cf6"],["ViaBTC",232,0,"#ef4444"],["SpiderPool",184,0,"#10b981"],["MARA Pool",89,0,"#f472b6"],["SECPOOL",81,0,"#06b6d4"],["Luxor",87,0,"#d6a35c"],["Binance Pool",105,0,"#84cc16"],["SBI Crypto",37,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",11,22,"grey"],["unidentified",0,18,"grey"],["miner-built",24,0,"#facc15"]]],["913,248",2016,3,[["Foundry USA",0,569,"#3b82f6"],["AntPool",346,0,"#f59e0b"],["F2Pool",250,0,"#8b5cf6"],["ViaBTC",235,0,"#ef4444"],["SpiderPool",140,0,"#10b981"],["MARA Pool",110,0,"#f472b6"],["SECPOOL",69,0,"#06b6d4"],["Luxor",80,0,"#d6a35c"],["Binance Pool",102,0,"#84cc16"],["SBI Crypto",42,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",18,12,"grey"],["unidentified",0,17,"grey"],["miner-built",26,0,"#facc15"]]],["915,264",2016,3,[["Foundry USA",0,589,"#3b82f6"],["AntPool",369,0,"#f59e0b"],["F2Pool",199,0,"#8b5cf6"],["ViaBTC",242,0,"#ef4444"],["SpiderPool",180,0,"#10b981"],["MARA Pool",88,0,"#f472b6"],["SECPOOL",72,0,"#06b6d4"],["Luxor",73,0,"#d6a35c"],["Binance Pool",99,0,"#84cc16"],["SBI Crypto",29,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",18,12,"grey"],["unidentified",0,23,"grey"],["miner-built",23,0,"#facc15"]]],["917,280",2016,3,[["Foundry USA",0,600,"#3b82f6"],["AntPool",354,0,"#f59e0b"],["F2Pool",248,0,"#8b5cf6"],["ViaBTC",245,0,"#ef4444"],["SpiderPool",157,0,"#10b981"],["MARA Pool",66,0,"#f472b6"],["SECPOOL",53,0,"#06b6d4"],["Luxor",74,0,"#d6a35c"],["Binance Pool",104,0,"#84cc16"],["SBI Crypto",39,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",11,16,"grey"],["unidentified",0,17,"grey"],["miner-built",32,0,"#facc15"]]],["919,296",2016,3,[["Foundry USA",0,592,"#3b82f6"],["AntPool",353,0,"#f59e0b"],["F2Pool",226,0,"#8b5cf6"],["ViaBTC",225,0,"#ef4444"],["SpiderPool",178,0,"#10b981"],["MARA Pool",95,0,"#f472b6"],["SECPOOL",69,0,"#06b6d4"],["Luxor",58,0,"#d6a35c"],["Binance Pool",92,0,"#84cc16"],["SBI Crypto",43,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",17,18,"grey"],["unidentified",0,19,"grey"],["miner-built",31,0,"#facc15"]]],["921,312",2016,3,[["Foundry USA",0,555,"#3b82f6"],["AntPool",382,0,"#f59e0b"],["F2Pool",237,0,"#8b5cf6"],["ViaBTC",231,0,"#ef4444"],["SpiderPool",170,0,"#10b981"],["MARA Pool",83,0,"#f472b6"],["SECPOOL",74,0,"#06b6d4"],["Luxor",74,0,"#d6a35c"],["Binance Pool",109,0,"#84cc16"],["SBI Crypto",27,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",11,19,"grey"],["unidentified",0,15,"grey"],["miner-built",29,0,"#facc15"]]],["923,328",2016,3,[["Foundry USA",0,581,"#3b82f6"],["AntPool",390,0,"#f59e0b"],["F2Pool",229,0,"#8b5cf6"],["ViaBTC",214,0,"#ef4444"],["SpiderPool",167,0,"#10b981"],["MARA Pool",89,0,"#f472b6"],["SECPOOL",72,0,"#06b6d4"],["Luxor",0,59,"#d6a35c"],["Binance Pool",108,0,"#84cc16"],["SBI Crypto",39,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",14,15,"grey"],["unidentified",0,15,"grey"],["miner-built",24,0,"#facc15"]]],["925,344",2016,3,[["Foundry USA",0,524,"#3b82f6"],["AntPool",402,0,"#f59e0b"],["F2Pool",246,0,"#8b5cf6"],["ViaBTC",222,0,"#ef4444"],["SpiderPool",177,0,"#10b981"],["MARA Pool",97,0,"#f472b6"],["SECPOOL",86,0,"#06b6d4"],["Luxor",0,65,"#d6a35c"],["Binance Pool",113,0,"#84cc16"],["SBI Crypto",22,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",18,16,"grey"],["unidentified",0,0,"grey"],["miner-built",28,0,"#facc15"]]],["927,360",2016,3,[["Foundry USA",0,537,"#3b82f6"],["AntPool",381,0,"#f59e0b"],["F2Pool",210,0,"#8b5cf6"],["ViaBTC",239,0,"#ef4444"],["SpiderPool",191,0,"#10b981"],["MARA Pool",111,0,"#f472b6"],["SECPOOL",86,0,"#06b6d4"],["Luxor",0,65,"#d6a35c"],["Binance Pool",101,0,"#84cc16"],["SBI Crypto",31,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",15,19,"grey"],["unidentified",0,0,"grey"],["miner-built",30,0,"#facc15"]]],["929,376",2016,3,[["Foundry USA",0,630,"#3b82f6"],["AntPool",341,0,"#f59e0b"],["F2Pool",200,0,"#8b5cf6"],["ViaBTC",236,0,"#ef4444"],["SpiderPool",154,0,"#10b981"],["MARA Pool",99,0,"#f472b6"],["SECPOOL",94,0,"#06b6d4"],["Luxor",0,57,"#d6a35c"],["Binance Pool",73,0,"#84cc16"],["SBI Crypto",33,0,"#7dd3fc"],["Braiins Pool",25,0,"#fda4af"],["others",18,16,"grey"],["unidentified",0,1,"grey"],["miner-built",39,0,"#facc15"]]],["931,392",2016,3,[["Foundry USA",0,620,"#3b82f6"],["AntPool",314,0,"#f59e0b"],["F2Pool",235,0,"#8b5cf6"],["ViaBTC",206,0,"#ef4444"],["SpiderPool",158,0,"#10b981"],["MARA Pool",118,0,"#f472b6"],["SECPOOL",76,0,"#06b6d4"],["Luxor",52,0,"#d6a35c"],["Binance Pool",91,0,"#84cc16"],["SBI Crypto",32,0,"#7dd3fc"],["Braiins Pool",36,0,"#fda4af"],["others",22,28,"grey"],["unidentified",0,0,"grey"],["miner-built",28,0,"#facc15"]]],["933,408",2016,3,[["Foundry USA",0,555,"#3b82f6"],["AntPool",370,0,"#f59e0b"],["F2Pool",220,0,"#8b5cf6"],["ViaBTC",218,0,"#ef4444"],["SpiderPool",191,0,"#10b981"],["MARA Pool",94,0,"#f472b6"],["SECPOOL",100,0,"#06b6d4"],["Luxor",46,0,"#d6a35c"],["Binance Pool",109,0,"#84cc16"],["SBI Crypto",39,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",12,42,"grey"],["unidentified",0,2,"grey"],["miner-built",18,0,"#facc15"]]],["935,424",2016,3,[["Foundry USA",643,0,"#3b82f6"],["AntPool",308,0,"#f59e0b"],["F2Pool",211,0,"#8b5cf6"],["ViaBTC",230,0,"#ef4444"],["SpiderPool",194,0,"#10b981"],["MARA Pool",90,0,"#f472b6"],["SECPOOL",81,0,"#06b6d4"],["Luxor",52,0,"#d6a35c"],["Binance Pool",104,0,"#84cc16"],["SBI Crypto",32,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",16,31,"grey"],["unidentified",0,1,"grey"],["miner-built",23,0,"#facc15"]]],["937,440",2016,3,[["Foundry USA",610,0,"#3b82f6"],["AntPool",318,0,"#f59e0b"],["F2Pool",256,0,"#8b5cf6"],["ViaBTC",196,0,"#ef4444"],["SpiderPool",174,0,"#10b981"],["MARA Pool",110,0,"#f472b6"],["SECPOOL",85,0,"#06b6d4"],["Luxor",61,0,"#d6a35c"],["Binance Pool",97,0,"#84cc16"],["SBI Crypto",38,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",16,20,"grey"],["unidentified",0,3,"grey"],["miner-built",32,0,"#facc15"]]],["939,456",2016,3,[["Foundry USA",669,0,"#3b82f6"],["AntPool",328,0,"#f59e0b"],["F2Pool",214,0,"#8b5cf6"],["ViaBTC",162,0,"#ef4444"],["SpiderPool",173,0,"#10b981"],["MARA Pool",121,0,"#f472b6"],["SECPOOL",85,0,"#06b6d4"],["Luxor",68,0,"#d6a35c"],["Binance Pool",93,0,"#84cc16"],["SBI Crypto",45,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",11,15,"grey"],["unidentified",0,5,"grey"],["miner-built",27,0,"#facc15"]]],["941,472",2016,3,[["Foundry USA",637,0,"#3b82f6"],["AntPool",361,0,"#f59e0b"],["F2Pool",217,0,"#8b5cf6"],["ViaBTC",190,0,"#ef4444"],["SpiderPool",186,0,"#10b981"],["MARA Pool",89,0,"#f472b6"],["SECPOOL",85,0,"#06b6d4"],["Luxor",67,0,"#d6a35c"],["Binance Pool",96,0,"#84cc16"],["SBI Crypto",36,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",15,12,"grey"],["unidentified",0,3,"grey"],["miner-built",22,0,"#facc15"]]],["943,488",2016,3,[["Foundry USA",627,0,"#3b82f6"],["AntPool",358,0,"#f59e0b"],["F2Pool",237,0,"#8b5cf6"],["ViaBTC",172,0,"#ef4444"],["SpiderPool",138,0,"#10b981"],["MARA Pool",98,0,"#f472b6"],["SECPOOL",117,0,"#06b6d4"],["Luxor",74,0,"#d6a35c"],["Binance Pool",96,0,"#84cc16"],["SBI Crypto",41,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",18,4,"grey"],["unidentified",0,4,"grey"],["miner-built",32,0,"#facc15"]]],["945,504",2016,3,[["Foundry USA",592,0,"#3b82f6"],["AntPool",372,0,"#f59e0b"],["F2Pool",211,0,"#8b5cf6"],["ViaBTC",215,0,"#ef4444"],["SpiderPool",181,0,"#10b981"],["MARA Pool",103,0,"#f472b6"],["SECPOOL",93,0,"#06b6d4"],["Luxor",54,0,"#d6a35c"],["Binance Pool",100,0,"#84cc16"],["SBI Crypto",45,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",14,10,"grey"],["unidentified",0,2,"grey"],["miner-built",24,0,"#facc15"]]],["947,520",2016,3,[["Foundry USA",643,0,"#3b82f6"],["AntPool",320,0,"#f59e0b"],["F2Pool",208,0,"#8b5cf6"],["ViaBTC",198,0,"#ef4444"],["SpiderPool",195,0,"#10b981"],["MARA Pool",113,0,"#f472b6"],["SECPOOL",95,0,"#06b6d4"],["Luxor",66,0,"#d6a35c"],["Binance Pool",74,0,"#84cc16"],["SBI Crypto",45,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",12,8,"grey"],["unidentified",0,6,"grey"],["miner-built",33,0,"#facc15"]]],["949,536",2016,3,[["Foundry USA",610,0,"#3b82f6"],["AntPool",352,0,"#f59e0b"],["F2Pool",245,0,"#8b5cf6"],["ViaBTC",166,0,"#ef4444"],["SpiderPool",201,0,"#10b981"],["MARA Pool",99,0,"#f472b6"],["SECPOOL",86,0,"#06b6d4"],["Luxor",52,0,"#d6a35c"],["Binance Pool",86,0,"#84cc16"],["SBI Crypto",36,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",9,17,"grey"],["unidentified",0,2,"grey"],["miner-built",55,0,"#facc15"]]],["951,552",2016,3,[["Foundry USA",507,0,"#3b82f6"],["AntPool",387,0,"#f59e0b"],["F2Pool",239,0,"#8b5cf6"],["ViaBTC",175,0,"#ef4444"],["SpiderPool",208,0,"#10b981"],["MARA Pool",111,0,"#f472b6"],["SECPOOL",92,0,"#06b6d4"],["Luxor",82,0,"#d6a35c"],["Binance Pool",79,0,"#84cc16"],["SBI Crypto",45,0,"#7dd3fc"],["Braiins Pool",0,0,"#fda4af"],["others",4,25,"grey"],["unidentified",0,3,"grey"],["miner-built",59,0,"#facc15"]]],["953,568",2016,3,[["Foundry USA",505,0,"#3b82f6"],["AntPool",384,0,"#f59e0b"],["F2Pool",248,0,"#8b5cf6"],["ViaBTC",165,0,"#ef4444"],["SpiderPool",219,0,"#10b981"],["MARA Pool",122,0,"#f472b6"],["SECPOOL",73,0,"#06b6d4"],["Luxor",0,67,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",51,0,"#7dd3fc"],["Braiins Pool",88,0,"#fda4af"],["others",4,32,"grey"],["unidentified",0,3,"grey"],["miner-built",55,0,"#facc15"]]],["955,584",2016,3,[["Foundry USA",503,0,"#3b82f6"],["AntPool",382,0,"#f59e0b"],["F2Pool",286,0,"#8b5cf6"],["ViaBTC",189,0,"#ef4444"],["SpiderPool",210,0,"#10b981"],["MARA Pool",99,0,"#f472b6"],["SECPOOL",76,0,"#06b6d4"],["Luxor",0,52,"#d6a35c"],["Binance Pool",48,0,"#84cc16"],["SBI Crypto",37,0,"#7dd3fc"],["Braiins Pool",41,0,"#fda4af"],["others",14,20,"grey"],["unidentified",0,3,"grey"],["miner-built",56,0,"#facc15"]]],["957,600",2016,3,[["Foundry USA",556,0,"#3b82f6"],["AntPool",372,0,"#f59e0b"],["F2Pool",333,0,"#8b5cf6"],["ViaBTC",180,0,"#ef4444"],["SpiderPool",137,0,"#10b981"],["MARA Pool",96,0,"#f472b6"],["SECPOOL",83,0,"#06b6d4"],["Luxor",56,0,"#d6a35c"],["Binance Pool",73,0,"#84cc16"],["SBI Crypto",18,0,"#7dd3fc"],["Braiins Pool",23,0,"#fda4af"],["others",9,19,"grey"],["unidentified",0,2,"grey"],["miner-built",59,0,"#facc15"]]],["959,616",2016,3,[["Foundry USA",516,0,"#3b82f6"],["AntPool",350,0,"#f59e0b"],["F2Pool",342,0,"#8b5cf6"],["ViaBTC",163,0,"#ef4444"],["SpiderPool",178,0,"#10b981"],["MARA Pool",90,0,"#f472b6"],["SECPOOL",82,0,"#06b6d4"],["Luxor",62,0,"#d6a35c"],["Binance Pool",81,0,"#84cc16"],["SBI Crypto",5,0,"#7dd3fc"],["Braiins Pool",36,0,"#fda4af"],["others",15,28,"grey"],["unidentified",0,2,"grey"],["miner-built",66,0,"#facc15"]]],["961,632",2016,3,[["Foundry USA",488,0,"#3b82f6"],["AntPool",412,0,"#f59e0b"],["F2Pool",313,0,"#8b5cf6"],["ViaBTC",162,0,"#ef4444"],["SpiderPool",187,0,"#10b981"],["MARA Pool",92,0,"#f472b6"],["SECPOOL",74,0,"#06b6d4"],["Luxor",75,0,"#d6a35c"],["Binance Pool",69,0,"#84cc16"],["SBI Crypto",0,0,"#7dd3fc"],["Braiins Pool",45,0,"#fda4af"],["others",8,41,"grey"],["unidentified",0,4,"grey"],["miner-built",46,0,"#facc15"]]],["963,648",2016,3,[["Foundry USA",516,0,"#3b82f6"],["AntPool",352,0,"#f59e0b"],["F2Pool",303,0,"#8b5cf6"],["ViaBTC",155,0,"#ef4444"],["SpiderPool",192,0,"#10b981"],["MARA Pool",107,0,"#f472b6"],["SECPOOL",97,0,"#06b6d4"],["Luxor",79,0,"#d6a35c"],["Binance Pool",86,0,"#84cc16"],["SBI Crypto",0,0,"#7dd3fc"],["Braiins Pool",24,0,"#fda4af"],["others",3,50,"grey"],["unidentified",0,1,"grey"],["miner-built",51,0,"#facc15"]]],["965,664",2016,3,[["Foundry USA",508,0,"#3b82f6"],["AntPool",389,0,"#f59e0b"],["F2Pool",295,0,"#8b5cf6"],["ViaBTC",184,0,"#ef4444"],["SpiderPool",171,0,"#10b981"],["MARA Pool",104,0,"#f472b6"],["SECPOOL",92,0,"#06b6d4"],["Luxor",63,0,"#d6a35c"],["Binance Pool",68,0,"#84cc16"],["SBI Crypto",0,0,"#7dd3fc"],["Braiins Pool",37,0,"#fda4af"],["others",10,50,"grey"],["unidentified",0,0,"grey"],["miner-built",45,0,"#facc15"]]],["967,680",2016,3,[["Foundry USA",501,0,"#3b82f6"],["AntPool",430,0,"#f59e0b"],["F2Pool",323,0,"#8b5cf6"],["ViaBTC",187,0,"#ef4444"],["SpiderPool",152,0,"#10b981"],["MARA Pool",104,0,"#f472b6"],["SECPOOL",84,0,"#06b6d4"],["Luxor",58,0,"#d6a35c"],["Binance Pool",53,0,"#84cc16"],["SBI Crypto",0,0,"#7dd3fc"],["Braiins Pool",24,0,"#fda4af"],["others",6,41,"grey"],["unidentified",0,2,"grey"],["miner-built",51,0,"#facc15"]]],["969,696",2016,3,[["Foundry USA",526,0,"#3b82f6"],["AntPool",420,0,"#f59e0b"],["F2Pool",336,0,"#8b5cf6"],["ViaBTC",196,0,"#ef4444"],["SpiderPool",122,0,"#10b981"],["MARA Pool",100,0,"#f472b6"],["SECPOOL",78,0,"#06b6d4"],["Luxor",81,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",0,0,"#7dd3fc"],["Braiins Pool",30,0,"#fda4af"],["others",40,25,"grey"],["unidentified",0,4,"grey"],["miner-built",58,0,"#facc15"]]],["971,712",2016,3,[["Foundry USA",532,0,"#3b82f6"],["AntPool",408,0,"#f59e0b"],["F2Pool",340,0,"#8b5cf6"],["ViaBTC",172,0,"#ef4444"],["SpiderPool",110,0,"#10b981"],["MARA Pool",99,0,"#f472b6"],["SECPOOL",87,0,"#06b6d4"],["Luxor",97,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",0,0,"#7dd3fc"],["Braiins Pool",35,0,"#fda4af"],["others",54,13,"grey"],["unidentified",0,8,"grey"],["miner-built",61,0,"#facc15"]]],["973,728",2016,3,[["Foundry USA",494,0,"#3b82f6"],["AntPool",398,0,"#f59e0b"],["F2Pool",327,0,"#8b5cf6"],["ViaBTC",197,0,"#ef4444"],["SpiderPool",133,0,"#10b981"],["MARA Pool",110,0,"#f472b6"],["SECPOOL",82,0,"#06b6d4"],["Luxor",94,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",0,0,"#7dd3fc"],["Braiins Pool",35,0,"#fda4af"],["others",28,15,"grey"],["unidentified",0,9,"grey"],["miner-built",94,0,"#facc15"]]],["975,744",2016,3,[["Foundry USA",508,0,"#3b82f6"],["AntPool",425,0,"#f59e0b"],["F2Pool",354,0,"#8b5cf6"],["ViaBTC",169,0,"#ef4444"],["SpiderPool",141,0,"#10b981"],["MARA Pool",112,0,"#f472b6"],["SECPOOL",68,0,"#06b6d4"],["Luxor",105,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",0,0,"#7dd3fc"],["Braiins Pool",30,0,"#fda4af"],["others",29,11,"grey"],["unidentified",0,8,"grey"],["miner-built",56,0,"#facc15"]]],["977,760",2016,3,[["Foundry USA",474,0,"#3b82f6"],["AntPool",464,0,"#f59e0b"],["F2Pool",318,0,"#8b5cf6"],["ViaBTC",179,0,"#ef4444"],["SpiderPool",170,0,"#10b981"],["MARA Pool",121,0,"#f472b6"],["SECPOOL",67,0,"#06b6d4"],["Luxor",108,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",0,0,"#7dd3fc"],["Braiins Pool",21,0,"#fda4af"],["others",1,9,"grey"],["unidentified",0,8,"grey"],["miner-built",76,0,"#facc15"]]],["979,776",421,3,[["Foundry USA",106,0,"#3b82f6"],["AntPool",96,0,"#f59e0b"],["F2Pool",48,0,"#8b5cf6"],["ViaBTC",31,0,"#ef4444"],["SpiderPool",47,0,"#10b981"],["MARA Pool",19,0,"#f472b6"],["SECPOOL",22,0,"#06b6d4"],["Luxor",21,0,"#d6a35c"],["Binance Pool",0,0,"#84cc16"],["SBI Crypto",0,0,"#7dd3fc"],["Braiins Pool",11,0,"#fda4af"],["others",0,3,"grey"],["unidentified",0,5,"grey"],["miner-built",12,0,"#facc15"]]]]};
+
+// the slot in front of the chain: round 5, ideas from three advisers; curves and counts made up unless marked
+const W0 = 170;
+const spark = (pts, H = 34) => { const mx = Math.max(...pts.map(p => p[1])); const d = pts.map(([x, y], i) => `${i ? "L" : "M"}${(x * W0).toFixed(1)} ${(H - y / mx * (H - 2)).toFixed(1)}${i < pts.length - 1 ? ` H${(pts[i + 1][0] * W0).toFixed(1)}` : ""}`).join(" ");
+  return `<svg width="${W0}" height="${H}" style="display:block"><path d="${d} H${W0}" fill="none" stroke="var(--text-2)" stroke-width="1.3"/><line x1="0" x2="${W0}" y1="${H - .5}" y2="${H - .5}" stroke="var(--line-2)"/></svg>`; };
+// fees in the best template since 980,189 (5 m 32 s ago): steps as pools rebuild (shape made up, end value real)
+const FEES = [[0, .2], [.04, 6], [.1, 14], [.18, 19], [.27, 24], [.33, 31], [.45, 35], [.52, 38], [.6, 42], [.7, 44], [.78, 45], [.86, 48], [.95, 49]];
+const mosaic = () => `<div style="display:grid;grid-template-columns:repeat(9,14px);gap:3px">${ROWS.map(r => `<i title="${esc(r[0])}" style="width:14px;height:14px;display:block;${r[3] ? `background:${slot(r[3])}` : "border:1px solid var(--dim);box-sizing:border-box"}"></i>`).join("")}</div>`;
+const seismo = () => { const rows = 27, H = 3, g = 1; let s = "";
+  let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  for (let r = 0; r < rows; r++) { const y = r * (H + g);
+    s += `<rect x="0" y="${y}" width="${W0}" height="${H}" fill="var(--card-2)"/>`;
+    for (let x = rnd() * 20; x < W0; x += 40 + rnd() * 90) s += `<rect x="${x.toFixed(0)}" y="${y}" width="2" height="${H}" fill="var(--text-2)"/>`;
+    if (r % 3 !== 2) s += `<rect x="${W0 - 46}" y="${y}" width="2" height="${H}" fill="var(--text-2)"/>`; }
+  return `<svg width="${W0}" height="${rows * (H + g)}" style="display:block">${s}</svg>`; };
+const ages = () => { const A = [3, 4, 6, 8, 9, 11, 12, 14, 18, 22, 27, 41]; return `<svg width="${W0}" height="26" style="display:block"><line x1="0" x2="${W0}" y1="20" y2="20" stroke="var(--line-2)"/>${A.map(a => `<rect x="${(a / 60 * (W0 - 2)).toFixed(0)}" y="${a === 41 ? 4 : 8}" width="2" height="${a === 41 ? 16 : 12}" fill="${a === 41 ? "var(--warn)" : "var(--text-2)"}"/>`).join("")}<text x="0" y="26" font-size="0"></text></svg><span class="s" style="display:flex;justify-content:space-between"><span>0 s</span><span>60 s</span></span>`; };
+const firstTx = () => `<div style="display:flex;gap:2px;width:${W0}px">${[[19, "var(--text-2)"], [4, "var(--muted)"], [2, "var(--dim)"], [1, "var(--dim)"], [1, "var(--dim)"]].map(([n, c]) => `<span style="flex:${n};height:8px;background:${c}"></span>`).join("")}</div>`;
+const LEADS_ALL = {
+  fees: { name: "backup · fees climbing", html: `<div class="lead"><span class="k"><i></i>980,190 · fees, best template</span><span class="v" style="font-size:30px">0.0490<small>BTC</small></span>${spark(FEES)}</div>`,
+    why: "The next block filling up: fees in the richest template since the last block, a step each time a pool rebuilds, back to zero on the next block. Measured from the coinbase (outputs minus subsidy). End value real, curve made up." },
+  mosaic: { name: "B · the next block's feeds (Gemini)", html: `<div class="lead"><span class="k"><i></i>980,190 · 27 feeds · 1 parent</span>${mosaic()}<span class="s">same colour = same transactions</span></div>`,
+    why: "One square per feed, coloured like the table's set boxes; hatched = empty template, dim = still on the old block, a second parent outlined during a fork. Ties the chain to the table. Colours real (snapshot)." },
+  seismo: { name: "C · transaction changes, last 60 s (GPT, Gemini)", html: `<div class="lead"><span class="k"><i></i>980,190 · set changes, 60 s</span>${seismo()}</div>`,
+    why: "One thin row per feed, a mark each time it changes its transactions. Lines that stack vertically = many feeds changing at once. Made up." },
+  age: { name: "D · how fresh the work is (Fable)", html: `<div class="lead"><span class="k"><i></i>980,190 · oldest template</span><span class="v" style="font-size:30px">41<small>s · Luxor</small></span>${ages()}</div>`,
+    why: "One tick per pool at seconds since it last changed its transactions; ticks drift right and snap back on refresh. A stuck pool stands out. Needs our own feed health to rule out a silent connection. Made up." },
+  first: { name: "E · same first transaction (GPT, Gemini)", html: `<div class="lead"><span class="k"><i></i>980,190 · same first tx</span><span class="v" style="font-size:30px">19<small>of 27 feeds</small></span>${firstTx()}</div>`,
+    why: "How many feeds put the same transaction right after the coinbase. How it behaves is untested. Interpretation risk: disagreement isn't censorship. Made up." },
+};
+
+const LEADS = { fees: LEADS_ALL.fees };
+// chain
+document.getElementById("chain").innerHTML = `<div class="lead chg"><span class="k"><i></i>980,190 · latest changes</span><div class="roll" id="roll"></div></div>` + `<div class="divider"></div>` +
+  BLOCKS.map(([h, p, t]) => `<div class="cube ${p === "not matched" ? "nm" : ""}"><span class="h">${fmt(h)}</span><span class="p">${esc(p)}</span><span class="t">${t} ago</span></div>`).join("");
+
+// cooperate: every epoch since 846,720 (real). Bottom-up every pool above 1% of all history, always in the same order and colours (dulled), the
+// others grey, miner-built on top; blocks whose template we didn't collect keep their pool's colour, hatched. The fewest
+// providers above half written where it changes.
+const dull = c => c === "grey" ? "var(--p4)" : `color-mix(in srgb, ${c} 62%, var(--card))`;
+const pid = c => "h" + (c === "grey" ? "grey" : c.slice(1));
+// A (muted): the pool hues kept but quiet, like the share bars in the table; not collected = thin stripes of the pool's
+// colour on the card, as empty templates are drawn in the forks tile. B (cooperate): every pool grey except the few it
+// takes to pass 50% in that epoch (k, from the providers data), in Bitcoin orange as in the forks tile
+// one colour per pool, none of them orange or red (Bitcoin orange marks the winner in Forks, red marks invalid work),
+// clear, saturated hues; miner-built a light neutral at the top
+const PAL = { "Foundry USA": "#3b82f6", AntPool: "#a855f7", F2Pool: "#22c55e", ViaBTC: "#ec4899", SpiderPool: "#14b8a6", "MARA Pool": "#eab308",
+  SECPOOL: "#38bdf8", Luxor: "#6366f1", "Binance Pool": "#84cc16", "SBI Crypto": "#d946ef", "Braiins Pool": "#06b6d4", "miner-built": "#e5e5e5" };
+const mute = (c, name) => c === "grey" ? "var(--p4)" : `color-mix(in srgb, ${PAL[name] ?? c} 68%, var(--card))`;
+function coopSvg(W, H, mode = "A") {
+  const cols = COOP.cols, n = cols.length, L = 30, gap = 1, cw = (W - L - gap * (n - 1)) / n, top = 16, ch = H - top - 20;
+  let defs = "", pats = new Map();
+  const stripe = c => { if (!pats.has(c)) { const id = "st" + mode + pats.size; pats.set(c, id);
+    defs += `<pattern id="${id}" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="4" style="fill:${c}"/><rect width="1" height="4" style="fill:var(--card)" opacity=".45"/></pattern>`; } return `url(#${pats.get(c)})`; };
+  let s = "", prevK = null;
+  cols.forEach(([label, tot, k, segs], i) => { let y = top + ch; const x = L + i * (cw + gap);
+    const inK = new Set(segs.filter(g => !["others", "unidentified", "miner-built"].includes(g[0])).sort((p, q) => (q[1] + q[2]) - (p[1] + p[2])).slice(0, k).map(g => g[0]));
+    let o = 0, gr = 0;
+    const fillOf = (name, c) => mode === "A" ? mute(c, name) : inK.has(name) ? (o++ % 2 ? `color-mix(in srgb, ${BTC} 70%, var(--card))` : BTC) : (gr++ % 2 ? "var(--p4)" : "color-mix(in srgb, var(--p4) 70%, var(--card))");
+    const bar = (v, fill, tip) => { if (!v) return; const h = v / tot * ch; y -= h; s += `<rect x="${x}" y="${y}" width="${cw}" height="${h}" style="fill:${fill}"><title>${label} · ${tip} ${(v / tot * 100).toFixed(1)}%</title></rect>`; };
+    segs.forEach(([name, got, missed, c]) => { if (!got && !missed) return; const fc = fillOf(name, c); bar(got, fc, name); bar(missed, stripe(fc), `${name}, template not collected`); });
+    if (k !== prevK) s += `<text x="${x}" y="${top - 5}" font-size="10" fill="var(--dim)">${k}</text>`;
+    prevK = k;
+  });
+  const y50 = top + ch / 2;
+  s += `<line x1="${L}" x2="${W}" y1="${y50}" y2="${y50}" stroke="var(--warn)" stroke-dasharray="4 3" stroke-width="1"/><text x="0" y="${y50 + 4}" font-size="10" fill="var(--warn)">50%</text>`;
+  const ky = H - 4, kx = L + (W - L) / 2;
+  s += `<text x="${L}" y="${ky}" font-size="10" fill="var(--dim)">Jun 2024</text><text x="${W}" y="${ky}" font-size="10" fill="var(--dim)" text-anchor="end">now</text>`;
+  s += `<rect x="${kx - 70}" y="${ky - 8}" width="9" height="9" style="fill:${stripe("var(--muted)")}"/><text x="${kx - 56}" y="${ky}" font-size="10" fill="var(--dim)">template not collected</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" shape-rendering="crispEdges" style="display:block"><defs>${defs}</defs>${s}</svg>`;
+}
+document.getElementById("coop").innerHTML = `<div class="cardHead"><h2>Template providers</h2><a>›</a></div><div class="coop"><div class="bars" id="coopBars"></div></div>`;
+const drawBars = () => { const el = document.getElementById("coopBars"); el.innerHTML = ""; el.innerHTML = coopSvg(Math.max(260, el.clientWidth), Math.max(200, el.clientHeight), "A");
+ };
+requestAnimationFrame(drawBars); addEventListener("resize", drawBars);
+
+// forks: per fork, a timeline of the templates built on each competing block (real: dev /api/forks/timeline).
+// Two lanes, the winner (its block stayed in the chain) in Bitcoin orange on top, the loser grey; a tick only where a feed's
+// prev_hash changes (its first template on that block; hollow: empty), a thin connector where it switches; time on a log
+// scale from our first template on either block to the next block, which ends the race
+const FK = FK_ALL; // the newest fork episodes on dev (forks-all.js); the tile keeps as many as fit
+const BTC = "#f7931a";
+// the race ends when the next block arrives: our node's arrival where recorded, else the first template building on it
+FK_ALL.forEach(f => f.end = f.nextAt ? f.nextAt[0] : Math.min(...f.lanes.map(l => l[2])));
+const FKMAX = Math.max(...FK_ALL.map(f => f.end));
+// share of blocks of the pool each feed pays (the table's share column; here today's, live it would be the share at
+// the fork's time). Foundry USA and Binance aren't in the table snapshot: Foundry's 23.2% from the last 2,016 blocks
+const FEEDPAY = Object.fromEntries(ROWS.map(r => [r[0], [r[1], r[2] ?? 0]]));
+Object.assign(FEEDPAY, { "Foundry USA": ["Foundry USA", 23.2], Binance: ["AntPool", 22.1], Ultimus: ["ULTIMUSPOOL", 0], PyBLOCK: ["PyBLOCK", 0] });
+const fkW = (f, feed) => { const [pool, sh] = FEEDPAY[feed] ?? [feed, 0]; const n = f.lanes.filter(([x]) => (FEEDPAY[x] ?? [x])[0] === pool).length; return sh / n; };
+const shareOn = (f, i) => f.lanes.filter(([, runs]) => runs.some(r => r[1] === i)).reduce((a, [feed, runs]) => a + fkW(f, feed) * runs.filter(r => r[1] === i).length / runs.length, 0);
+// the other block's colour by what it was: stale grey; an invalid parent red; a parent that never appeared in the chain or
+// our node, or a real block we never got, dim
+const LCOL = k => k === "invalid_parent" ? "var(--bad)" : k === "stale" ? "var(--muted)" : "var(--dim)";
+const LWORD = { invalid_parent: "invalid parent", never_appeared: "never appeared", bitcoin_block: "unknown block", none: "—", invalid_coinbase: "invalid coinbase" };
+const KWORD = { stale: "", invalid_parent: "invalid parent", never_appeared: "never appeared", bitcoin_block: "unknown block", invalid_coinbase: "invalid coinbase" };
+function forkSvg(f, W) {
+  // how much share of blocks builds on each block over time: the winner's band grows up from the middle line, the loser's down;
+  // the part of a band whose template is still empty drawn hatched. Each pool paid counts with its share of blocks,
+  // split evenly over its feeds in the race; a feed counts from its first template on a block
+  // until it switches or the next block ends the race
+  const H = 40, mid = H / 2, k = (mid - 1) / 100, X = t => Math.log10(1 + t / 40) / Math.log10(1 + FKMAX / 40) * (W - 8);
+  const win = 0, lc = LCOL(f.par[1][1]);
+  const times = [...new Set(f.lanes.flatMap(([, runs]) => runs.map(r => r[0])).concat([f.end]))].filter(t => t <= f.end).sort((x, y) => x - y);
+  const stateAt = t => { const c = { win: [0, 0, 0], lose: [0, 0, 0] }; // [full, empty, invalid]
+    for (const [feed, runs, e] of f.lanes) { if (t >= Math.min(e, f.end)) continue; let cur = null; for (const r of runs) if (r[0] <= t) cur = r; if (!cur || cur[1] < 0) continue;
+      c[cur[1] === win ? "win" : "lose"][cur[3] ? 2 : cur[2] ? 1 : 0] += fkW(f, feed); } return c; };
+  let s = "";
+  for (const t of [1000, 10000, 60000, 600000]) if (t < f.end) s += `<line x1="${X(t)}" x2="${X(t)}" y1="0" y2="${H}" stroke="var(--line)"/>`;
+  for (let i = 0; i < times.length - 1; i++) { const x0 = X(times[i]), x1 = X(times[i + 1]), c = stateAt(times[i]), w = Math.max(.5, x1 - x0);
+    const tip = `${(times[i] / 1000).toFixed(1)} s: ${(c.win[0] + c.win[1] + c.win[2]).toFixed(1)}% of blocks building on ${esc(f.par[win][2] ?? "?")}, ${(c.lose[0] + c.lose[1] + c.lose[2]).toFixed(1)}% on the other${c.win[2] + c.lose[2] ? ` (${(c.win[2] + c.lose[2]).toFixed(1)}% invalid work)` : ""}`;
+    s += `<g><title>${tip}</title>`;
+    s += `<rect x="${x0}" y="${mid - c.win[0] * k}" width="${w}" height="${c.win[0] * k}" fill="${BTC}"/>`;
+    s += `<rect x="${x0}" y="${mid - (c.win[0] + c.win[1]) * k}" width="${w}" height="${c.win[1] * k}" fill="url(#fkE)"/>`;
+    s += `<rect x="${x0}" y="${mid - (c.win[0] + c.win[1] + c.win[2]) * k}" width="${w}" height="${c.win[2] * k}" fill="var(--bad)"/>`;
+    s += `<rect x="${x0}" y="${mid}" width="${w}" height="${c.lose[0] * k}" fill="${lc}"/>`;
+    s += `<rect x="${x0}" y="${mid + c.lose[0] * k}" width="${w}" height="${c.lose[1] * k}" fill="url(#fkEg${f.h})"/>`;
+    s += `<rect x="${x0}" y="${mid + (c.lose[0] + c.lose[1]) * k}" width="${w}" height="${c.lose[2] * k}" fill="var(--bad)"/></g>`; }
+  s += `<line x1="0" x2="${X(f.end)}" y1="${mid}" y2="${mid}" stroke="var(--line-2)"/>`;
+  const how = a => a[1] ? "first template on it (our node's arrival not recorded)" : "reached our node";
+  // the two competing blocks: a short line on their own half (winner above, loser below), where each arrived
+  f.par.forEach((p, i) => { if (!p || !p[0]) return;
+    if (!p[3]) return; /* no block record (invalid, never appeared, unknown): its hash goes under its label instead */ const x = X(p[3][0]), up = i === win;
+    const nxp = X(f.nextAt ? f.nextAt[0] : f.end); if (!(up && Math.abs(x - nxp) < 50)) s += `<text x="${Math.max(x, 22)}" y="${up ? -5 : H + 11}" font-size="10" text-anchor="middle" fill="var(--dim)">…${p[0]}</text>`;
+    s += `<rect x="${x}" y="${up ? 0 : mid}" width="1" height="${mid}" fill="var(--text-2)"/><rect x="${x - 2}" y="${up ? 0 : H - 1}" width="5" height="1" fill="var(--text-2)"><title>${esc(p[2] ?? "?")}'s block …${p[0]}: ${how(p[3])} at ${(p[3][0] / 1000).toFixed(1)} s</title></rect>`;
+    s += `<rect x="${x - 3}" y="${up ? 0 : mid}" width="7" height="${mid}" fill="transparent"><title>${esc(p[2] ?? "?")}'s block …${p[0]}: ${how(p[3])} at ${(p[3][0] / 1000).toFixed(1)} s</title></rect>`; });
+  const nx = f.nextAt ? f.nextAt[0] : f.end;
+  { const lx = Math.min(X(nx), W - 30); s += `<text x="${lx}" y="-17" font-size="11" text-anchor="middle" fill="var(--text-2)">${fmt(f.h)}</text><text x="${lx}" y="-6" font-size="10" text-anchor="middle" fill="var(--muted)">${esc(f.next ?? "?")}</text>`; }
+  s += `<rect x="${X(nx)}" y="-3" width="1.5" height="${H + 6}" fill="var(--text)"><title>${fmt(f.h)} found by ${esc(f.next ?? "unknown")}: ${f.nextAt ? how(f.nextAt) : "first template after it"} at ${(nx / 1000).toFixed(1)} s</title></rect>`;
+  const defs = `<defs><pattern id="fkE" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.2" height="3" fill="${BTC}"/></pattern><pattern id="fkEg${f.h}" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.2" height="3" fill="${lc}"/></pattern></defs>`;
+  return `<svg width="${W}" height="${H}" shape-rendering="crispEdges" style="display:block;overflow:visible">${defs}${s}</svg>`;
+}
+function axisSvg(W) { const X = t => Math.log10(1 + t / 40) / Math.log10(1 + FKMAX / 40) * (W - 8);
+  return `<svg width="${W}" height="12" style="display:block;overflow:visible">${[[0, "0"], [1000, "1s"], [10000, "10s"], [60000, "1m"], [600000, "10m"]].map(([t, l]) => `<text x="${X(t)}" y="10" font-size="10" fill="var(--dim)" text-anchor="${t ? "middle" : "start"}">${l}</text>`).join("")}</svg>`; }
+const endOn = (f, i) => { const t = Math.min(f.end, ...f.lanes.map(l => l[2])) - 1; /* just before the first feed moved on */ let v = 0; for (const [feed, runs, e] of f.lanes) { if (t >= Math.min(e, f.end)) continue; let cur = null; for (const r of runs) if (r[0] <= t) cur = r; if (cur && cur[1] === i) v += fkW(f, feed); } return v; };
+const maxOn = (f, i) => { let m = 0; const ts = [...new Set(f.lanes.flatMap(([, runs]) => runs.map(r => r[0])))];
+  for (const t of ts) { let v = 0; for (const [feed, runs, e] of f.lanes) { if (t >= Math.min(e, f.end)) continue; let cur = null; for (const r of runs) if (r[0] <= t) cur = r; if (cur && cur[1] === i) v += fkW(f, feed); } m = Math.max(m, v); } return m; };
+const feedsOn = (f, i) => f.lanes.filter(([, runs]) => runs.some(r => r[1] === i)).length;
+const dur = ms => ms < 60000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60000)}m ${Math.round(ms % 60000 / 1000)}s`;
+const fkRow = f => { const ord = [0, 1], kw = KWORD[f.kind] ?? f.kind;
+  const name = i => { const p = f.par[i]; if (i === 0 || p[1] === "stale") return esc(p[2] ?? "?");
+    if (p[1] === "none" && f.kind === "invalid_coinbase") return `<span style="color:var(--bad)">invalid coinbase</span>`;
+    return `${LWORD[p[1]] ?? p[1]}${p[0] && !p[3] ? `<span class="hs">${p[4] ?? "…" + p[0]}</span>` : ""}`; };
+  return `<div class="fk"><div class="fh"><b>${fmt(f.h - 1)}</b><span class="dim">${f.ago} ago</span></div>
+  <div class="fb"><div class="fn">${ord.map(i => `<div style="color:${i === 0 ? "var(--text)" : "var(--muted)"}"><i style="background:${i === 0 ? BTC : LCOL(f.par[1][1])}"></i>${name(i)}</div>`).join("")}</div>
+  <div class="fs" data-h="${f.h}"></div><div class="fc">${ord.map(i => `<div title="share of blocks building on it when the next block arrived">${Math.round(endOn(f, i))}%</div>`).join("")}</div></div></div>`; };
+document.getElementById("forks").innerHTML = `<div class="cardHead"><h2>Forks</h2><a>›</a></div><div class="fks">${FK_ALL.slice(0, 30).map(fkRow).join("")}</div><div class="fax dim"><div class="fs" data-axis="1"></div></div><a class="more">View more ›</a>`;
+const drawForks = () => document.querySelectorAll(".fs").forEach(el => { if (el.dataset.axis) { el.innerHTML = axisSvg(el.clientWidth); return; } const f = FK_ALL.find(x => x.h === +el.dataset.h); el.innerHTML = forkSvg(f, el.clientWidth); });
+// the right column is as tall as the left: keep the forks that fit
+const fitForks = () => { const card = document.getElementById("forks"), left = document.querySelector(".main .left");
+  if (matchMedia("(max-width: 1000px)").matches) { card.style.height = "auto"; [...card.querySelectorAll(".fks > .fk")].forEach((r, i) => r.style.display = i < 4 ? "" : "none"); return; }
+  card.style.height = left.offsetHeight + "px"; const box = card.querySelector(".fks"); [...box.children].forEach(r => r.style.display = ""); const b = box.getBoundingClientRect().bottom;
+  for (const r of [...box.children]) r.style.display = r.getBoundingClientRect().bottom > b + 1 ? "none" : ""; };
+requestAnimationFrame(() => { drawForks(); fitForks(); }); addEventListener("resize", fitForks); addEventListener("resize", drawForks);
+
+// table: one row per pool paid, sorted by share of blocks (most likely next block on top; options: latest template first); its feeds as chips, coloured when 2+ feeds share a set;
+// the coinbase tag(s) its feeds write. Live (made up here): when a feed sends a new template its chip lights and fades,
+// its fees tick with the change shown for a moment; sorted by latest template, the row glides to the top
+// hashrate each pool reports about itself (miningpoolstats via reported_hashrate, prod, the last 7 days, 3-hour
+// averages, EH/s); a claim, never a measurement of ours, so it stays its own column, grey, never merged with shares
+const HR = window.HR_LOCAL ?? { to: 0, hr: {} }; // hr-local.js (not committed): a prod snapshot of reported_hashrate
+const hrSeries = feeds => { const xs = feeds.map(f => HR.hr[f[0]]).filter(Boolean); if (!xs.length) return null;
+  return xs[0].map((_, i) => { const v = xs.map(a => a[i]).filter(x => x != null); return v.length ? v.reduce((p, q) => p + q, 0) : null; }); };
+// its own narrow column: a small line of the last 7 days and the change over them; the EH/s and source in the hover
+const hrCell = o => { const a = hrSeries(o.feeds); if (!a) return `<td class="hr"></td>`; /* hidden unless turned on in the ⋯ menu */
+  const vals = a.filter(x => x != null), mx = Math.max(...vals), mn = Math.min(...vals), rng = (mx - mn) || mx || 1;
+  const first = vals[0], last = vals[vals.length - 1], miss = o.feeds.filter(f => !HR.hr[f[0]]).map(f => f[0]);
+  const pts = a.map((v, i) => v == null ? null : `${i},${(13.5 - (v - mn) / rng * 13).toFixed(2)}`).filter(Boolean).join(" ");
+  const eh = last >= 10 ? last.toFixed(0) : last >= 1 ? last.toFixed(1) : last.toFixed(2);
+  const ch = first > 0 ? (last - first) / first * 100 : null, cs = ch == null ? "" : `${ch >= 0 ? "+" : "−"}${Math.abs(ch) < 10 ? Math.abs(ch).toFixed(1) : Math.abs(ch).toFixed(0)}%`;
+  return `<td class="hr" title="${eh} EH/s reported by the pool (miningpoolstats), ${cs} over 7 days; not measured here${miss.length ? ` · no report for ${miss.join(", ")}` : ""}"><svg viewBox="0 0 ${a.length - 1} 14" preserveAspectRatio="none"><polyline points="${pts}" vector-effect="non-scaling-stroke"/></svg><span>${eh}</span></td>`; };
+const SUBSIDY = 3.125;
+const TAGS = { AntPool: "Mined by AntPool", "F2Pool": "/F2Pool/", SpiderPool: "/SpiderPool/", ViaBTC: "/ViaBTC/Mined by …/", "MARA Pool": "MARA Made in USA",
+  Luxor: "/LUXOR/", SECPOOL: "/SecPool/", "Braiins Pool": "/slush/", CloverPool: "/BTC.COM/", Poolin: "/poolin.com/", WhitePool: "/WhitePool/",
+  "Braiins Solo": "/Braiins Solo/", "Solo CK": "ckpool", Parasite: "/parasite/", PublicPool: "/Public-Pool/", AtlasPool: "/AtlasPool/", SoloLuck: "/SoloLuck/" };
+const FEE = new Map(ROWS.map(r => [r[0], +r[4] - SUBSIDY]));
+const g = new Map();
+const T0 = Date.now(), RXMAX = Math.max(...ROWS.map(r => r[5]));
+for (const r of ROWS) { if (!g.has(r[1])) g.set(r[1], { share: r[2], feeds: [], ts: 0 }); const o = g.get(r[1]); o.feeds.push(r); o.ts = Math.max(o.ts, T0 - (RXMAX - r[5]) * 1000); }
+let SORT = "share";
+// the pool colours of the Template providers chart, so a pool is the same colour everywhere on the page
+const PCOL = Object.fromEntries(COOP.cols.at(-1)[3].filter(x => x[3] !== "grey" && !x[3].startsWith("#facc")).map(x => [x[0], x[3]]));
+PCOL["AntPool"] = PCOL["AntPool"] ?? "#f59e0b";
+const rowFee = o => Math.max(...o.feeds.map(f => FEE.get(f[0])));
+const tbody = document.createElement("tbody");
+document.getElementById("table").innerHTML = `<thead><tr><th>pays · coinbase tag</th><th>share of blocks</th><th class="hr" title="hashrate as each pool reports it (miningpoolstats), last 7 days; not measured here">reported eh/s</th><th>feeds · transaction set</th><th class="num">fees btc</th></tr></thead>`;
+document.getElementById("table").appendChild(tbody);
+for (const [pool, o] of g) {
+  const tr = document.createElement("tr"); tr.dataset.pool = pool; o.tr = tr;
+  tr.innerHTML = `<td class="pool">${esc(pool)}${TAGS[pool] ? `<span class="tg">${esc(TAGS[pool])}</span>` : ""}</td><td class="sh"><span class="share"><span class="b" style="width:${(o.share ?? 0) * 2.2}px;${PCOL[pool] ? `background:${mute(PCOL[pool], pool)};opacity:1` : ""}"></span>${o.share == null ? "–" : o.share.toFixed(1) + "%"}</span></td>${hrCell(o)}
+    <td class="feeds">${o.feeds.map(f => `<span class="feed" data-feed="${esc(f[0])}"><i class="${f[3] ? "" : "one"}" style="${f[3] ? `background:${slot(f[3])}` : ""}"></i>${esc(f[0])}</span>`).join("")}</td>
+    <td class="num fee"><span class="d"></span><span class="v"></span></td>`;
+}
+const order = () => [...g.values()].sort(SORT === "time" ? (x, y) => y.ts - x.ts : (x, y) => (y.share ?? -1) - (x.share ?? -1));
+document.querySelectorAll('input[name="sort"]').forEach(i => i.addEventListener("change", () => { SORT = i.value; i.closest("details").open = false; layout(true); }));
+function layout(animate) {
+  const before = new Map(animate ? [...g.values()].map(o => [o, o.tr.getBoundingClientRect().top]) : []);
+  for (const o of order()) { tbody.appendChild(o.tr); o.tr.querySelector(".fee .v").textContent = rowFee(o).toFixed(4); }
+  if (animate) for (const [o, top] of before) { const dy = top - o.tr.getBoundingClientRect().top; if (!dy) continue;
+    o.tr.style.transition = "none"; o.tr.style.transform = `translateY(${dy}px)`; o.tr.getBoundingClientRect();
+    o.tr.style.transition = "transform .5s ease"; o.tr.style.transform = ""; }
+}
+layout(false);
+document.getElementById("showHr").addEventListener("change", e => { document.getElementById("table").classList.toggle("withHr", e.target.checked); e.target.closest("details").open = false; });
+function onTemplate(feed, changes) {
+  const r = ROWS.find(x => x[0] === feed); if (!r) return; const o = g.get(r[1]);
+  const before = rowFee(o); o.ts = Date.now();
+  if (changes.includes("tx")) FEE.set(feed, FEE.get(feed) + 0.00005 + rr() * 0.0004);
+  const chip = o.tr.querySelector(`[data-feed="${CSS.escape(feed)}"]`);
+  chip.classList.add("lit"); setTimeout(() => chip.classList.remove("lit"), 150);
+  const d = rowFee(o) - before;
+  if (d > 0) { const el = o.tr.querySelector(".fee .d"); el.textContent = `+${d.toFixed(4)}`; el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), 900); }
+  layout(true);
+}
+
+// changes: each feed's latest template compared with its previous one (same connection), what differs. Made up here;
+// the site already computes these per template (web/utils/templateChangeDetection.ts); per-job noise (time, scriptSig
+// nonces, reward) left out as on the timing chart
+const CH_W = [["tx", 60], ["rsk", 14], ["auxpow", 7], ["sys", 4], ["coredao", 3], ["hathor", 2], ["clean", 3], ["version", 1]];
+const MM = new Set(["Antpool", "K8X", "F2Pool", "ViaBTC", "Luxor", "SpiderPool", "SecPool", "Braiins", "MARA Pool", "BitFuFu"]);
+let rs = 11; const rr = () => (rs = (rs * 9301 + 49297) % 233280) / 233280;
+const pick = () => { const feed = ROWS[Math.floor(rr() * ROWS.length)][0]; const set = new Set(["tx"]);
+  for (const [k, w] of CH_W.slice(1)) if (rr() * 100 < w * (MM.has(feed) ? 3 : 0.6)) set.add(k);
+  if (rr() < .12) set.delete("tx"); if (!set.size) set.add("rsk");
+  return [feed, [...set]]; };
+const rollEl = document.getElementById("roll"); let age = [];
+const rowHtml = (f, c, ts, cls) => `<div class="r ${cls}" data-ts="${ts}"><span class="f">${esc(f)}</span><span class="c">${c.map(x => `<b>${x}</b>`).join(", ")}</span><span class="t"></span></div>`;
+function push(ts, cls = "in") { const [f, c] = pick(); if (cls) onTemplate(f, c); rollEl.insertAdjacentHTML("afterbegin", rowHtml(f, c, ts, cls)); while (rollEl.children.length > 8) rollEl.lastChild.remove(); }
+const ages2 = () => { const now = Date.now(); for (const e of rollEl.children) { const s = Math.round((now - +e.dataset.ts) / 1000); e.querySelector(".t").textContent = s < 1 ? "now" : `${s}s`; } };
+for (let i = 8; i > 0; i--) push(Date.now() - i * 1100, "");
+ages2(); setInterval(ages2, 1000);
+const tick = () => { push(Date.now()); ages2(); setTimeout(tick, 600 + rr() * 1400); };
+setTimeout(tick, 800);
+</script>
+</body>
+</html>

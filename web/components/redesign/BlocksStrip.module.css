@@ -2,15 +2,25 @@
    Loaded only with ENABLE_REDESIGN on (components/BlocksStrip.tsx). No looping animation: an endless one costs every
    page streaming CPU (#440). */
 .strip {
-  --face: #2a2a2a;
-  --top: #4a4a4a;
-  --side: #161616;
+  --face: #1a1a1a;
+  --top: #363636;
+  --side: #0c0c0c;
   --ring: rgba(255, 255, 255, 0.07);
   --ink: #f3f3f3;
   --ink-2: rgba(255, 255, 255, 0.72);
   --sel: #f3f3f3;
   position: relative;
   height: 68px;
+}
+.strip::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 28px;
+  pointer-events: none;
+  background: linear-gradient(to left, var(--sw-bg), transparent);
 }
 :global(html:not(.dark)) .strip {
   --face: #e9e9e9;
@@ -76,6 +86,7 @@
   box-shadow: inset 0 0 0 1px var(--ring);
   color: var(--ink);
   font: inherit;
+  text-decoration: none;
   cursor: pointer;
 }
 .blk:hover,
@@ -184,7 +195,8 @@
   color: var(--ink-2);
 }
 
-/* the height being mined: amber outline and fill (in progress, not final); how many feeds build on the tip */
+/* the height being mined: a plain tile with a dashed outline (in progress, not final), the one amber mark its dot;
+   how many feeds build on the tip */
 .next {
   flex: 0 0 auto;
   width: 142px; /* "27/27 feeds on tip" in monospace (#448) */
@@ -196,9 +208,9 @@
   text-align: left;
   font: inherit;
   color: var(--sw-text);
-  background: var(--sw-warn-bg);
-  outline: 2px solid color-mix(in srgb, var(--sw-warn) 60%, var(--sw-bg)); /* softer than the label's amber */
-  outline-offset: -2px;
+  background: var(--sw-card);
+  outline: 1px dashed var(--sw-line-2);
+  outline-offset: -1px;
   cursor: pointer;
 }
 .next .kick {
@@ -210,7 +222,7 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--sw-warn);
+  color: var(--sw-muted);
 }
 .next .kick::before {
   content: "";
@@ -239,6 +251,19 @@
   font-size: 12px;
   color: var(--sw-muted);
   white-space: nowrap;
+}
+.retry {
+  margin-left: 6px;
+  padding: 2px 8px;
+  border: 1px solid var(--sw-line-2);
+  background: var(--sw-card);
+  color: var(--sw-text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.retry:hover {
+  background: var(--sw-raise);
 }
 
 /* details on hover (and on tap) */
@@ -286,4 +311,71 @@
 }
 .pop .mono {
   font-family: var(--font-mono);
+}
+
+/* The redesign's Home (#478, mockup home-simple-2.html): taller cubes (118 x 96: height, provider, age on three lines)
+   and, in front of them instead of the live tile, the slot Home passes (latest changes), behind a dashed divider. */
+.tall {
+  height: 120px;
+}
+.tall .scroller {
+  gap: 14px;
+}
+.tall .blk {
+  width: 118px;
+  min-width: 118px;
+  height: 96px;
+  padding: 9px 10px;
+  margin-right: 8px;
+}
+.tall .blk::before {
+  right: -8px;
+  top: -8px;
+  height: 8px;
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+}
+.tall .blk::after {
+  right: -8px;
+  top: -8px;
+  width: 8px;
+  clip-path: polygon(0 8px, 100% 0, 100% calc(100% - 8px), 0 100%);
+}
+/* the selected tall cube (the Block page): a 1px line on its outer silhouette only (face, the top's and the side's outer
+   edges), no inner edges (mockup block-simple.html) */
+.tall .ring {
+  inset: -8px -8px 0 0;
+  z-index: 1;
+  clip-path: polygon(evenodd,
+    0 100%, 0 8px, 8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%,
+    1px calc(100% - 1px), calc(100% - 8.4px) calc(100% - 1px), calc(100% - 1px) calc(100% - 8.4px),
+    calc(100% - 1px) 1px, 8.4px 1px, 1px 8.4px, 1px calc(100% - 1px));
+}
+.tall .h {
+  font-size: 14px;
+  font-weight: 700;
+}
+.tall .pvm {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.age {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--sw-muted);
+  white-space: nowrap;
+}
+.slotWrap {
+  gap: 14px;
+}
+.tall .sep {
+  width: 0;
+  margin: 0 4px;
+  background: none;
+  border-left: 2px dashed var(--sw-line-2);
+}
+/* phone: Home shows the slot above the strip instead (Home.module.css), the cubes scroll sideways under it */
+@media (max-width: 700px) {
+  .tall .slotWrap {
+    display: none;
+  }
 }

@@ -40,6 +40,7 @@ type Config struct {
 	SourceKind                                                string   // sources.kind label; "" = none
 	Configure                                                 *pyValue // mining.configure params sent on connect; nil = none
 	ProbeInterval                                             float64
+	TCPInfoInterval                                           float64
 	HandshakeTimeout, ReadTimeout                             float64
 	ReplicaStagger                                            float64
 	BurstThreshold                                            int     // templates per second that make a burst second; 0 = off
@@ -98,7 +99,7 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 			fs.BoolVar(p, n, false, usage)
 		}
 	}
-	str(&c.URL, []string{"u", "url"}, "", "stratum server URL, e.g. stratum+tcp://pool.example:3333 (required)")
+	str(&c.URL, []string{"u", "url"}, "", "stratum server URL, e.g. stratum+tcp://pool.example:3333, or stratum2+tcp://pool.example:3336/<authority key> for Stratum V2 (required)")
 	str(&c.UserPass, []string{"up", "userpass"}, "", "user:password for mining.authorize (required)")
 	str(&c.PoolName, []string{"p", "pool-name"}, "", "pool name (default: hostname from --url)")
 	str(&c.RabbitHost, []string{"r", "rabbitmq-host"}, envOr("RABBITMQ_HOST", "localhost"), "RabbitMQ host (env RABBITMQ_HOST)")
@@ -143,6 +144,8 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 	}
 	str(&rpcPassFlag, []string{"bitcoin-rpc-password"}, "", "not accepted (and no longer used)")
 	fs.Float64Var(&c.ProbeInterval, "latency-probe-interval", 60.0, "seconds between latency probes (0 disables)")
+	fs.Float64Var(&c.TCPInfoInterval, "tcp-info-interval", envFloat("COLLECTOR_TCP_INFO_INTERVAL", 0),
+		"seconds between snapshots of the pool connection's kernel TCP state, recorded in ingest_events (kind tcp) with one at connect and one at the end; direct connections only; 0 = off (env COLLECTOR_TCP_INFO_INTERVAL)")
 	integer(&c.BurstThreshold, []string{"burst-threshold"}, envInt("COLLECTOR_BURST_THRESHOLD", defaultBurstConfig.Threshold),
 		"templates in one second that make it a burst second, recorded in ingest_events; templates are stored regardless; 0 = off (env COLLECTOR_BURST_THRESHOLD)")
 	fs.Float64Var(&c.BurstGap, "burst-gap", envFloat("COLLECTOR_BURST_GAP", defaultBurstConfig.Gap.Seconds()),
@@ -182,7 +185,14 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 	if c.URL == "" || c.UserPass == "" {
 		return nil, errors.New("--url and --userpass are required")
 	}
-	if _, _, err := parseStratumURL(c.URL); err != nil {
+	if isSV2URL(c.URL) {
+		if _, _, _, err := parseSV2URL(c.URL); err != nil {
+			return nil, err
+		}
+		if c.EnableStratumClient {
+			return nil, errors.New("--enable-stratum-client works with stratum+tcp URLs only")
+		}
+	} else if _, _, err := parseStratumURL(c.URL); err != nil {
 		return nil, err
 	}
 	if set["stratum-user-agent"] {
@@ -192,6 +202,9 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 		return nil, errors.New("--source-kind: at most 64 characters")
 	}
 	if set["stratum-configure"] {
+		if isSV2URL(c.URL) {
+			return nil, errors.New("--stratum-configure is a Stratum V1 option")
+		}
 		if c.EnableStratumClient {
 			return nil, errors.New("--stratum-configure can't be used with --enable-stratum-client: the miner does the handshake")
 		}
@@ -307,7 +320,7 @@ func run(cfg *Config) int {
 		HandshakeTimeout: secs(cfg.HandshakeTimeout), ReadTimeout: secs(cfg.ReadTimeout), RetryDelay: 5 * time.Second,
 		StartDelay:    replicaStartDelay(cfg.Replica, secs(cfg.ReplicaStagger)),
 		ProbeInterval: secs(cfg.ProbeInterval), KeepAlive: cfg.KeepAlive, KeepAliveEvery: 480 * time.Second,
-		Configure: cfg.Configure,
+		Configure: cfg.Configure, TCPInfoEvery: secs(cfg.TCPInfoInterval),
 	}, log, metrics, toSinks)
 	if err != nil {
 		log.Error("invalid configuration", "err", err)

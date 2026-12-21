@@ -247,6 +247,9 @@ export interface HeightDigest {
   state: 'mined' | 'being_mined' | 'above_tip';
   final: boolean;                // the height's receive window has closed: its template counts can't change
   previous_block_seen_ms: number | null;
+  /** When the zero of the feeds' first_ms was received (ms since the epoch; the earliest reliable feed's first
+   *  template, a collector's clock); null: no template with a receive time. */
+  first_template_ms: number | null;
   /** Between the blocks at height - 1 and height reaching our node; for a height without a block yet, so far. */
   duration_ms: number | null;
   block: DigestBlock | null;
@@ -283,14 +286,24 @@ interface FeedNumbers {
   templates_per_min: number | null; sets_per_min: number | null;
 }
 
-/** One height's numbers per feed: `prev` is the height before (for reliability), `durationMs` the height's length. */
-export function feedNumbers(c: HeightCounts, prev: HeightCounts | undefined, durationMs: number | null): FeedNumbers[] {
+/**
+ * The zero of a height's first-template times (µs): the earliest reliable feed's first template (a feed we also hold a
+ * template from at the height before); without one, the earliest observed. null: no timed template.
+ */
+function zeroUs(c: HeightCounts, prev: HeightCounts | undefined): number | null {
   const before = new Set((prev?.feeds ?? []).map(f => f.feed));
   // a feed without a time (only kind 'vpn' connections had its templates) is never first, nor reliable
   const timed = c.feeds.filter((f): f is FeedCount & { first_us: number } => f.first_us !== null);
   const reliable = timed.filter(f => before.has(f.feed));
   // only a reliable feed can be "first" (utils/poolTiming.ts computePoolTiming): without one, the earliest observed
-  const zero = Math.min(...(reliable.length ? reliable : timed).map(f => f.first_us));
+  const from = reliable.length ? reliable : timed;
+  return from.length ? Math.min(...from.map(f => f.first_us)) : null;
+}
+
+/** One height's numbers per feed: `prev` is the height before (for reliability), `durationMs` the height's length. */
+export function feedNumbers(c: HeightCounts, prev: HeightCounts | undefined, durationMs: number | null): FeedNumbers[] {
+  const before = new Set((prev?.feeds ?? []).map(f => f.feed));
+  const zero = zeroUs(c, prev) ?? Infinity;
   const minutes = durationMs !== null && durationMs > 0 ? durationMs / 60_000 : null;
   return c.feeds.map(f => {
     const emptyFirst = f.first_empty_us !== null && (f.first_set_us === null || f.first_empty_us < f.first_set_us);
@@ -550,6 +563,7 @@ export function buildDigest(i: DigestInputs): HeightDigest {
     state: sql !== null || (tip !== null && height <= tip) ? 'mined' : tip !== null && height === tip + 1 ? 'being_mined' : 'above_tip',
     final,
     previous_block_seen_ms: arrival(blockAt.get(height - 1)),
+    first_template_ms: (() => { const z = zeroUs(c, shown(height - 1)); return z === null ? null : round(z / 1000, 3); })(),
     duration_ms: d,
     block, feeds, absent_feeds, parents,
     pairs: allPairs.slice(0, MAX_PAIRS), pairs_omitted: Math.max(0, allPairs.length - MAX_PAIRS),

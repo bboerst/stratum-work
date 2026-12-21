@@ -113,6 +113,8 @@ const FORKS_HISTORY = 'POOL_BLACKLIST is realtime-only: an excluded pool\'s work
   + 'shown in Forks (getEpisodes, getDrill, getForkLanes); above the tip it is left out (aboveTip)';
 const PROVIDERS_HISTORY = 'template providers are counted per finished height: history, so an excluded feed is counted '
   + 'like any other (the template providers page; Forks groups its tile with its provider, left out while the tip is unknown)';
+const CONNECTIONS_HISTORY = 'a feed\'s TCP connection facts over finished heights are history, not live work: every '
+  + 'feed is measured like any other (the Connections visual; docs/methodology.md, "Connections")';
 const FORKS_SUMMARY: Allowed[] = [
   { path: '$.episodes[*].pools[*].pool', why: FORKS_HISTORY },
   { path: '$.episodes[*].invalid_coinbase.pools[*].pool', why: FORKS_HISTORY },
@@ -166,6 +168,8 @@ function cases(): Record<string, Case[]> {
     ] }],
     'block-template-matches': [{ qs: `height=${H}`, allow: [{ path: '$.blocks[*].matches[*].pool',
       why: 'which stored templates a mined block was built from is analysis at a height at or below our tip (filterBlacklistedAboveTip)' }] }],
+    // a mined block's coinbase bytes (#478, the Block page's Coinbase card): hex only, no pool field
+    'block-coinbase': [{ qs: `height=${H}`, noPoolData: 'the stored coinbase bytes of a mined block, as hex: no pool fields' }],
     'block-pool-first-seen': [{ qs: `height=${H}`, allow: [{ path: '$[*].poolName', why: LIVE_ONLY }] }, { qs: `height=${H + 1}` }],
     'blocks': [
       { qs: 'n=20', allow: [BLOCK_MINER, STALE_SIBLING, BLOCK_FINDING] },
@@ -210,7 +214,12 @@ function cases(): Record<string, Case[]> {
     ],
     // share of blocks per feed (#446): the live table's feeds only, so an excluded feed is left out of `feeds`; the pools
     // a feed's templates pay are named, like the blocks they mined
+    'connections': [{ allow: [{ path: '$.feeds[*].pool', why: CONNECTIONS_HISTORY }, { path: '$.feeds[*].shared_with[*]', why: CONNECTIONS_HISTORY }] }],
     'feed-shares': [{}],
+    // fee revenue per template provider: counted per finished height, history like the template providers page
+    'fee-revenue': [{ allow: [
+      { path: '$.providers[*].feeds[*]', why: PROVIDERS_HISTORY }, { path: '$.providers[*].pools[*]', why: PROVIDERS_HISTORY },
+    ] }],
     // the height page's template table: full templates, so the excluded pool is left out at every height (#301)
     'mining-notify': [{ qs: `height=${H}` }, { qs: `height=${H + 1}` }, { qs: `height=${H}&connections=all` }],
     // the coinbase output labels' address map (#344): an excluded pool's name never labels live work
@@ -224,6 +233,9 @@ function cases(): Record<string, Case[]> {
       { qs: 'connections=all', aboveTip: (b: { connections?: { template?: { pool_name?: string } }[] }) =>
         (b.connections ?? []).filter(c => c.template?.pool_name === EXCLUDED) },
     ],
+    // reported hashrate (#478): per feed of a fixed checked-in map (lib/reportedHashrate.ts FEED_URLS), which no seeded
+    // feed is in; an excluded feed in the map would be left out (feedSeries, hidden)
+    'reported-hashrate': [{ noPoolData: 'only the feeds of a checked-in map, none of them seeded' }],
     'runtime-config': [{ noPoolData: 'configuration only (stream endpoint, flags)' }],
     'stale-blocks': [{ qs: 'n=20', allow: [
       { path: '$.stale_blocks[*].mining_pool.name', why: 'a stale block names the pool that mined it, like a block' },
@@ -400,6 +412,7 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
       await admin.query(`DELETE FROM ${t} WHERE height BETWEEN $1 AND $2`, [E * 2016, E * 2016 + 2015]);
     }
     await admin.query(`DELETE FROM templates WHERE source_id IN (SELECT id FROM sources WHERE site = $1)`, [SITE]);
+    await admin.query(`DELETE FROM ingest_events WHERE source_id IN (SELECT id FROM sources WHERE site = $1)`, [SITE]);
     await admin.query(`DELETE FROM sources WHERE site = $1`, [SITE]);
     await admin.query(`DELETE FROM stale_blocks WHERE block_hash = decode($1, 'hex')`, [S]);
     await admin.query(`DELETE FROM blocks WHERE height BETWEEN $1 AND $2`, [H - 2, H + 1]);
@@ -420,6 +433,14 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
       // a second connection: the live stream's ?connections=all case labels it 'b'; its one template (below) is work of
       // its own for the pre-fill's ?connections=all
       sidB[feed] = (await admin.query(`INSERT INTO sources (name, site, replica) VALUES ($1, $2, 'b') RETURNING id`, [feed, SITE])).rows[0].id;
+    }
+    // one TCP connection snapshot per feed, both on the same (documentation) address: /api/connections lists each feed and,
+    // in shared_with, the other
+    for (const feed of [EXCLUDED, CONTROL]) {
+      await admin.query(`INSERT INTO ingest_events (source_id, kind, started_at, ended_at, templates, detail)
+        VALUES ($1, 'tcp', now() - interval '20 minutes', now() - interval '20 minutes', 0, $2::jsonb)`,
+        [sid[feed], JSON.stringify({ phase: 'connect', remote_addr: '192.0.2.10:3333', connect_ms: 12,
+          tcp_info: { rtt: 5000, rttvar: 1000, min_rtt: 4800, snd_wscale: 7, options: 7, segs_out: 3 } })]);
     }
     // the chain: the tip B(H) arrived two minutes ago (recent: the realtime pre-fill reads H and H + 1)
     const offenders = [EXCLUDED, CONTROL].map(p => ({ pool_name: p, total_sats: 330_000_000, subsidy_sats: 312_500_000 }));
@@ -470,10 +491,15 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
     const T = NOW - 1000;
     for (const h of [H - 1, H]) {
       await admin.query(`INSERT INTO template_set_heights (height, templates) VALUES ($1, 30)`, [h]);
-      for (const [feed, pool, sets] of [[EXCLUDED, PX, 10], [CONTROL, PY, 10], [CONTROL, PX, 5]] as const) {
+      // with a coinbase value at the block (fee revenue), and four other feeds of their own (unidentified payers), so
+      // the block has the five providers fee revenue needs
+      for (const [feed, pool, sets] of [[EXCLUDED, PX, 10], [CONTROL, PY, 10], [CONTROL, PX, 5],
+        ...['FeeA', 'FeeB', 'FeeC', 'FeeD'].map(f => [`${f}-${SITE}`, null, 10] as const)] as const) {
         await admin.query(
-          `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
-           VALUES ($1, $2, $3, $4, $4, to_timestamp($5), to_timestamp($5))`, [h, feed, pool, sets, T]);
+          `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received,
+                                           value_at_block, value_at_block_received)
+           VALUES ($1, $2, $3, $4, $4, to_timestamp($5), to_timestamp($5), 312500000 + $4 * 1000, to_timestamp($5))`,
+          [h, feed, pool, sets, T]);
       }
       // a < b in (feed, pool_id) order: ControlPoolY < ExcludedPoolX
       for (const [fa, pa, fb, pb, shared] of [[CONTROL, PY, EXCLUDED, PX, 8], [CONTROL, PX, EXCLUDED, PX, 5], [CONTROL, PX, CONTROL, PY, 4]] as const) {

@@ -86,5 +86,11 @@ describe('stale block row mapping', () => {
     expect(b.timestamp).toBe(7);
     expect(b.reorg).toEqual({ id: 3, detected_at: 9, depth: 1, fork_height: 3, new_tip_hash: 'cc' });
     expect(b.templates).toEqual([t]);
+    expect(b.first_seen).toBe(8);
+    // an imported block no timeable connection built on has no time of ours (#495)
+    expect(staleRowToBlock({ ...{ block_hash: 'aa', height: 4, prev_hash: 'bb', block_time_s: '7', chaintip_status: 'not-in-node',
+      last_status: 'not-in-node', full_block: true, was_active: false, reorged_in_ms: null, tx_count: 1, size: 1, weight: 4,
+      coinbase_script_sig: null, mining_pool: null, reorg_id: null, reorg_detected_ms: null, reorg_depth: null,
+      reorg_fork_height: null, reorg_new_tip_hash: null }, first_seen_ms: null }, []).first_seen).toBeNull();
   });
 });

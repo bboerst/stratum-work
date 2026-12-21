@@ -16,7 +16,7 @@ export interface StaleBlockRow {
   height: number;
   prev_hash: string;
   block_time_s: string | number;
-  first_seen_ms: string | number;
+  first_seen_ms: string | number | null;
   chaintip_status: string;
   last_status: string;
   full_block: boolean;
@@ -61,7 +61,9 @@ export interface StaleBlock {
   height: number;
   prev_hash: string;
   timestamp: number;               // header time, unix seconds
-  first_seen: number;              // ms since the epoch: first seen as a non-active block
+  // ms since the epoch: first seen as a non-active block; null for a block imported from the public dataset that no
+  // timeable connection built on (no time of ours)
+  first_seen: number | null;
   chaintip_status: string;
   last_status: string;
   full_block: boolean;
@@ -91,7 +93,7 @@ export function templateRowToSummary(r: StaleTemplateRow): StaleTemplateSummary 
 export function staleRowToBlock(r: StaleBlockRow, templates: StaleTemplateSummary[]): StaleBlock {
   return {
     block_hash: r.block_hash, height: r.height, prev_hash: r.prev_hash, timestamp: num(r.block_time_s),
-    first_seen: num(r.first_seen_ms), chaintip_status: r.chaintip_status, last_status: r.last_status,
+    first_seen: numOrNull(r.first_seen_ms), chaintip_status: r.chaintip_status, last_status: r.last_status,
     full_block: r.full_block, was_active: r.was_active, reorged_in_at: numOrNull(r.reorged_in_ms),
     tx_count: r.tx_count, size: r.size, weight: r.weight, coinbase_script_sig: r.coinbase_script_sig,
     mining_pool: r.mining_pool,
@@ -117,7 +119,7 @@ export async function getRecentStaleBlocks(n: number): Promise<StaleBlock[]> {
             r.id AS reorg_id, ${MS('r.detected_at')} AS reorg_detected_ms, r.depth AS reorg_depth,
             r.fork_height AS reorg_fork_height, encode(r.new_tip_hash, 'hex') AS reorg_new_tip_hash
        FROM stale_blocks s LEFT JOIN chain_reorgs r ON r.id = s.reorg_id
-      ORDER BY s.height DESC, s.first_seen DESC
+      ORDER BY s.height DESC, s.first_seen DESC NULLS LAST
       LIMIT ${limit}`,
   )).rows;
   if (blocks.length === 0) return [];

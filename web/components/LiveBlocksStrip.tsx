@@ -1,8 +1,14 @@
 "use client";
 import { useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import BlocksStrip from "./BlocksStrip";
 import { useBlocks } from "@/lib/BlocksContext";
+import { useRedesign } from "@/lib/RedesignContext";
+
+// With ENABLE_REDESIGN on: the redesign's chain, as on Home and /table (latest changes in front of the tall cubes, #478),
+// loaded only where it renders.
+const RedesignChain = dynamic(() => import("./redesign/home/TableChain"));
 
 /**
  * The Table's block strip on a live view that has no past heights of its own (Timing, Sankey) (#389): the height being
@@ -12,6 +18,7 @@ import { useBlocks } from "@/lib/BlocksContext";
  */
 export default function LiveBlocksStrip() {
   const router = useRouter();
+  const redesign = useRedesign();
   const { resetBlocksState } = useBlocks();
 
   // The block list and its scroll position live in a shared context, so arriving from a past height would show that
@@ -28,5 +35,5 @@ export default function LiveBlocksStrip() {
     if (height > 0) router.push(`/height/${height}`);
   }, [router]);
 
-  return <BlocksStrip onBlockClick={onBlockClick} selectedBlockHeight={-1} />;
+  return redesign ? <RedesignChain onBlockClick={onBlockClick} /> : <BlocksStrip onBlockClick={onBlockClick} selectedBlockHeight={-1} />;
 }

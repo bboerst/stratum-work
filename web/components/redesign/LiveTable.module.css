@@ -2,8 +2,8 @@
    with ENABLE_REDESIGN on (app/page.tsx). Square corners; no looping animation (#440). The terminal look (#448):
    monospace (font-ui), ruled columns, tight rows, lowercase dim headers, dotted row lines, block-character bars. */
 .page {
-  --sel: #232323;
-  --hover: #1e1e1e;
+  --sel: #141414;
+  --hover: #101010;
   --tip: #f3f3f3;
   --hl: rgba(255, 255, 255, 0.06);
   --flash: rgba(120, 150, 210, 0.16);

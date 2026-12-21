@@ -25,9 +25,10 @@ function height(segment: string): string {
 /** The trail for a path: empty on Home, else Visuals / <view> [/ <sub-page>…], the last crumb unlinked. */
 export function breadcrumbFor(pathname: string, entries?: CatalogEntry[]): Crumb[] {
   const path = pathname.replace(/\/+$/, "") || "/";
-  if (path === "/" || path === "/table") return [];
+  if (path === "/") return [];
   const parts = path.split("/").filter(Boolean);
   const visuals: Crumb = { label: "Visuals", href: "visuals" };
+  if (path === "/table") return [visuals, { label: "Table" }];
 
   // A past block's page and a pool's template page belong to the live table (Home), not to a visual
   if (parts[0] === "height" && parts[1]) return [{ label: "Blocks", href: "/" }, { label: height(parts[1]) }];

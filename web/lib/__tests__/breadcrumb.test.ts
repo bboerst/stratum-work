@@ -7,10 +7,10 @@ describe('breadcrumbFor', () => {
 
   test('Home has no breadcrumb', () => {
     expect(breadcrumbFor('/')).toEqual([]);
-    expect(breadcrumbFor('/table')).toEqual([]);
   });
 
   test('a catalog page: Visuals (opens the menu) / its title, unlinked', () => {
+    expect(breadcrumbFor('/table')).toEqual([{ label: 'Visuals', href: 'visuals' }, { label: 'Table' }]);
     expect(breadcrumbFor('/forks')).toEqual([{ label: 'Visuals', href: 'visuals' }, { label: 'Forks' }]);
     expect(labels('/providers')).toEqual(['Visuals', 'Template providers']);
     expect(labels('/timing')).toEqual(['Visuals', 'Timing']);

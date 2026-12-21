@@ -1,12 +1,13 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { coinbaseHex, parseCoinbase, type ScriptSegment, type ScriptSegmentKind } from "@/utils/coinbaseParser";
+import { coinbaseHex, parseCoinbase, type ParsedCoinbase, type ScriptSegment, type ScriptSegmentKind } from "@/utils/coinbaseParser";
 import s from "./CoinbaseScriptMap.module.css";
 
 // The coinbase scriptSig as a byte map, in the redesign's detail panel (#446): each part coloured by what it is (height,
 // pool clock, text, merge-mining, extranonce) and decoded on hover, or on a tap on a touch screen (#349). The same
-// parser as the template page's map (components/ScriptSigMap.tsx, utils/coinbaseParser.ts).
+// parser as the template page's map (components/ScriptSigMap.tsx, utils/coinbaseParser.ts). The Block page's Coinbase
+// card draws a mined block's scriptSig with ScriptMap (./BlockCoinbase.tsx).
 
 const KINDS: Record<ScriptSegmentKind, { label: string; hint: string }> = {
   height: { label: "Height", hint: "BIP34 block height" },
@@ -37,9 +38,28 @@ export default function CoinbaseScriptMap({ coinbase1, extranonce1, extranonce2L
     [coinbase1, extranonce1, extranonce2Length, coinbase2, ntimeSec],
   );
   const hex = useMemo(() => coinbaseHex(coinbase1, extranonce1, extranonce2Length, coinbase2) ?? "", [coinbase1, extranonce1, extranonce2Length, coinbase2]);
+  return <ScriptMap hex={hex} parsed={parsed} segments={parsed.scriptSig?.segments ?? []} ntimeSec={ntimeSec} />;
+}
+
+/** The extranonce's words: a template's (extranonce1 masked, extranonce2 zeros) or a mined block's (its real bytes). */
+const EXTRANONCE_MINED: Partial<Record<ScriptSegmentKind, { label: string; hint: string }>> = {
+  extranonce1: { label: "Extranonce1", hint: "Assigned by the pool to the miner's connection (as mined; its length from a template's layout)" },
+  extranonce2: { label: "Extranonce2", hint: "Chosen by the miner for the share that became the block" },
+};
+
+/**
+ * The byte map of a parsed coinbase's scriptSig: `segments` (the parser's, or a mined block's with its extranonce
+ * split, lib/blockCoinbase.ts). `mined`: the bytes are a mined block's, shown as they are (nothing masked).
+ */
+export function ScriptMap({ hex, parsed, segments, ntimeSec, mined = false, note, compact = false }: {
+  hex: string; parsed: ParsedCoinbase; segments: readonly ScriptSegment[]; ntimeSec?: number; mined?: boolean; note?: React.ReactNode;
+  /** One line under the bytes: the legend, replaced by the decoded part while one is hovered; no size/text line. */
+  compact?: boolean;
+}) {
   const [active, setActive] = useState<number | null>(null);
   const sig = parsed.scriptSig;
   if (!sig) return <div className={s.none}>Coinbase not parseable{parsed.error ? `: ${parsed.error}` : ""}</div>;
+  const kind = (k: ScriptSegmentKind) => (mined && EXTRANONCE_MINED[k]) || KINDS[k];
 
   /** What a segment decodes to, in words. */
   const decode = (seg: ScriptSegment): string => {
@@ -56,8 +76,8 @@ export default function CoinbaseScriptMap({ coinbase1, extranonce1, extranonce2L
         if (!a) return `AuxPoW, ${bytes}`;
         return `AuxPoW: aux root ${a.root}${a.merkleSize !== undefined ? `, tree size ${a.merkleSize}` : ""}${a.nonce !== undefined ? `, nonce ${a.nonce}` : ""}${a.magicCount > 1 ? ` (magic appears ${a.magicCount} times: invalid)` : ""}`;
       }
-      case "extranonce1": return `Extranonce1, ${bytes}: per connection, masked here`;
-      case "extranonce2": return `Extranonce2, ${bytes}: the miner's, zeros here`;
+      case "extranonce1": return mined ? `Extranonce1, ${bytes}: ${hex.slice(seg.start * 2, seg.end * 2)}` : `Extranonce1, ${bytes}: per connection, masked here`;
+      case "extranonce2": return mined ? `Extranonce2, ${bytes}: ${hex.slice(seg.start * 2, seg.end * 2)}` : `Extranonce2, ${bytes}: the miner's, zeros here`;
       case "push": {
         const op = parseInt(hex.slice(seg.start * 2, seg.start * 2 + 2), 16);
         return op >= 1 && op <= 75 ? `Push of the next ${op} bytes` : `Opcode 0x${hex.slice(seg.start * 2, seg.end * 2)}`;
@@ -66,13 +86,16 @@ export default function CoinbaseScriptMap({ coinbase1, extranonce1, extranonce2L
     }
   };
 
-  const used = new Set(sig.segments.map(x => x.kind));
+  const used = new Set(segments.map(x => x.kind));
   const size = sig.end - sig.start;
-  const shown = active !== null ? sig.segments[active] : null;
+  const shown = active !== null ? segments[active] : null;
+  const legend = (Object.keys(KINDS) as ScriptSegmentKind[]).filter(k => used.has(k)).map(k => (
+    <span key={k} className={s.lg} title={kind(k).hint}><i className={`${s.sw} ${s[k]}`} />{kind(k).label}</span>
+  ));
   return (
     <div className={s.wrap}>
       <div className={s.bytes} onMouseLeave={() => setActive(null)}>
-        {sig.segments.map((seg, i) => (
+        {segments.map((seg, i) => (
           <span
             key={i}
             className={`${s.seg} ${s[seg.kind]} ${active === i ? s.on : ""}`}
@@ -80,24 +103,29 @@ export default function CoinbaseScriptMap({ coinbase1, extranonce1, extranonce2L
             onMouseEnter={() => setActive(i)}
             onClick={() => setActive(a => (a === i ? null : i))}
           >
-            {seg.kind === "extranonce1" ? "••".repeat(seg.end - seg.start) : hex.slice(seg.start * 2, seg.end * 2)}
+            {seg.kind === "extranonce1" && !mined ? "••".repeat(seg.end - seg.start) : hex.slice(seg.start * 2, seg.end * 2)}
           </span>
         ))}
       </div>
-      <div className={s.decoded} aria-live="polite">
-        {shown ? <><b>{KINDS[shown.kind].label}</b> {decode(shown)}</> : <span className={s.dimText}>Hover or tap a part to decode it</span>}
-      </div>
-      <div className={s.legend}>
-        {(Object.keys(KINDS) as ScriptSegmentKind[]).filter(k => used.has(k)).map(k => (
-          <span key={k} title={KINDS[k].hint}><i className={`${s.sw} ${s[k]}`} />{KINDS[k].label}</span>
-        ))}
-      </div>
-      <div className={s.meta}>
-        {size} bytes{size > 100 ? " (over Bitcoin's 100-byte limit)" : ""}
-        {sig.tags.length > 0 && <> · text: {sig.tags.map(t => t.text).join(" · ")}</>}
-        {parsed.extranonceIn.length > 0 && <> · extranonce in {parsed.extranonceIn.join(" + ")}</>}
-        {!parsed.ok && parsed.error && <> · {parsed.error}</>}
-      </div>
+      {compact ? (
+        <div className={`${s.decoded} ${s.compact}`} aria-live="polite">
+          {shown ? <><b>{kind(shown.kind).label}</b> {decode(shown)}</> : legend}
+        </div>
+      ) : (
+        <>
+          <div className={s.decoded} aria-live="polite">
+            {shown ? <><b>{kind(shown.kind).label}</b> {decode(shown)}</> : <span className={s.dimText}>Hover or tap a part to decode it</span>}
+          </div>
+          <div className={s.legend}>{legend}</div>
+          <div className={s.meta}>
+            {size} bytes{size > 100 ? " (over Bitcoin's 100-byte limit)" : ""}
+            {sig.tags.length > 0 && <> · text: {sig.tags.map(t => t.text).join(" · ")}</>}
+            {parsed.extranonceIn.length > 0 && <> · extranonce in {parsed.extranonceIn.join(" + ")}</>}
+            {!parsed.ok && parsed.error && <> · {parsed.error}</>}
+            {note}
+          </div>
+        </>
+      )}
     </div>
   );
 }

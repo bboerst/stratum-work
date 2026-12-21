@@ -3,9 +3,11 @@
 import React from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import { LayoutGrid, Search, X } from "lucide-react";
+import { usePathname } from "next/navigation";
+import { Search, X } from "lucide-react";
 import type { VisualStatus } from "@/visuals/framework/types";
 import { STATUS_HELP } from "@/visuals/framework/StatusBadge";
+import { entryHref } from "@/visuals/catalog";
 import { useVisualsMenu } from "../useVisualsMenu";
 
 // The redesign's Visuals menu (#438): the same catalog, search and keys as the current view switcher
@@ -25,10 +27,13 @@ export function SwBadge({ status }: { status: VisualStatus }) {
 const KBD = "rounded-chip border border-sw-line-2 px-[5px] py-px font-mono text-[11px] leading-none text-sw-muted";
 
 export function RedesignVisualsMenu() {
+  const pathname = usePathname();
   const {
     open, close, query, setQuery, active, setActive, top, current, groups,
     buttonRef, dialogRef, inputRef, listId, onKeyDown, onButtonClick,
   } = useVisualsMenu("[data-topbar]");
+  const onHomeSubpage = pathname.startsWith("/height/") || pathname.startsWith("/template/");
+  const isVisualActive = (!onHomeSubpage && !!current) || pathname === "/v";
   let n = 0;
 
   return (
@@ -40,14 +45,13 @@ export function RedesignVisualsMenu() {
         aria-haspopup="dialog"
         aria-expanded={open}
         title="Visuals (press /)"
-        aria-label={`Visuals${current ? `, now on ${current.title}` : ""}`}
-        className={`inline-flex shrink-0 items-center gap-2 border border-sw-line-2 px-2.5 py-[5px] text-sw-body text-sw-text transition-colors ${
-          open ? "bg-sw-raise" : "hover:bg-sw-card-2"
+        aria-label={`Visuals${!onHomeSubpage && current ? `, now on ${current.title}` : pathname === "/v" ? ", now on All visuals" : ""}`}
+        // a plain nav item like Home beside it, underlined on a visual's page: no box, no key cap ("/" is in the hover)
+        className={`inline-flex shrink-0 items-center px-2.5 py-[5px] text-sw-body transition-colors ${
+          open ? "bg-sw-raise text-sw-text" : isVisualActive ? "text-sw-text underline underline-offset-[5px] hover:bg-sw-raise" : "text-sw-text-2 hover:bg-sw-raise hover:text-sw-text"
         }`}
       >
-        <LayoutGrid className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
         Visuals
-        <kbd className={`ml-0.5 hidden sm:inline ${KBD}`}>/</kbd>
       </button>
 
       {/* In a portal: the top bar is its own stacking context, which page content with a z-index could paint over */}
@@ -107,7 +111,7 @@ export function RedesignVisualsMenu() {
                         <Link
                           key={e.id}
                           id={`${listId}-${i}`}
-                          href={e.href}
+                          href={entryHref(e, true)}
                           role="option"
                           aria-selected={i === active}
                           aria-current={here ? "page" : undefined}

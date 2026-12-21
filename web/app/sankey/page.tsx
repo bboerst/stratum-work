@@ -85,7 +85,7 @@ export default function SankeyPage() {
 
 
   return (
-    <main className="flex min-h-screen flex-col items-center p-8">
+    <main className="flex min-h-screen flex-col items-center p-4 sm:p-8">
       <div className="w-full max-w-7xl">
         {/* The block strip shows where the chain is, as on the Table (#389) */}
         <div className="mb-4">

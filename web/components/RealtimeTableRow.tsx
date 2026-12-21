@@ -140,7 +140,7 @@ function RealtimeTableRowComponent({
               href={`https://mempool.space/tx/${row.first_transaction}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-blue-500 underline"
+              className="text-blue-700 dark:text-blue-400 underline"
               title={row.first_transaction}
               onClick={(e) => e.stopPropagation()}
             >

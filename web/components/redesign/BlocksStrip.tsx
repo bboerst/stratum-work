@@ -1,6 +1,7 @@
 "use client";
 
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import type { Block } from "@/types/blockTypes";
 import type { BlockCredit } from "@/lib/blockProviders";
 import { ageLabel, stripScrollFor, stripTileMax } from "@/lib/stripBlocks";
@@ -66,8 +67,8 @@ const BlockTile = memo(function BlockTile({ block, credit, selected, age, tall, 
   const touch = useRef(false);
   const key = String(block.height);
   return (
-    <button
-      type="button"
+    <Link
+      href={`/height/${block.height}`}
       data-block-height={block.height}
       aria-label={`Block ${fmt(block.height)}${pool ? `, mined by ${pool}` : ""}`}
       aria-current={selected ? "page" : undefined}
@@ -77,7 +78,12 @@ const BlockTile = memo(function BlockTile({ block, credit, selected, age, tall, 
       onMouseLeave={onLeave}
       onFocus={e => onEnter(key, e.currentTarget)}
       onBlur={onLeave}
-      onClick={e => onActivate(key, e.currentTarget, block.height, touch.current)}
+      onClick={e => {
+        // Let modified clicks (Cmd/Ctrl/Shift/Alt) open in a new tab/window natively.
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        onActivate(key, e.currentTarget, block.height, touch.current);
+      }}
     >
       {(block.stale_siblings?.length ?? 0) > 0 && <span className={s.stack} aria-hidden="true" />}
       {selected && <span className={s.ring} aria-hidden="true" />}
@@ -88,7 +94,7 @@ const BlockTile = memo(function BlockTile({ block, credit, selected, age, tall, 
       </span>
       <ProviderMark credit={credit} />
       {tall && <span className={s.age}>{age === "now" ? "now" : `${age} ago`}</span>}
-    </button>
+    </Link>
   );
 });
 
@@ -182,7 +188,7 @@ export interface CompactStripProps extends BlocksStripProps {
 
 export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight, slot, tall, bare }: CompactStripProps) {
   const around = selectedBlockHeight !== null && selectedBlockHeight !== undefined && selectedBlockHeight > 0 ? selectedBlockHeight : null;
-  const { blocks, error, loading, hasOlder, loadOlder, hasNewer, loadNewer } = useRecentBlocks({ around });
+  const { blocks, error, loading, retry, hasOlder, loadOlder, hasNewer, loadNewer } = useRecentBlocks({ around });
   const heights = useMemo(() => blocks.map(b => b.height), [blocks]);
   const { credits, coverage } = useBlockCredits(heights);
   const tip = useTipPools();
@@ -335,7 +341,12 @@ export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight, 
           <BlockTile key={b.height} block={b} credit={credits.get(b.height)} selected={b.height === selectedBlockHeight}
             age={ageLabel(b.timestamp, now)} tall={tall} onEnter={onEnter} onLeave={onLeave} onActivate={onActivate} />
         ))}
-        {error && <span className={s.note} role="status">{error}; trying again shortly</span>}
+        {error && (
+          <span className={s.note} role="alert">
+            {error}; trying again shortly{" "}
+            <button type="button" className={s.retry} onClick={retry}>Retry</button>
+          </span>
+        )}
         {!error && loading && blocks.length === 0 && <span className={s.note}>Loading blocks…</span>}
         {hasOlder && blocks.length > 0 && <div ref={olderEdge} className={s.edge} aria-hidden="true" />}
       </div>

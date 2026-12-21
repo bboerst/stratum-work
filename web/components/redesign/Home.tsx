@@ -31,6 +31,7 @@ export default function RedesignHome() {
 
   return (
     <main className={`${s.page} font-ui text-sw-text`}>
+      <h1 className="sr-only">stratum.work — Bitcoin mining pool templates</h1>
       <div className={s.phoneSlot}>{slot}</div>
       <div className={s.chain}>
         <CompactBlocksStrip onBlockClick={onBlockClick} selectedBlockHeight={-1} slot={slot} tall />

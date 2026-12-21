@@ -13,6 +13,7 @@ export default function TimingPage() {
 
   return (
     <main className="flex h-[calc(100vh-4rem)] w-full flex-col gap-2 p-4">
+      <h1 className="sr-only">Timing</h1>
       {/* The block strip shows where the chain is (#389); this page's controls sit beside it (below it on a phone) (#386) */}
       <header className="flex shrink-0 flex-col gap-2 md:flex-row md:items-center md:gap-4">
         <div className="min-w-0 md:flex-1">

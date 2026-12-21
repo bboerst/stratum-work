@@ -83,7 +83,11 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
         </h2>
         <span className={h.hd}>
           <details className={h.menu} ref={menu}>
-            <summary title="options" aria-label="List options">⋯</summary>
+            <summary title="List options" aria-label="List options">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+                <circle cx="2.5" cy="7" r="1.25" /><circle cx="7" cy="7" r="1.25" /><circle cx="11.5" cy="7" r="1.25" />
+              </svg>
+            </summary>
             <div className={h.pop}>
               <div className={h.ph}>show</div>
               {MODES.map(m => (

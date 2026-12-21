@@ -120,6 +120,22 @@ function HashrateCell({ feeds, data }: { feeds: string[]; data: ReturnType<typeo
   );
 }
 
+const DotsIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
+    <circle cx="2.5" cy="7" r="1.25" /><circle cx="7" cy="7" r="1.25" /><circle cx="11.5" cy="7" r="1.25" />
+  </svg>
+);
+const PauseIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+    <rect x="2" y="1.5" width="2.8" height="9" /><rect x="7.2" y="1.5" width="2.8" height="9" />
+  </svg>
+);
+const PlayIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+    <polygon points="2.5,1.5 10.5,6 2.5,10.5" />
+  </svg>
+);
+
 /** The table's options. Its own memo: React re-sets a radio's name and type on every render, and the table renders
  * for every template. */
 const TableMenu = memo(function TableMenu({ sort, showHr, onSort, onToggleHr }: {
@@ -129,7 +145,7 @@ const TableMenu = memo(function TableMenu({ sort, showHr, onSort, onToggleHr }: 
   const choose = (v: PoolSort) => { onSort(v); if (menu.current) menu.current.open = false; };
   return (
     <details className={s.menu} ref={menu}>
-      <summary title="options" aria-label="Table options">⋯</summary>
+      <summary title="Table options" aria-label="Table options"><DotsIcon /></summary>
       <div className={s.pop}>
         <div className={s.ph}>sort by</div>
         <label><input type="radio" name="home-sort" checked={sort === "share"} onChange={() => choose("share")} /> share of blocks</label>
@@ -241,8 +257,9 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, cha
         <span className={s.hd}>
           <TableMenu sort={sort} showHr={showHr} onSort={chooseSort} onToggleHr={toggleHr} />
           <button type="button" className={s.freeze} aria-pressed={paused} onClick={onPause}
+            aria-label={paused ? "Resume table updates" : "Freeze table updates"}
             title={paused ? "Show new templates again" : "Freeze the table; templates keep arriving in the background"}>
-            {paused ? "▶" : "❚❚"}
+            {paused ? <PlayIcon /> : <PauseIcon />}
           </button>
         </span>
       </div>
@@ -282,8 +299,13 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, cha
           })}
         </tbody>
       </table>
-      {pools.length === 0 && (
+      {pools.length === 0 ? (
         <div className={s.note} role="status">{loading ? "Loading templates…" : "Waiting for templates. Rows appear as pools send work (or change the Feeds filter)."}</div>
+      ) : (
+        <div className={s.tblLegend}>
+          <span><i className={s.soloSq} aria-hidden="true" /> own transaction set</span>
+          <span><i className={s.sharedSq} aria-hidden="true" /> matching colour = identical transaction set</span>
+        </div>
       )}
     </section>
   );

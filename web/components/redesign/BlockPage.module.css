@@ -150,6 +150,19 @@
   font-size: 11px;
   color: var(--sw-dim);
 }
+.tlLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 8px;
+  font-size: 10.5px;
+  color: var(--sw-dim);
+}
+.tlLegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 @media (max-width: 700px) {
   .tl {
     padding: 4px 12px 12px;
@@ -159,9 +172,10 @@
     column-gap: 6px;
   }
   .bandLabel {
+    height: auto;
+    min-height: 34px;
     font-size: 9.5px;
     line-height: 1.2;
-    overflow: hidden;
   }
   .wideOnly {
     display: none;
@@ -203,9 +217,13 @@
 }
 .leadRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 10px;
+  gap: 4px 10px;
   font-size: 11px;
+}
+.leadRow > span:last-child {
+  white-space: nowrap;
 }
 .big {
   font-size: 30px;

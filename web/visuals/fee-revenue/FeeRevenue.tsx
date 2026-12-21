@@ -23,14 +23,28 @@ const fmtAge = (ms: number) => (ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `$
 export default function FeeRevenue({ settings, instanceKey }: VisualProps<typeof feeRevenueSettings>) {
   const s = settings as Settings;
   const unit = s.unit as Unit;
-  const { data, loading, error } = useFeeRevenue(Number(s.window));
+  const { data, loading, error, retry } = useFeeRevenue(Number(s.window));
   const { ref, width } = useElementWidth<HTMLDivElement>();
   const shaped = useMemo(() => (data ? feeRows(data, unit) : null), [data, unit]);
 
   // the measured wrapper is rendered in every state: useElementWidth attaches once, on the first render
   if (loading) return <div ref={ref} className="w-full"><VisualMessage>Loading coinbase values…</VisualMessage></div>;
   if (!data || !shaped || shaped.rows.length === 0) {
-    return <div ref={ref} className="w-full"><VisualMessage>{error ?? "No coinbase values counted yet."}</VisualMessage></div>;
+    return (
+      <div ref={ref} className="w-full">
+        <VisualMessage>
+          <div className="flex flex-col items-center gap-2 text-center" role={error ? "alert" : undefined}>
+            <span>{error ?? "No coinbase values counted yet."}</span>
+            {error && (
+              <button type="button" onClick={retry}
+                className="border border-border px-2.5 py-1 text-xs text-foreground hover:bg-muted">
+                Retry
+              </button>
+            )}
+          </div>
+        </VisualMessage>
+      </div>
+    );
   }
 
   const { rows, domain } = shaped;

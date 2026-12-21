@@ -11,7 +11,12 @@ import ClassicHome from "@/components/ClassicHome";
 // With ENABLE_REDESIGN on, /table is today's Home (the realtime table and its panels) under the redesign's blocks
 // strip, since `/` is the redesign's Home (#478); off, the bare table as before.
 export default function TablePage() {
-  return useRedesign() ? <ClassicHome redesignStrip /> : <BareTable />;
+  return (
+    <>
+      <h1 className="sr-only">Live templates table</h1>
+      {useRedesign() ? <ClassicHome redesignStrip /> : <BareTable />}
+    </>
+  );
 }
 
 function BareTable() {

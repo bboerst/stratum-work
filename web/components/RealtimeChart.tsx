@@ -199,24 +199,18 @@ function colorTriple(hsl: string): SegmentColor {
   return { hsl, rgb: hslToRgb(hsl), text: getContrastingTextColor(hsl) };
 }
 
-// Determine if a color is light or dark to choose appropriate text color
+// Determine contrasting text color using WCAG relative luminance from the rendered RGB color.
 const getContrastingTextColor = (backgroundColor: string): string => {
-  // Parse HSL color (format: "hsl(h, s%, l%)")
-  const hslMatch = backgroundColor.match(/hsl\((\d+),\s*(\d+)%,\s*(\d+)%\)/);
-  if (hslMatch) {
-    const hue = parseInt(hslMatch[1], 10);
-    
-    // Since all colors have 50% lightness, determine based on hue
-    // Yellow/lime/cyan hues (45-195 degrees) appear brighter, use black text
-    // Red/magenta/blue hues appear darker, use white text
-    if (hue >= 45 && hue <= 195) {
-      return '#000000';
-    } else {
-      return '#ffffff';
-    }
+  const rgb = hslToRgb(backgroundColor);
+  const m = rgb.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
+  if (m) {
+    const lin = (v: number) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    const lum = 0.2126 * lin(+m[1]) + 0.7152 * lin(+m[2]) + 0.0722 * lin(+m[3]);
+    return lum > 0.32 ? '#000000' : '#ffffff';
   }
-  
-  // Fallback for other color formats - use white as default
   return '#ffffff';
 };
 
@@ -341,13 +335,18 @@ function RealtimeChartBase({
   // Block marker labels as drawn (canvas px), for hover hit-testing.
   const markerLabelRectsRef = useRef<Array<BlockMarker & { x: number; left: number; right: number; bottom: number }>>([]);
   const uiFontScale = Math.max(0.65, Math.min(1.25, fontScale));
-  const effectivePoolNamesWidth = useMemo(
-    () => (showPoolNames ? Math.max(40, Math.min(300, poolNamesPanelWidth)) : 0),
-    [showPoolNames, poolNamesPanelWidth]
-  );
+  // Keep track of dimensions and time domain
+  const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
+  const [timeDomain, setTimeDomain] = useState<[number, number]>([0, 0]);
+  const narrowChart = dimensions.width > 0 && dimensions.width < 520;
+  const effectivePoolNamesWidth = useMemo(() => {
+    if (!showPoolNames) return 0;
+    const base = Math.max(40, Math.min(300, poolNamesPanelWidth));
+    return narrowChart ? Math.min(base, Math.max(96, Math.round(dimensions.width * 0.34))) : base;
+  }, [showPoolNames, poolNamesPanelWidth, narrowChart, dimensions.width]);
   const chartMargin = useMemo(
-    () => ({ top: 30, right: effectivePoolNamesWidth, bottom: 20, left: chartSidePadding }),
-    [effectivePoolNamesWidth, chartSidePadding]
+    () => ({ top: 30, right: effectivePoolNamesWidth, bottom: 48, left: narrowChart ? Math.min(chartSidePadding, 8) : chartSidePadding }),
+    [effectivePoolNamesWidth, chartSidePadding, narrowChart]
   );
   
   // Refs for DOM elements and data
@@ -356,11 +355,7 @@ function RealtimeChartBase({
   const [showLegend, setShowLegend] = useState(false);
   const legendRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  
-  // Keep track of dimensions and time domain
-  const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
-  const [timeDomain, setTimeDomain] = useState<[number, number]>([0, 0]);
-  
+
   // Data storage
   const [chartData, setChartData] = useState<ChartDataPoint[]>([]);
   const [poolColors, setPoolColors] = useState<PoolColorsMap>({});
@@ -616,7 +611,8 @@ function RealtimeChartBase({
       ctx.lineTo(x, dimensions.height - margin.bottom + 5);
       ctx.stroke();
       
-      // Draw label
+      // Anchor edge ticks inside the plot bounds so the first/last timestamp never clips
+      ctx.textAlign = i === 0 ? 'left' : i === tickCount - 1 ? 'right' : 'center';
       ctx.fillText(formatTickLabel(timestamp), x, dimensions.height - margin.bottom + 15);
     }
     
@@ -817,7 +813,7 @@ function RealtimeChartBase({
         let poolNameText = poolName;
         ctx.font = `${fittedPoolNameFontSize}px monospace`;
 
-        if (truncatePoolNames) {
+        if (truncatePoolNames || narrowChart) {
           if (ctx.measureText(poolNameText).width > maxTextWidth) {
             let start = 0;
             let end = poolName.length;
@@ -890,7 +886,7 @@ function RealtimeChartBase({
       });
     }
     
-  }, [dimensions, visibleChartData, markers, hoveredPoint, showLabels, visibleMaxPoolCount, isHistoricalBlock, isHistoricalDataLoaded, visiblePoolNames, showPoolNames, sortPoolNames, chartMargin, effectivePoolNamesWidth, poolNamesInnerPadding, showPoolAsciiTag, truncatePoolNames, uiFontScale]);
+  }, [dimensions, visibleChartData, markers, hoveredPoint, showLabels, visibleMaxPoolCount, isHistoricalBlock, isHistoricalDataLoaded, visiblePoolNames, showPoolNames, sortPoolNames, chartMargin, effectivePoolNamesWidth, poolNamesInnerPadding, showPoolAsciiTag, truncatePoolNames, narrowChart, uiFontScale]);
 
   // Draw the chart whenever dependencies change
   useEffect(() => {
@@ -1960,8 +1956,8 @@ function RealtimeChartBase({
         </div>
       )}
       
-      {/* Change indicators legend in footer */}
-      <div ref={legendRef} className="absolute bottom-6 left-2 group z-20">
+      {/* Change indicators legend in footer, below the x-axis so it never overlaps chart rows */}
+      <div ref={legendRef} className="absolute bottom-0.5 left-2 group z-20">
         <button
           type="button"
           onClick={() => setShowLegend(prev => !prev)}

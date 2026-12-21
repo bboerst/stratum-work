@@ -18,6 +18,11 @@
 .step {
   background: none;
   border: 0;
+  min-width: 32px;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0 4px;
   font: inherit;
   font-size: 16px;
@@ -86,6 +91,17 @@
   /* the share is enough on a phone (the blocks are in the cell's hover); the name keeps its room */
   .cnt {
     display: none;
+  }
+  /* ProvidersPage has 4 columns (provider, blocks, feeds, pays), unlike Home's 5-column table: restore col 3 and align col 4 */
+  .tbl th:nth-child(3) {
+    display: block;
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .tbl th:nth-child(4) {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
   }
   .tbl td.feeds,
   .tbl td.pays {

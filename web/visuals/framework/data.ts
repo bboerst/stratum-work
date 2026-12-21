@@ -76,6 +76,7 @@ export interface RecentBlocksView {
   blocks: Block[];
   loading: boolean;
   error: string | null;
+  retry: () => void;
   /** Older blocks exist below the lowest one loaded. */
   hasOlder: boolean;
   loadOlder: () => void;
@@ -191,7 +192,9 @@ export function useRecentBlocks({ around }: { around: number | null }): RecentBl
       .finally(() => { busy.current = false; });
   }, [hasNewer]);
 
-  return { blocks, loading, error, hasOlder, loadOlder, hasNewer, loadNewer };
+  const retry = useCallback(() => setAttempt(a => a + 1), []);
+
+  return { blocks, loading, error, retry, hasOlder, loadOlder, hasNewer, loadNewer };
 }
 
 /** Wait this long before asking again about a bucket that lacks a block or holds a pending one. */
@@ -695,31 +698,50 @@ export function useReportedHashrate(enabled: boolean): ReportedHashrate | null {
 
 /** How often the fee revenue is read again: the API recomputes it at most every 5 minutes. */
 const FEE_REVENUE_REFRESH_MS = 5 * 60_000;
+/** Cap a single fee-revenue fetch so the visual never hangs indefinitely on "Loading…". */
+const FEE_REVENUE_TIMEOUT_MS = 15_000;
 
 export interface FeeRevenueView {
   data: FeeRevenue | null;
   loading: boolean;
   error: string | null;
+  retry: () => void;
 }
 
 /** Each template provider's coinbase value at each block against the median provider's, over the last `n` blocks. */
 export function useFeeRevenue(n: number): FeeRevenueView {
-  const [state, setState] = useState<{ n: number; data: FeeRevenue | null; error: string | null } | null>(null);
+  const [state, setState] = useState<{ n: number; attempt: number; data: FeeRevenue | null; error: string | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt(a => a + 1), []);
   useEffect(() => {
     let live = true;
-    const read = () => fetchWithRetry(`/api/fee-revenue?n=${n}`)
-      .then(r => (r.status === 404 ? null : r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((b: FeeRevenue | null) => {
-        if (!live) return;
-        setState({ n, data: b && Array.isArray(b.providers) ? b : null, error: b ? null : "No coinbase values counted yet" });
-      })
-      .catch(e => { if (live) setState(s => ({ n, data: s?.n === n ? s.data : null, error: `Couldn't load fee revenue (${e instanceof Error ? e.message : String(e)})` })); });
+    let activeCtl: AbortController | null = null;
+    const read = () => {
+      activeCtl?.abort();
+      const ctl = new AbortController();
+      activeCtl = ctl;
+      const timer = setTimeout(() => ctl.abort(), FEE_REVENUE_TIMEOUT_MS);
+      fetchWithRetry(`/api/fee-revenue?n=${n}`, { signal: ctl.signal })
+        .then(r => (r.status === 404 ? null : r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((b: FeeRevenue | null) => {
+          if (!live) return;
+          setState({ n, attempt, data: b && Array.isArray(b.providers) ? b : null, error: b ? null : "No coinbase values counted yet" });
+        })
+        .catch(e => {
+          if (!live) return;
+          const msg = ctl.signal.aborted
+            ? "Request timed out while loading coinbase values"
+            : `Couldn't load fee revenue (${e instanceof Error ? e.message : String(e)})`;
+          setState(s => ({ n, attempt, data: s?.n === n ? s.data : null, error: msg }));
+        })
+        .finally(() => clearTimeout(timer));
+    };
     read();
     const t = setInterval(read, FEE_REVENUE_REFRESH_MS);
-    return () => { live = false; clearInterval(t); };
-  }, [n]);
-  const current = state?.n === n ? state : null;
-  return { data: current?.data ?? null, loading: current === null, error: current?.error ?? null };
+    return () => { live = false; activeCtl?.abort(); clearInterval(t); };
+  }, [n, attempt]);
+  const current = state?.n === n && state.attempt === attempt ? state : null;
+  return { data: current?.data ?? null, loading: current === null, error: current?.error ?? null, retry };
 }
 
 export interface ConnectionsView {

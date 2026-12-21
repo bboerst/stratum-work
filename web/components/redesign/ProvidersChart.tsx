@@ -150,6 +150,10 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
           <rect x={selX - 2.5} y={top - 2.5} width={cw + 5} height={ch + 5} fill="none" stroke="var(--sw-text)" strokeWidth={1} pointerEvents="none" />
         )}
         {counts}
+        <text x={0} y={top - 5} className={s.chartDim}>
+          <title>Fewest template providers needed to reach 50% of blocks in each epoch</title>
+          ≥50%
+        </text>
         <line x1={L} x2={w} y1={y50} y2={y50} className={s.half} pointerEvents="none" />
         <text x={0} y={y50 + 4} className={s.halfText}>50%</text>
         <text x={L} y={ky} className={s.chartDim}>since {first}</text>

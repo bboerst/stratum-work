@@ -122,7 +122,7 @@ export function PoolFilterDropdown() {
           {/* Sticky footer with count */}
           {allPools.length > 0 && (
             <div className="border-t px-3 py-1.5 text-[11px] text-muted-foreground text-center shrink-0">
-              {visiblePoolCount} of {allPools.length} pools selected
+              {visiblePoolCount} of {allPools.length} feeds selected
             </div>
           )}
         </div>

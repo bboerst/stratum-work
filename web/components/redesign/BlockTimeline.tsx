@@ -166,11 +166,18 @@ function BlockTimeline({ height, digest, error, zeroMs, byFeed, columns }: Props
           </div>
         )}
         {tl && W > 0 && tl.rows.length > 0 && (
-          <div className={b.rows} style={{ marginTop: 6 }}>
-            <div />
-            <TimeTicks W={W} X={X} end={end} endLabel={endLabel} />
-            <div />
-          </div>
+          <>
+            <div className={b.rows} style={{ marginTop: 6 }}>
+              <div />
+              <TimeTicks W={W} X={X} end={end} endLabel={endLabel} />
+              <div />
+            </div>
+            <div className={b.tlLegend} aria-hidden="true">
+              <span><svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="2.6" className={b.dotEmpty} /></svg> first (empty)</span>
+              <span><svg width="8" height="8" viewBox="0 0 8 8"><circle cx="4" cy="4" r="2.8" className={b.dotFull} /></svg> first with tx</span>
+              <span><svg width="9" height="9" viewBox="0 0 9 9"><rect x="1.5" y="1.5" width="6" height="6" transform="rotate(45 4.5 4.5)" fill={BTC} /></svg> block&apos;s template</span>
+            </div>
+          </>
         )}
         {notes.length > 0 && (
           <p className={b.tlNote} title={cov ? `${cov.feeds} feeds sent templates for this height, ${cov.reliable} also at the one before. A gap in our collection looks the same as a feed that sent nothing.` : undefined}>

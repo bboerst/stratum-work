@@ -65,8 +65,10 @@ function ForksTile({ columns, byFeed, matchRef }: Props) {
   return (
     <section className={`${s.card} ${s.forks}`} ref={card} aria-label="Forks">
       <div className={s.cardHead}>
-        <h2>Forks</h2>
-        <Link href="/forks" className={s.more} title="Forks">›</Link>
+        <Link href="/forks" className={s.cardHeadLink} title="Open Forks">
+          <h2>Forks</h2>
+          <span className={s.more} aria-hidden="true">›</span>
+        </Link>
       </div>
       <div className={s.fks} ref={list}>
         {views?.map(v => <ForkEpisode key={v.height} v={v} w={axisWidth} max={max} now={now} />)}

@@ -23,8 +23,10 @@ function ProvidersTile({ columns, error }: { columns: readonly GroupColumn[] | n
   return (
     <section className={`${s.card} ${s.providers}`} aria-label="Template providers">
       <div className={s.cardHead}>
-        <h2>Template providers</h2>
-        <Link href="/providers" className={s.more} title="Template providers">›</Link>
+        <Link href="/providers" className={s.cardHeadLink} title="Open Template providers">
+          <h2>Template providers</h2>
+          <span className={s.more} aria-hidden="true">›</span>
+        </Link>
       </div>
       <div className={s.chartBox} ref={boxRef}>
         {chart ? <ProvidersChart chart={chart} w={boxW} h={boxH} onPick={open} />

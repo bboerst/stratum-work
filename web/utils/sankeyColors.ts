@@ -37,7 +37,7 @@ export function getSankeyColors(theme: string | undefined): SankeyColors {
     statusLive: isDark ? '#68d391' : '#48bb78',
     statusPaused: isDark ? '#f6ad55' : '#ed8936',
     error: isDark ? '#fc8181' : '#f56565',
-    poolLabel: isDark ? '#ff9d4d' : '#ff8000',
+    poolLabel: isDark ? '#ff9d4d' : '#a85500',
     gridLine: isDark ? 'rgba(160, 174, 192, 0.3)' : 'rgba(100, 116, 139, 0.3)',
     gridText: isDark ? 'rgba(226, 232, 240, 0.8)' : 'rgba(26, 32, 44, 0.8)',
   };

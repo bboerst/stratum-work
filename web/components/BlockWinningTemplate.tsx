@@ -2,7 +2,9 @@
 
 import React, { useEffect, useState } from "react";
 import { useLatencyAdjusted } from "./TimingDisplayContext";
-import { matchesByPool, matchTimeMs, type BlockMatches, type CoinbaseFit } from "@/lib/blockTemplateMatches";
+import {
+  connectionDetailLine, FIT_LABEL, FIT_TITLE, matchesByPool, type BlockMatches, type CoinbaseFit,
+} from "@/lib/blockTemplateMatches";
 import { rateLimitedMessage } from "@/lib/rateLimited";
 
 /**
@@ -11,12 +13,6 @@ import { rateLimitedMessage } from "@/lib/rateLimited";
  * the block, so every match is listed (same encoding for every pool) next to the block's own identification.
  */
 
-const FIT_LABEL: Record<CoinbaseFit, string> = { coinbase: "coinbase", layout: "layout", merkle: "set only" };
-const FIT_TITLE: Record<CoinbaseFit, string> = {
-  coinbase: "the block's coinbase starts with this template's coinbase1 and ends with its coinbase2",
-  layout: "the coinbase brackets differ, but the bytes between them are exactly this template's extranonce length",
-  merkle: "the same transactions; the coinbase isn't this template's",
-};
 const FIT_CLASS: Record<CoinbaseFit, string> = {
   coinbase: "bg-emerald-600 text-white dark:bg-emerald-500",
   layout: "bg-emerald-600/20 text-emerald-700 dark:text-emerald-300",
@@ -38,10 +34,16 @@ function before(ms: number): string {
 }
 
 function Verified({ block, adjusted }: { block: BlockMatches; adjusted: boolean }) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const rows = matchesByPool(block.matches, adjusted);
-  const detail = (r: (typeof rows)[number]) => r.connections.map(m =>
-    `${m.connection}: ${m.timing === false ? "VPN, no time" : utc(matchTimeMs(m, adjusted))}, ${plural(m.templates, "template")}${m.coinbase ? `, ${FIT_LABEL[m.coinbase]}` : ""}`
-    + (m.timing !== false && adjusted && m.lat_ms === null ? " (no latency estimate: unadjusted)" : "")).join("\n");
+  const colCount = block.seen_ms !== null ? 5 : 4;
+  const toggle = (pool: string) => setExpanded(prev => {
+    const next = new Set(prev);
+    if (next.has(pool)) next.delete(pool);
+    else next.add(pool);
+    return next;
+  });
+  const detail = (r: (typeof rows)[number]) => r.connections.map(m => connectionDetailLine(m, adjusted)).join("\n");
   return (
     <div className="text-xs">
       <p className="mb-2 flex flex-wrap items-center gap-2">
@@ -54,37 +56,96 @@ function Verified({ block, adjusted }: { block: BlockMatches; adjusted: boolean 
       <table className="w-full max-w-xl text-left">
         <thead className="text-foreground/50">
           <tr>
-            <th className="py-0.5 pr-3 font-normal">Pool</th>
-            <th className="py-0.5 pr-3 font-normal" title="the first connection to receive it, then our other connections to the pool that received it">Conns</th>
-            <th className="py-0.5 pr-3 font-normal" title={`first received on any of its connections (UTC)${adjusted ? ", latency adjusted" : ""}`}>First</th>
-            {block.seen_ms !== null && <th className="py-0.5 pr-3 font-normal" title="how long before the block reached our node">Before block</th>}
+            <th className="py-0.5 pr-2 font-normal sm:pr-3">Pool</th>
+            <th className="py-0.5 pr-2 font-normal sm:pr-3" title="the first connection to receive it, then our other connections to the pool that received it">Conns</th>
+            <th className="py-0.5 pr-2 font-normal sm:pr-3" title={`first received on any of its connections (UTC)${adjusted ? ", latency adjusted" : ""}`}>First</th>
+            {block.seen_ms !== null && <th className="py-0.5 pr-2 font-normal sm:pr-3" title="how long before the block reached our node">Before block</th>}
             <th className="py-0.5 font-normal" title="the best fit over its connections">Coinbase</th>
           </tr>
         </thead>
         <tbody className="font-mono">
-          {rows.map(r => (
-            <tr key={r.pool} className="border-t border-foreground/10" title={detail(r)}>
-              <td className="py-0.5 pr-3 font-sans">{r.pool}</td>
-              <td className="py-0.5 pr-3">
-                <span>{r.first.connection}</span>
-                {r.connections.length > 1 && <span className="text-foreground/40"> {r.connections.slice(1).map(m => m.connection).join(" ")}</span>}
-              </td>
-              <td className="py-0.5 pr-3">{r.t_ms === null ? "—" : utc(r.t_ms)}</td>
-              {block.seen_ms !== null && <td className="py-0.5 pr-3">{r.t_ms === null ? "—" : block.seen_ms >= r.t_ms ? before(block.seen_ms - r.t_ms) : "after"}</td>}
-              <td className="py-0.5 font-sans">
-                {r.coinbase
-                  ? <span className={`rounded-sm px-1 ${FIT_CLASS[r.coinbase]}`} title={FIT_TITLE[r.coinbase]}>{FIT_LABEL[r.coinbase]}{r.mixed ? "*" : ""}</span>
-                  : <span className="text-foreground/40" title="the block's coinbase bytes aren't stored">—</span>}
-              </td>
-            </tr>
-          ))}
+          {rows.map(r => {
+            const isOpen = expanded.has(r.pool);
+            return (
+              <React.Fragment key={r.pool}>
+                <tr
+                  className="cursor-pointer border-t border-foreground/10 hover:bg-foreground/[0.03]"
+                  title={detail(r)}
+                  onClick={() => toggle(r.pool)}
+                >
+                  <td className="py-1 pr-2 font-sans sm:py-0.5 sm:pr-3">
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-left"
+                      aria-expanded={isOpen}
+                      onClick={e => { e.stopPropagation(); toggle(r.pool); }}
+                    >
+                      <span aria-hidden="true" className="text-[10px] text-foreground/40">{isOpen ? "▾" : "▸"}</span>
+                      <span>{r.pool}</span>
+                    </button>
+                  </td>
+                  <td className="py-1 pr-2 sm:py-0.5 sm:pr-3">
+                    <span>{r.first.connection}</span>
+                    {r.connections.length > 1 && <span className="text-foreground/40"> {r.connections.slice(1).map(m => m.connection).join(" ")}</span>}
+                  </td>
+                  <td className="py-1 pr-2 sm:py-0.5 sm:pr-3">{r.t_ms === null ? "—" : utc(r.t_ms)}</td>
+                  {block.seen_ms !== null && <td className="py-1 pr-2 sm:py-0.5 sm:pr-3">{r.t_ms === null ? "—" : block.seen_ms >= r.t_ms ? before(block.seen_ms - r.t_ms) : "after"}</td>}
+                  <td className="py-1 font-sans sm:py-0.5">
+                    {r.coinbase
+                      ? <span className={`rounded-sm px-1 ${FIT_CLASS[r.coinbase]}`} title={FIT_TITLE[r.coinbase]}>{FIT_LABEL[r.coinbase]}{r.mixed ? "*" : ""}</span>
+                      : <span className="text-foreground/40" title="the block's coinbase bytes aren't stored">—</span>}
+                  </td>
+                </tr>
+                {isOpen && (
+                  <tr className="border-t border-foreground/5 bg-foreground/[0.02]">
+                    <td colSpan={colCount} className="py-1.5 pl-4 pr-2 font-mono text-[11px] text-foreground/75">
+                      <ul className="space-y-0.5">
+                        {r.connections.map(m => (
+                          <li key={m.connection} className="break-words">{connectionDetailLine(m, adjusted)}</li>
+                        ))}
+                      </ul>
+                      <p className="mt-1 font-sans text-[11px] text-foreground/50">
+                        {r.coinbase
+                          ? `${FIT_LABEL[r.coinbase]}: ${FIT_TITLE[r.coinbase]}`
+                          : "—: the block's coinbase bytes aren't stored"}
+                      </p>
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
+            );
+          })}
         </tbody>
       </table>
-      {rows.some(r => r.mixed) && <p className="mt-1 text-[11px] text-foreground/50">* its connections fit differently (hover the row)</p>}
+      {rows.some(r => r.mixed) && <p className="mt-1 text-[11px] text-foreground/50">* its connections fit differently (tap or hover the row)</p>}
       <p className="mt-2 text-[11px] text-foreground/50"
         title="unrelated pools can send the same transaction set: a match identifies the job's transactions, not who mined the block">
         Mined by {block.pool ?? "an unidentified pool"} (from its coinbase)
       </p>
+      <details className="mt-2 text-[11px] text-foreground/60">
+        <summary className="cursor-pointer select-none text-foreground/50 hover:text-foreground/70">
+          What the columns and labels mean
+        </summary>
+        <dl className="mt-1.5 max-w-xl space-y-1 pl-2">
+          <div><dt className="inline font-medium text-foreground/75">Verified:</dt>{" "}
+            <dd className="inline">the block&apos;s merkle path equals these templates&apos; merkle branches, so they carried exactly its transactions. Unrelated pools can send the same set: a match identifies the job&apos;s transactions, not who mined the block.</dd></div>
+          <div><dt className="inline font-medium text-foreground/75">Conns:</dt>{" "}
+            <dd className="inline">the first connection to receive it, then our other connections to the pool that received it. Tap a row for per-connection times and counts.</dd></div>
+          <div><dt className="inline font-medium text-foreground/75">First:</dt>{" "}
+            <dd className="inline">first received on any of its connections (UTC){adjusted ? ", latency adjusted" : ""}.</dd></div>
+          {block.seen_ms !== null && (
+            <div><dt className="inline font-medium text-foreground/75">Before block:</dt>{" "}
+              <dd className="inline">how long before the block reached our node.</dd></div>
+          )}
+          <div><dt className="inline font-medium text-foreground/75">Coinbase:</dt>{" "}
+            <dd className="inline">
+              best fit over its connections — <span className="font-medium text-foreground/75">coinbase</span> ({FIT_TITLE.coinbase});{" "}
+              <span className="font-medium text-foreground/75">layout</span> ({FIT_TITLE.layout});{" "}
+              <span className="font-medium text-foreground/75">set only</span> ({FIT_TITLE.merkle});{" "}
+              <span className="font-medium text-foreground/75">—</span> (the block&apos;s coinbase bytes aren&apos;t stored).
+            </dd></div>
+        </dl>
+      </details>
     </div>
   );
 }

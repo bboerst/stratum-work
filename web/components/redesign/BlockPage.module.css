@@ -235,11 +235,44 @@
   margin-top: 12px;
   font-size: 12px;
 }
-.feedLine i {
+.feedBtn {
+  display: block;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.feedBtn:hover {
+  background: var(--sw-raise);
+}
+.feedBtn i {
   display: inline-block;
   width: 8px;
   height: 8px;
   margin-right: 6px;
+}
+.feedCaret {
+  margin-left: 6px;
+  font-size: 10px;
+  color: var(--sw-dim);
+}
+.connList {
+  list-style: none;
+  margin: 4px 0 6px 14px;
+  padding: 4px 0 4px 8px;
+  border-left: 1px solid var(--sw-line);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--sw-text-2);
+  font-variant-numeric: tabular-nums;
+}
+.connItem {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .also {
   margin-top: 4px;

@@ -12,7 +12,7 @@ import {
   useBlockCoinbase, useBlockCredits, useBlockTemplateMatches, useFeedShares, useHeightDigest, useHeightTemplateRows, useTemplateProviders,
 } from "@/visuals/framework/data";
 import { blockSetKey, compactSpan, epochOf, findingLines, hasFork, shortSpan, zeroFromRows } from "@/lib/blockPage";
-import { matchesByPool, type BlockMatches, type CoinbaseFit } from "@/lib/blockTemplateMatches";
+import { connectionDetailLine, matchesByPool, type BlockMatches, type CoinbaseFit } from "@/lib/blockTemplateMatches";
 import type { BlockCredit } from "@/lib/blockProviders";
 import { creditText } from "@/lib/creditWords";
 import type { HeightDigest } from "@/lib/heightDigest";
@@ -105,6 +105,7 @@ function BlockFacts({ height, digest, error }: { height: number; digest: HeightD
 }
 
 function Matched({ block, credit }: { block: BlockMatches; credit: BlockCredit | undefined }) {
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   // receive times as received, like the timeline beside it
   const rows = matchesByPool(block.matches, false);
   const first = rows[0];
@@ -112,19 +113,46 @@ function Matched({ block, credit }: { block: BlockMatches; credit: BlockCredit |
   const best = rows.find(r => r.coinbase === "coinbase") ?? rows.find(r => r.coinbase === "layout") ?? rows.find(r => r.coinbase === "merkle");
   const prov = creditText(credit);
   const conns = (r: (typeof rows)[number]) => r.connections.map(m => m.connection).join(" ");
+  const toggle = (pool: string) => setExpanded(prev => {
+    const next = new Set(prev);
+    if (next.has(pool)) next.delete(pool);
+    else next.add(pool);
+    return next;
+  });
   return (
     <div className={b.match}>
       <div className={b.leadRow} title={`When the block's transaction set first reached one of our collectors, before the block reached our node. ${CLOCKS}`}>
         <span className={b.big} style={{ color: BTC }}>{lead === null ? "–" : lead >= 0 ? `−${shortSpan(lead)}` : "after"}</span>
         <span className={h.dim}>{lead === null ? "no arrival time" : lead >= 0 ? "before the block reached us" : "the block reached us first"}</span>
       </div>
-      {rows.map((r, i) => (
-        <div key={r.pool} className={i === 0 ? b.feedLine : `${b.feedLine} ${b.also}`}
-          title={r.connections.map(m => `${m.connection}: ${m.timing === false ? "VPN, no time" : `${new Date(Number(m.first_us) / 1000).toISOString().slice(11, 23)} UTC`}, ${m.templates} template${m.templates === 1 ? "" : "s"}`).join("\n")}>
-          <i style={{ background: BTC }} />{r.pool} <span className={h.dim}>· connection{r.connections.length === 1 ? "" : "s"} {conns(r)}</span>
-          {i > 0 && block.seen_ms !== null && r.t_ms !== null && <span className={h.dim}> · −{shortSpan(block.seen_ms - r.t_ms)}</span>}
-        </div>
-      ))}
+      {rows.map((r, i) => {
+        const isOpen = expanded.has(r.pool);
+        const lines = r.connections.map(m => connectionDetailLine(m, false, { utcSuffix: true }));
+        return (
+          <div key={r.pool} className={i === 0 ? b.feedLine : `${b.feedLine} ${b.also}`}>
+            <button
+              type="button"
+              className={b.feedBtn}
+              aria-expanded={isOpen}
+              onClick={() => toggle(r.pool)}
+              title={lines.join("\n")}
+            >
+              <i style={{ background: BTC }} />
+              <span>{r.pool}</span>{" "}
+              <span className={h.dim}>· connection{r.connections.length === 1 ? "" : "s"} {conns(r)}</span>
+              {i > 0 && block.seen_ms !== null && r.t_ms !== null && <span className={h.dim}> · −{shortSpan(block.seen_ms - r.t_ms)}</span>}
+              <span aria-hidden="true" className={b.feedCaret}>{isOpen ? "▾" : "▸"}</span>
+            </button>
+            {isOpen && (
+              <ul className={b.connList}>
+                {r.connections.map((m, j) => (
+                  <li key={m.connection} className={b.connItem}>{lines[j]}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        );
+      })}
       <div className={b.sub} title="A matching set identifies the template's transactions, not who mined the block: unrelated feeds can carry the same set.">
         the block&apos;s transactions match {rows.length === 1 ? `${first.pool}'s template` : `templates of ${rows.length} feeds`} exactly (verified)
         {best?.coinbase ? `; ${FIT_LINE[best.coinbase](best.pool)}` : "; the block's coinbase bytes aren't stored"}

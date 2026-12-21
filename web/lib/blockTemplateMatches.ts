@@ -126,3 +126,36 @@ function byTime(a: number | null, b: number | null): number {
   if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
   return a - b;
 }
+
+export const FIT_LABEL: Record<CoinbaseFit, string> = {
+  coinbase: 'coinbase',
+  layout: 'layout',
+  merkle: 'set only',
+};
+
+export const FIT_TITLE: Record<CoinbaseFit, string> = {
+  coinbase: "the block's coinbase starts with this template's coinbase1 and ends with its coinbase2",
+  layout: "the coinbase brackets differ, but the bytes between them are exactly this template's extranonce length",
+  merkle: "the same transactions; the coinbase isn't this template's",
+};
+
+function utcMs(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number, w = 2) => String(n).padStart(w, '0');
+  return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}.${p(d.getUTCMilliseconds(), 3)}`;
+}
+
+/** One line of per-connection match detail (used both in hover tooltips and inline expanded rows; #348). */
+export function connectionDetailLine(
+  m: Pick<TemplateMatch, 'connection' | 'timing' | 'first_us' | 'lat_ms' | 'templates' | 'coinbase'>,
+  adjusted: boolean,
+  opts?: { utcSuffix?: boolean },
+): string {
+  const time = m.timing === false
+    ? 'VPN, no time'
+    : `${utcMs(matchTimeMs(m, adjusted))}${opts?.utcSuffix ? ' UTC' : ''}`;
+  const count = `${m.templates.toLocaleString('en-US')} template${m.templates === 1 ? '' : 's'}`;
+  const fit = m.coinbase ? `, ${FIT_LABEL[m.coinbase]}` : '';
+  const unadj = m.timing !== false && adjusted && m.lat_ms === null ? ' (no latency estimate: unadjusted)' : '';
+  return `${m.connection}: ${time}, ${count}${fit}${unadj}`;
+}

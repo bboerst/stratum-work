@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockMatches, coinbaseFit, matchesByPool, matchTimeMs } from '../blockTemplateMatches';
+import { blockMatches, coinbaseFit, connectionDetailLine, matchesByPool, matchTimeMs } from '../blockTemplateMatches';
 import type { MatchBlockSql, MatchRowSql } from '../db/block-template-matches';
 
 const H = 'aa'.repeat(32);
@@ -108,5 +108,18 @@ describe('matchesByPool', () => {
       ['B', 'a', 3000, ['a'], 'merkle'],
       ['V', 'b', null, ['b'], 'merkle'],
     ]);
+  });
+});
+
+describe('connectionDetailLine', () => {
+  it('formats time, template count, coinbase fit, VPN, and unadjusted latency notes', () => {
+    const base = { connection: 'a', timing: true, first_us: '1700000001500000', lat_ms: 25, templates: 3, coinbase: 'coinbase' as const };
+    expect(connectionDetailLine(base, false)).toBe('a: 22:13:21.500, 3 templates, coinbase');
+    expect(connectionDetailLine(base, false, { utcSuffix: true })).toBe('a: 22:13:21.500 UTC, 3 templates, coinbase');
+    expect(connectionDetailLine(base, true)).toBe('a: 22:13:21.475, 3 templates, coinbase');
+    expect(connectionDetailLine({ ...base, lat_ms: null, templates: 1, coinbase: 'merkle' }, true))
+      .toBe('a: 22:13:21.500, 1 template, set only (no latency estimate: unadjusted)');
+    expect(connectionDetailLine({ ...base, timing: false, lat_ms: null, coinbase: null }, true))
+      .toBe('a: VPN, no time, 3 templates');
   });
 });

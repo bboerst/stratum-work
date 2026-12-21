@@ -73,6 +73,8 @@ export type GroupKind = "producer" | "miner" | "other";
 export interface TemplateGroup {
   name: string; n: number; colour: string; hatched: boolean; pools: string[]; payers: string[]; feeds: string[];
   kind: GroupKind; creators: [string, number][]; via: [string, number][];
+  /** A producer group's blocks per pool, in the order of `pools` (the share of blocks of one pool in an epoch, #478). */
+  pool_n?: number[];
 }
 export interface GroupColumn { label: string; title: string; tot: number; groups: TemplateGroup[] }
 /** A trailing window: `from_height` to `to_height` (the tip), both included; null when it holds no blocks. */
@@ -353,11 +355,12 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
     }
     let pools = mostCommon(bk.pools).map(([p]) => p);
     if (bk.lead && pools.includes(bk.lead)) pools = [bk.lead, ...pools.filter(p => p !== bk.lead)];
+    const pool_n = pools.map(p => bk.pools.get(p) ?? 0);
     const payers = [...bk.payers].sort();
     const k = identOf(pools);
     const extra = payers.length - 1;
     return { name: pools[0] + (extra > 0 ? ` +${extra}` : ""), n: bk.n, colour: leads.get(k) ?? GREY, hatched: payers.length > 1,
-      pools, payers, feeds: [...bk.feeds].sort(), kind: "producer", creators: [], via: [] };
+      pools, payers, feeds: [...bk.feeds].sort(), kind: "producer", creators: [], via: [], pool_n };
   };
   const finish = (buckets: Map<string, Bucket>, otherLast: boolean): TemplateGroup[] => {
     const gs = [...buckets].map(([key, bk]) => out(bk, key.startsWith("x:") ? key.slice(2) : undefined));

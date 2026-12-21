@@ -1,305 +1,532 @@
-/* The redesign's Block page (#459; mockup docs/design/redesign, Block). Loaded only with ENABLE_REDESIGN on
-   (app/height/[height]/page.tsx). Square corners, terminal look (#448), no animation. The card frame, heading, buttons,
-   segmented control, table and detail panel come from LiveTable.module.css. */
+/* The redesign's Block page (#478; mockup docs/design/redesign/block-simple.html). Cards, the chain and the ⋯ menu are
+   Home's (home/Home.module.css); this is what the Block page adds. Loaded only with ENABLE_REDESIGN on. */
 
-/* the page heading */
+/* --- heading ------------------------------------------------------------------------------------------------------ */
 .head {
-  padding: 4px 2px 0;
+  margin: 18px 0 6px;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  flex-wrap: wrap;
 }
 .head h1 {
   margin: 0;
   font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-weight: 700;
 }
-.meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 22px;
-  margin-top: 8px;
+.facts {
   color: var(--sw-muted);
-  font-size: var(--text-sw-meta);
+  font-size: 12px;
 }
-.meta b {
-  color: var(--sw-text-2);
-  font-weight: 500;
-}
-.meta a {
-  color: var(--sw-text-2);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-/* findings beside the template that became the block; stacked when narrow */
-.pair {
-  display: flex;
-  align-items: flex-start;
-  gap: 18px;
-}
-.findings {
-  flex: 5 1 0;
-  min-width: 0;
-  padding: 14px 0 0;
-}
-.winner {
-  flex: 7 1 0;
-  min-width: 0;
-  padding: 14px 0 12px;
-}
-@media (max-width: 1120px) {
-  .pair {
-    flex-direction: column;
-  }
-  .findings,
-  .winner {
-    flex: none;
-  }
-}
-.cardPad {
-  padding: 14px 0 12px;
-}
-.body {
-  padding: 0 18px;
-}
-.msg {
-  margin: 4px 18px 8px;
-  color: var(--sw-muted);
-  font-size: var(--text-sw-body);
-}
-
-/* the findings: one row per check, opened for its details */
-.rows details {
-  border-top: 1px dotted var(--sw-line-2);
-}
-.rows summary {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 11px 18px;
-  cursor: pointer;
-  list-style: none;
-  font-size: var(--text-sw-body);
-}
-.rows summary::-webkit-details-marker {
-  display: none;
-}
-.rows summary > span:first-child {
-  flex: 1;
-  min-width: 0;
-}
-.rows summary .m {
-  color: var(--sw-muted);
-  font-size: var(--text-sw-meta);
-  text-align: right;
-}
-.rows summary .m.bad {
-  color: var(--sw-bad);
-}
-.rows summary .m.warn {
-  color: var(--sw-warn);
-}
-.rows summary::after {
-  content: "›";
-  color: var(--sw-muted);
-  transition: transform 0.12s;
-}
-.rows details[open] summary::after {
-  transform: rotate(90deg);
-}
-.open {
-  padding: 2px 18px 14px;
-  font-size: var(--text-sw-meta);
-  color: var(--sw-text-2);
-}
-.open p {
-  margin: 0 0 8px;
-}
-.open ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.open li {
-  padding: 3px 0;
-}
-.open li + li {
-  border-top: 1px dotted var(--sw-line);
-}
-.open a {
-  color: var(--sw-text-2);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.dim {
+.facts > span + span::before {
+  content: " · ";
   color: var(--sw-dim);
 }
-
-/* the timing charts: plain SVG, solid marks, gridlines at 1, 2 and 5 of each step */
-.chart {
-  display: block;
-  overflow: visible;
-  font-size: 12px;
-  touch-action: pan-y;
-}
-.readout {
-  min-height: 1.45em;
-  margin: 0 0 6px;
+.facts b {
   color: var(--sw-text-2);
-  font-size: var(--text-sw-meta);
+  font-weight: 400;
+}
+.facts a {
+  color: var(--sw-warn);
+}
+.small {
+  font-size: 11px;
+}
+.mono {
+  font-family: var(--font-mono, monospace);
+}
+
+/* --- main grid: the timeline; the block and its template beside it, as tall as the timeline together -------------- */
+.main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  margin: 14px 0 16px;
+  align-items: stretch;
+}
+.right {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+.right > .tile {
+  flex: 1;
+}
+@media (max-width: 1000px) {
+  .main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* --- the timeline ------------------------------------------------------------------------------------------------- */
+.timeline {
+  min-width: 0;
+}
+.tl {
+  padding: 4px 18px 14px;
+}
+.rows {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 64px;
+  column-gap: 10px;
+  align-items: center;
+  font-size: 11px;
+}
+.rows > div {
+  min-width: 0;
+}
+.name {
+  color: var(--sw-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: 15px;
+  line-height: 15px;
+}
+.val {
+  color: var(--sw-dim);
+  text-align: right;
+  font-size: 10px;
+  height: 15px;
+  line-height: 15px;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.gridMajor {
-  stroke: var(--sw-dim);
-  stroke-width: 1;
+.bandLabel {
+  height: 34px;
+  line-height: 1.3;
+  color: var(--sw-muted);
 }
-.gridMinor {
+/* between the band and the feeds' rows: a clear gap with a faint line in it */
+.bandSep {
+  height: 1px;
+  margin: 14px 0 10px;
+  background: var(--sw-line);
+}
+.svg {
+  display: block;
+  overflow: visible;
+}
+.svg text {
+  font-family: inherit;
+}
+.grid {
+  stroke: var(--sw-line);
+  opacity: 0.5;
+}
+.base {
+  stroke: var(--sw-line-2);
+}
+.blockLine {
+  fill: var(--sw-text);
+}
+.emptyBar {
+  fill: var(--sw-muted);
+  opacity: 0.35;
+}
+.trail {
   stroke: var(--sw-line-2);
   stroke-width: 1;
 }
-.tick {
-  fill: var(--sw-muted);
-  font-size: 11px;
+.dotEmpty {
+  fill: var(--sw-card);
+  stroke: var(--sw-text-2);
+  stroke-width: 1;
 }
-.name {
+.dotFull {
   fill: var(--sw-text-2);
 }
-.val {
-  fill: var(--sw-text);
-  font-variant-numeric: tabular-nums;
+.tick {
+  font-size: 10px;
+  fill: var(--sw-dim);
 }
-.valDim {
-  fill: var(--sw-muted);
+.tickEnd {
+  font-size: 10px;
+  fill: var(--sw-text-2);
 }
-.rowBg {
-  fill: var(--sw-raise);
-}
-.lead {
-  stroke: var(--sw-muted);
-  stroke-width: 1;
-}
-.span {
-  fill: var(--sw-hatch);
-}
-.spanOpen {
-  fill: var(--sw-hatch);
-  opacity: 0.45;
-}
-.bar {
-  fill: var(--sw-hatch);
-}
-.usualMk {
-  stroke: var(--sw-muted);
-  stroke-width: 1.5;
-}
-.mkEmpty {
-  fill: var(--sw-card);
-  stroke: var(--sw-text);
-  stroke-width: 1.5;
-}
-.mkTx {
-  fill: var(--sw-info);
-}
-.guide {
-  stroke: var(--sw-text);
-  stroke-width: 1;
-  stroke-dasharray: 3 3;
-}
-.guideBox {
-  fill: var(--sw-text);
-}
-.guideText {
-  fill: var(--sw-card);
+.tlNote {
+  margin: 10px 0 0;
   font-size: 11px;
-  font-variant-numeric: tabular-nums;
+  color: var(--sw-dim);
 }
-.legend {
+.tlLegend {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 16px;
-  font-size: var(--text-sw-meta);
-  color: var(--sw-text-2);
+  gap: 6px 14px;
+  margin-top: 8px;
+  font-size: 10.5px;
+  color: var(--sw-dim);
 }
-.legend span {
+.tlLegend span {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
 }
-.mid {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--sw-line-2);
+@media (max-width: 700px) {
+  .tl {
+    padding: 4px 12px 12px;
+  }
+  .rows {
+    grid-template-columns: 76px minmax(0, 1fr) 46px;
+    column-gap: 6px;
+  }
+  .bandLabel {
+    height: auto;
+    min-height: 34px;
+    font-size: 9.5px;
+    line-height: 1.2;
+  }
+  .wideOnly {
+    display: none;
+  }
+}
+
+/* --- the block's facts, and the template that became it ------------------------------------------------------------ */
+.tile {
+  display: flex;
+  flex-direction: column;
+}
+.kv {
+  padding: 2px 18px 12px;
+  font-size: 12px;
+}
+.kvr {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--sw-text) 7%, transparent);
+}
+.kvr > span:first-child {
   color: var(--sw-muted);
-  font-size: var(--text-sw-meta);
 }
-.sectionHead {
-  margin: 18px 18px 8px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--sw-line-2);
+.kvr > span:last-child {
+  text-align: right;
+}
+.hash {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: copy;
+}
+.match {
+  padding: 6px 18px 16px;
+}
+.leadRow {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px 10px;
+  gap: 4px 10px;
+  font-size: 11px;
 }
-.sectionHead h3 {
-  margin: 0;
-  font-size: var(--text-sw-title);
-  font-weight: 600;
-}
-
-/* the template list's controls */
-.tctl {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-  margin: 0 18px 10px;
-}
-.chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  flex: 1;
-  min-width: 0;
-}
-.chip {
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--sw-line-2);
-  background: transparent;
-  color: var(--sw-text-2);
-  font-size: var(--text-sw-label);
-  cursor: pointer;
+.leadRow > span:last-child {
   white-space: nowrap;
 }
-.chip[aria-pressed="false"] {
-  color: var(--sw-dim);
-  border-style: dashed;
+.big {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
 }
-.chip:hover {
+.feedLine {
+  margin-top: 12px;
+  font-size: 12px;
+}
+.feedLine i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+}
+.also {
+  margin-top: 4px;
+}
+.sub {
+  color: var(--sw-muted);
+  font-size: 11px;
+  margin-top: 8px;
+  line-height: 1.6;
+}
+
+/* --- findings, and the fork's timeline ----------------------------------------------------------------------------- */
+.findings {
+  margin-bottom: 16px;
+}
+.flist {
+  padding: 2px 18px 12px;
+}
+.fitem {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.fdot {
+  color: var(--sw-warn);
+}
+.fdetail {
+  color: var(--sw-dim);
+  font-size: 11px;
+  margin: 2px 0 8px 14px;
+}
+/* the fork card's key under its title, and the competing blocks' lines */
+.forkKey {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 0 18px 6px;
+  font-size: 11px;
+  color: var(--sw-muted);
+}
+.forkKey span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.forkKey i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+}
+.forkMark {
+  stroke: var(--sw-muted);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+
+/* --- the raw list: a research table, scrolled sideways on a narrow screen rather than squeezed ---------------------- */
+.rawCard {
+  padding-bottom: 4px;
+}
+.rawWrap {
+  overflow-x: auto;
+}
+.raw {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.raw th {
+  text-align: left;
+  font-weight: 400;
+  color: var(--sw-dim);
+  font-size: 11px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--sw-line);
+  white-space: nowrap;
+}
+.raw td {
+  padding: 4px 10px;
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--sw-text) 7%, transparent);
+  white-space: nowrap;
+}
+.raw th:first-child,
+.raw td:first-child {
+  padding-left: 18px;
+}
+.raw th:last-child,
+.raw td:last-child {
+  padding-right: 18px;
+}
+.raw tbody tr {
+  cursor: pointer;
+}
+.raw tbody tr:hover td,
+.raw tbody tr.sel td {
   background: var(--sw-raise);
 }
-.count {
-  color: var(--sw-muted);
-  font-size: var(--text-sw-meta);
-  white-space: nowrap;
+.raw tbody tr.detailRow {
+  cursor: default;
 }
-.more {
-  display: flex;
-  justify-content: center;
-  gap: 12px;
-  padding: 10px 18px 4px;
+.raw tbody tr.detailRow td,
+.raw tbody tr.detailRow:hover td {
+  background: var(--sw-card);
+  white-space: normal;
+}
+.detailBox {
+  max-width: 720px;
+  padding: 6px 0 10px;
+}
+.tagc {
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--sw-muted);
-  font-size: var(--text-sw-meta);
+}
+.faint {
+  color: var(--sw-dim);
+  opacity: 0.7;
+}
+.setc {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.setc i {
+  width: 11px;
+  height: 11px;
+  display: inline-block;
+}
+.setc i.solo {
+  border: 1px solid var(--sw-dim);
+}
+.showAll {
+  display: block;
+  width: 100%;
+  background: none;
+  border: 0;
+  padding: 10px 0 12px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--sw-muted);
+  cursor: pointer;
+}
+.showAll:hover {
+  color: var(--sw-text);
 }
 
-/* a card's sub-heading may wrap under its title on a narrow screen */
-.wrapSub.wrapSub {
-  white-space: normal;
+/* --- the block's coinbase (BlockCoinbase.tsx): its fields in two columns, the scriptSig map, the outputs, raw ------- */
+.cbCard {
+  margin-bottom: 16px;
+  padding-bottom: 6px;
+}
+/* the coinbase's one summary line: txid, size, version, locktime, sequence, witness, merge mining; details in hovers */
+.cbLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 2px 18px 4px;
+  font-size: 12px;
+  color: var(--sw-text-2);
+}
+.cbLine > span {
+  cursor: help;
+}
+.cbOdd {
+  color: var(--sw-warn, var(--sw-text));
+}
+/* long hex (ids, scripts, data) breaks anywhere instead of widening the page */
+.brk {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.copy {
+  background: none;
+  border: 0;
+  padding: 0 0 0 6px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--sw-muted);
+  cursor: copy;
+}
+.copy:hover {
+  color: var(--sw-text);
+}
+.cbSub {
+  padding: 10px 18px 6px;
+  color: var(--sw-dim);
+  font-size: 11px;
+}
+.outs {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.out {
+  display: grid;
+  grid-template-columns: 28px 112px 104px minmax(0, 1fr) minmax(0, 200px);
+  column-gap: 12px;
+  align-items: start;
+  padding: 6px 18px;
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--sw-text) 7%, transparent);
+}
+.outHead {
+  padding: 4px 18px 6px;
+  color: var(--sw-dim);
+  font-size: 11px;
+  box-shadow: inset 0 -1px 0 var(--sw-line);
+}
+.num {
+  text-align: right;
+}
+.otype {
+  color: var(--sw-text-2);
+}
+.odata {
   min-width: 0;
 }
-@media (max-width: 640px) {
-  .chips {
-    flex: 1 1 100%;
+.opool {
+  color: var(--sw-text-2);
+  overflow-wrap: anywhere;
+}
+.opr > div + div {
+  margin-top: 2px;
+}
+.sums {
+  display: grid;
+  grid-template-columns: 28px 112px minmax(0, 1fr);
+  column-gap: 12px;
+  padding: 8px 18px 4px;
+}
+.sums > span:first-child {
+  grid-column: 2;
+}
+.cbRaw {
+  padding: 8px 18px 10px;
+  font-size: 12px;
+}
+.cbRaw summary {
+  cursor: pointer;
+  color: var(--sw-text-2);
+}
+.rawHex {
+  margin: 8px 0 4px;
+  padding: 10px 12px;
+  background: var(--sw-inset);
+  color: var(--sw-text-2);
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+@media (max-width: 800px) {
+  .cbFacts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 700px) {
+  /* an output on two lines: index, value and type; then its address or data and the pool it pays */
+  .out {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    row-gap: 3px;
+    padding: 7px 12px;
+  }
+  .outHead {
+    display: none;
+  }
+  .out > .num {
+    text-align: left;
+  }
+  .odata,
+  .opool {
+    grid-column: 2 / -1;
+  }
+  .sums {
+    padding: 6px 12px 4px;
+  }
+  .sums > div {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+  }
+  .sums > div > span:first-child {
+    grid-column: 2;
+  }
+  .sums > div > span:last-child {
+    grid-column: 3;
+  }
+  .cbRaw {
+    padding: 8px 12px 10px;
   }
 }

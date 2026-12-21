@@ -37,11 +37,6 @@
       "count": 1
     }
   },
-  "components/redesign/ForksPage.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 2
-    }
-  },
   "lib/useDataStream.ts": {
     "react-hooks/set-state-in-effect": {
       "count": 1

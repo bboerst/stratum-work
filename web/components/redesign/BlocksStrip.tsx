@@ -1,6 +1,7 @@
 "use client";
 
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import type { Block } from "@/types/blockTypes";
 import type { BlockCredit } from "@/lib/blockProviders";
 import { ageLabel, stripScrollFor, stripTileMax } from "@/lib/stripBlocks";
@@ -60,14 +61,14 @@ interface TileProps {
   onActivate: (key: string, el: HTMLElement, height: number, touch: boolean) => void;
 }
 
-const BlockTile = memo(function BlockTile({ block, credit, selected, age, onEnter, onLeave, onActivate }: TileProps) {
+const BlockTile = memo(function BlockTile({ block, credit, selected, age, tall, onEnter, onLeave, onActivate }: TileProps & { tall?: boolean }) {
   const pool = block.mining_pool?.name ?? null;
   const shown = credit?.state === "provider" || credit?.state === "several";
   const touch = useRef(false);
   const key = String(block.height);
   return (
-    <button
-      type="button"
+    <Link
+      href={`/height/${block.height}`}
       data-block-height={block.height}
       aria-label={`Block ${fmt(block.height)}${pool ? `, mined by ${pool}` : ""}`}
       aria-current={selected ? "page" : undefined}
@@ -77,17 +78,23 @@ const BlockTile = memo(function BlockTile({ block, credit, selected, age, onEnte
       onMouseLeave={onLeave}
       onFocus={e => onEnter(key, e.currentTarget)}
       onBlur={onLeave}
-      onClick={e => onActivate(key, e.currentTarget, block.height, touch.current)}
+      onClick={e => {
+        // Let modified clicks (Cmd/Ctrl/Shift/Alt) open in a new tab/window natively.
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        onActivate(key, e.currentTarget, block.height, touch.current);
+      }}
     >
       {(block.stale_siblings?.length ?? 0) > 0 && <span className={s.stack} aria-hidden="true" />}
       {selected && <span className={s.ring} aria-hidden="true" />}
       <span className={s.h}>
         {fmt(block.height)}
         {(block.analysis?.flags?.length ?? 0) > 0 && <span className={s.flag} aria-label="findings">!</span>}
-        <small>{age}</small>
+        {!tall && <small>{age}</small>}
       </span>
       <ProviderMark credit={credit} />
-    </button>
+      {tall && <span className={s.age}>{age === "now" ? "now" : `${age} ago`}</span>}
+    </Link>
   );
 });
 
@@ -170,9 +177,18 @@ function placeUnder(el: HTMLElement): { left: number; top: number } {
   return { left, top: below + 220 > window.innerHeight && r.top > 240 ? r.top - 230 : below };
 }
 
-export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight }: BlocksStripProps) {
+export interface CompactStripProps extends BlocksStripProps {
+  /** Shown in front of the blocks instead of the live tile (the redesign's Home: latest changes, #478). */
+  slot?: React.ReactNode;
+  /** Taller cubes (Home, #478): height, provider and age on three lines. */
+  tall?: boolean;
+  /** Nothing in front of the blocks: no live tile, no slot (the Block page, #478). */
+  bare?: boolean;
+}
+
+export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight, slot, tall, bare }: CompactStripProps) {
   const around = selectedBlockHeight !== null && selectedBlockHeight !== undefined && selectedBlockHeight > 0 ? selectedBlockHeight : null;
-  const { blocks, error, loading, hasOlder, loadOlder, hasNewer, loadNewer } = useRecentBlocks({ around });
+  const { blocks, error, loading, retry, hasOlder, loadOlder, hasNewer, loadNewer } = useRecentBlocks({ around });
   const heights = useMemo(() => blocks.map(b => b.height), [blocks]);
   const { credits, coverage } = useBlockCredits(heights);
   const tip = useTipPools();
@@ -312,18 +328,25 @@ export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight }
   const selectedNext = selectedBlockHeight === -1;
 
   return (
-    <div className={`${s.strip} font-ui`} data-testid="blocks-container">
+    <div className={`${s.strip} ${tall ? s.tall : ""} font-ui`} data-testid="blocks-container">
       <div ref={scroller} className={s.scroller}>
-        <div className={s.nextWrap}>
-          <NextTile tip={tip} selected={selectedNext} onEnter={onEnter} onLeave={onLeave} onActivate={onActivate} />
-          <span className={s.sep} aria-hidden="true" />
-        </div>
+        {!bare && (
+          <div className={`${s.nextWrap} ${slot ? s.slotWrap : ""}`}>
+            {slot ?? <NextTile tip={tip} selected={selectedNext} onEnter={onEnter} onLeave={onLeave} onActivate={onActivate} />}
+            <span className={s.sep} aria-hidden="true" />
+          </div>
+        )}
         {hasNewer && <div ref={newerEdge} className={s.edge} aria-hidden="true" />}
         {blocks.map(b => (
           <BlockTile key={b.height} block={b} credit={credits.get(b.height)} selected={b.height === selectedBlockHeight}
-            age={ageLabel(b.timestamp, now)} onEnter={onEnter} onLeave={onLeave} onActivate={onActivate} />
+            age={ageLabel(b.timestamp, now)} tall={tall} onEnter={onEnter} onLeave={onLeave} onActivate={onActivate} />
         ))}
-        {error && <span className={s.note} role="status">{error}; trying again shortly</span>}
+        {error && (
+          <span className={s.note} role="alert">
+            {error}; trying again shortly{" "}
+            <button type="button" className={s.retry} onClick={retry}>Retry</button>
+          </span>
+        )}
         {!error && loading && blocks.length === 0 && <span className={s.note}>Loading blocks…</span>}
         {hasOlder && blocks.length > 0 && <div ref={olderEdge} className={s.edge} aria-hidden="true" />}
       </div>

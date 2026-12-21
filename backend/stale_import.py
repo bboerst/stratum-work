@@ -28,9 +28,23 @@ its transactions must fold to the header's merkle root (backend/coinbase.py); th
 (the backend's pool identification over the coinbase script and payout addresses) are stored. A block file that fails
 is reported and only the header is stored.
 
+From the dataset (--listed, #495): a stale block no collected template built on leaves no candidate above, so our
+node is the only other way to learn of it, and nodes rarely receive a block that lost (peers announce only their own
+best tip). With --listed the candidates are the dataset's blocks in the height range that we don't know instead, each
+with the templates built on it (one height and one parent per block, never a scan of every template), checked the
+same way: hash, proof of work at our chain's difficulty, parent = our best block at height - 1, height, another best
+block at its height, the merkle root of a full block. Without a template naming it, its proof is its work. A block no
+template built on, or only VPN connections did, is stored with first_seen NULL: we have no time of our own for it.
+Parents the dataset doesn't have (multi_pool_not_in_dataset) are only found by the template scan.
+
 Idempotent: candidates exclude known blocks and the insert is ON CONFLICT DO NOTHING. --dry-run stores nothing.
 
     python -m stale_import --csv stale-blocks.csv [--blocks-dir blocks/] [--dry-run] [--from-height H] [--to-height H]
+    python -m stale_import --fetch [--listed] [--recent N]    # the dataset from GitHub; the last N template heights
+
+--fetch reads stale-blocks.csv from STALE_BLOCKS_DATASET_URL (default: the dataset's GitHub raw URL) and, for a
+validated block only, its blocks/<height>-<hash>.bin (a missing file: the header alone is stored; any other fetch
+failure: the block is skipped this run and retried on the next, so a transient error never leaves a header-only row).
 
 Coinbase fill (--coinbase-fill, #339): stale blocks our node did see are in `blocks` (and `stale_blocks`), so the
 import above leaves them alone; the coinbase fill (coinbase_fill.py) can't get their data once the node has pruned
@@ -55,8 +69,11 @@ import hashlib
 import importlib.util
 import json
 import logging
+import os
 import pathlib
 import sys
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -66,6 +83,11 @@ HEADER_SOURCE = "bitcoin-data/stale-blocks"
 STATUS = "not-in-node"
 CHUNK_HEIGHTS = 1000
 POW_LIMIT = 0xFFFF << 208          # mainnet: bits 0x1d00ffff
+DATASET_URL = "https://raw.githubusercontent.com/bitcoin-data/stale-blocks/master/"
+USER_AGENT = "stratum-work/1.0 (+https://stratum.work)"
+FETCH_TIMEOUT_S = 60
+CSV_MAX_BYTES = 64 << 20           # the CSV is ~1 MB
+BLOCK_MAX_BYTES = 8 << 20          # a block is at most 4 MB serialized
 
 logger = logging.getLogger("backend.stale_import")
 
@@ -96,16 +118,21 @@ def parse_header(header: bytes) -> Dict[str, Any]:
 
 def read_dataset(path: str) -> Dict[str, Dict[str, Any]]:
     """stale-blocks.csv -> {hash: {hash, height, header (bytes or None)}}. Rows that don't parse are left out."""
-    out: Dict[str, Dict[str, Any]] = {}
     with open(path, newline="") as f:
-        for row in csv.DictReader(f):
-            try:
-                h = (row.get("hash") or "").strip().lower()
-                header = (row.get("header") or "").strip()
-                bytes.fromhex(h)
-                out[h] = {"hash": h, "height": int(row["height"]), "header": bytes.fromhex(header) if header else None}
-            except (ValueError, KeyError, TypeError):
-                continue
+        return parse_dataset(f.read())
+
+
+def parse_dataset(text: str) -> Dict[str, Dict[str, Any]]:
+    """read_dataset over the CSV's text."""
+    out: Dict[str, Dict[str, Any]] = {}
+    for row in csv.DictReader(text.splitlines()):
+        try:
+            h = (row.get("hash") or "").strip().lower()
+            header = (row.get("header") or "").strip()
+            bytes.fromhex(h)
+            out[h] = {"hash": h, "height": int(row["height"]), "header": bytes.fromhex(header) if header else None}
+        except (ValueError, KeyError, TypeError):
+            continue
     return out
 
 
@@ -297,17 +324,68 @@ def full_block_fields(raw: bytes, header: bytes, merkle_root: str,
             "mining_pool": mining_pool or {"name": "Unknown", "id": "unknown"}}
 
 
+# --- the dataset over HTTPS (--fetch) ----------------------------------------------------------------------------------
+class BlockFetchFailed(Exception):
+    """A block file couldn't be read for a reason other than its absence: retry on the next run."""
+
+
+def http_get(url: str, max_bytes: int) -> Optional[bytes]:
+    """The body at url; None on 404; an exception for anything else, or a body over max_bytes."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT_S) as r:
+            body = r.read(max_bytes + 1)
+    except urllib.error.HTTPError as e:
+        e.close()
+        if e.code == 404:
+            return None
+        raise
+    if len(body) > max_bytes:
+        raise ValueError(f"{url}: more than {max_bytes} bytes")
+    return body
+
+
+def fetch_dataset(base: str, get: Callable[[str, int], Optional[bytes]] = http_get) -> Dict[str, Dict[str, Any]]:
+    body = get(base + "stale-blocks.csv", CSV_MAX_BYTES)
+    if body is None:
+        raise RuntimeError(f"{base}stale-blocks.csv: not found")
+    return parse_dataset(body.decode())
+
+
+def block_fetcher(base: str, get: Callable[[str, int], Optional[bytes]] = http_get) -> Callable[[int, str], Optional[bytes]]:
+    """(height, hash) -> the dataset's raw block, None when it has none; BlockFetchFailed on any other failure."""
+    def read(height: int, block_hash: str) -> Optional[bytes]:
+        try:
+            return get(f"{base}blocks/{height}-{block_hash}.bin", BLOCK_MAX_BYTES)
+        except Exception as e:
+            raise BlockFetchFailed(str(e)) from e
+    return read
+
+
+def block_dir_reader(blocks_dir: str) -> Callable[[int, str], Optional[bytes]]:
+    def read(height: int, block_hash: str) -> Optional[bytes]:
+        path = pathlib.Path(blocks_dir) / f"{height}-{block_hash}.bin"
+        return path.read_bytes() if path.is_file() else None
+    return read
+
+
 # --- the import --------------------------------------------------------------------------------------------------------
 def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str] = None, dry_run: bool = False,
         from_height: Optional[int] = None, to_height: Optional[int] = None, chunk: int = CHUNK_HEIGHTS,
         identify: Optional[Callable[[str, List[str]], Dict[str, Any]]] = None,
-        log: logging.Logger = logger) -> Dict[str, Any]:
+        log: logging.Logger = logger, listed: bool = False,
+        read_block: Optional[Callable[[int, str], Optional[bytes]]] = None) -> Dict[str, Any]:
     """Find candidates, validate them against the dataset and our best chain, store the valid ones (not with
-    dry_run). store: a PostgresStore. Returns the summary."""
-    s: Dict[str, Any] = {"dry_run": dry_run, "heights": None, "candidates_multi_pool": 0, "candidates_single_pool": 0,
-                         "in_dataset_multi_pool": 0, "in_dataset_single_pool": 0, "validated": 0,
-                         "difficulty_unchecked": 0, "stored": 0, "already_stored": 0, "full_blocks": 0,
-                         "rejected": [], "full_block_rejected": [], "multi_pool_not_in_dataset": []}
+    dry_run). store: a PostgresStore. listed: start from the dataset instead of the templates (every dataset block in
+    the range we don't know, built on or not).
+    read_block: (height, hash) -> raw block or None (default: from blocks_dir). Returns the summary."""
+    s: Dict[str, Any] = {"dry_run": dry_run, "listed": listed, "heights": None, "candidates_multi_pool": 0,
+                         "candidates_single_pool": 0, "in_dataset_multi_pool": 0, "in_dataset_single_pool": 0,
+                         "candidates_listed": 0, "listed_built_on": 0, "validated": 0, "difficulty_unchecked": 0, "stored": 0,
+                         "already_stored": 0, "full_blocks": 0, "rejected": [], "full_block_rejected": [],
+                         "block_fetch_failed": [], "multi_pool_not_in_dataset": []}
+    if read_block is None and blocks_dir:
+        read_block = block_dir_reader(blocks_dir)
     lo, hi = store.block_height_range()
     if lo is None:
         return s
@@ -316,7 +394,20 @@ def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str
     hi = min(hi + 1, to_height if to_height is not None else hi + 1)
     s["heights"] = [lo, hi]
     candidates = []
-    for a in range(lo, hi + 1, chunk):
+    if listed:
+        # from the dataset: its blocks at the stale heights of this range (lo - 1 .. hi - 1) that we don't know, each
+        # with the templates built on it (one height, one parent: an index read, not a scan of every template)
+        rows = [e for e in dataset.values() if lo - 1 <= e["height"] <= hi - 1]
+        known = store.blocks_or_stale_hashes([e["hash"] for e in rows]) if rows else set()
+        for e in sorted(rows, key=lambda e: (e["height"], e["hash"])):
+            if e["hash"] in known:
+                continue
+            ev = store.templates_on_parent(e["height"] + 1, e["hash"])
+            s["candidates_listed"] += 1
+            s["listed_built_on"] += ev["pools"] > 0
+            candidates.append({"height": e["height"] + 1, "block_hash": e["hash"], "pools": ev["pools"],
+                               "first_seen": ev["first_seen"]})
+    for a in range(lo, hi + 1, chunk) if not listed else ():
         for c in store.unknown_parent_candidates(a, min(a + chunk - 1, hi)):
             multi = c["pools"] >= 2
             s["candidates_multi_pool" if multi else "candidates_single_pool"] += 1
@@ -330,8 +421,9 @@ def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str
     for c in candidates:
         entry = dataset[c["block_hash"]]
         hd, reason = validate(c, entry, best)
-        if not reason and c["first_seen"] is None:
+        if not reason and c["first_seen"] is None and not listed:
             # only kind 'vpn' sources built on it: their receive times are never an arrival, so no first_seen to store
+            # (with --listed it is stored like a block nobody built on, first_seen NULL)
             reason = "only VPN connections built on it: no arrival time"
         if reason:
             s["rejected"].append({"height": c["height"] - 1, "block_hash": c["block_hash"], "pools": c["pools"],
@@ -345,10 +437,15 @@ def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str
                "bits": hd["bits"], "nonce": hd["nonce"], "merkle_root": hd["merkle_root"],
                "tip_hash": hd["block_hash"], "fork_height": c["height"] - 2, "first_seen": c["first_seen"],
                "full_block": False}
-        path = pathlib.Path(blocks_dir) / f"{row['height']}-{row['block_hash']}.bin" if blocks_dir else None
-        if path is not None and path.is_file():
+        try:
+            raw = read_block(row["height"], row["block_hash"]) if read_block else None
+        except BlockFetchFailed as e:
+            s["block_fetch_failed"].append({"block_hash": row["block_hash"], "reason": str(e)})
+            log.warning("Block file of %s couldn't be read, skipped until the next run: %s", row["block_hash"], e)
+            continue
+        if raw is not None:
             try:
-                row.update(full_block_fields(path.read_bytes(), entry["header"], hd["merkle_root"], identify))
+                row.update(full_block_fields(raw, entry["header"], hd["merkle_root"], identify))
                 s["full_blocks"] += 1
             except ValueError as e:
                 s["full_block_rejected"].append({"block_hash": row["block_hash"], "reason": str(e)})
@@ -428,6 +525,12 @@ def _postgres_store() -> Any:
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="python -m stale_import", description=__doc__.split("\n\n")[0])
     p.add_argument("--csv", help="stale-blocks.csv from github.com/bitcoin-data/stale-blocks (the import)")
+    p.add_argument("--fetch", action="store_true",
+                   help="instead of --csv/--blocks-dir: read the dataset from STALE_BLOCKS_DATASET_URL over HTTPS")
+    p.add_argument("--listed", action="store_true",
+                   help="start from the dataset: every listed block we don't know, also one no collected template built "
+                        "on (stored with first_seen NULL); no scan of every template")
+    p.add_argument("--recent", type=int, help="only the last N template heights (from the tip + 1 - N)")
     p.add_argument("--coinbase-fill", action="store_true",
                    help="instead of the import: coinbase data for stale blocks in blocks, from --blocks-dir")
     p.add_argument("--blocks-dir", help="its blocks/ directory (<height>-<hash>.bin), for full blocks")
@@ -438,22 +541,37 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = p.parse_args(argv)
     if args.coinbase_fill and not args.blocks_dir:
         p.error("--coinbase-fill needs --blocks-dir")
-    if not args.coinbase_fill and not args.csv:
-        p.error("--csv is required (or --coinbase-fill)")
+    if not args.coinbase_fill and not args.csv and not args.fetch:
+        p.error("--csv or --fetch is required (or --coinbase-fill)")
+    if args.fetch and (args.csv or args.blocks_dir or args.coinbase_fill):
+        p.error("--fetch replaces --csv and --blocks-dir, and doesn't do --coinbase-fill")
+    if args.recent is not None and (args.recent < 1 or args.from_height is not None):
+        p.error("--recent needs N >= 1 and no --from-height")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s", stream=sys.stderr)
     store = _postgres_store()
     if args.coinbase_fill:
         print(json.dumps(fill_coinbase(store, args.blocks_dir, args.dry_run), indent=2, default=str))
         return 0
-    dataset = read_dataset(args.csv)
+    read_block = None
+    if args.fetch:
+        base = os.getenv("STALE_BLOCKS_DATASET_URL", DATASET_URL).rstrip("/") + "/"
+        dataset, read_block = fetch_dataset(base), block_fetcher(base)
+        logger.info("Dataset: %d rows from %s", len(dataset), base)
+    else:
+        dataset = read_dataset(args.csv)
+    from_height = args.from_height
+    if args.recent is not None:
+        tip = store.block_height_range()[1]
+        from_height = None if tip is None else tip + 1 - args.recent
     from analytics.pool_identification import identify_pool_from_data
     pools = {p.get("id"): p for p in store.load_pools()}
     identify = (lambda script, addresses: identify_pool_from_data(pools, script, addresses)) if pools else None
     if not pools:
         logger.warning("No pool definitions in the pools table: full blocks are stored as Unknown")
-    summary = run(store, dataset, args.blocks_dir, args.dry_run, args.from_height, args.to_height, args.chunk, identify)
+    summary = run(store, dataset, args.blocks_dir, args.dry_run, from_height, args.to_height, args.chunk, identify,
+                  listed=args.listed, read_block=read_block)
     print(json.dumps(summary, indent=2, default=str))
-    return 0
+    return 1 if summary["block_fetch_failed"] else 0
 
 
 if __name__ == "__main__":

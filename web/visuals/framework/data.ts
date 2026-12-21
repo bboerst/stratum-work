@@ -24,6 +24,11 @@ import { tableLatencySettingKey } from "@/utils/latencySettingKey";
 import type { ForkEpisode } from "@/lib/forksPage";
 import type { ForkLanes } from "@/lib/forkLanes";
 import type { ArrivalBlock } from "@/lib/forkTimelineAxis";
+import { TemplateChangeTracker } from "@/utils/templateChangeDetection";
+import { changeEvent, pushEvents, type ChangeEvent } from "@/lib/changeFeed";
+import type { ReportedHashrate } from "@/lib/reportedHashrate";
+import type { FeeRevenue } from "@/lib/feeRevenue";
+import type { Connections } from "@/lib/connections";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -71,6 +76,7 @@ export interface RecentBlocksView {
   blocks: Block[];
   loading: boolean;
   error: string | null;
+  retry: () => void;
   /** Older blocks exist below the lowest one loaded. */
   hasOlder: boolean;
   loadOlder: () => void;
@@ -186,7 +192,9 @@ export function useRecentBlocks({ around }: { around: number | null }): RecentBl
       .finally(() => { busy.current = false; });
   }, [hasNewer]);
 
-  return { blocks, loading, error, hasOlder, loadOlder, hasNewer, loadNewer };
+  const retry = useCallback(() => setAttempt(a => a + 1), []);
+
+  return { blocks, loading, error, retry, hasOlder, loadOlder, hasNewer, loadNewer };
 }
 
 /** Wait this long before asking again about a bucket that lacks a block or holds a pending one. */
@@ -488,6 +496,34 @@ export function useBlockTemplateMatches(height: number): BlockMatchesView {
   return got?.height === height ? { blocks: got.blocks, error: got.error } : { blocks: null, error: null };
 }
 
+/** A block's coinbase as stored: its txid and bytes (hex, witness stripped); null where not stored yet. */
+export interface StoredCoinbase { hash: string; txid: string | null; coinbase: string | null }
+export interface BlockCoinbaseView {
+  /** The blocks stored at the height (the active chain's, and any stale one). */
+  blocks: StoredCoinbase[] | null;
+  error: string | null;
+}
+
+/** The coinbase transaction of each block at a height (/api/block-coinbase; the Block page's Coinbase card, #478). */
+export function useBlockCoinbase(height: number): BlockCoinbaseView {
+  const [got, setGot] = useState<{ height: number; blocks: StoredCoinbase[] | null; error: string | null } | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    fetchWithRetry(`/api/block-coinbase?height=${height}`, { signal: ctl.signal })
+      .then(async r => {
+        const limited = rateLimitedMessage(r);
+        if (limited) throw new Error(limited);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const b = (await r.json()) as { blocks?: StoredCoinbase[]; enabled?: boolean };
+        if (b.enabled === false) throw new Error("Historical data is disabled on this deployment");
+        setGot({ height, blocks: Array.isArray(b.blocks) ? b.blocks : [], error: null });
+      })
+      .catch(e => { if (!ctl.signal.aborted) setGot({ height, blocks: null, error: e instanceof Error ? e.message : String(e) }); });
+    return () => ctl.abort();
+  }, [height]);
+  return got?.height === height ? { blocks: got.blocks, error: got.error } : { blocks: null, error: null };
+}
+
 export interface HeightTemplateRowsView {
   /** Every template at the height (/api/mining-notify; one stream per pool, or every connection's with Every
    *  connection on), with the same derived fields as the live table, oldest first. */
@@ -573,68 +609,166 @@ function readForkLanes(height: number): Promise<ForkLanesData | null> {
   return p;
 }
 
-/** The runs of each of a row's heights; null while any is loading, a height's value null when it couldn't be read. */
-export function useForkLanes(heights: readonly number[] | null): Map<number, ForkLanesData | null> | null {
+/**
+ * The runs of each of a row's heights; null while any is loading, a height's value null when it couldn't be read. With
+ * keep, the heights already read stay while new ones load (null only before the first read).
+ */
+export function useForkLanes(heights: readonly number[] | null, { keep = false }: { keep?: boolean } = {}): Map<number, ForkLanesData | null> | null {
   const key = heights?.join(",") ?? "";
   const [got, setGot] = useState<{ key: string; lanes: Map<number, ForkLanesData | null> } | null>(null);
   useEffect(() => {
     if (!key) return;
     let live = true;
     Promise.all(key.split(",").map(Number).map(h => readForkLanes(h).then(l => [h, l] as const)))
-      .then(all => { if (live) setGot({ key, lanes: new Map(all) }); });
+      .then(all => { if (live) setGot(prev => ({ key, lanes: keep && prev ? new Map([...prev.lanes, ...all]) : new Map(all) })); });
     return () => { live = false; };
-  }, [key]);
-  return got?.key === key ? got.lanes : null;
+  }, [key, keep]);
+  // keep: the heights read so far stay while more are read (a list that grows), so this is null only before the first
+  return got && (keep || got.key === key) ? got.lanes : null;
 }
 
-export interface ForkTemplate {
-  id: string;
-  pool_name: string;
-  parent: "this" | "best" | "stale" | "other";
-  connections: string[];
-  height: number;
-  received_at: number;
-  vpn?: true;                    // only VPN connections received it: its time is never compared (listed last)
-  prev_hash: string;
-  nbits: string;
-  coinbase_tags: string;
-  auxpow: boolean;
-  outputs: { value: number; address?: string; protocol?: string; script_hex: string }[];
+// --- the redesign's Home (#478): latest changes, reported hashrate -----------------------------------------------------
+
+/** How many change rows are kept (the slot shows about five). */
+const CHANGES_KEPT = 12;
+/** Results the change tracker keeps per feed: each template is fed once (by `seq`), so none is needed for re-feeds;
+ * the default (500 per feed, each keyed by the whole message) grew Home's heap by megabytes in minutes (#488). */
+const CHANGE_RESULTS_KEPT = 2;
+
+/**
+ * What changed in each feed's newest templates (lib/changeFeed.ts), newest first: every template entering the buffer
+ * is compared with the feed's previous one (TemplateChangeTracker, in receive order; a template after a gap isn't
+ * compared). Only the viewer's selected feeds are listed.
+ */
+export function useTemplateChanges(): ChangeEvent[] {
+  const { entries } = useTemplateBuffer();
+  const { isPoolVisible } = usePoolFilter();
+  const ref = useRef<{ tracker: TemplateChangeTracker; seq: number } | null>(null);
+  const [events, setEvents] = useState<ChangeEvent[]>([]);
+  useEffect(() => {
+    const state = (ref.current ??= { tracker: new TemplateChangeTracker({ maxResultsPerPool: CHANGE_RESULTS_KEPT }), seq: -1 });
+    const fresh = entries.filter(e => e.seq > state.seq);
+    if (!fresh.length) return;
+    state.seq = Math.max(state.seq, ...fresh.map(e => e.seq));
+    const byPool = new Map<string, BufferedTemplate[]>();
+    for (const e of fresh) {
+      const list = byPool.get(e.data.pool_name);
+      if (list) list.push(e); else byPool.set(e.data.pool_name, [e]);
+    }
+    const add: ChangeEvent[] = [];
+    for (const [pool, list] of byPool) {
+      list.sort((a, b) => a.recvMs - b.recvMs);
+      for (const e of list) {
+        const ev = changeEvent(e.key, pool, e.recvMs, state.tracker.process(e.data, { gapBefore: !!(e.gapBefore || e.cut) }));
+        if (ev) add.push(ev);
+      }
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (add.length) setEvents(prev => pushEvents(prev, add, CHANGES_KEPT * 4));
+  }, [entries]);
+  return useMemo(() => events.filter(e => isPoolVisible(e.feed)).slice(0, CHANGES_KEPT), [events, isPoolVisible]);
 }
 
-export interface ForkTemplatesView {
-  templates: ForkTemplate[] | null;
-  truncated: boolean;
-  clipped: boolean;
+/** Re-read the reported hashrate this often: the source is written once a day. */
+const REPORTED_REFRESH_MS = 60 * 60_000;
+
+/**
+ * Hashrate as each pool reports it (/api/reported-hashrate; lib/reportedHashrate.ts), per feed, the last 7 days;
+ * read only when `enabled` (the live table's option is on). A claim, never a measurement: never mix it into shares.
+ */
+export function useReportedHashrate(enabled: boolean): ReportedHashrate | null {
+  const [data, setData] = useState<ReportedHashrate | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    const read = () => fetchWithRetry("/api/reported-hashrate")
+      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((b: Partial<ReportedHashrate>) => {
+        if (live && b && typeof b.feeds === "object" && b.feeds !== null && !Array.isArray(b.feeds)) setData({ to: b.to ?? null, feeds: b.feeds });
+      })
+      .catch(() => { /* the column stays empty; its hover says there is no report */ });
+    read();
+    const t = setInterval(read, REPORTED_REFRESH_MS);
+    return () => { live = false; clearInterval(t); };
+  }, [enabled]);
+  return enabled ? data : null;
+}
+
+// --- fee revenue per template provider (/api/fee-revenue; lib/feeRevenue.ts) ----------------------------------------
+
+/** How often the fee revenue is read again: the API recomputes it at most every 5 minutes. */
+const FEE_REVENUE_REFRESH_MS = 5 * 60_000;
+/** Cap a single fee-revenue fetch so the visual never hangs indefinitely on "Loading…". */
+const FEE_REVENUE_TIMEOUT_MS = 15_000;
+
+export interface FeeRevenueView {
+  data: FeeRevenue | null;
+  loading: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+/** Each template provider's coinbase value at each block against the median provider's, over the last `n` blocks. */
+export function useFeeRevenue(n: number): FeeRevenueView {
+  const [state, setState] = useState<{ n: number; attempt: number; data: FeeRevenue | null; error: string | null } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt(a => a + 1), []);
+  useEffect(() => {
+    let live = true;
+    let activeCtl: AbortController | null = null;
+    const read = () => {
+      activeCtl?.abort();
+      const ctl = new AbortController();
+      activeCtl = ctl;
+      const timer = setTimeout(() => ctl.abort(), FEE_REVENUE_TIMEOUT_MS);
+      fetchWithRetry(`/api/fee-revenue?n=${n}`, { signal: ctl.signal })
+        .then(r => (r.status === 404 ? null : r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((b: FeeRevenue | null) => {
+          if (!live) return;
+          setState({ n, attempt, data: b && Array.isArray(b.providers) ? b : null, error: b ? null : "No coinbase values counted yet" });
+        })
+        .catch(e => {
+          if (!live) return;
+          const msg = ctl.signal.aborted
+            ? "Request timed out while loading coinbase values"
+            : `Couldn't load fee revenue (${e instanceof Error ? e.message : String(e)})`;
+          setState(s => ({ n, attempt, data: s?.n === n ? s.data : null, error: msg }));
+        })
+        .finally(() => clearTimeout(timer));
+    };
+    read();
+    const t = setInterval(read, FEE_REVENUE_REFRESH_MS);
+    return () => { live = false; activeCtl?.abort(); clearInterval(t); };
+  }, [n, attempt]);
+  const current = state?.n === n && state.attempt === attempt ? state : null;
+  return { data: current?.data ?? null, loading: current === null, error: current?.error ?? null, retry };
+}
+
+export interface ConnectionsView {
+  data: Connections | null;
+  loading: boolean;
   error: string | null;
 }
 
-/** An episode's templates (/api/forks?parent=…), read only when `enabled` (the list is opened). */
-export function useForkTemplates(parent: string, range: ForksRange, enabled: boolean): ForkTemplatesView {
-  const [got, setGot] = useState<{ key: string; view: ForkTemplatesView } | null>(null);
-  const key = `${parent}:${range}`;
-  useEffect(() => {
-    if (!enabled) return;
-    const ctl = new AbortController();
-    fetch(`/api/forks?parent=${parent}&range=${range}&providers=0`, { signal: ctl.signal })
-      .then(r => r.json())
-      .then((d: { templates?: ForkTemplate[]; truncated?: boolean; clipped?: boolean; error?: string }) =>
-        setGot({ key, view: { templates: d.templates ?? [], truncated: !!d.truncated, clipped: !!d.clipped, error: d.error ?? null } }))
-      .catch(e => { if (e?.name !== "AbortError") setGot({ key, view: { templates: null, truncated: false, clipped: false, error: String(e) } }); });
-    return () => ctl.abort();
-  }, [key, parent, range, enabled]);
-  return got?.key === key ? got.view : { templates: null, truncated: false, clipped: false, error: null };
-}
+/** Snapshots come every 30 minutes: re-read every 10. */
+const CONNECTIONS_REFRESH_MS = 10 * 60_000;
 
-/** Pools that share a template provider, per difficulty epoch (/api/forks?view=providers); null until read. */
-export function useForkProviders(): Record<number, string[][]> | null {
-  const [p, setP] = useState<Record<number, string[][]> | null>(null);
+/** Each feed's TCP connection to its pool over the last `n` blocks (no addresses: owners and address groups only). */
+export function useConnections(n: number): ConnectionsView {
+  const [state, setState] = useState<{ n: number; data: Connections | null; error: string | null } | null>(null);
   useEffect(() => {
     let live = true;
-    fetch("/api/forks?view=providers").then(r => r.json())
-      .then((d: { epochs?: Record<number, string[][]> }) => { if (live) setP(d.epochs ?? {}); })
-      .catch(() => { if (live) setP({}); });
-    return () => { live = false; };
-  }, []);
-  return p;
+    const read = () => fetchWithRetry(`/api/connections?n=${n}`)
+      .then(r => (r.status === 404 ? null : r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((b: Connections | null) => {
+        if (!live) return;
+        setState({ n, data: b && Array.isArray(b.feeds) ? b : null, error: b ? null : "No connections recorded yet" });
+      })
+      .catch(e => { if (live) setState(s => ({ n, data: s?.n === n ? s.data : null, error: `Couldn't load connections (${e instanceof Error ? e.message : String(e)})` })); });
+    read();
+    const t = setInterval(read, CONNECTIONS_REFRESH_MS);
+    return () => { live = false; clearInterval(t); };
+  }, [n]);
+  const current = state?.n === n ? state : null;
+  return { data: current?.data ?? null, loading: current === null, error: current?.error ?? null };
 }

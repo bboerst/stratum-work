@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
  *
  *   GET /api/height-digest?height=<h | last>
  *       { height, tip_height, generated_at (ms), state (mined / being_mined / above_tip), final,
- *         previous_block_seen_ms, duration_ms,
+ *         previous_block_seen_ms, first_template_ms (when the zero of the feeds' first_ms was received), duration_ms,
  *         block: the active chain's block (hash, pool and how it was identified, arrival, transactions, size, weight,
  *                findings, match: which feeds' templates carried exactly its transaction set, else the closest) | null,
  *         feeds: per feed, for the templates received inside the height's window, on every connection (connections,

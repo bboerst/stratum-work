@@ -1,41 +1,46 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import BlocksStrip from "../BlocksStrip";
-import HeightForkTimeline from "../HeightForkTimeline";
-import { useLatencyAdjusted } from "../TimingDisplayContext";
-import { useBlockCredits, useBlockTemplateMatches, useHeightDigest } from "@/visuals/framework/data";
-import { coverage, emptyFirst, epochOf, firstTemplates, shortSpan } from "@/lib/blockPage";
-import { departure } from "@/lib/heightDigestWords";
+import CompactBlocksStrip from "./BlocksStrip";
+import BlockTimeline from "./BlockTimeline";
+import BlockForkLanes from "./BlockForkLanes";
+import BlockRawList from "./BlockRawList";
+import BlockCoinbase from "./BlockCoinbase";
+import {
+  useBlockCoinbase, useBlockCredits, useBlockTemplateMatches, useFeedShares, useHeightDigest, useHeightTemplateRows, useTemplateProviders,
+} from "@/visuals/framework/data";
+import { blockSetKey, compactSpan, epochOf, findingLines, hasFork, shortSpan, zeroFromRows } from "@/lib/blockPage";
 import { matchesByPool, type BlockMatches, type CoinbaseFit } from "@/lib/blockTemplateMatches";
 import type { BlockCredit } from "@/lib/blockProviders";
 import { creditText } from "@/lib/creditWords";
 import type { HeightDigest } from "@/lib/heightDigest";
-import { EmptyFirstBars, FirstTemplateChart, FirstTemplateLegend } from "./BlockTiming";
-import BlockTemplates from "./BlockTemplates";
-import s from "./LiveTable.module.css";
+import h from "./home/Home.module.css";
 import b from "./BlockPage.module.css";
 
-// The redesign's Block page (#459; mockup docs/design/redesign, Block), shown instead of today's height page with
-// ENABLE_REDESIGN on (app/height/[height]/page.tsx): the block, its findings, the template that became it, time to
-// first template per feed, and the height's templates. Data only through visuals/framework/data.ts; the numbers are
-// the height digest's (docs/methodology.md, "Height digest" and "The Block page").
+// The redesign's Block page (#459, #478; mockup docs/design/redesign/block-simple.html), shown instead of today's
+// height page with ENABLE_REDESIGN on (app/height/[height]/page.tsx). Top to bottom: the chain around this height; the
+// block's heading; the timeline of the height's templates beside the block's facts and the template that became it;
+// findings (only when there are some); the block's own coinbase, decoded; the fork's timeline (only at a fork); every
+// template, raw. Data only through
+// visuals/framework/data.ts; docs/methodology.md, "The Block page".
 
 const fmt = (n: number) => n.toLocaleString("en-US");
-const plural = (n: number, w: string) => `${fmt(n)} ${w}${n === 1 ? "" : "s"}`;
+const BTC = "#f7931a";
 const CLOCKS = "Our template collectors and our node are different machines; their clocks can differ by tens of milliseconds.";
-const FIT_LABEL: Record<CoinbaseFit, string> = { coinbase: "coinbase", layout: "layout", merkle: "set only" };
-const FIT_TITLE: Record<CoinbaseFit, string> = {
-  coinbase: "the block's coinbase starts with this template's coinbase1 and ends with its coinbase2",
-  layout: "the coinbase brackets differ, but the bytes between them are exactly this template's extranonce length",
-  merkle: "the same transactions; the coinbase isn't this template's",
+const FIT_LINE: Record<CoinbaseFit, (pool: string) => string> = {
+  coinbase: p => `its coinbase starts with ${p}'s coinbase1 and ends with its coinbase2`,
+  layout: p => `its coinbase fits ${p}'s layout (the bytes between differ: per connection)`,
+  merkle: () => "the coinbase isn't any matched template's: the transaction set only",
 };
 
 function mb(bytes: number): string {
   return bytes >= 1_000_000 ? `${(bytes / 1_000_000).toFixed(2)} MB` : `${fmt(Math.round(bytes / 1000))} kB`;
 }
+
+const identified = (by: "address" | "tag" | null) =>
+  by === "address" ? "an output address" : by === "tag" ? "a coinbase tag" : "nothing we know";
 
 function Heading({ height, digest, credit }: { height: number; digest: HeightDigest | null; credit: BlockCredit | undefined }) {
   const blk = digest?.block ?? null;
@@ -45,201 +50,128 @@ function Heading({ height, digest, credit }: { height: number; digest: HeightDig
   return (
     <header className={b.head}>
       <h1>Block {fmt(height)}</h1>
-      <div className={b.meta}>
+      <span className={b.facts}>
         {blk ? (
-          <span title={blk.pool ? `Identified from its coinbase (${blk.identified_by === "address" ? "an output address" : "a tag"}): inferred.` : "The coinbase names no pool we know."}>
-            Mined by <b>{blk.pool ?? "an unidentified pool"}</b>
+          <span title={blk.pool ? `Identified by ${identified(blk.identified_by)} in its coinbase: inferred.` : "The coinbase names no pool we know."}>
+            <b>{blk.pool ?? "an unidentified pool"}</b>
           </span>
         ) : digest && <span>{digest.state === "mined" ? "No block stored at this height" : "Not mined yet"}</span>}
         {prov && <span title={prov.title}>built by <b>{prov.text}</b></span>}
-        {blk?.transactions != null && <span><b>{fmt(blk.transactions)}</b> transactions</span>}
-        {blk?.size != null && <span><b>{mb(blk.size)}</b></span>}
+        {blk?.transactions != null && <span>{fmt(blk.transactions)} transactions</span>}
+        {blk?.size != null && <span>{mb(blk.size)}</span>}
         {digest?.duration_ms != null && blk && (
-          <span title="Between blocks reaching our node (one machine's clock)"><b>{shortSpan(digest.duration_ms)}</b> after {fmt(height - 1)}</span>
+          <span title="Between blocks reaching our node (one machine's clock)"><b>{compactSpan(digest.duration_ms)}</b> after {fmt(height - 1)}</span>
         )}
-        <span>Epoch {fmt(ep.epoch)} · block <b>{fmt(ep.block)}</b> of 2,016</span>
+        <span>epoch {fmt(ep.epoch)}, block {fmt(ep.block)} of 2,016</span>
         {stale.length > 0 && digest?.links.forks && (
-          <span><Link href={digest.links.forks}>{plural(stale.length, "stale block")} at {fmt(height - 1)}</Link></span>
+          <span><Link href={digest.links.forks}>{stale.length === 1 ? "a stale block" : `${stale.length} stale blocks`} at {fmt(height - 1)}</Link></span>
         )}
-      </div>
+      </span>
     </header>
   );
 }
 
-/** One finding: a summary row, its details mounted once opened. */
-function Finding({ label, meta, tone, children, defaultOpen = false }: {
-  label: string; meta: React.ReactNode; tone?: "bad" | "warn"; children: () => React.ReactNode; defaultOpen?: boolean;
-}) {
-  const [open, setOpen] = useState(defaultOpen);
+function BlockFacts({ height, digest, error }: { height: number; digest: HeightDigest | null; error: string | null }) {
+  const blk = digest?.block ?? null;
+  const ep = epochOf(height);
+  const [copied, setCopied] = useState(false);
+  const copy = useCallback((hash: string) => {
+    navigator.clipboard?.writeText(hash).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); }, () => {});
+  }, []);
+  const rows: [string, React.ReactNode, string?][] = blk ? [
+    ["mined by", blk.pool ?? "unidentified", blk.pool ? "inferred from its coinbase" : undefined],
+    ["identified by", blk.identified_by ?? "–", "what in its coinbase named the pool (inferred)"],
+    ["transactions", blk.transactions != null ? fmt(blk.transactions) : "–"],
+    ["size", blk.size != null ? mb(blk.size) : "–"],
+    ["weight", blk.weight != null ? fmt(blk.weight) : "–"],
+    [`after ${fmt(height - 1)}`, digest?.duration_ms != null ? compactSpan(digest.duration_ms) : "–", "between blocks reaching our node (one machine's clock)"],
+    ["epoch", `${fmt(ep.epoch)} · ${fmt(ep.block)} of 2,016`],
+    ["hash", (
+      <button key="hash" type="button" className={b.hash} onClick={() => copy(blk.hash)} title={`${blk.hash} (click to copy)`}>
+        {copied ? "copied" : `…${blk.hash.slice(-8)}`}
+      </button>
+    )],
+  ] : [];
   return (
-    <details open={open} onToggle={e => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
-      <summary><span>{label}</span><span className={`${b.m} ${tone ? b[tone] : ""}`}>{meta}</span></summary>
-      {open && <div className={b.open}>{children()}</div>}
-    </details>
-  );
-}
-
-function Findings({ height, digest, error, credit }: { height: number; digest: HeightDigest | null; error: string | null; credit: BlockCredit | undefined }) {
-  if (!digest) {
-    return (
-      <section className={`${s.card} ${b.findings}`} aria-label="Findings">
-        <div className={s.chead}><div className={s.title}><h2>Findings</h2></div></div>
-        <p className={b.msg}>{error ?? "Loading…"}</p>
-      </section>
-    );
-  }
-  const n = Math.max(0, digest.baseline.to_height - digest.baseline.from_height + 1);
-  const deps = digest.departures;
-  const invalid = digest.block?.findings.find(f => f.key === "invalid_coinbase_no_merkle");
-  const forked = digest.parents.length > 1 || !!digest.block?.findings.some(f => f.key === "prev_hash_fork");
-  const cov = coverage(digest);
-  const notCollected = credit?.state === "not_collected";
-  const comparable = digest.baseline.heights >= 10;
-  const any = deps.length > 0 || !!invalid || forked;
-  // Only what was found gets a row; an ordinary block says so in one line (the checks are listed there, not as rows).
-  return (
-    <section className={`${s.card} ${b.findings}`} aria-label="Findings">
-      <div className={s.chead}><div className={s.title}><h2>Findings</h2></div></div>
-      {!any && (
-        <p className={b.msg}>
-          Nothing unusual. No stored finding, every feed built on {fmt(height - 1)}, and
-          {comparable ? ` nothing outside what the ${n} heights before showed.` : ` too few heights before (${digest.baseline.heights}) to compare with.`}
-        </p>
-      )}
-      {any && (
-        <div className={b.rows}>
-          {deps.length > 0 && (
-            <Finding label="Unusual for this height" meta={plural(deps.length, "value")} tone="warn" defaultOpen>
-              {() => (
-                <>
-                  <p className={b.dim}>Compared with the {n} heights before; the thresholds are ours (modelled), the numbers observed.</p>
-                  <ul>{deps.map((dp, i) => <li key={i}>{departure(dp, digest, "", n).replace(/`/g, "")}</li>)}</ul>
-                </>
-              )}
-            </Finding>
-          )}
-          {invalid && (
-            <Finding label="Invalid coinbase" meta={plural(invalid.pools?.length ?? 0, "feed")} tone="bad">
-              {() => (
-                <>
-                  <p>Empty templates at this height whose coinbase paid more than the block subsidy (observed; checked against the stored templates when the block arrived).</p>
-                  <ul>{(invalid.pools ?? []).map(p => <li key={p.pool}>{p.pool} <span className={b.dim}>· {plural(p.templates, "template")}</span></li>)}</ul>
-                </>
-              )}
-            </Finding>
-          )}
-          {forked && (
-            <Finding label="Fork at this height" meta={plural(digest.parents.length, "parent")} tone="warn">
-              {() => (
-                <>
-                  <ul>
-                    {digest.parents.map((p, i) => (
-                      <li key={p.hash ?? i}>
-                        {p.kind === "active" ? `the active chain's block ${fmt(height - 1)}` : p.kind === "stale" ? `a stale block${p.pool ? ` mined by ${p.pool}` : ""}` : "no block we know"}
-                        <span className={b.dim}> · {plural(p.feeds, "feed")}, {plural(p.templates, "template")}{p.names.length && p.kind !== "active" ? `: ${p.names.join(", ")}` : ""}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <HeightForkTimeline height={height} invalidCoinbasePools={invalid?.pools?.map(p => p.pool) ?? null} />
-                  {digest.links.forks && <p><Link href={digest.links.forks}>This height on Forks →</Link></p>}
-                </>
-              )}
-            </Finding>
-          )}
+    <section className={`${h.card} ${b.tile}`} aria-label="Block">
+      <div className={h.cardHead}><h2>Block</h2></div>
+      {blk ? (
+        <div className={b.kv}>
+          {rows.map(([k, v, t]) => <div key={k} className={b.kvr} title={t}><span>{k}</span><span>{v}</span></div>)}
         </div>
-      )}
-      <p className={s.note} title={cov.absent.length ? "A gap in our collection looks the same as a feed that sent nothing." : undefined}>
-        {plural(cov.feeds, "feed")} sent templates for this height ({fmt(cov.reliable)} also at the one before)
-        {notCollected && "; the block's pool is one none of our feeds' templates pay"}
-        {cov.absent.length > 0 && `; none from ${cov.absent.map(a => `${a.feed} (there at ${a.prev} of ${n} before)`).join(", ")}`}.
-      </p>
+      ) : <p className={h.note}>{!digest ? error ?? "Loading…" : digest.state === "mined" ? "No block stored at this height." : "Not mined yet."}</p>}
     </section>
   );
 }
 
-function Matched({ block, adjusted, credit, transactions }: { block: BlockMatches; adjusted: boolean; credit: BlockCredit | undefined; transactions: number | null }) {
-  const rows = matchesByPool(block.matches, adjusted);
+function Matched({ block, credit }: { block: BlockMatches; credit: BlockCredit | undefined }) {
+  // receive times as received, like the timeline beside it
+  const rows = matchesByPool(block.matches, false);
   const first = rows[0];
   const lead = block.seen_ms !== null && first && first.t_ms !== null ? block.seen_ms - first.t_ms : null;
-  const best = rows.find(r => r.coinbase === "coinbase") ?? rows.find(r => r.coinbase === "layout");
+  const best = rows.find(r => r.coinbase === "coinbase") ?? rows.find(r => r.coinbase === "layout") ?? rows.find(r => r.coinbase === "merkle");
   const prov = creditText(credit);
+  const conns = (r: (typeof rows)[number]) => r.connections.map(m => m.connection).join(" ");
   return (
-    <>
-      <div className={s.stats} style={{ margin: "4px 18px 0" }}>
-        <div className={s.stat} title={`When its transaction set first reached one of our collectors${adjusted ? " (latency adjusted)" : ""}, before the block reached our node. ${CLOCKS}`}>
-          <div className={s.k}>First with its set</div>
-          <div className={s.v}>{lead === null ? "–" : lead >= 0 ? <>−{shortSpan(lead)}</> : "after"}</div>
-          <div className={s.s}>{lead === null ? "no arrival time" : "before the block reached us"}</div>
-        </div>
-        <div className={s.stat} title="Feeds whose stored templates carried exactly the block's transaction set (verified by its merkle path)">
-          <div className={s.k}>Same set at</div>
-          <div className={s.v}>{rows.length}<small>{rows.length === 1 ? "feed" : "feeds"}</small></div>
-          <div className={s.s}>{prov ? <span title={prov.title}>provider {prov.text}</span> : "verified"}</div>
-        </div>
-        <div className={s.stat} title={best?.coinbase ? FIT_TITLE[best.coinbase] : "No feed's coinbase fits the block's: the set only"}>
-          <div className={s.k}>Transactions</div>
-          <div className={s.v}>{transactions !== null ? fmt(transactions) : "–"}</div>
-          <div className={s.s}>{best ? `coinbase fits ${best.pool}` : "set only"}</div>
-        </div>
+    <div className={b.match}>
+      <div className={b.leadRow} title={`When the block's transaction set first reached one of our collectors, before the block reached our node. ${CLOCKS}`}>
+        <span className={b.big} style={{ color: BTC }}>{lead === null ? "–" : lead >= 0 ? `−${shortSpan(lead)}` : "after"}</span>
+        <span className={h.dim}>{lead === null ? "no arrival time" : lead >= 0 ? "before the block reached us" : "the block reached us first"}</span>
       </div>
-      <div className={s.wrap} style={{ marginTop: 14 }}>
-        <table className={s.tbl}>
-          <thead>
-            <tr>
-              <th>Feed</th>
-              <th title="Our connections to the feed that received the set, the first to receive it first">Conns</th>
-              <th className={s.right} title={`How long before the block reached our node it first received the set${adjusted ? " (latency adjusted)" : ""}. ${CLOCKS}`}>Before block</th>
-              <th title="The best fit over its connections">Coinbase</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map(r => (
-              <tr key={r.pool} className={s.r} title={r.connections.map(m => `${m.connection}: ${m.timing === false ? "VPN, no time" : `${new Date(Number(m.first_us) / 1000).toISOString().slice(11, 23)} UTC`}, ${plural(m.templates, "template")}${m.coinbase ? `, ${FIT_LABEL[m.coinbase]}` : ""}`).join("\n")}>
-                <td>{r.pool}</td>
-                <td className={s.mono}>{r.first.connection}{r.connections.length > 1 && <span className={s.dim}> {r.connections.slice(1).map(m => m.connection).join(" ")}</span>}</td>
-                <td className={`${s.num} ${s.right}`}>{block.seen_ms === null || r.t_ms === null ? "–" : block.seen_ms >= r.t_ms ? `−${shortSpan(block.seen_ms - r.t_ms)}` : "after"}</td>
-                <td title={r.coinbase ? FIT_TITLE[r.coinbase] : "the block's coinbase bytes aren't stored"}>
-                  {r.coinbase ? <>{FIT_LABEL[r.coinbase]}{r.mixed ? "*" : ""}</> : <span className={s.dim}>–</span>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {rows.map((r, i) => (
+        <div key={r.pool} className={i === 0 ? b.feedLine : `${b.feedLine} ${b.also}`}
+          title={r.connections.map(m => `${m.connection}: ${m.timing === false ? "VPN, no time" : `${new Date(Number(m.first_us) / 1000).toISOString().slice(11, 23)} UTC`}, ${m.templates} template${m.templates === 1 ? "" : "s"}`).join("\n")}>
+          <i style={{ background: BTC }} />{r.pool} <span className={h.dim}>· connection{r.connections.length === 1 ? "" : "s"} {conns(r)}</span>
+          {i > 0 && block.seen_ms !== null && r.t_ms !== null && <span className={h.dim}> · −{shortSpan(block.seen_ms - r.t_ms)}</span>}
+        </div>
+      ))}
+      <div className={b.sub} title="A matching set identifies the template's transactions, not who mined the block: unrelated feeds can carry the same set.">
+        the block&apos;s transactions match {rows.length === 1 ? `${first.pool}'s template` : `templates of ${rows.length} feeds`} exactly (verified)
+        {best?.coinbase ? `; ${FIT_LINE[best.coinbase](best.pool)}` : "; the block's coinbase bytes aren't stored"}
+        {prov && <><br /><span title={prov.title}>template provider: {prov.text}</span></>}
       </div>
-      <p className={s.note}>
-        A matching set identifies the template&apos;s transactions, not who mined the block: unrelated feeds can carry the same set.
-        {rows.some(r => r.mixed) && " * its connections fit differently (hover the row)."}
-      </p>
-    </>
+    </div>
   );
 }
 
-function Winner({ height, credit, transactions }: { height: number; credit: BlockCredit | undefined; transactions: number | null }) {
-  const { blocks, error } = useBlockTemplateMatches(height);
-  const [adjusted] = useLatencyAdjusted("timing-chart");
-  const prov = creditText(credit);
+function Winner({ blocks, error, credit }: { blocks: BlockMatches[] | null; error: string | null; credit: BlockCredit | undefined }) {
   return (
-    <section className={`${s.card} ${b.winner}`} aria-label="Template that became the block">
-      <div className={s.chead}>
-        <div className={s.title}><h2>Template that became the block</h2></div>
-        {prov && <span className={s.sub} title={prov.title}>template provider: {prov.text}</span>}
-      </div>
-      {!blocks ? <p className={b.msg}>{error ?? "Loading…"}</p>
-        : blocks.length === 0 ? <p className={b.msg}>No block stored at this height.</p>
+    <section className={`${h.card} ${b.tile}`} aria-label="Template that became the block">
+      <div className={h.cardHead}><h2>Template that became the block</h2></div>
+      {!blocks ? <p className={h.note}>{error ?? "Loading…"}</p>
+        : blocks.length === 0 ? <p className={h.note}>No block stored at this height.</p>
         : blocks.map(blk => (
           <div key={blk.hash}>
-            {blocks.length > 1 && <p className={b.msg} style={{ fontFamily: "var(--font-mono, monospace)", fontSize: 11 }}>{blk.hash}</p>}
-            {blk.state === "verified" ? <Matched block={blk} adjusted={adjusted} credit={credit} transactions={transactions} />
-              : blk.state === "unknown" ? <p className={b.msg}>Not checked yet: this block&apos;s merkle path isn&apos;t stored.</p>
-              : blk.state === "empty_block" ? <p className={b.msg}>Empty block: any empty template has its transactions, so nothing is proven.</p>
+            {blocks.length > 1 && <p className={`${h.note} ${b.mono}`} title={blk.hash}>block …{blk.hash.slice(-12)}</p>}
+            {blk.state === "verified" ? <Matched block={blk} credit={credit} />
+              : blk.state === "unknown" ? <p className={h.note}>Not checked yet: this block&apos;s merkle path isn&apos;t stored.</p>
+              : blk.state === "empty_block" ? <p className={h.note}>Empty block: any empty template has its transactions, so nothing is proven.</p>
               : (
-                <p className={b.msg} title="the pool isn't one we collect, the job was never sent to our connections, or our collection had a gap">
+                <p className={h.note} title="the pool isn't one we collect, the job was never sent to our connections, or our collection had a gap">
                   No stored template has this block&apos;s transactions.
-                  {blk.closest && <><br /><span className={b.dim}>Closest: the first {plural(blk.closest.transactions, "transaction")} agree, in templates from {blk.closest.pools.join(", ")}.</span></>}
+                  {blk.closest && <><br /><span className={h.dim}>Closest: the first {fmt(blk.closest.transactions)} transactions agree, in templates from {blk.closest.pools.join(", ")}.</span></>}
                 </p>
               )}
           </div>
         ))}
+    </section>
+  );
+}
+
+function Findings({ digest }: { digest: HeightDigest }) {
+  const lines = useMemo(() => findingLines(digest), [digest]);
+  if (lines.length === 0) return null;
+  return (
+    <section className={`${h.card} ${b.findings}`} aria-label="Findings">
+      <div className={h.cardHead}><h2>Findings</h2></div>
+      <div className={b.flist} title="Compared with the heights before; the thresholds are ours (modelled), the numbers observed">
+        {lines.map((l, i) => (
+          <div key={i} className={b.fitem}>
+            <div><span className={b.fdot}>●</span> {l.text}</div>
+            <div className={b.fdetail}>{l.detail}</div>
+          </div>
+        ))}
+      </div>
     </section>
   );
 }
@@ -250,40 +182,42 @@ export default function BlockPage({ height }: { height: number }) {
   const heights = useMemo(() => [height], [height]);
   const { credits } = useBlockCredits(heights);
   const credit = credits.get(height);
-  const timing = useMemo(() => (digest ? firstTemplates(digest.feeds) : null), [digest]);
-  const empty = useMemo(() => (digest ? emptyFirst(digest.feeds) : null), [digest]);
+  const { byFeed } = useFeedShares();
+  const providers = useTemplateProviders();
+  const { rows, loading, error: rowsError } = useHeightTemplateRows(height);
+  const { blocks, error: matchError } = useBlockTemplateMatches(height);
+  const coinbase = useBlockCoinbase(height);
+  const onBlockClick = useCallback((x: number) => router.push(x > 0 ? `/height/${x}` : "/"), [router]);
   const blockSeenMs = digest?.block?.seen_via === "zmq" ? digest.block.seen_ms : null;
+  // the timeline's zero as received; an API without it: from the height's templates
+  const zeroMs = useMemo(() => (!digest ? null : digest.first_template_ms !== undefined ? digest.first_template_ms : zeroFromRows(digest, rows)),
+    [digest, rows]);
+  // the active chain's block's verified set among the rows (the list's ◆)
+  const blockSet = useMemo(() => {
+    const blk = blocks?.find(x => x.hash === digest?.block?.hash) ?? (blocks?.length === 1 ? blocks[0] : undefined);
+    if (!blk || blk.state !== "verified") return null;
+    return blockSetKey(rows, blk.matches.filter(m => m.timing).map(m => ({ feed: m.pool, us: Number(m.first_us) })));
+  }, [blocks, digest, rows]);
 
   return (
-    <main className={`${s.page} font-ui text-sw-text`}>
-      <div className={`${s.card} ${s.stripCard}`}>
-        <BlocksStrip onBlockClick={h => router.push(h > 0 ? `/height/${h}` : "/")} selectedBlockHeight={height} />
+    <main className={`${h.page} font-ui text-sw-text`}>
+      <div className={h.chain}>
+        <CompactBlocksStrip onBlockClick={onBlockClick} selectedBlockHeight={height} tall bare />
       </div>
       <Heading height={height} digest={digest} credit={credit} />
-      <div className={b.pair}>
-        <Findings height={height} digest={digest} error={error} credit={credit} />
-        <Winner height={height} credit={credit} transactions={digest?.block?.transactions ?? null} />
-      </div>
-      <section className={`${s.card} ${b.cardPad}`} aria-label="Time to first template">
-        <div className={s.chead}>
-          <div className={s.title}>
-            <h2>Time to first template</h2>
-            <span className={`${s.sub} ${b.wrapSub}`} title="Receive times, not latency adjusted, over every connection of each feed">after the earliest feed&apos;s, per feed</span>
-          </div>
-          <FirstTemplateLegend />
+      <div className={b.main}>
+        <BlockTimeline height={height} digest={digest} error={error} zeroMs={zeroMs} byFeed={byFeed}
+          columns={providers.data?.columns ?? null} />
+        <div className={b.right}>
+          <BlockFacts height={height} digest={digest} error={error} />
+          <Winner blocks={blocks} error={matchError} credit={credit} />
         </div>
-        {timing ? <FirstTemplateChart data={timing} height={height} /> : <p className={b.msg}>{error ?? "Loading…"}</p>}
-        {empty && (empty.rows.length > 0 || empty.onlyEmpty.length > 0) && (
-          <>
-            <div className={b.sectionHead}>
-              <h3>Empty templates first</h3>
-              <span className={s.sub}>how long each sent only empty templates</span>
-            </div>
-            <EmptyFirstBars data={empty} height={height} />
-          </>
-        )}
-      </section>
-      <BlockTemplates height={height} blockSeenMs={blockSeenMs} />
+      </div>
+      {digest && <Findings digest={digest} />}
+      <BlockCoinbase height={height} blocks={coinbase.blocks} error={coinbase.error} activeHash={digest?.block?.hash ?? null}
+        rows={rows} matches={blocks} ntime={digest?.block ? Math.floor(digest.block.time_ms / 1000) : undefined} />
+      {digest && hasFork(digest) && <BlockForkLanes height={height} digest={digest} zeroMs={zeroMs} forksHref={digest.links.forks ?? null} />}
+      <BlockRawList height={height} rows={rows} loading={loading} error={rowsError} blockSeenMs={blockSeenMs} blockSet={blockSet} />
     </main>
   );
 }

@@ -462,6 +462,38 @@ class PostgresStore:
         """Every stale block at heights [h_from, h_to] (the backfill)."""
         return self._stale_parent_blocks("true", {"h_from": h_from, "h_to": h_to})
 
+    # address owners (address_owners.py; db/migrations/20261216000001_connection_facts.sql)
+    def connection_addresses(self, since: datetime) -> List[str]:
+        """The distinct addresses the collectors' direct pool connections reached since `since` (ingest_events kind
+        tcp, connect snapshots)."""
+        return [r[0] for r in self._run(lambda c: c.execute(
+            "SELECT DISTINCT host(connection_addr(detail->>'remote_addr')) FROM ingest_events "
+            "WHERE kind = 'tcp' AND ended_at >= %s AND detail->>'phase' = 'connect' AND detail ? 'remote_addr'",
+            (since,)).fetchall())]
+
+    def upsert_address_owners(self, rows: List[Dict[str, Any]]) -> int:
+        """Insert or replace address_owners rows ({addr, asn, as_name, prefix, provider, region, service, registry_ok,
+        ranges_ok}). A row whose registry lookup failed (registry_ok false) keeps the stored asn, as_name and prefix; one
+        looked up while a provider's ranges didn't load (ranges_ok false) keeps the stored provider, region and service."""
+        if not rows:
+            return 0
+        rows = [{"registry_ok": True, "ranges_ok": True, **r} for r in rows]
+
+        def keep(col, ok):
+            return f"{col} = CASE WHEN %({ok})s THEN EXCLUDED.{col} ELSE address_owners.{col} END"
+
+        def write(c):
+            with c.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO address_owners (addr, asn, as_name, prefix, provider, region, service, looked_up_at) "
+                    "VALUES (%(addr)s, %(asn)s, %(as_name)s, %(prefix)s, %(provider)s, %(region)s, %(service)s, now()) "
+                    "ON CONFLICT (addr) DO UPDATE SET "
+                    + ", ".join([keep(col, "registry_ok") for col in ("asn", "as_name", "prefix")]
+                                + [keep(col, "ranges_ok") for col in ("provider", "region", "service")])
+                    + ", looked_up_at = EXCLUDED.looked_up_at", rows)
+            return len(rows)
+        return self._run(write)
+
     def stale_block_heights(self) -> Optional[Tuple[int, int]]:
         row = self._run(lambda c: c.execute("SELECT min(height), max(height) FROM stale_blocks").fetchone())
         return None if row[0] is None else (row[0], row[1])
@@ -488,13 +520,15 @@ class PostgresStore:
              WHERE height BETWEEN %(h_from)s - 1 AND %(h_to)s - 1
             UNION
             SELECT height + 1, stratum_prev_hash_to_block_hash(block_hash) FROM stale_blocks
-             WHERE height BETWEEN %(h_from)s - 1 AND %(h_to)s - 1)
+             WHERE height BETWEEN %(h_from)s - 1 AND %(h_to)s - 1),
+        arr AS MATERIALIZED (SELECT height, seen_at FROM blocks_best WHERE height BETWEEN %(h_from)s AND %(h_to)s)
         SELECT t.height, s.name, sha256(t.merkle_branches), t.coinbase1, t.extranonce1, t.extranonce2_length,
-               t.coinbase2, t.received_at, timing_source(s.kind)
+               t.coinbase2, t.received_at, timing_source(s.kind), arr.seen_at
           FROM templates t
           JOIN sources s ON s.id = t.source_id
           JOIN w ON w.height = t.height
           JOIN par ON par.height = t.height AND par.prev_hash = t.prev_hash
+          LEFT JOIN arr ON arr.height = t.height
          WHERE t.height BETWEEN %(h_from)s AND %(h_to)s AND t.received_at >= %(t_from)s AND t.received_at <= %(t_to)s
            AND t.received_at >= w.w_from AND t.received_at <= w.w_to AND length(t.merkle_branches) > 0"""
 
@@ -504,7 +538,8 @@ class PostgresStore:
         """consume(rows) over the non-empty templates counted at heights [h_from, h_to], streamed (a server-side cursor,
         TEMPLATE_SET_ITERSIZE rows at a time, so neither libpq nor Python holds a chunk's ~200k rows at once): each row
         (height, feed, sha256 of the merkle branches, coinbase1 hex, extranonce1 hex, extranonce2_length, coinbase2
-        hex, received_at, timing: False for a kind 'vpn' source). Returns what consume returns."""
+        hex, received_at, timing: False for a kind 'vpn' source, block_seen_at: when the active chain's block at the
+        height arrived, None without one). Returns what consume returns."""
         def run(c):
             t_from, t_to = c.execute("SELECT t_from::text, t_to::text FROM height_window(%s, %s)", (h_from, h_to),
                                      prepare=False).fetchone()
@@ -513,8 +548,9 @@ class PostgresStore:
             with c.cursor(name="template_set_rows") as cur:
                 cur.itersize = self.TEMPLATE_SET_ITERSIZE
                 cur.execute(self._TEMPLATE_SET_ROWS, dict(h_from=h_from, h_to=h_to, t_from=t_from, t_to=t_to))
-                return consume((h, feed, bytes(sh), bytes(cb1).hex(), bytes(en1).hex(), en2len, bytes(cb2).hex(), ra, tm)
-                               for h, feed, sh, cb1, en1, en2len, cb2, ra, tm in cur)
+                return consume((h, feed, bytes(sh), bytes(cb1).hex(), bytes(en1).hex(), en2len, bytes(cb2).hex(), ra, tm,
+                                seen)
+                               for h, feed, sh, cb1, en1, en2len, cb2, ra, tm, seen in cur)
         return self._run(run)
 
     def template_set_lowest_counted(self) -> Optional[int]:
@@ -524,8 +560,8 @@ class PostgresStore:
     def replace_template_sets(self, h_from: int, h_to: int, heights: List[tuple], feeds: List[tuple],
                               pairs: List[tuple]) -> None:
         """Replace every row of heights [h_from, h_to] in one transaction: heights (height, templates), feeds
-        (height, feed, pool_id, sets, templates, first_received, last_received), pairs (height, feed_a, pool_a,
-        feed_b, pool_b, shared)."""
+        (height, feed, pool_id, sets, templates, first_received, last_received, value_at_block,
+        value_at_block_received), pairs (height, feed_a, pool_a, feed_b, pool_b, shared)."""
         def tx(c):
             # one writer at a time (the backend's filler and a backfill may overlap): delete + insert can't collide
             c.execute("SELECT pg_advisory_xact_lock(%s)", (self.TEMPLATE_SETS_LOCK,))
@@ -535,7 +571,7 @@ class PostgresStore:
                 for sql, rows in (
                         ("COPY template_set_heights (height, templates) FROM STDIN", heights),
                         ("COPY template_set_feeds (height, feed, pool_id, sets, templates, first_received,"
-                         " last_received) FROM STDIN", feeds),
+                         " last_received, value_at_block, value_at_block_received) FROM STDIN", feeds),
                         ("COPY template_set_pairs (height, feed_a, pool_a, feed_b, pool_b, shared) FROM STDIN", pairs)):
                     if rows:
                         with cur.copy(sql) as cp:
@@ -890,6 +926,40 @@ class PostgresStore:
         for h, bh, bits in rows:
             out.setdefault(h, []).append({"block_hash": bh, "bits": bits})
         return out
+
+    def blocks_or_stale_hashes(self, hashes: List[str]) -> Set[str]:
+        """Which of these hashes (hex as RPC displays them) are blocks we know: in blocks or stale_blocks (the
+        importer's --unbuilt candidates, #495)."""
+        if not hashes:
+            return set()
+        keys = [_to_bytes(h) for h in hashes]
+        rows = self._run(lambda c: c.execute(
+            "SELECT encode(block_hash, 'hex') FROM blocks WHERE block_hash = ANY(%(k)s)"
+            " UNION SELECT encode(block_hash, 'hex') FROM stale_blocks WHERE block_hash = ANY(%(k)s)",
+            dict(k=keys)).fetchall())
+        return {r[0] for r in rows}
+
+    def templates_on_parent(self, height: int, block_hash: str) -> Dict[str, Any]:
+        """unknown_parent_candidates' evidence for one parent: templates at `height` received inside its window whose
+        prev_hash is block_hash (hex as RPC displays it): {pools: distinct sources.name, first_seen: earliest receive
+        time over timeable sources, None when none}. One height through the templates height index (#495)."""
+        def tx(c):
+            t_from, t_to = c.execute("SELECT t_from::text, t_to::text FROM height_window(%s, %s)", (height, height),
+                                     prepare=False).fetchone()
+            if t_from is None:
+                return (0, None)
+            return c.execute("""
+                SELECT count(DISTINCT s.name), min(t.received_at) FILTER (WHERE timing_source(s.kind))
+                  FROM templates t
+                  JOIN sources s ON s.id = t.source_id
+                  JOIN template_height_windows(%(h)s, %(h)s) w ON w.height = t.height
+                 WHERE t.height = %(h)s
+                   AND t.received_at >= %(tf)s::timestamptz AND t.received_at <= %(tt)s::timestamptz
+                   AND t.received_at BETWEEN w.w_from AND w.w_to
+                   AND t.prev_hash = stratum_prev_hash_to_block_hash(%(bh)s)""",
+                dict(h=height, tf=t_from, tt=t_to, bh=_to_bytes(block_hash)), prepare=False).fetchone()
+        pools, first = self._run(tx)
+        return {"pools": pools, "first_seen": first}
 
     def insert_imported_stale_block(self, r: Dict[str, Any]) -> bool:
         """One imported stale block (header_source 'bitcoin-data/stale-blocks'). An existing row is left as it is

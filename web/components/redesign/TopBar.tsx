@@ -19,11 +19,17 @@ import { RedesignVisualsMenu } from "./VisualsMenu";
 
 export default function TopBar({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const home = pathname === "/" || pathname === "/table";
+  const home = pathname === "/"; // /table is the Table, reached from Visuals (#478)
   const hasCrumbs = breadcrumbFor(pathname).length > 0;
 
   return (
     <>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:border focus:border-sw-line-2 focus:bg-sw-card focus:px-3 focus:py-1.5 focus:font-ui focus:text-sw-body focus:text-sw-text"
+      >
+        Skip to content
+      </a>
       {/* z-40: above the page (sticky block strip, panel tab, chart legend at z-10..30) so the header's dropdowns open
           over it; below the z-50 dialogs. */}
       <header data-topbar className="relative z-40 w-full border-b border-dashed border-sw-line-2 bg-sw-bg font-ui text-sw-body text-sw-text">
@@ -58,7 +64,7 @@ export default function TopBar({ children }: { children: React.ReactNode }) {
         </div>
         {hasCrumbs && <Breadcrumb className="flex border-t border-dashed border-sw-line-2 px-3 py-2 text-sw-meta md:hidden" />}
       </header>
-      {children}
+      <div id="main-content">{children}</div>
     </>
   );
 }

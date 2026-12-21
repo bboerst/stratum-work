@@ -14,6 +14,8 @@ import { useSankeyControls } from '@/hooks/useSankeyControls';
 
 /** Minimum time between two full re-renders of the diagram. */
 const RENDER_INTERVAL_MS = 500;
+/** Minimum diagram width so all 14 Merkle columns stay legible on narrow screens (scrolls horizontally on phones). */
+const MIN_DIAGRAM_WIDTH = 900;
 
 interface SankeyDiagramProps {
   height: number;
@@ -69,7 +71,7 @@ export default function SankeyDiagram({
     
     const updateWidth = () => {
       if (containerRef.current) {
-        const newWidth = containerRef.current.clientWidth;
+        const newWidth = Math.max(MIN_DIAGRAM_WIDTH, containerRef.current.clientWidth);
         setWidth(newWidth);
       }
     };
@@ -141,7 +143,8 @@ export default function SankeyDiagram({
   return (
     <div 
       ref={containerRef} 
-      className="w-full h-full relative bg-white dark:bg-gray-900 rounded-lg overflow-hidden"
+      data-sankey-panel
+      className="w-full h-full relative bg-white dark:bg-gray-900 rounded-lg overflow-x-auto overflow-y-hidden"
       style={{ height: `${height}px` }} 
     >
       {/* Handle error, empty, and connection states */}
@@ -159,8 +162,8 @@ export default function SankeyDiagram({
         ref={svgRef} 
         width={width} 
         height={height}
-        className="w-full h-full border border-gray-200 dark:border-gray-700 rounded-lg"
-        style={{ display: 'block' }} 
+        className="h-full border border-gray-200 dark:border-gray-700 rounded-lg"
+        style={{ display: 'block', minWidth: `${width}px` }} 
       />
       
       {/* Render the SankeyTooltip component */}

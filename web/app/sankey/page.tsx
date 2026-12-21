@@ -85,7 +85,7 @@ export default function SankeyPage() {
 
 
   return (
-    <main className="flex min-h-screen flex-col items-center p-8">
+    <main className="flex min-h-screen flex-col items-center p-4 sm:p-8">
       <div className="w-full max-w-7xl">
         {/* The block strip shows where the chain is, as on the Table (#389) */}
         <div className="mb-4">
@@ -110,7 +110,7 @@ export default function SankeyPage() {
           </div>
         </div>
         {/* Sankey Diagram visualization */}
-        <div className="w-full border border-gray-300 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-900">
+        <div data-sankey-panel className="w-full border border-gray-300 dark:border-gray-700 rounded-lg p-4 bg-gray-50 dark:bg-gray-900">
                 
           <SankeyDiagram 
             
@@ -122,7 +122,7 @@ export default function SankeyPage() {
 
 {/* Data status below diagram */}
           {showStatus && (
-            <div id="sankey-status-bottom" className="mt-4 p-3 bg-gray-100 dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-md">
+            <div id="sankey-status-bottom" data-sankey-panel className="mt-4 p-3 bg-gray-100 dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-md">
               <p className="text-sm text-gray-700 dark:text-gray-300">
                 <strong>Available Events:</strong> {stratumV1Data.length}
                 <span className="mx-4"></span>

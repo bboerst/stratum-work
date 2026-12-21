@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/btcsuite/btcd/btcec/v2"
 	"log/slog"
 	"net"
 	"net/url"
@@ -114,6 +115,7 @@ type StratumConfig struct {
 	ProbeInterval    time.Duration // latency probes; 0 disables
 	KeepAlive        bool          // re-subscribe every KeepAliveEvery
 	KeepAliveEvery   time.Duration
+	TCPInfoEvery     time.Duration // TCP connection facts in ingest_events (conninfo.go); 0 disables
 	// Configure, when set, is sent as mining.configure's params before mining.subscribe on every connection
 	// (e.g. version rolling), and recorded with the pool's reply in ingest_events (kind "configure"). nil = not sent.
 	Configure *pyValue
@@ -139,7 +141,8 @@ type Collector struct {
 
 	sendMu  sync.Mutex
 	nextID  int64
-	conn    net.Conn // current pool connection, nil between connections (guarded by sendMu)
+	conn    net.Conn  // current pool connection, nil between connections (guarded by sendMu)
+	connAt  time.Time // when conn was connected (guarded by sendMu)
 	lastSub time.Time
 
 	// Read-goroutine state (Python Watcher attributes).
@@ -147,6 +150,8 @@ type Collector struct {
 	extranonce2 pyValue
 	// The last re-subscribe response recorded on this connection (extranonce.go); reset on every connect.
 	lastResub *[2]pyValue
+	// sv2Authority is the pool's authority key for a stratum2+tcp URL (sv2.go); nil for Stratum V1.
+	sv2Authority *btcec.PublicKey
 }
 
 func parseStratumURL(raw string) (string, int, error) {
@@ -174,12 +179,20 @@ func parseStratumURL(raw string) (string, int, error) {
 }
 
 func NewCollector(cfg StratumConfig, log *slog.Logger, m *Metrics, emit func(*Document)) (*Collector, error) {
-	host, port, err := parseStratumURL(cfg.URL)
+	var host string
+	var port int
+	var authority *btcec.PublicKey
+	var err error
+	if isSV2URL(cfg.URL) {
+		host, port, authority, err = parseSV2URL(cfg.URL)
+	} else {
+		host, port, err = parseStratumURL(cfg.URL)
+	}
 	if err != nil {
 		return nil, err
 	}
 	c := &Collector{cfg: cfg, host: host, port: port, log: log, metrics: m, emit: emit, nextID: 1,
-		tracker: NewLatencyTracker(cfg.UseProxy), lastSub: time.Now()}
+		tracker: NewLatencyTracker(cfg.UseProxy), lastSub: time.Now(), sv2Authority: authority}
 	c.resetExtranonce()
 	return c, nil
 }
@@ -214,9 +227,9 @@ func (c *Collector) dial(ctx context.Context) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", net.JoinHostPort(c.host, strconv.Itoa(c.port)))
 }
 
-func (c *Collector) setConn(conn net.Conn) {
+func (c *Collector) setConn(conn net.Conn, at time.Time) {
 	c.sendMu.Lock()
-	c.conn = conn
+	c.conn, c.connAt = conn, at
 	c.sendMu.Unlock()
 }
 
@@ -386,22 +399,7 @@ func (c *Collector) process(msg pyValue, l line) {
 				Raw: l.b})
 			return
 		}
-		d := newDocument(params, c.cfg.PoolName, c.extranonce1, c.extranonce2, l.ts, c.tracker.Estimate())
-		d.AppTsNs = l.app
-		d.Site, d.Replica = c.cfg.Site, c.cfg.Replica
-		if params[pCoinbase1].kind != pyStr || d.Height == 0 {
-			c.log.Warn("could not parse BIP34 height from coinbase1 (stored as 0)",
-				"coinbase1", truncate(pyStrOf(params[pCoinbase1]), 80))
-		}
-		c.metrics.Notify(l.ts, l.app)
-		for _, e := range c.Bursts.Observe(l.ts, pyStrOf(params[pJobID]), pyStrOf(params[pPrevHash]), params[pCleanJobs].truthy()) {
-			c.event(e)
-		}
-		c.log.Info("mining.notify", "job_id", truncate(pyStrOf(params[pJobID]), 64),
-			"prev_hash", truncate(pyStrOf(params[pPrevHash]), 16), "clean", pyStrOf(params[pCleanJobs]),
-			"height", d.Height, "app_minus_rx_us", (l.app-l.ts)/1000)
-		c.sessionTemplates++
-		c.emit(d)
+		c.recordTemplate(params, l.ts, l.app)
 	case "mining.set_difficulty":
 		p, _ := msg.get("params")
 		var v pyValue
@@ -415,6 +413,26 @@ func (c *Collector) process(msg pyValue, l line) {
 		p, _ := msg.get("params")
 		c.log.Info("server notification", "method", m.s, "params", truncate(string(pyDumps(p)), 300))
 	}
+}
+
+// recordTemplate stores one template (a mining.notify, or an activated SV2 job in the same shape) received at tsNs.
+func (c *Collector) recordTemplate(params [9]pyValue, tsNs, appNs int64) {
+	d := newDocument(params, c.cfg.PoolName, c.extranonce1, c.extranonce2, tsNs, c.tracker.Estimate())
+	d.AppTsNs = appNs
+	d.Site, d.Replica = c.cfg.Site, c.cfg.Replica
+	if params[pCoinbase1].kind != pyStr || d.Height == 0 {
+		c.log.Warn("could not parse BIP34 height from coinbase1 (stored as 0)",
+			"coinbase1", truncate(pyStrOf(params[pCoinbase1]), 80))
+	}
+	c.metrics.Notify(tsNs, appNs)
+	for _, e := range c.Bursts.Observe(tsNs, pyStrOf(params[pJobID]), pyStrOf(params[pPrevHash]), params[pCleanJobs].truthy()) {
+		c.event(e)
+	}
+	c.log.Info("mining.notify", "job_id", truncate(pyStrOf(params[pJobID]), 64),
+		"prev_hash", truncate(pyStrOf(params[pPrevHash]), 16), "clean", pyStrOf(params[pCleanJobs]),
+		"height", d.Height, "app_minus_rx_us", (appNs-tsNs)/1000)
+	c.sessionTemplates++
+	c.emit(d)
 }
 
 // decode parses a pool line with the pool limits, quarantining what can't be decoded.
@@ -486,7 +504,12 @@ func truncate(s string, n int) string {
 
 // Run collects until ctx is done, reconnecting after every error (Python: get_stratum_work + main loop).
 func (c *Collector) Run(ctx context.Context) {
-	go c.background(ctx)
+	session := c.session
+	if c.sv2Authority != nil {
+		session = c.sv2Session // no latency probes or keep-alives: SV2 has no mining.subscribe
+	} else {
+		go c.background(ctx)
+	}
 	if c.cfg.StartDelay > 0 {
 		c.log.Info("staggered start", "in", c.cfg.StartDelay)
 		select {
@@ -496,7 +519,7 @@ func (c *Collector) Run(ctx context.Context) {
 		}
 	}
 	for ctx.Err() == nil {
-		err := c.session(ctx)
+		err := session(ctx)
 		c.metrics.SetSubscribed(false)
 		if ctx.Err() != nil {
 			return
@@ -514,22 +537,38 @@ func (c *Collector) Run(ctx context.Context) {
 func (c *Collector) session(ctx context.Context) (err error) {
 	c.tracker.Reset()
 	c.log.Info("connecting", "host", c.host, "port", c.port, "proxy", c.cfg.UseProxy)
+	dialStart := time.Now()
 	conn, err := c.dial(ctx)
 	if err != nil {
 		return fmt.Errorf("connect: %w", err)
 	}
 	connected, subscribed := time.Now(), time.Time{}
+	if c.tcpInfoOn() { // snapshot now; the DNS lookup for its record runs beside the handshake
+		info, at := tcpInfoFields(conn), time.Now()
+		go func() {
+			c.emitTCP(info, connected, at, "connect", c.connectFacts(ctx, conn, connected.Sub(dialStart)))
+		}()
+	}
 	c.sessionTemplates = 0
 	c.lastResub = nil
 	defer func() { c.event(c.sessionEvent(ctx, connected, subscribed, err, false)) }()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	defer conn.Close()
+	if c.tcpInfoOn() { // runs before the Close above: the socket's state as the connection ends
+		defer func() {
+			end := "shutdown"
+			if ctx.Err() == nil && err != nil {
+				end = truncate(err.Error(), 200)
+			}
+			c.tcpEvent(conn, connected, "end", map[string]any{"end": end})
+		}()
+	}
 	r := newLineReader(conn)
 	c.metrics.KernelTimestamps.Store(r.rx != nil)
 	c.log.Info("connected", "kernel_rx_timestamps", r.rx != nil)
-	c.setConn(conn)
-	defer c.setConn(nil)
+	c.setConn(conn, connected)
+	defer c.setConn(nil, time.Time{})
 
 	pending, err := c.handshake(r)
 	if err != nil {
@@ -569,6 +608,7 @@ func (c *Collector) background(ctx context.Context) {
 	tick := time.NewTicker(period)
 	defer tick.Stop()
 	nextProbe := time.Now().Add(c.cfg.ProbeInterval)
+	nextTCP := time.Now().Add(c.cfg.TCPInfoEvery)
 	for {
 		select {
 		case <-ctx.Done():
@@ -580,6 +620,15 @@ func (c *Collector) background(ctx context.Context) {
 					c.tracker.PrunePending(monoNs(), int64(2*c.cfg.ProbeInterval))
 				} else {
 					c.log.Debug("latency probe send failed", "err", err)
+				}
+			}
+			if c.tcpInfoOn() && !now.Before(nextTCP) {
+				nextTCP = now.Add(c.cfg.TCPInfoEvery)
+				c.sendMu.Lock()
+				conn, at := c.conn, c.connAt
+				c.sendMu.Unlock()
+				if conn != nil && !at.IsZero() {
+					c.tcpEvent(conn, at, "sample", nil)
 				}
 			}
 			if c.cfg.KeepAlive && now.Sub(c.lastSub) > c.cfg.KeepAliveEvery {
@@ -664,8 +713,8 @@ func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err erro
 		c.event(e)
 	}()
 	defer pool.Close()
-	c.setConn(pool)
-	defer c.setConn(nil)
+	c.setConn(pool, time.Time{}) // no "tcp" records in relay mode
+	defer c.setConn(nil, time.Time{})
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	context.AfterFunc(sctx, func() { pool.Close(); client.Close() })

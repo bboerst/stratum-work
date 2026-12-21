@@ -1,15 +1,19 @@
 import type { VisualDefinition, VisualMeta } from "./framework/types";
 import poolClocks from "./pool-clocks/meta";
+import feeRevenue from "./fee-revenue/meta";
+import connections from "./connections/meta";
 
 // Every visual, registered twice on purpose: its meta (title, icon, category: what the navigation lists on every
 // page) and a loader for its code, which only /v/<id> runs. `npm run new-visual` adds both lines.
-export const visuals: VisualMeta[] = [poolClocks];
+export const visuals: VisualMeta[] = [poolClocks, feeRevenue, connections];
 
 // Typed loosely here on purpose: each definition is checked against its own settings schema where it's defined.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Loader = () => Promise<{ default: VisualDefinition<any> }>;
 export const visualLoaders: Record<string, Loader> = {
   "pool-clocks": () => import("./pool-clocks"),
+  "fee-revenue": () => import("./fee-revenue"),
+  "connections": () => import("./connections"),
 };
 
 export function findVisual(id: string): VisualMeta | undefined {

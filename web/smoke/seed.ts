@@ -47,6 +47,25 @@ out.push(`INSERT INTO sources (name, site, replica) VALUES\n${[
   `  (${q(f.pools[0].name)}, 'smoke', 'b')`,
 ].join(",\n")};`);
 
+// TCP snapshots of every feed's connection (the Connections visual): a connect snapshot an hour ago and a sample now,
+// pools 1-2 and 3-4 sharing an address (documentation addresses only); the first pool's connection ended with a reset.
+out.push(`INSERT INTO ingest_events (source_id, kind, started_at, ended_at, templates, detail)
+SELECT s.id, 'tcp', ${ts(nowS - 3600)}, ${ts(nowS - 3600)} + v.at, 0, v.detail::jsonb
+FROM sources s JOIN (VALUES
+${f.pools.flatMap((p, i) => {
+  const info = (segs: number) => JSON.stringify({ rtt: 2000 + i * 9000, rttvar: 900 + i * 300, min_rtt: 1800 + i * 9000,
+    snd_wscale: [13, 13, 7, 7, 8, 9, 10, 11][i % 8], options: 7, snd_mss: 1348, pmtu: 1400, segs_out: segs, segs_in: segs,
+    total_retrans: i === 2 ? 3 : 0, total_rto: 0, reord_seen: 0, dsack_dups: 0 });
+  const addr = `192.0.2.${Math.floor(i / 2) + 1}:3333`;
+  const connect = JSON.stringify({ phase: "connect", remote_addr: addr, local_addr: "198.51.100.9:50000", connect_ms: 5 + i,
+    tcp_info: JSON.parse(info(2)) });
+  const last = i === 0
+    ? JSON.stringify({ phase: "end", end: "pool: connection reset by peer", tcp_info: JSON.parse(info(400)) })
+    : JSON.stringify({ phase: "sample", tcp_info: JSON.parse(info(400)) });
+  return [`  (${q(p.name)}, interval '0 seconds', ${q(connect)})`, `  (${q(p.name)}, interval '3540 seconds', ${q(last)})`];
+}).join(",\n")}
+) v(pool, at, detail) ON s.name = v.pool AND s.replica = 'a';`);
+
 function insertTemplates(rows: { t: Template; replica?: string; prevHash?: string; height?: number }[]) {
   const values = rows.map(({ t, replica = "a", prevHash = t.prev_hash, height = t.height }) =>
     `  (${q(t.pool_name)}, ${q(replica)}, ${ts(timeOf(t))}, ${height}, ${q(t.job_id)}, ${hex(prevHash)}, ${hex(t.coinbase1)}, ` +
@@ -130,11 +149,13 @@ for (let h = tip - HEIGHTS + 2; h <= tip; h++) {
   f.pools.forEach((p, i) => {
     const mine = at.filter((t) => t.pool_name === p.name);
     if (!mine.length) return;
-    setFeeds.push(`(${h}, ${q(p.name)}, ${i + 1}, 1, ${mine.length}, ${ts(timeOf(mine[0]))}, ${ts(timeOf(mine[mine.length - 1]))})`);
+    // coinbase value at the block (fee revenue): the subsidy plus synthetic fees that differ per pool and height
+    const value = 312_500_000 + 1_000_000 + i * 20_000 + (h % 7) * 5_000;
+    setFeeds.push(`(${h}, ${q(p.name)}, ${i + 1}, 1, ${mine.length}, ${ts(timeOf(mine[0]))}, ${ts(timeOf(mine[mine.length - 1]))}, ${value}, ${ts(timeOf(mine[mine.length - 1]))})`);
   });
 }
 out.push(`INSERT INTO template_set_heights (height, templates) VALUES ${setHeights.join(", ")};`);
-out.push(`INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received) VALUES\n  ${setFeeds.join(",\n  ")};`);
+out.push(`INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received, value_at_block, value_at_block_received) VALUES\n  ${setFeeds.join(",\n  ")};`);
 
 out.push("COMMIT;");
 // Summary for the log: what the smoke test can sample from.

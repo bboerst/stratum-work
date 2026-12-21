@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home, simpler: mockups</title>
+<style>
+/* Mockups for a simpler Home (#478), after mempool.space: few numbers, each one big and plain, one picture per tile.
+   Values are a snapshot of dev's Home at 980,190; nothing here is live. Tokens copied from web/app/globals.css. */
+:root {
+  --bg: #080808; --card: #0c0c0c; --raise: #161616; --inset: #050505; --line: #1e1e1e; --line-2: #2a2a2a;
+  --text: #f3f3f3; --text-2: #cfcfcf; --muted: #8e8e8e; --dim: #5e5e5e;
+  --ok: #4ade80; --bad: #f26b74; --warn: #e9a83d; --info: #4c8df6; --hatch: #5a5a5a;
+  --s1: #0072b2; --s2: #4aa9dd; --s3: #d55e00; --s4: #ada000; --s5: #009e73; --s6: #cc79a7;
+  --face: #1a1a1a; --top: #363636; --side: #0c0c0c;
+}
+html.light {
+  --bg: #f6f6f6; --card: #fff; --raise: #ededed; --inset: #f1f1f1; --line: #e3e3e3; --line-2: #d2d2d2;
+  --text: #141414; --text-2: #333; --muted: #696969; --dim: #9a9a9a; --hatch: #b5b5b5;
+  --s2: #56b4e9; --s4: #c6b900; --face: #e9e9e9; --top: #fff; --side: #c9c9c9;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+a { color: inherit; text-decoration: none; }
+.wrap { max-width: 1400px; margin: 0 auto; padding: 0 16px 48px; }
+.variant { margin-top: 40px; }
+.vlabel { display: flex; gap: 12px; align-items: baseline; padding: 10px 0; border-bottom: 1px dashed var(--line-2); margin-bottom: 16px; color: var(--muted); }
+.vlabel b { color: var(--warn); font-size: 15px; }
+.mode { background: var(--bg); padding: 10px 0; display: flex; gap: 8px; border-bottom: 1px solid var(--line); }
+.mode button { font: inherit; background: var(--card); color: var(--text-2); border: 1px solid var(--line-2); padding: 3px 10px; cursor: pointer; }
+
+/* top bar */
+.top { display: flex; align-items: center; gap: 18px; padding: 14px 0; border-bottom: 1px dashed var(--line); margin-bottom: 16px; }
+.top .name { font-weight: 700; }
+.top .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.top .sp { flex: 1; }
+.top span { color: var(--muted); }
+
+/* blocks strip: big cubes like mempool's, words only */
+.chain { display: flex; align-items: flex-end; gap: 14px; overflow: hidden; padding: 6px 0 4px; }
+.cube { position: relative; flex: 0 0 auto; width: 118px; height: 96px; background: var(--face); margin-top: 8px; margin-right: 8px; padding: 9px 10px; display: flex; flex-direction: column; justify-content: space-between; }
+.cube::before { content: ""; position: absolute; left: 0; right: -8px; top: -8px; height: 8px; background: var(--top); clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
+.cube::after { content: ""; position: absolute; top: -8px; right: -8px; width: 8px; bottom: 0; background: var(--side); clip-path: polygon(0 8px, 100% 0, 100% calc(100% - 8px), 0 100%); }
+.cube.nm::before { background: repeating-linear-gradient(135deg, var(--hatch) 0 2px, transparent 2px 5px), var(--top); }
+.cube .h { font-weight: 700; font-size: 14px; }
+.cube .p { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cube.nm .p { color: var(--dim); }
+.cube .t { font-size: 11px; color: var(--muted); }
+.cube .fk { position: absolute; top: 8px; right: 9px; color: var(--warn); font-weight: 700; }
+.divider { align-self: stretch; border-left: 2px dashed var(--line-2); margin: 0 4px; }
+.live { flex: 0 0 auto; width: 132px; height: 96px; background: var(--card); outline: 1px dashed var(--line-2); outline-offset: -1px; padding: 9px 10px; display: flex; flex-direction: column; justify-content: space-between; }
+.live .h { font-weight: 700; font-size: 14px; display: flex; align-items: center; justify-content: space-between; }
+.live .h i { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+.live .big { font-size: 20px; font-weight: 700; }
+.live .big small { font-size: 11px; color: var(--muted); font-weight: 400; }
+
+/* candidates (variant B): one column per transaction set, height = share of blocks of the pools it pays */
+.cands { display: flex; align-items: flex-end; gap: 4px; height: 104px; padding-right: 6px; flex: 0 0 auto; }
+.cand { width: 16px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; gap: 3px; }
+.cand .bar { width: 100%; }
+.cand .n { font-size: 10px; color: var(--muted); }
+.candHead { display: flex; flex-direction: column; justify-content: space-between; height: 104px; padding-right: 6px; }
+.candHead .h { font-weight: 700; font-size: 14px; }
+.candHead .c { font-size: 11px; color: var(--muted); }
+
+/* cards */
+.card { background: var(--card); border: 1px solid var(--line-2); }
+.cardHead { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px 10px; }
+.cardHead h2 { margin: 0; font-size: 13px; font-weight: 700; }
+.cardHead a, .more { color: var(--muted); font-size: 12px; }
+.more { display: block; text-align: center; padding: 10px 0 14px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+@media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+
+/* stats row: mempool's three big numbers */
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); padding: 6px 18px 14px; text-align: center; }
+.stat .k { color: var(--muted); font-size: 11px; }
+.stat .v { font-size: 26px; font-weight: 700; line-height: 1.2; margin: 2px 0; }
+.stat .v small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.stat .s { color: var(--dim); font-size: 11px; }
+
+/* table */
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-weight: 400; color: var(--dim); font-size: 11px; padding: 6px 18px; border-bottom: 1px solid var(--line); cursor: pointer; }
+td { padding: 6px 18px; border-bottom: 1px dotted var(--line); white-space: nowrap; }
+tr:hover td { background: var(--raise); }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.paid { color: var(--muted); }
+.share { display: inline-flex; align-items: center; gap: 8px; }
+.share .b { display: inline-block; height: 8px; background: var(--text-2); opacity: .75; }
+.set { display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); }
+.set i { display: inline-block; width: 34px; height: 10px; }
+.set i.one { height: 0; border-top: 1px solid var(--dim); }
+.feeds { white-space: normal; }
+.feed { display: inline-flex; align-items: center; gap: 5px; margin: 1px 12px 1px 0; }
+.feed i { width: 9px; height: 9px; display: inline-block; }
+.feed i.one { border: 1px solid var(--dim); }
+.flag { color: var(--bad); font-size: 11px; margin-left: 6px; }
+
+/* provider bar */
+.pbar { display: flex; height: 30px; margin: 0 18px; gap: 2px; }
+.pbar div { height: 100%; }
+.pkey { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 10px 18px 0; font-size: 12px; color: var(--text-2); }
+.pkey span { display: inline-flex; align-items: center; gap: 6px; }
+.pkey i { width: 9px; height: 9px; display: inline-block; }
+.pkey em { font-style: normal; color: var(--muted); }
+
+/* forks list */
+.flist td { padding: 7px 18px; }
+.kd { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; vertical-align: 1px; }
+.won { color: var(--text-2); }
+.stale { color: var(--warn); }
+
+/* donut + timeline (variant C) */
+.chartRow { display: flex; gap: 18px; align-items: center; padding: 0 18px 8px; }
+.legend { font-size: 12px; color: var(--text-2); display: grid; gap: 5px; }
+.legend span { display: flex; align-items: center; gap: 8px; }
+.legend i { width: 9px; height: 9px; display: inline-block; }
+.legend em { font-style: normal; color: var(--muted); margin-left: auto; padding-left: 18px; }
+svg text { font-family: inherit; }
+.note { color: var(--dim); font-size: 11px; padding: 0 0 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="mode">
+    <button onclick="document.documentElement.classList.remove('light')">dark</button>
+    <button onclick="document.documentElement.classList.add('light')">light</button>
+    <span class="note" style="align-self:center">mockup · snapshot of dev at 980,190 · fork counts and ages for the last 30 days are made up</span>
+  </div>
+
+  <!-- ============================================================ A ============================================================ -->
+  <section class="variant" id="A">
+    <div class="vlabel"><b>A</b> the same four things, a quarter of the words: big cubes, a 5-column table, two tiles of three numbers and one picture each</div>
+    <div class="top"><span class="name" style="color:var(--text)">stratum.work</span><span>Home</span><span>Visuals</span><i class="dot"></i><span class="sp"></span><span>☾</span></div>
+    <div class="chain" data-chain></div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="cardHead"><h2>Templates for 980,190</h2><a title="freeze the table">❚❚</a></div>
+      <table data-table="flat"></table>
+    </div>
+
+    <div class="grid2">
+      <div class="card" data-providers="bar"></div>
+      <div class="card" data-forks="list"></div>
+    </div>
+  </section>
+
+  <!-- ============================================================ B ============================================================ -->
+  <section class="variant" id="B">
+    <div class="vlabel"><b>B</b> lead with the race for the next block: left of the line, one column per transaction set now being worked on; the table groups feeds by the pool they pay</div>
+    <div class="top"><span class="name" style="color:var(--text)">stratum.work</span><span>Home</span><span>Visuals</span><i class="dot"></i><span class="sp"></span><span>☾</span></div>
+    <div class="chain" data-chain="cands"></div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="cardHead"><h2>Templates for 980,190</h2><a title="freeze the table">❚❚</a></div>
+      <table data-table="grouped"></table>
+    </div>
+
+    <div class="grid2">
+      <div class="card" data-providers="bar"></div>
+      <div class="card" data-forks="list"></div>
+    </div>
+  </section>
+
+  <!-- ============================================================ C ============================================================ -->
+  <section class="variant" id="C">
+    <div class="vlabel"><b>C</b> A's strip and table; the tiles are charts first, mempool's mining dashboard style: a donut of who built the epoch, a 90-day strip of forks</div>
+    <div class="top"><span class="name" style="color:var(--text)">stratum.work</span><span>Home</span><span>Visuals</span><i class="dot"></i><span class="sp"></span><span>☾</span></div>
+    <div class="chain" data-chain></div>
+
+    <div class="card" style="margin-top:16px">
+      <div class="cardHead"><h2>Templates for 980,190</h2><a title="freeze the table">❚❚</a></div>
+      <table data-table="flat" data-rows="12"></table>
+      <a class="more">27 feeds ›</a>
+    </div>
+
+    <div class="grid2">
+      <div class="card" data-providers="donut"></div>
+      <div class="card" data-forks="timeline"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+const BLOCKS = [
+  [980189, "not matched", "27m"], [980188, "AntPool +2 / SECPOOL", "37m"], [980187, "not matched", "37m"],
+  [980186, "SECPOOL", "1h 4m"], [980185, "SECPOOL", "1h 15m"], [980184, "Foundry USA", "1h 17m"],
+  [980183, "SECPOOL", "1h 29m"], [980182, "Foundry USA", "1h 35m"], [980181, "Foundry USA", "1h 41m"],
+  [980180, "AntPool +2", "1h 58m", 1],
+];
+// feed, pool its templates pay, share of blocks of that pool (2,016), set slot (0 = its own set), output BTC, received s
+const ROWS = [
+  ["Antpool", "AntPool", 22.1, 0, "3.1727", 332], ["K8X", "AntPool", 22.1, 1, "3.1726", 333],
+  ["Rawpool", "AntPool", 22.1, 1, "3.1726", 333], ["Tpool", "AntPool", 22.1, 1, "3.1726", 333],
+  ["DogPool", "F2Pool", 15.2, 5, "3.1731", 305], ["F2Pool", "F2Pool", 15.2, 0, "3.1732", 306],
+  ["ntminerPool", "F2Pool", 15.2, 5, "3.1731", 307], ["BitFuFu", "SpiderPool", 8.9, 6, "3.1731", 328],
+  ["Lincoin", "SpiderPool", 8.9, 6, "3.1731", 329], ["SigmaPool", "SpiderPool", 8.9, 0, "3.1731", 326],
+  ["SpiderPool", "SpiderPool", 8.9, 6, "3.1731", 327], ["TrustPool", "ViaBTC", 8.9, 0, "3.1733", 310],
+  ["ViaBTC", "ViaBTC", 8.9, 0, "3.1726", 326], ["MARA Pool", "MARA Pool", 6.2, 0, "3.1740", 325],
+  ["Luxor", "Luxor", 5.4, 0, "3.1726", 333], ["EMCD", "SECPOOL", 3.5, 2, "3.1726", 333],
+  ["SecPool", "SECPOOL", 3.5, 2, "3.1726", 332], ["Braiins", "Braiins Pool", 1.5, 0, "3.1721", 310],
+  ["CloverPool", "CloverPool", 0.3, 4, "3.1723", 319], ["Poolin", "Poolin", 0.2, 4, "3.1723", 319],
+  ["WhiteBIT", "WhitePool", 0.0, 0, "3.1729", 335], ["Braiins Solo", "Braiins Solo", 0.0, 0, "3.1729", 326],
+  ["Ckpool", "Solo CK", 0.0, 0, "3.1732", 309], ["Parasite", "Parasite", 0.0, 0, "3.1736", 321],
+  ["PublicPool", "PublicPool", 0.0, 0, "3.1736", 331], ["AtlasPool", "AtlasPool", null, 0, "3.1733", 310],
+  ["SoloLuck", "SoloLuck", null, 0, "3.1736", 326],
+];
+const PROVIDERS = [["Foundry USA", 23.5, "var(--s1)"], ["AntPool +3", 23.0, "var(--s3)"], ["F2Pool", 15.8, "var(--s5)"],
+  ["7 others", 33.1, "var(--line-2)"], ["miner-built", 3.8, "var(--s4)"], ["not on our feeds", 0.8, "var(--inset)"]];
+const FORKS = [
+  ["race", 976175, "Foundry USA", "AntPool", "4d"], ["race", 975626, "MARA Pool", "Foundry USA", "7d"],
+  ["race", 974401, "F2Pool", "Foundry USA", "16d"], ["invalid", 971190, "Foundry USA", null, "28d"],
+];
+const KIND = { race: "var(--warn)", invalid: "var(--bad)", unrec: "var(--muted)", never: "var(--dim)" };
+const slot = n => n ? `var(--s${n})` : null;
+const esc = s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+function chain(el, mode) {
+  let h = "";
+  if (mode === "cands") {
+    // one column per distinct transaction set now live, height = share of blocks of the pool(s) its feeds pay,
+    // coloured when 2+ feeds share it (the table's slots), grey when one feed has it alone
+    const sets = new Map();
+    ROWS.forEach(([feed, pool, share, s], i) => {
+      const k = s ? "s" + s : "f" + i; if (!sets.has(k)) sets.set(k, { s, pools: {}, feeds: [] });
+      const o = sets.get(k); o.feeds.push(feed); if (share) o.pools[pool] = share;
+    });
+    const cols = [...sets.values()].map(o => ({ ...o, sh: Object.values(o.pools).reduce((a, b) => a + b, 0) })).sort((a, b) => b.sh - a.sh);
+    h += `<div class="candHead"><span class="h">980,190</span><span class="c">${cols.length} sets<br>27 feeds<br>27/27 on tip</span></div>`;
+    h += `<div class="cands">` + cols.map(o => `<div class="cand" title="${o.feeds.join(", ")} · ${o.sh.toFixed(1)}% of blocks">${o.s ? `<span class="n">${o.feeds.length}</span>` : ""}
+      <div class="bar" style="height:${Math.max(2, o.sh * 3.6)}px;background:${o.s ? slot(o.s) : "var(--hatch)"}"></div></div>`).join("") + `</div>`;
+  } else {
+    h += `<div class="live"><span class="h">980,190 <i title="templates arriving"></i></span><span class="big">27<small>/27</small></span><span class="t" style="font-size:11px;color:var(--muted)">feeds on tip</span></div>`;
+  }
+  h += `<div class="divider"></div>`;
+  h += BLOCKS.map(([ht, p, t, fk]) => `<div class="cube ${p === "not matched" ? "nm" : ""}">${fk ? `<span class="fk" title="fork at this height">!</span>` : ""}
+    <span class="h">${ht.toLocaleString()}</span><span class="p">${esc(p)}</span><span class="t">${t} ago</span></div>`).join("");
+  el.innerHTML = h;
+}
+
+function setCell(s) { return `<span class="set"><i class="${s ? "" : "one"}" style="${s ? `background:${slot(s)}` : ""}"></i>≤ 4,096</span>`; }
+
+function table(el, mode, limit) {
+  if (mode === "grouped") {
+    const g = new Map();
+    for (const r of ROWS) { const k = r[1]; if (!g.has(k)) g.set(k, { share: r[2], feeds: [], out: r[4], rx: r[5] }); const o = g.get(k); o.feeds.push(r); o.rx = Math.max(o.rx, r[5]); }
+    el.innerHTML = `<tr><th>pays</th><th>share of blocks</th><th>feeds · transaction set</th><th class="num">reward btc</th><th class="num">received</th></tr>` +
+      [...g].map(([pool, o]) => `<tr><td>${esc(pool)}</td>
+        <td><span class="share"><span class="b" style="width:${(o.share ?? 0) * 3}px"></span>${o.share == null ? "–" : o.share.toFixed(1) + "%"}</span></td>
+        <td class="feeds">${o.feeds.map(f => `<span class="feed"><i class="${f[3] ? "" : "one"}" style="${f[3] ? `background:${slot(f[3])}` : ""}"></i>${esc(f[0])}</span>`).join("")}</td>
+        <td class="num">${o.out}</td><td class="num">+${o.rx} s</td></tr>`).join("");
+    return;
+  }
+  const rows = ROWS.slice(0, limit || ROWS.length);
+  el.innerHTML = `<tr><th>pool</th><th>pays · share of blocks</th><th>transaction set</th><th class="num">reward btc</th><th class="num">received</th></tr>` +
+    rows.map(([feed, pool, share, s, out, rx]) => `<tr><td>${esc(feed)}</td>
+      <td><span class="share"><span class="b" style="width:${(share ?? 0) * 3}px"></span>${share == null ? "–" : share.toFixed(1) + "%"} ${pool !== feed && pool.toLowerCase() !== feed.toLowerCase() ? `<span class="paid">${esc(pool)}</span>` : ""}</span></td>
+      <td>${setCell(s)}</td><td class="num">${out}</td><td class="num">+${rx} s</td></tr>`).join("");
+}
+
+function stats(a) { return `<div class="stats">${a.map(([k, v, s]) => `<div class="stat"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("")}</div>`; }
+
+function providers(el, mode) {
+  let h = `<div class="cardHead"><h2>Template providers</h2><a>›</a></div>`;
+  h += stats([["for half the blocks", "3", "epoch 485"], ["providers", "10", "built a block this epoch"], ["miner-built", "3.8<small>%</small>", "own transactions"]]);
+  if (mode === "donut") {
+    let a = -Math.PI / 2; const R = 62, r = 38, cx = 75, cy = 75;
+    const arcs = PROVIDERS.map(([n, v, c]) => { const a0 = a, a1 = a + v / 100 * 2 * Math.PI; a = a1; const L = a1 - a0 > Math.PI ? 1 : 0;
+      const p = (rr, t) => `${cx + rr * Math.cos(t)} ${cy + rr * Math.sin(t)}`;
+      return `<path d="M${p(R, a0)} A${R} ${R} 0 ${L} 1 ${p(R, a1)} L${p(r, a1)} A${r} ${r} 0 ${L} 0 ${p(r, a0)}Z" fill="${c}" stroke="var(--card)" stroke-width="1.5"><title>${n} ${v}%</title></path>`; }).join("");
+    h += `<div class="chartRow"><svg width="150" height="150" viewBox="0 0 150 150">${arcs}</svg><div class="legend">${PROVIDERS.map(([n, v, c]) => `<span><i style="background:${c}"></i>${n}<em>${v}%</em></span>`).join("")}</div></div>`;
+  } else {
+    h += `<div class="pbar">${PROVIDERS.map(([n, v, c]) => `<div style="width:${v}%;background:${c}" title="${n} ${v}%"></div>`).join("")}</div>`;
+    h += `<div class="pkey">${PROVIDERS.slice(0, 4).map(([n, v, c]) => `<span><i style="background:${c}"></i>${n} <em>${v}%</em></span>`).join("")}</div>`;
+  }
+  h += `<a class="more">View more ›</a>`;
+  el.innerHTML = h;
+}
+
+function forks(el, mode) {
+  let h = `<div class="cardHead"><h2>Forks</h2><a>›</a></div>`;
+  h += stats([["last 30 days", "4", "97 since 847,849"], ["last", "4<small>d</small>", "race at 976,175"], ["pools on the losing side", "7", "at 976,175"]]);
+  if (mode === "timeline") {
+    // 90 days, newest right; one mark per episode, colour = kind, height = pools on the losing block
+    const ev = [[4, 7, "race"], [7, 16, "race"], [16, 28, "race"], [24, 13, "race"], [28, 1, "invalid"], [33, 9, "invalid"], [41, 6, "race"], [52, 8, "race"], [60, 3, "unrec"], [77, 11, "race"], [85, 2, "never"]];
+    const W = 600, H = 110;
+    h += `<div style="padding:0 18px"><svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">
+      <line x1="0" x2="${W}" y1="${H - 18}" y2="${H - 18}" stroke="var(--line-2)"/>
+      ${ev.map(([d, n, k]) => { const x = W - d / 90 * W; const y = H - 18 - Math.min(80, 8 + n * 2.6);
+        return `<line x1="${x}" x2="${x}" y1="${H - 18}" y2="${y}" stroke="${KIND[k]}" stroke-width="2"/><circle cx="${x}" cy="${y}" r="3.5" fill="${KIND[k]}"><title>${n} pools</title></circle>`; }).join("")}
+      <text x="0" y="${H - 3}" fill="var(--dim)" font-size="11">90 days ago</text><text x="${W}" y="${H - 3}" fill="var(--dim)" font-size="11" text-anchor="end">now</text>
+    </svg></div>`;
+  } else {
+    h += `<table class="flist">${FORKS.map(([k, ht, won, stale, ago]) => `<tr><td><span class="kd" style="background:${KIND[k]}"></span>${ht.toLocaleString()}</td>
+      <td><span class="won">${esc(won)}</span>${stale ? ` <span style="color:var(--dim)">over</span> <span class="stale">${esc(stale)}</span>` : ` <span style="color:var(--dim)">· invalid parent</span>`}</td>
+      <td class="num" style="color:var(--muted)">${ago}</td></tr>`).join("")}</table>`;
+  }
+  h += `<a class="more">View more ›</a>`;
+  el.innerHTML = h;
+}
+
+document.querySelectorAll("[data-chain]").forEach(e => chain(e, e.dataset.chain));
+document.querySelectorAll("[data-table]").forEach(e => table(e, e.dataset.table, +e.dataset.rows || 0));
+document.querySelectorAll("[data-providers]").forEach(e => providers(e, e.dataset.providers));
+document.querySelectorAll("[data-forks]").forEach(e => forks(e, e.dataset.forks));
+</script>
+</body>
+</html>

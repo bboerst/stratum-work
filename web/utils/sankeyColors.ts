@@ -27,7 +27,8 @@ export function getSankeyColors(theme: string | undefined): SankeyColors {
   const isDark = theme === 'dark';
   
   return {
-    background: isDark ? '#1e1e2f' : '#ffffff',
+    // with the redesign on, its card colour (#478); the token only exists there, so off it falls back to today's
+    background: isDark ? 'var(--sw-card, #1e1e2f)' : 'var(--sw-card, #ffffff)',
     text: isDark ? '#e2e8f0' : '#1a202c',
     poolNode: isDark ? '#3182ce' : '#2563eb',
     nodeStroke: isDark ? '#4a5568' : '#2d3748',
@@ -36,7 +37,7 @@ export function getSankeyColors(theme: string | undefined): SankeyColors {
     statusLive: isDark ? '#68d391' : '#48bb78',
     statusPaused: isDark ? '#f6ad55' : '#ed8936',
     error: isDark ? '#fc8181' : '#f56565',
-    poolLabel: isDark ? '#ff9d4d' : '#ff8000',
+    poolLabel: isDark ? '#ff9d4d' : '#a85500',
     gridLine: isDark ? 'rgba(160, 174, 192, 0.3)' : 'rgba(100, 116, 139, 0.3)',
     gridText: isDark ? 'rgba(226, 232, 240, 0.8)' : 'rgba(26, 32, 44, 0.8)',
   };

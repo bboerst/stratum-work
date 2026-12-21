@@ -40,15 +40,16 @@ export function VisualFrame<S extends SettingsSchema>({ visual, standalone = tru
     }
   };
 
+  const Heading = standalone ? "h1" : "h2";
   return (
     <section ref={ref} className="w-full rounded-lg border bg-card p-4 overflow-auto" aria-labelledby={`${instanceKey}-title`}>
       <header className="flex items-start justify-between gap-4 mb-3">
         <div>
-          <h2 id={`${instanceKey}-title`} className={`${standalone ? "text-xl" : "text-base"} font-bold flex items-center gap-2`}>
+          <Heading id={`${instanceKey}-title`} className={`${standalone ? "text-xl" : "text-base"} font-bold flex items-center gap-2`}>
             <Icon className="h-5 w-5" aria-hidden="true" />
             {visual.title}
             <StatusBadge status={visual.status} />
-          </h2>
+          </Heading>
           <p className="text-sm text-muted-foreground">{visual.description}</p>
         </div>
         <div className="flex shrink-0 gap-1">

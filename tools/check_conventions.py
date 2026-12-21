@@ -9,7 +9,8 @@
                     SETTINGS_BASELINE lists the ones that predate this check; it may only shrink.
   migrations        Every db/migrations file is named <14 digits>_<name>.sql and has one `-- migrate:up` followed by
                     one `-- migrate:down`, each with at least one statement (a working rollback); nothing is granted
-                    to PUBLIC (services connect as their least-privilege role).
+                    to PUBLIC (services connect as their least-privilege role). With `--base <ref>`, existing
+                    migration files in `<ref>` may not be modified or deleted (migrations are append-only once merged).
   pinned            Workflow actions are pinned to a commit SHA, and workflow container images and Dockerfile base
                     images to a digest (@sha256:), so a moved tag can't change what CI runs or what ships.
   machine-values    No machine-specific addresses in the repository: no IPv4 address outside loopback, 0.0.0.0 and
@@ -20,10 +21,11 @@
                     InsecureSkipVerify, rejectUnauthorized: false, ...). A deliberate exception (a user-chosen mode
                     with that meaning) says why on the same line with `tls-ok: <reason>`.
 
-Usage: python3 tools/check_conventions.py [repo root]. Exits 1 and prints file:line for each finding.
+Usage: python3 tools/check_conventions.py [--base <git-ref>] [repo root]. Exits 1 and prints file:line for each finding.
 """
 from __future__ import annotations
 
+import argparse
 import ipaddress
 import re
 import subprocess
@@ -159,6 +161,34 @@ def check_migrations(root: Path) -> list[str]:
     return out
 
 
+def check_migrations_append_only(root: Path, base_ref: str | None) -> list[str]:
+    """Fail if any existing migration in base_ref was modified or deleted (migrations are append-only once merged)."""
+    if not base_ref:
+        return []
+    res = subprocess.run(
+        ["git", "-C", str(root), "diff", "--name-status", "--no-renames", base_ref, "--", "db/migrations"],
+        capture_output=True, text=True, timeout=30,
+    )
+    if res.returncode != 0:
+        err = (res.stderr or res.stdout).strip()
+        return [f"db/migrations:1: migrations-append-only: git diff against {base_ref!r} failed: {err}"]
+    out = []
+    for line in res.stdout.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\t", 1)
+        if len(parts) != 2:
+            continue
+        status, rel = parts[0].strip(), parts[1].strip()
+        if not rel.endswith(".sql"):
+            continue
+        if status.startswith(("M", "D")):
+            verb = "deleted" if status.startswith("D") else "modified"
+            out.append(f"{rel}:1: migrations-append-only: existing migration was {verb} relative to {base_ref}; "
+                       "migrations are append-only once merged — add a new migration file instead")
+    return out
+
+
 USES = re.compile(r"^\s*(?:-\s+)?uses:\s*[\"']?([^\s\"'#]+)", re.MULTILINE)
 IMAGE = re.compile(r"^\s*(?:-\s+)?image:\s*[\"']?([^\s\"'#]+)", re.MULTILINE)
 FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.MULTILINE | re.IGNORECASE)
@@ -266,7 +296,7 @@ def check_tls_verify(path: Path, text: str) -> list[str]:
     return out
 
 
-def run(root: Path) -> list[str]:
+def run(root: Path, base_ref: str | None = None) -> list[str]:
     files = list(code_files(root))
     findings = []
     for p in files:
@@ -276,14 +306,18 @@ def run(root: Path) -> list[str]:
             findings += check_tls_verify(p.relative_to(root), text)
     findings += check_settings_doc(root, files)
     findings += check_migrations(root)
+    findings += check_migrations_append_only(root, base_ref)
     findings += check_pinned(root)
     findings += check_machine_values(root)
     return findings
 
 
 def main(argv: list[str]) -> int:
-    root = Path(argv[1] if len(argv) > 1 else Path(__file__).resolve().parent.parent)
-    findings = run(root)
+    ap = argparse.ArgumentParser(description="Check repository conventions mechanically.")
+    ap.add_argument("--base", default=None, help="git ref to diff db/migrations against (append-only check)")
+    ap.add_argument("root", nargs="?", default=str(Path(__file__).resolve().parent.parent), help="repository root")
+    args = ap.parse_args(argv[1:])
+    findings = run(Path(args.root), base_ref=args.base)
     for f in findings:
         print(f)
     print(f"{len(findings)} finding(s)" if findings else "conventions: ok")

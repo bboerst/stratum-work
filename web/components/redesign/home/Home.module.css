@@ -1,8 +1,9 @@
 /* The redesign's Home (#478; mockup docs/design/redesign/home-simple-2.html). Loaded only with ENABLE_REDESIGN on.
    Square corners, monospace (font-ui), no looping animation (#440): one-shot fades and glides only. */
 .page {
-  /* pool colours drawn this much of their own hue over the card (lib/poolPalette.ts poolFill) */
+  /* pool colours drawn this much of their own hue over the blend colour (lib/poolPalette.ts poolFill) */
   --home-pool-mix: 85%;
+  --home-pool-blend: var(--sw-card);
   --home-others: #4a4a4a;
   --home-unid: #2e2e2e;
   --home-miner: #e5e5e5;
@@ -14,10 +15,12 @@
   line-height: 1.4;
 }
 :global(html:not(.dark)) .page {
-  --home-pool-mix: 92%;
-  --home-others: #bdbdbd;
-  --home-unid: #dadada;
-  --home-miner: #6b6b6b;
+  --home-pool-mix: 82%;
+  --home-pool-blend: var(--sw-text);
+  --home-others: #a3a3a3;
+  --home-unid: #cccccc;
+  --home-miner: #525252;
+  --home-row-line: color-mix(in srgb, var(--sw-text) 14%, transparent);
 }
 
 .card {
@@ -206,7 +209,9 @@
   position: absolute;
   z-index: 5;
   width: max-content;
-  max-width: 320px;
+  max-width: min(320px, calc(100% - 8px));
+  max-height: 100%;
+  overflow-y: auto;
   padding: 9px 11px;
   background: var(--sw-raise);
   border: 1px solid var(--sw-line-2);
@@ -275,7 +280,9 @@
 .fks {
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
   padding: 2px 18px 0;
 }
 .fk {
@@ -301,7 +308,22 @@
   gap: 10px;
   align-items: center;
 }
-.fn > div,
+.fnBtn {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fnBtn:hover {
+  background: var(--sw-raise);
+}
+.fnLine,
 .fc > div {
   position: relative;
   height: 20px;
@@ -309,6 +331,17 @@
   align-items: center;
   font-size: 11px;
   white-space: nowrap;
+  min-width: 0;
+}
+.fnText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fnCaret {
+  margin-left: 4px;
+  font-size: 9.5px;
+  color: var(--sw-dim);
+  flex: none;
 }
 .fn i {
   width: 8px;
@@ -323,18 +356,49 @@
 .fnOther {
   color: var(--sw-muted);
 }
-/* a parent with no block record: its full hash under its label, on the card so the chart's lines don't cross it */
+/* a parent with no block record: its full hash under the row, wrapping inside the card on narrow screens */
 .hs {
-  position: absolute;
-  left: 14px;
-  top: 16px;
+  margin-top: 4px;
+  padding-left: 14px;
   font-size: 9px;
   letter-spacing: -0.3px;
+  line-height: 1.35;
+  color: var(--sw-dim);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+/* static tap-to-show details for a fork row (hashes, arrival times, end share) */
+.fkDetail {
+  margin: 8px 0 0;
+  padding: 6px 0 2px 10px;
+  border-left: 1px solid var(--sw-line-2);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--sw-text-2);
+}
+.fkDetail > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+}
+.fkDetail > div + div {
+  margin-top: 3px;
+}
+.fkDetail dt {
   color: var(--sw-dim);
   white-space: nowrap;
-  z-index: 1;
-  background: var(--sw-card);
-  padding-right: 4px;
+}
+.fkDetail dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fkHash {
+  display: block;
+  font-size: 10px;
+  color: var(--sw-dim);
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 .fs {
   min-width: 0;
@@ -369,9 +433,6 @@
   padding-right: 10px;
   background: color-mix(in srgb, var(--sw-text) 5%, transparent);
   box-shadow: inset 2px 0 0 var(--sw-text-2);
-}
-.fkHit .hs {
-  background: none;
 }
 /* a row whose runs are being read: the chart's space kept */
 .fPending {
@@ -573,23 +634,58 @@
   width: 1%;
   padding-right: 22px !important;
 }
+.hrBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: 0;
+  padding: 2px 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.hrBtn:hover {
+  color: var(--sw-text);
+}
 .hr svg {
   width: 40px;
   height: 14px;
   vertical-align: middle;
-  margin-right: 8px;
 }
 .hr polyline {
   fill: none;
   stroke: var(--sw-muted);
   stroke-width: 1;
 }
-.hr span {
+.hrVal {
   color: var(--sw-text-2);
   font-size: 11px;
   display: inline-block;
   min-width: 24px;
   text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.hrPhoneLabel {
+  display: none;
+  color: var(--sw-dim);
+  font-size: 10.5px;
+}
+.hrCaret {
+  font-size: 9.5px;
+  color: var(--sw-dim);
+}
+.tbl tbody tr.hrDetailRow td {
+  height: auto;
+  padding: 6px 18px 8px;
+  background: var(--sw-card-2);
+  color: var(--sw-muted);
+  font-size: 11px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tbl tbody tr.hrDetailRow:hover td {
+  background: var(--sw-card-2);
 }
 .feeds {
   width: 99%;
@@ -777,14 +873,31 @@
     width: auto;
     align-self: start;
   }
-  .tbl td.hr {
-    display: none !important;
+  .tbl.withHr td.hr {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    width: auto;
+    padding-right: 12px !important;
+  }
+  .hrPhoneLabel {
+    display: inline;
+  }
+  .tbl tbody tr.hrDetailRow {
+    display: block;
+    padding: 4px 12px 8px;
+  }
+  .tbl tbody tr.hrDetailRow td {
+    display: block;
+    padding: 0 !important;
   }
   .tg {
     max-width: 120px;
   }
   .chip {
     margin: 1px 10px 1px 0;
+  }
+  .fh {
+    margin-bottom: 26px;
   }
   .fb {
     grid-template-columns: 104px minmax(0, 1fr) 30px;

@@ -155,17 +155,28 @@
   font-size: 13px;
   font-weight: 700;
 }
+.olineWrap {
+  margin: 0 18px;
+  border-bottom: 1px dotted var(--sw-line);
+}
 .oline {
   display: grid;
-  grid-template-columns: 90px 70px 70px 80px minmax(0, 1fr);
+  grid-template-columns: 90px 70px 70px 80px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: baseline;
-  margin: 0 18px;
+  width: 100%;
   padding: 5px 0;
-  border-bottom: 1px dotted var(--sw-line);
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
   font-size: 12px;
   color: var(--sw-text-2);
   font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.oline:hover {
+  background: var(--sw-raise);
 }
 .oline span {
   white-space: nowrap;
@@ -180,16 +191,35 @@
   color: var(--sw-dim);
   font-size: 11px;
 }
+.olineCaret {
+  font-size: 10px;
+  color: var(--sw-dim);
+}
+.olineDetail {
+  padding: 4px 0 8px 10px;
+  margin-bottom: 4px;
+  border-left: 1px solid var(--sw-line-2);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--sw-muted);
+}
+.olineHash {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--sw-dim);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
 .olineHit {
   margin: 0 8px;
-  padding: 5px 10px;
+  padding: 0 10px;
   background: color-mix(in srgb, var(--sw-text) 5%, transparent);
   box-shadow: inset 2px 0 0 var(--sw-text-2);
 }
 
 @media (max-width: 700px) {
   .oline {
-    grid-template-columns: 76px 56px 56px minmax(0, 1fr);
+    grid-template-columns: 76px 56px 56px minmax(0, 1fr) auto;
   }
   .oline .age {
     display: none;

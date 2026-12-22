@@ -35,5 +35,5 @@ export function poolColour(name: string): string {
   return SPARE_COLOURS[h % SPARE_COLOURS.length];
 }
 
-/** The colour as drawn: blended with the card (--home-pool-mix: the share of the pool's own colour, per theme). */
-export const poolFill = (colour: string) => `color-mix(in srgb, ${colour} var(--home-pool-mix, 85%), var(--sw-card))`;
+/** The colour as drawn: blended toward the theme's blend colour (--home-pool-mix and --home-pool-blend, per theme). */
+export const poolFill = (colour: string) => `color-mix(in srgb, ${colour} var(--home-pool-mix, 85%), var(--home-pool-blend, var(--sw-card)))`;

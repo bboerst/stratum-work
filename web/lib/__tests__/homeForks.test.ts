@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agoText, axisMax, feedWeights, forkView, forkViews, listHeights, logX, poolShares, tileHeights, type Lanes } from "../homeForks";
+import { agoText, axisMax, clampLabel, feedWeights, forkView, forkViews, listHeights, logX, poolShares, tileHeights, type Lanes } from "../homeForks";
 import type { GroupColumn, TemplateGroup } from "../templateProviders";
 import type { FeedShare } from "../feedShares";
 
@@ -75,6 +75,14 @@ describe("fork tile rows", () => {
     expect(x(1000)).toBeLessThan(x(10_000));
     expect(agoText(0, 29 * 86_400_000 + 5)).toBe("29d");
     expect(agoText(0, 3 * 3_600_000)).toBe("3h");
+  });
+
+  it("clamps SVG labels inside [0, w] so they never spill over adjacent text or past the right edge", () => {
+    expect(clampLabel(0, 44, 180)).toEqual({ x: 0, anchor: "start" });
+    expect(clampLabel(15, 44, 180)).toEqual({ x: 0, anchor: "start" });
+    expect(clampLabel(90, 44, 180)).toEqual({ x: 90, anchor: "middle" });
+    expect(clampLabel(170, 44, 180)).toEqual({ x: 180, anchor: "end" });
+    expect(clampLabel(10, 80, 60)).toEqual({ x: 0, anchor: "start" });
   });
 });
 

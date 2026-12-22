@@ -586,8 +586,8 @@ export function useForksSummary(range: ForksRange): ForksSummaryView {
 /** One height's runs (/api/forks/timeline; lib/forkLanes.ts). */
 export type ForkLanesData = Omit<ForkLanes, "blocks"> & { blocks: ArrivalBlock[] };
 
-// Each height read once per page view, at most two at a time (a list asks for its rows' heights together); the latest
-// asked goes first, so the selected row doesn't wait behind the list.
+// Each height read once per page view, at most two at a time (a list asks for its rows' heights together), FIFO so
+// each batch fills from top to bottom.
 const lanesReads = new Map<number, Promise<ForkLanesData | null>>();
 let lanesReading = 0;
 const lanesQueue: (() => void)[] = [];
@@ -600,7 +600,7 @@ function readForkLanes(height: number): Promise<ForkLanesData | null> {
       fetchWithRetry(`/api/forks/timeline?height=${height}`)
         .then(r => (r.ok ? (r.json() as Promise<ForkLanesData>) : null))
         .catch(() => null)
-        .then(v => { lanesReading--; lanesQueue.pop()?.(); resolve(v); });
+        .then(v => { lanesReading--; lanesQueue.shift()?.(); resolve(v); });
     };
     if (lanesReading < 2) run(); else lanesQueue.push(run);
   });
@@ -611,7 +611,7 @@ function readForkLanes(height: number): Promise<ForkLanesData | null> {
 
 /**
  * The runs of each of a row's heights; null while any is loading, a height's value null when it couldn't be read. With
- * keep, the heights already read stay while new ones load (null only before the first read).
+ * keep, the heights already read stay while new ones load in top-to-bottom order (null only before the first read).
  */
 export function useForkLanes(heights: readonly number[] | null, { keep = false }: { keep?: boolean } = {}): Map<number, ForkLanesData | null> | null {
   const key = heights?.join(",") ?? "";
@@ -619,8 +619,23 @@ export function useForkLanes(heights: readonly number[] | null, { keep = false }
   useEffect(() => {
     if (!key) return;
     let live = true;
-    Promise.all(key.split(",").map(Number).map(h => readForkLanes(h).then(l => [h, l] as const)))
-      .then(all => { if (live) setGot(prev => ({ key, lanes: keep && prev ? new Map([...prev.lanes, ...all]) : new Map(all) })); });
+    const list = key.split(",").map(Number);
+    if (keep) {
+      for (const h of list) {
+        readForkLanes(h).then(l => {
+          if (!live) return;
+          setGot(prev => {
+            if (prev?.lanes.has(h) && prev.lanes.get(h) === l) return prev;
+            const next = new Map(prev?.lanes);
+            next.set(h, l);
+            return { key, lanes: next };
+          });
+        });
+      }
+    } else {
+      Promise.all(list.map(h => readForkLanes(h).then(l => [h, l] as const)))
+        .then(all => { if (live) setGot({ key, lanes: new Map(all) }); });
+    }
     return () => { live = false; };
   }, [key, keep]);
   // keep: the heights read so far stay while more are read (a list that grows), so this is null only before the first

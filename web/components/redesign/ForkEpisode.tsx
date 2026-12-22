@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useForkLanes } from "@/visuals/framework/data";
 import type { GroupColumn } from "@/lib/templateProviders";
 import type { FeedShare } from "@/lib/feedShares";
-import { agoText, axisMax, forkViews, logX, type ForkView, type HeightRow, type Mix } from "@/lib/homeForks";
+import { agoText, axisMax, clampLabel, forkViews, logX, type ForkView, type HeightRow, type Mix } from "@/lib/homeForks";
 import { boxesPath, indexAt, type Box } from "@/lib/svgBands";
 import s from "./home/Home.module.css";
 
@@ -82,7 +82,8 @@ function ForkSvg({ v, w, max }: { v: ForkView; w: number; max: number }) {
     const x = X(b.arrival.t), up = side === "win";
     const label = `${b.name ?? "?"}'s block …${b.hash.slice(-6)}: ${how(b.arrival.firstWork)} at ${secs(b.arrival.t)}`;
     if (!(up && Math.abs(x - nx) < 50)) {
-      out.push(<text key={`l${side}`} x={Math.max(x, 22)} y={up ? -5 : H + 11} textAnchor="middle" className={s.chartDim}>…{b.hash.slice(-6)}</text>);
+      const pos = clampLabel(x, 44, w);
+      out.push(<text key={`l${side}`} x={pos.x} y={up ? -5 : H + 11} textAnchor={pos.anchor} className={s.chartDim}>…{b.hash.slice(-6)}</text>);
     }
     out.push(
       <g key={`m${side}`}>
@@ -94,12 +95,14 @@ function ForkSvg({ v, w, max }: { v: ForkView; w: number; max: number }) {
     );
   });
   // the next block: a full-height line where it arrived, its height and pool stacked above it
-  const lx = Math.min(Math.max(nx, 22), w - 30);
+  const nextHeight = fmt(v.height);
+  const nextPool = v.next.name ?? "?";
+  const nextPos = clampLabel(nx, Math.max(nextHeight.length * 6.8, nextPool.length * 6.2), w);
   out.push(
     <g key="next">
-      <title>{`${fmt(v.height)} found by ${v.next.name ?? "an unidentified pool"}: ${v.next.arrival ? `${how(v.next.arrival.firstWork)} at ${secs(v.next.arrival.t)}` : `first template after it at ${secs(v.end)}`}`}</title>
-      <text x={lx} y={-17} textAnchor="middle" className={s.nextH}>{fmt(v.height)}</text>
-      <text x={lx} y={-6} textAnchor="middle" className={s.nextP}>{v.next.name ?? "?"}</text>
+      <title>{`${nextHeight} found by ${v.next.name ?? "an unidentified pool"}: ${v.next.arrival ? `${how(v.next.arrival.firstWork)} at ${secs(v.next.arrival.t)}` : `first template after it at ${secs(v.end)}`}`}</title>
+      <text x={nextPos.x} y={-17} textAnchor={nextPos.anchor} className={s.nextH}>{nextHeight}</text>
+      <text x={nextPos.x} y={-6} textAnchor={nextPos.anchor} className={s.nextP}>{nextPool}</text>
       <rect x={nx} y={-3} width={1.5} height={H + 6} style={{ fill: "var(--sw-text)" }} />
     </g>,
   );
@@ -135,28 +138,74 @@ interface EpisodeProps {
 }
 
 function ForkEpisodeRow({ v, w, max, now, hit = false }: EpisodeProps) {
+  const [open, setOpen] = useState(false);
   const lc = otherColour(v.other.kind);
   const kindWord = OTHER_LABEL[v.other.kind];
   const red = v.other.kind === "invalid_parent" || v.other.kind === "invalid_coinbase";
+  const otherName = v.other.kind === "stale" ? v.other.name ?? "?" : kindWord;
   return (
     <div className={`${s.fk} ${hit ? s.fkHit : ""}`} data-height={v.height}>
       <Head height={v.height} firstMs={v.firstMs} now={now} />
       <div className={s.fb}>
-        <div className={s.fn}>
-          <div className={s.fnWin} title="the block that stayed in the chain"><i style={{ background: BTC }} />{v.winner.name ?? "?"}</div>
-          <div className={s.fnOther} style={red ? { color: "var(--sw-bad)" } : undefined}
+        <button
+          type="button"
+          className={`${s.fn} ${s.fnBtn}`}
+          aria-expanded={open}
+          onClick={() => setOpen(o => !o)}
+          title="Tap or click for competing block details and full hashes"
+        >
+          <span className={`${s.fnLine} ${s.fnWin}`} title="the block that stayed in the chain">
+            <i style={{ background: BTC }} />
+            <span className={s.fnText}>{v.winner.name ?? "?"}</span>
+            <span className={s.fnCaret} aria-hidden="true">{open ? "▾" : "▸"}</span>
+          </span>
+          <span className={`${s.fnLine} ${s.fnOther}`} style={red ? { color: "var(--sw-bad)" } : undefined}
             title={v.other.hash ? `the other parent: ${v.other.hash}` : "no other block: the invalid work built on the winner"}>
             <i style={{ background: lc }} />
-            {v.other.kind === "stale" ? v.other.name ?? "?" : kindWord}
-            {v.other.hash && !v.other.recorded && <span className={s.hs}>{v.other.hash}</span>}
-          </div>
-        </div>
+            <span className={s.fnText}>{otherName}</span>
+          </span>
+        </button>
         <div className={s.fs}>{w > 0 && <ForkSvg v={v} w={w} max={max} />}</div>
         <div className={s.fc} title="share of blocks building on each block just before the first feed moved on to the next height">
           <div>{Math.round(v.endShares[0])}%</div>
           <div>{Math.round(v.endShares[1])}%</div>
         </div>
       </div>
+      {v.other.hash && !v.other.recorded && !open && (
+        <div className={s.hs} title={`the other parent: ${v.other.hash}`}>{v.other.hash}</div>
+      )}
+      {open && (
+        <dl className={s.fkDetail}>
+          <div>
+            <dt>active chain ({fmt(v.height - 1)})</dt>
+            <dd>
+              {v.winner.name ?? "unidentified pool"}
+              {v.winner.arrival && ` · ${how(v.winner.arrival.firstWork)} at ${secs(v.winner.arrival.t)}`}
+              {v.winner.hash && <span className={s.fkHash}>{v.winner.hash}</span>}
+            </dd>
+          </div>
+          <div>
+            <dt>other</dt>
+            <dd>
+              {v.other.kind === "stale" ? (v.other.name ?? "unidentified pool") : kindWord}
+              {v.other.recorded && v.other.arrival && ` · ${how(v.other.arrival.firstWork)} at ${secs(v.other.arrival.t)}`}
+              {v.other.hash ? <span className={s.fkHash}>{v.other.hash}</span> : " · built on the active chain's block"}
+            </dd>
+          </div>
+          <div>
+            <dt>next ({fmt(v.height)})</dt>
+            <dd>
+              {v.next.name ?? "unidentified pool"}
+              {" · "}
+              {v.next.arrival ? `${how(v.next.arrival.firstWork)} at ${secs(v.next.arrival.t)}` : `first template after it at ${secs(v.end)}`}
+            </dd>
+          </div>
+          <div>
+            <dt>end share</dt>
+            <dd>{Math.round(v.endShares[0])}% active chain · {Math.round(v.endShares[1])}% other (just before the first feed moved on)</dd>
+          </div>
+        </dl>
+      )}
     </div>
   );
 }

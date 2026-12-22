@@ -85,6 +85,7 @@ export default function ForksPage({ initial = null }: { initial?: { range: "6e" 
   const [on, setOn] = useState<Set<ForkGroup>>(() => new Set(GROUPS.filter(g => g !== "other_chain")));
   const [pages, setPages] = useState(1);
   const [otherPages, setOtherPages] = useState(1);
+  const [expandedOther, setExpandedOther] = useState<Set<string>>(() => new Set());
   const [now] = useState(() => Date.now());
   const [target] = useState(() => linkedParent(initial?.parent ?? null));
   // the link's episode, once the summary has been read: where it is in the list (null: not in it)
@@ -121,6 +122,7 @@ export default function ForksPage({ initial = null }: { initial?: { range: "6e" 
   });
 
   const toggle = (g: ForkGroup) => setOn(s => { const n = new Set(s); if (n.has(g)) n.delete(g); else n.add(g); return n; });
+  const toggleOther = (parent: string) => setExpandedOther(s => { const n = new Set(s); if (n.has(parent)) n.delete(parent); else n.add(parent); return n; });
   const otherOn = on.has("other_chain");
   const shownOthers = otherOn ? others.slice(0, otherPages * PAGE) : [];
   const chipCounts: Partial<Record<ForkGroup, number>> = { ...counts, other_chain: others.length };
@@ -160,15 +162,28 @@ export default function ForksPage({ initial = null }: { initial?: { range: "6e" 
       {otherOn && others.length > 0 && (
         <section className={`${h.card} ${f.others}`} aria-label="Other chain">
           <h2>Other chain</h2>
-          {shownOthers.map(e => (
-            <div key={e.parent} className={`${f.oline} ${hit?.parent === e.parent ? f.olineHit : ""}`} data-parent={e.parent} title={episodeDescription(e)}>
-              <span>{fmt(e.height)}</span>
-              <span>{fmt(e.pools.length)} {e.pools.length === 1 ? "pool" : "pools"}</span>
-              <span>{fmtDuration(e.duration_ms)}</span>
-              <span className={f.age}>{agoText(at(e), now)} ago</span>
-              <span className={f.hash}>{e.parent}</span>
-            </div>
-          ))}
+          {shownOthers.map(e => {
+            const isOpen = expandedOther.has(e.parent);
+            const desc = episodeDescription(e);
+            return (
+              <div key={e.parent} className={`${f.olineWrap} ${hit?.parent === e.parent ? f.olineHit : ""}`} data-parent={e.parent}>
+                <button type="button" className={f.oline} aria-expanded={isOpen} onClick={() => toggleOther(e.parent)} title={desc}>
+                  <span>{fmt(e.height)}</span>
+                  <span>{fmt(e.pools.length)} {e.pools.length === 1 ? "pool" : "pools"}</span>
+                  <span>{fmtDuration(e.duration_ms)}</span>
+                  <span className={f.age}>{agoText(at(e), now)} ago</span>
+                  <span className={f.hash}>{e.parent}</span>
+                  <span className={f.olineCaret} aria-hidden="true">{isOpen ? "▾" : "▸"}</span>
+                </button>
+                {isOpen && (
+                  <div className={f.olineDetail}>
+                    <div>{desc} · {agoText(at(e), now)} ago</div>
+                    <div className={f.olineHash}>{e.parent}</div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
           {others.length > shownOthers.length && (
             <button type="button" className={f.more} onClick={() => setOtherPages(p => p + 1)}>
               show more ({fmt(Math.min(PAGE, others.length - shownOthers.length))} of {fmt(others.length - shownOthers.length)}) ›

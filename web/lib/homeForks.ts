@@ -189,6 +189,17 @@ export function logX(max: number, width: number): (t: number) => number {
   return t => (Math.log10(1 + Math.max(0, t) / 40) / d) * width;
 }
 
+/**
+ * Clamp an SVG label of width `labelW` around `x` inside [0, w]: "start" at the left edge, "end" at the right edge,
+ * "middle" otherwise, so labels never spill out of the chart column over adjacent text or past the card edge.
+ */
+export function clampLabel(x: number, labelW: number, w: number): { x: number; anchor: "start" | "middle" | "end" } {
+  const half = labelW / 2;
+  if (w <= labelW || x <= half) return { x: 0, anchor: "start" };
+  if (x >= w - half) return { x: w, anchor: "end" };
+  return { x, anchor: "middle" };
+}
+
 /** "29d", "3h", "12m", "40s": how long ago, for a row's header. */
 export function agoText(ms: number, now: number): string {
   const s = Math.max(0, Math.round((now - ms) / 1000));

@@ -11,6 +11,7 @@ Deterministic in CI (derandomize, no example database). FUZZ_EXAMPLES raises the
     FUZZ_EXAMPLES=20000 python -m pytest -q tests/test_fuzz_parsers.py
 """
 import hashlib
+import logging
 import os
 import pathlib
 import sys
@@ -262,6 +263,18 @@ class ScriptAddressFuzz(unittest.TestCase):
 
 # --- the coinbase a pool sends ---------------------------------------------------------------------------------------
 hexish = st.text(alphabet="0123456789abcdefABCDEF xz", max_size=120)
+SILENT_LOG = logging.getLogger("test_fuzz_parsers")
+SILENT_LOG.disabled = True
+
+
+def _build_split_coinbase(version: bytes, pre: bytes, en1: bytes, en2_len: int, post: bytes, seq: bytes,
+                          outs: list, lock: bytes):
+    script_len = len(pre) + len(en1) + en2_len + len(post)
+    cb1 = version + b"\x01" + NULL_PREVOUT + cs(script_len) + pre
+    cb2 = post + seq + cs(len(outs))
+    cb2 += b"".join(v.to_bytes(8, "little") + cs(len(s)) + s for v, s in outs) + lock
+    signed = [v - 2**64 if v >= 2**63 else v for v, _ in outs]
+    return cb1.hex(), en1.hex(), en2_len, cb2.hex(), signed
 
 
 @st.composite
@@ -271,11 +284,34 @@ def pool_coinbases(draw):
     pre, post = draw(st.binary(max_size=40)), draw(st.binary(max_size=40))
     en1, en2_len = draw(st.binary(max_size=8)), draw(st.integers(0, 16))
     outs = draw(st.lists(st.tuples(st.integers(0, 2**64 - 1), st.binary(max_size=60)), min_size=1, max_size=3))
-    script_len = len(pre) + len(en1) + en2_len + len(post)
-    cb1 = draw(st.binary(min_size=4, max_size=4)) + b"\x01" + NULL_PREVOUT + cs(script_len) + pre
-    cb2 = post + draw(st.binary(min_size=4, max_size=4)) + cs(len(outs))
-    cb2 += b"".join(v.to_bytes(8, "little") + cs(len(s)) + s for v, s in outs) + draw(st.binary(min_size=4, max_size=4))
-    return cb1.hex(), en1.hex(), en2_len, cb2.hex(), sum(v - 2**64 if v >= 2**63 else v for v, _ in outs)
+    cb1, en1_hex, en2_len, cb2, signed = _build_split_coinbase(
+        draw(st.binary(min_size=4, max_size=4)), pre, en1, en2_len, post,
+        draw(st.binary(min_size=4, max_size=4)), outs, draw(st.binary(min_size=4, max_size=4)))
+    return cb1, en1_hex, en2_len, cb2, sum(signed)
+
+
+_out_value = st.one_of(
+    st.sampled_from([0, 1, icm.MAX_MONEY_SATS - 1, icm.MAX_MONEY_SATS, icm.MAX_MONEY_SATS + 1,
+                     2**63 - 1, 2**63, 2**64 - 1]),
+    st.integers(0, 50 * 100_000_000),
+    st.integers(0, icm.MAX_MONEY_SATS),
+    st.integers(0, 2**64 - 1),
+)
+
+
+@st.composite
+def coinbase_output_lists(draw):
+    """Lists of raw unsigned 64-bit output values covering valid amounts, boundaries, signed negatives,
+    sums exceeding MAX_MONEY_SATS, and cancelling negative+positive pairs whose sum is benign."""
+    if draw(st.integers(0, 3)) == 0:
+        # Mixed negative + positive outputs whose signed sum lands inside [0, 50 BTC].
+        mag = draw(st.integers(1, 2**63 - 1))
+        extra = draw(st.integers(0, min(50 * 100_000_000, 2**63 - 1 - mag)))
+        raw_vals = [2**64 - mag, mag + extra]
+        if draw(st.booleans()):
+            raw_vals.reverse()
+        return raw_vals
+    return draw(st.lists(_out_value, min_size=1, max_size=4))
 
 
 class PoolCoinbaseFuzz(unittest.TestCase):
@@ -287,6 +323,38 @@ class PoolCoinbaseFuzz(unittest.TestCase):
         # is invalid by consensus).
         self.assertEqual(icm.coinbase_total_output_sats(cb1, en1, en2_len, cb2), (total, en2_len))
         self.assertIsNotNone(ts.coinbase_payer(cb1, en1, en2_len, cb2))
+
+    @FUZZ
+    @given(coinbase_output_lists(), st.booleans(), st.integers(0, 2_000_000))
+    @example([2**64 - 100, 100], False, 900_000)
+    @example([2**64 - 100, 100], True, 900_000)
+    @example([icm.MAX_MONEY_SATS], False, 900_000)
+    @example([icm.MAX_MONEY_SATS + 1], False, 900_000)
+    @example([icm.MAX_MONEY_SATS, 1], False, 900_000)
+    @example([0], True, 900_000)
+    def test_analyze_coinbases_enforces_output_bounds(self, raw_vals, empty, height):
+        outs = [(v, b"\x51") for v in raw_vals]
+        cb1, en1, en2_len, cb2, signed = _build_split_coinbase(
+            b"\x01\x00\x00\x00", b"\x03\xa0\xbb\x0d", b"\xab" * 4, 4, b"/test", b"\xff" * 4, outs, b"\x00" * 4)
+        template = {
+            "pool_name": "PoolA", "height": height, "prev_hash": "11" * 32,
+            "merkle_branches": [] if empty else ["33" * 32], "version": "20000000", "nbits": "17034219",
+            "ntime": "66000000", "coinbase1": cb1, "coinbase2": cb2, "extranonce1": en1,
+            "extranonce2_length": en2_len, "site": "s1", "replica": "a",
+        }
+        total = sum(signed)
+        subsidy = icm.get_block_subsidy_sats(height)
+        out_of_bounds = any(v < 0 or v > icm.MAX_MONEY_SATS for v in signed) or total > icm.MAX_MONEY_SATS
+        should_flag = out_of_bounds or (empty and total > subsidy)
+        flag, report = icm.analyze_coinbases([template], height, SILENT_LOG)
+        self.assertIsNone(report)
+        if should_flag:
+            self.assertIsNotNone(flag)
+            self.assertEqual(flag["key"], "invalid_coinbase_no_merkle")
+            self.assertEqual(flag["details"]["offenders"],
+                             [{"pool_name": "PoolA", "total_sats": total, "subsidy_sats": subsidy}])
+        else:
+            self.assertIsNone(flag)
 
     @FUZZ
     @given(pool_coinbases(), st.binary(min_size=1, max_size=9))

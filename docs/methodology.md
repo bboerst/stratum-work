@@ -790,7 +790,9 @@ Opening a row shows the chart at full size; a row's evidence (the checks its kin
 labelled by the parent it built on) is behind a toggle there.
 
 **Invalid coinbase**: the backend's analysis flags a block whose height had templates paying more than the subsidy
-with no transactions to pay fees from (`invalid_coinbase_no_merkle` in `blocks.analysis`, one entry per template).
+with no transactions to pay fees from, or any template (empty or non-empty) whose coinbase has an output below 0
+(signed 64-bit) or above 21 million BTC (`MAX_MONEY`), or whose outputs total more than 21 million BTC
+(`invalid_coinbase_no_merkle` in `blocks.analysis`, one entry per template).
 Each episode at that height that was at our tip (within one block of it, and not another chain's) carries it as a
 badge: the pools and what they paid against the subsidy. A finding at a height where nothing forked is a row of its
 own (kind `invalid_coinbase`), so no finding is lost. A pool excluded from the live site is in the badge too: a finding

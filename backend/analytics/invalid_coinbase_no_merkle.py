@@ -11,13 +11,17 @@
    diagnosed later rather than disappearing into a log.
 
 2. invalid_coinbase_no_merkle: an empty template (no merkle branches, so the coinbase is the only transaction) can't
-   pay more than the block subsidy. Checked with the total from (1); an unparsed coinbase isn't checked.
+   pay more than the block subsidy; and any template (empty or non-empty) whose coinbase has an output < 0 (signed
+   64-bit) or > MAX_MONEY_SATS (21M BTC), or whose outputs total > MAX_MONEY_SATS, is consensus-invalid. Checked per
+   output from (1); an unparsed coinbase isn't checked.
 """
 from io import BytesIO
 from typing import Any, Dict, List, Optional, Tuple
 
 # Extranonce2 lengths tried when the stored one doesn't reassemble. Stratum pools use 2-8 bytes; 0-16 covers any.
 EXTRANONCE2_LENGTHS = range(0, 17)
+# Bitcoin consensus output and total value bound (21M BTC in satoshis).
+MAX_MONEY_SATS = 21_000_000 * 100_000_000
 
 
 def reconstruct_coinbase_raw(coinbase1: str, extranonce1: str, extranonce2_length: int, coinbase2: str) -> str:
@@ -49,30 +53,51 @@ def parse_coinbase_tx(coinbase_raw_hex: str):
         return None
 
 
+def parse_tx_output_values_sats(coinbase_raw_hex: str) -> Optional[Tuple[int, ...]]:
+    """Per-output values in sats (signed 64-bit, as Bitcoin reads them) of a reassembled coinbase, or None if it isn't
+    a well-formed coinbase (parse_coinbase_tx)."""
+    tx = parse_coinbase_tx(coinbase_raw_hex)
+    return None if tx is None else tuple(int(vout.nValue) for vout in tx.vout)
+
+
 def parse_tx_total_output_value_sats(coinbase_raw_hex: str) -> Optional[int]:
     """Sum of the outputs of a reassembled coinbase, or None if it isn't a well-formed coinbase (parse_coinbase_tx)."""
-    tx = parse_coinbase_tx(coinbase_raw_hex)
-    return None if tx is None else sum(int(vout.nValue) for vout in tx.vout)
+    values = parse_tx_output_values_sats(coinbase_raw_hex)
+    return None if values is None else sum(values)
+
+
+def _reassemble_with(parse_fn, coinbase1: str, extranonce1: str, extranonce2_length: int, coinbase2: str):
+    stored = int(extranonce2_length or 0)
+    result = parse_fn(reconstruct_coinbase_raw(coinbase1, extranonce1, stored, coinbase2))
+    if result is not None:
+        return result, stored
+    found = {}
+    for n in EXTRANONCE2_LENGTHS:
+        if n == stored:
+            continue
+        r = parse_fn(reconstruct_coinbase_raw(coinbase1, extranonce1, n, coinbase2))
+        if r is not None:
+            found[n] = r
+    if len(found) == 1:
+        n, r = next(iter(found.items()))
+        return r, n
+    return None, None
 
 
 def reassemble_coinbase(coinbase1: str, extranonce1: str, extranonce2_length: int, coinbase2: str):
     """(coinbase CTransaction, extranonce2 length that reassembles) for a template's coinbase, by the same rule as
     coinbase_total_output_sats: the stored length, else the one other length in EXTRANONCE2_LENGTHS that parses.
     (None, None) when none does, or when more than one does (ambiguous)."""
-    stored = int(extranonce2_length or 0)
-    tx = parse_coinbase_tx(reconstruct_coinbase_raw(coinbase1, extranonce1, stored, coinbase2))
-    if tx is not None:
-        return tx, stored
-    found = {}
-    for n in EXTRANONCE2_LENGTHS:
-        if n == stored:
-            continue
-        t = parse_coinbase_tx(reconstruct_coinbase_raw(coinbase1, extranonce1, n, coinbase2))
-        if t is not None:
-            found[n] = t
-    if len(found) == 1:
-        return next(iter(found.items()))[::-1]
-    return None, None
+    return _reassemble_with(parse_coinbase_tx, coinbase1, extranonce1, extranonce2_length, coinbase2)
+
+
+def coinbase_output_values_sats(coinbase1: str, extranonce1: str, extranonce2_length: int,
+                                coinbase2: str) -> Tuple[Optional[Tuple[int, ...]], Optional[int]]:
+    """(per-output values in sats, extranonce2 length that reassembles) for a template's coinbase.
+
+    The stored length first; if that doesn't parse strictly, every other length in EXTRANONCE2_LENGTHS, accepted only
+    when exactly one of them parses. (None, None) when none does, or when more than one does (ambiguous)."""
+    return _reassemble_with(parse_tx_output_values_sats, coinbase1, extranonce1, extranonce2_length, coinbase2)
 
 
 def coinbase_total_output_sats(coinbase1: str, extranonce1: str, extranonce2_length: int,
@@ -81,21 +106,7 @@ def coinbase_total_output_sats(coinbase1: str, extranonce1: str, extranonce2_len
 
     The stored length first; if that doesn't parse strictly, every other length in EXTRANONCE2_LENGTHS, accepted only
     when exactly one of them parses. (None, None) when none does, or when more than one does (ambiguous)."""
-    stored = int(extranonce2_length or 0)
-    total = parse_tx_total_output_value_sats(reconstruct_coinbase_raw(coinbase1, extranonce1, stored, coinbase2))
-    if total is not None:
-        return total, stored
-    found = {}
-    for n in EXTRANONCE2_LENGTHS:
-        if n == stored:
-            continue
-        t = parse_tx_total_output_value_sats(reconstruct_coinbase_raw(coinbase1, extranonce1, n, coinbase2))
-        if t is not None:
-            found[n] = t
-    if len(found) == 1:
-        n, t = next(iter(found.items()))
-        return t, n
-    return None, None
+    return _reassemble_with(parse_tx_total_output_value_sats, coinbase1, extranonce1, extranonce2_length, coinbase2)
 
 
 def get_block_subsidy_sats(height: int) -> int:
@@ -132,7 +143,7 @@ def analyze_coinbases(templates: List[Dict[str, Any]], height: int,
     by_key: Dict[Any, Dict[Any, List[Dict[str, Any]]]] = {}
     repaired: Dict[Tuple[str, int, int], int] = {}
     unparsed: Dict[Tuple[str, int], List[Any]] = {}   # (pool, stored length) -> [count, sample job_id]
-    cache: Dict[Tuple[str, str, int, str], Tuple[Optional[int], Optional[int]]] = {}
+    cache: Dict[Tuple[str, str, int, str], Tuple[Optional[Tuple[int, ...]], Optional[int]]] = {}
     for t in templates:
         pool = t.get("pool_name", "unknown")
         coinbase1 = str(t.get("coinbase1", ""))
@@ -141,16 +152,19 @@ def analyze_coinbases(templates: List[Dict[str, Any]], height: int,
         stored = int(t.get("extranonce2_length", 0) or 0)
         ck = (coinbase1, extranonce1, stored, coinbase2)
         if ck not in cache:
-            cache[ck] = coinbase_total_output_sats(coinbase1, extranonce1, stored, coinbase2)
-        total, used = cache[ck]
-        if total is None:
+            cache[ck] = coinbase_output_values_sats(coinbase1, extranonce1, stored, coinbase2)
+        values, used = cache[ck]
+        if values is None:
             entry = unparsed.setdefault((pool, stored), [0, t.get("job_id")])
             entry[0] += 1
             continue
         if used != stored:
             repaired[(pool, stored, used)] = repaired.get((pool, stored, used), 0) + 1
+        total = sum(values)
         merkle_branches = t.get("merkle_branches") or []
-        if isinstance(merkle_branches, list) and len(merkle_branches) == 0 and total > subsidy:
+        is_empty = isinstance(merkle_branches, list) and len(merkle_branches) == 0
+        out_of_bounds = any(v < 0 or v > MAX_MONEY_SATS for v in values) or total > MAX_MONEY_SATS
+        if out_of_bounds or (is_empty and total > subsidy):
             collector = (t.get("site"), t.get("replica"))
             by_key.setdefault(_template_key(t), {}).setdefault(collector, []).append(
                 {"pool_name": pool, "total_sats": total, "subsidy_sats": subsidy})

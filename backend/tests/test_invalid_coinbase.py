@@ -14,7 +14,7 @@ SUBSIDY = icm.get_block_subsidy_sats(H)  # 3.125 BTC at this height
 
 def output(sats: int, script_hex: str) -> str:
     script = bytes.fromhex(script_hex)
-    return sats.to_bytes(8, "little").hex() + bytes([len(script)]).hex() + script.hex()
+    return sats.to_bytes(8, "little", signed=sats < 0).hex() + bytes([len(script)]).hex() + script.hex()
 
 
 P2SH = "a914" + "11" * 20 + "87"
@@ -117,6 +117,71 @@ class AnalyzerTests(unittest.TestCase):
     def test_flag_only_wrapper(self):
         bad = split_coinbase([output(SUBSIDY + 1, P2SH)])
         self.assertIsNotNone(icm.analyze_invalid_coinbase_without_merkle([tpl(bad)], H, LOG))
+
+    def test_zero_and_max_money_exact_boundaries_are_accepted(self):
+        zero = split_coinbase([output(0, P2SH)])
+        self.assertEqual(icm.analyze_coinbases([tpl(zero), tpl(zero, branches=["33" * 32])], H, LOG), (None, None))
+        at_max = split_coinbase([output(icm.MAX_MONEY_SATS, P2SH), output(0, OP_RETURN)])
+        # Non-empty at exact MAX_MONEY_SATS is within consensus bounds.
+        self.assertEqual(icm.analyze_coinbases([tpl(at_max, branches=["33" * 32])], H, LOG), (None, None))
+        # Empty at MAX_MONEY_SATS still exceeds the block subsidy.
+        flag, report = icm.analyze_coinbases([tpl(at_max)], H, LOG)
+        self.assertIsNone(report)
+        self.assertEqual(flag["details"]["offenders"][0]["total_sats"], icm.MAX_MONEY_SATS)
+
+    def test_output_over_max_money_is_flagged_empty_and_non_empty(self):
+        over = split_coinbase([output(icm.MAX_MONEY_SATS + 1, P2SH)])
+        for branches in ((), ("33" * 32,)):
+            flag, report = icm.analyze_coinbases([tpl(over, branches=branches)], H, LOG)
+            self.assertIsNone(report)
+            self.assertIsNotNone(flag)
+            self.assertEqual(flag["details"]["offenders"][0]["total_sats"], icm.MAX_MONEY_SATS + 1)
+
+    def test_total_over_max_money_with_valid_individual_outputs_is_flagged(self):
+        parts = split_coinbase([output(icm.MAX_MONEY_SATS, P2SH), output(1, P2SH)])
+        for branches in ((), ("33" * 32,)):
+            flag, report = icm.analyze_coinbases([tpl(parts, branches=branches)], H, LOG)
+            self.assertIsNone(report)
+            self.assertIsNotNone(flag)
+            self.assertEqual(flag["details"]["offenders"][0]["total_sats"], icm.MAX_MONEY_SATS + 1)
+
+    def test_negative_and_signed_overflow_outputs_are_flagged(self):
+        cases = [
+            (-1, -1),               # 0xffffffffffffffff -> -1 (signed)
+            (2**64 - 1, -1),        # unsigned encoding of -1
+            (2**63, -(2**63)),      # 0x8000000000000000 -> int64 min
+            (2**63 - 1, 2**63 - 1), # int64 max (> MAX_MONEY_SATS)
+        ]
+        for raw_val, expected_total in cases:
+            parts = split_coinbase([output(raw_val, P2SH)])
+            for branches in ((), ("33" * 32,)):
+                flag, report = icm.analyze_coinbases([tpl(parts, branches=branches)], H, LOG)
+                self.assertIsNone(report)
+                self.assertIsNotNone(flag)
+                self.assertEqual(flag["details"]["offenders"][0]["total_sats"], expected_total)
+
+    def test_mixed_negative_and_positive_outputs_with_benign_total_are_flagged(self):
+        # Negative + positive outputs can sum to 0 or <= subsidy yet remain consensus-invalid.
+        cases = [
+            ([output(-100, P2SH), output(100, P2SH)], 0),
+            ([output(-1, P2SH), output(SUBSIDY, P2SH)], SUBSIDY - 1),
+            ([output(-(icm.MAX_MONEY_SATS + 1), P2SH), output(icm.MAX_MONEY_SATS + 1, P2SH)], 0),
+        ]
+        for outs, expected_total in cases:
+            parts = split_coinbase(outs)
+            for branches in ((), ("33" * 32,)):
+                flag, report = icm.analyze_coinbases([tpl(parts, branches=branches)], H, LOG)
+                self.assertIsNone(report)
+                self.assertIsNotNone(flag)
+                self.assertEqual(flag["details"]["offenders"][0]["total_sats"], expected_total)
+
+    def test_repaired_non_empty_coinbase_with_negative_output_is_flagged_and_reported(self):
+        bad = split_coinbase([output(-1, P2SH), output(1, P2SH)], declared_extra=4)
+        flag, report = icm.analyze_coinbases([tpl(bad, branches=["33" * 32])], H, LOG)
+        self.assertIsNotNone(flag)
+        self.assertEqual(flag["details"]["offenders"][0]["total_sats"], 0)
+        self.assertEqual(report, {"repaired": [{"pool_name": "PoolA", "stored_extranonce2_length": 4,
+                                                "extranonce2_length": 8, "templates": 1}], "unparsed": []})
 
 
 if __name__ == "__main__":

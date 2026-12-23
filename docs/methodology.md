@@ -983,14 +983,16 @@ the block's own transaction set (`/api/block-providers`, `web/lib/blockProviders
   stored yet is shown as still being matched, and asked about again. When the block's coinbase identifies a pool (by
   payout address or tag), the tile also shows that pool name in parentheses so it stays distinct from a matched template
   provider.
-- **Coverage** (**observed**, pre-registered check over 1,520 blocks in epoch 486, heights 979,776 to 981,295): 68.0%
-  of blocks matched one template provider, 11.8% several (14.8% of provider-matched blocks), 17.1% matched none while a
-  feed paying their pool was collected, 3.0% came from pools we don't collect, and 2 were empty. In that check,
-  "several" was predominantly split operators and commercial middle-band set sharing (about 75%) rather than
-  independent coincidence; mapping through each matched template's own `(feed, pool paid)` node instead of the feed's
-  largest node changed 4.5% of matched blocks in that epoch (removing spurious extra providers on multi-node and
-  mid-epoch switching feeds) and eliminated multi-node mis-credits seen in earlier epochs. The strip's hover gives the
-  same split for the blocks it shows.
+- **Coverage** (**observed**, Epoch 486 check over 1,520 blocks, heights 979,776 to 981,295): under this `(feed, pool
+  paid)` node rule, 69.7% of blocks (1,060) matched one template provider, 10.1% (153, or 12.6% of 1,213
+  provider-matched blocks) matched several, 17.1% (260) matched none while a feed paying their pool was collected,
+  3.0% (45) came from pools we don't collect, and 2 (0.1%) were empty; 87.6% of "several" blocks (134 of 153) were
+  split operators or commercial middle-band set sharing rather than independent coincidence. Under the earlier
+  feed-largest-node rule evaluated in the same pre-registered check, 68.0% matched one provider and 11.8% several
+  (14.8% of provider-matched; about 75% split or shared): mapping through each matched template's own `(feed, pool
+  paid)` node changed 4.5% of matched blocks (55 of 1,213, moving 26 spurious "several" blocks to one provider and
+  removing extra providers on 29 others) and eliminated multi-node mis-credits seen in earlier epochs. The strip's
+  hover gives the same split for the blocks it shows.
 - **It can disagree with the Template providers page.** That page counts a block for the provider of its pool's
   largest node ("Which blocks count for a provider", above), not by the block's own set, so a block's provider in the
   strip and the provider it counts for on that page can differ.

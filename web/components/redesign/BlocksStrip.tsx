@@ -156,12 +156,12 @@ function ProviderText({ credit, pool }: { credit: BlockCredit | undefined; pool:
     case "several":
       return (
         <p>
-          Template provider: not settled ({inferred}). Exactly this block&apos;s transactions were on the feeds of{" "}
+          Template provider: not settled ({inferred}). Templates with exactly this block&apos;s transactions belonged to{" "}
           {credit.providers.length} providers: {credit.providers.map(p => `${p.name} (${list(p.feeds)})`).join("; ")}.
         </p>
       );
     case "matched":
-      return <p>Template provider: unknown. {list(credit.feeds)} received exactly this block&apos;s transactions, but no provider is counted for {credit.feeds.length === 1 ? "that feed" : "those feeds"} in this difficulty epoch.</p>;
+      return <p>Template provider: unknown. {list(credit.feeds)} received exactly this block&apos;s transactions, but no template provider is counted for any matched (feed, pool paid) node in this difficulty epoch.</p>;
     case "not_matched":
       return <p>Template provider: not matched. No feed we collect received a template with this block&apos;s transactions.</p>;
     case "not_collected":

@@ -2,6 +2,9 @@ FROM python:3.13.18-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7af
 
 WORKDIR /app
 
+# Bound glibc per-thread malloc arenas across worker threads so freed resolver batches return to the OS.
+ENV MALLOC_ARENA_MAX=2
+
 # Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
@@ -16,4 +19,4 @@ COPY *.py ./
 COPY analytics ./analytics
 COPY integrations ./integrations
 
-CMD ["python", "main.py"] 
+CMD ["python", "main.py"]

@@ -44,12 +44,15 @@ needs the stratum_backend role, --out only SELECT on the tables read.
 from __future__ import annotations
 
 import argparse
+import ctypes
+import gc
 import hashlib
+import importlib.util
 import itertools
 import json
 import logging
+import os
 import pathlib
-import importlib.util
 import resource
 import sys
 import time
@@ -62,6 +65,63 @@ BATCH = 6                             # consecutive heights per mempool read
 INTERVAL_S = 3600                     # seconds between the backend's runs
 
 logger = logging.getLogger("backend.resolver")
+
+_LIBC_UNSET = object()
+_libc_trim: Any = _LIBC_UNSET
+
+
+def current_rss_mb(statm_path: str = "/proc/self/statm") -> Optional[float]:
+    """Current resident set size in MiB from Linux /proc/self/statm, or None when unavailable."""
+    try:
+        with open(statm_path, "r", encoding="ascii") as f:
+            parts = f.read().split()
+        if len(parts) < 2:
+            return None
+        pages = int(parts[1])
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        if pages < 0 or page_size <= 0:
+            return None
+        return round(pages * page_size / (1024 * 1024), 1)
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _load_malloc_trim() -> Optional[Callable[[int], int]]:
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        fn = libc.malloc_trim
+    except (OSError, AttributeError):
+        return None
+    fn.argtypes = [ctypes.c_size_t]
+    fn.restype = ctypes.c_int
+    return fn
+
+
+def malloc_trim(libc: Any = None) -> bool:
+    """Return freed heap pages to the OS via glibc malloc_trim(0); safe no-op when unavailable."""
+    if libc is not None:
+        fn = getattr(libc, "malloc_trim", None)
+        if fn is None:
+            return False
+        try:
+            return bool(fn(0))
+        except (OSError, TypeError, ValueError):
+            return False
+    global _libc_trim
+    if _libc_trim is _LIBC_UNSET:
+        _libc_trim = _load_malloc_trim()
+    if _libc_trim is None:
+        return False
+    try:
+        return bool(_libc_trim(0))
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def _release_memory() -> bool:
+    """Collect cyclic references and return freed glibc heap pages after a resolver batch."""
+    gc.collect()
+    return malloc_trim()
 
 # A mempool row as the candidate list needs it: (txid, first_seen, removed_at, ancestor_count, ...). Rows are given
 # in candidate order (highest score first, ties by txid).
@@ -227,6 +287,9 @@ def resolve_batch(store: Any, h_from: int, h_to: int, exclude_ancestors: bool = 
                         reach[(r[0], r[1])] = r
                 break
             except Exhausted:
+                rows = []
+                by_parent = {}
+                reach = {}
                 limit = min(limit * 4, store.RESOLVER_ROWS_MAX)
         t0 = time.monotonic()
         links = store.resolver_parents(sorted(k for k, r in reach.items() if (r[3] or 0) > 1), t_lo, block_parents)
@@ -246,6 +309,7 @@ def resolve_batch(store: Any, h_from: int, h_to: int, exclude_ancestors: bool = 
              "rows_capped": bool(sets) and capped, "parent_links": len(links) if sets else 0,
              **{k: round(v, 3) for k, v in db.items()}, "db_s": round(sum(db.values()), 3),
              "cpu_s": round(time.process_time() - cpu_start, 3), "wall_s": round(time.monotonic() - t_start, 3),
+             "rss_mb": current_rss_mb(),
              "max_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)}
     return {"heights": heights, "stats": stats}
 
@@ -269,16 +333,23 @@ def resolve(store: Any, heights: Iterable[int], batch: int = BATCH,
     write = write or store.replace_template_decodes
     stats = []
     for a, b in batches(heights, batch):
-        r = resolve_batch(store, a, b)
-        for h in range(a, b + 1):
-            templates, rows = r["heights"][h]
-            write(h, templates, rows)
-        st = r["stats"]
-        full = sum(1 for h in r["heights"].values() for x in h[1] if x[7] == 15)
+        r = rows = None
+        try:
+            r = resolve_batch(store, a, b)
+            for h in range(a, b + 1):
+                templates, rows = r["heights"][h]
+                write(h, templates, rows)
+            st = r["stats"]
+            full = sum(1 for h in r["heights"].values() for x in h[1] if x[7] == 15)
+        finally:
+            r = rows = None
+            _release_memory()
+        st["rss_mb"] = current_rss_mb()
+        rss_note = f", rss {st['rss_mb']:.0f} MB" if st["rss_mb"] is not None else ""
         log.info("Resolver heights %d-%d: %d sets (%d full), %d templates, %d mempool rows in %d read(s); db %.2f s "
-                 "(sets %.2f, mempool %.2f, parents %.2f), cpu %.2f s, wall %.2f s, max rss %.0f MB", a, b, st["sets"],
+                 "(sets %.2f, mempool %.2f, parents %.2f), cpu %.2f s, wall %.2f s%s, max rss %.0f MB", a, b, st["sets"],
                  full, st["templates"], st["mempool_rows"], st["mempool_reads"], st["db_s"], st["sets_s"],
-                 st["rows_s"], st["parents_s"], st["cpu_s"], st["wall_s"], st["max_rss_mb"])
+                 st["rows_s"], st["parents_s"], st["cpu_s"], st["wall_s"], rss_note, st["max_rss_mb"])
         if st["rows_capped"]:
             log.warning("Resolver heights %d-%d: mempool read capped at %d rows; some sets got fewer candidates",
                         a, b, st["mempool_rows"])
@@ -365,6 +436,7 @@ def main(argv: Optional[List[str]] = None, store: Any = None) -> int:
     print(json.dumps({"from_height": h_from, "to_height": h_to, "batches": len(stats),
                       "sets": sum(s["sets"] for s in stats), "db_s": round(sum(s["db_s"] for s in stats), 1),
                       "cpu_s": round(sum(s["cpu_s"] for s in stats), 1),
+                      "rss_mb": stats[-1]["rss_mb"] if stats else current_rss_mb(),
                       "max_rss_mb": max((s["max_rss_mb"] for s in stats), default=0)}, indent=2))
     return 0
 

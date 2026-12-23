@@ -775,3 +775,340 @@ func TestDocumentsCarryTheCollectorSiteAndReplica(t *testing.T) {
 		t.Errorf("site %q replica %q", d.Site, d.Replica)
 	}
 }
+
+// #521: mining.ping notifications faster than ReadTimeout / NotifyTimeout must not keep a wedged session alive.
+func TestNotifyTimeoutReconnectsDespiteMiningPingNotifications(t *testing.T) {
+	pool := newFakePool(t)
+	c, docs, m, cancel := testCollector(t, poolURL(pool), func(s *StratumConfig) {
+		s.ReadTimeout = 5 * time.Second
+		s.NotifyTimeout = 250 * time.Millisecond
+		s.RetryDelay = 50 * time.Millisecond
+	})
+	defer cancel()
+	events := make(chan IngestEvent, 8)
+	c.Event = func(e IngestEvent) { events <- e }
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go c.Run(ctx)
+
+	f := pool.accept(t)
+	f.handshake(t)
+
+	// Verify the collector never replies to ping notifications (null / omitted id) and disconnects after NotifyTimeout.
+	clientData := make(chan string, 4)
+	go func() {
+		for {
+			l, err := f.r.ReadString('\n')
+			if err != nil {
+				close(clientData)
+				return
+			}
+			clientData <- l
+		}
+	}()
+	stopPings := make(chan struct{})
+	pingsDone := make(chan struct{})
+	go func() {
+		defer close(pingsDone)
+		tick := time.NewTicker(40 * time.Millisecond)
+		defer tick.Stop()
+		for i := 0; ; i++ {
+			select {
+			case <-stopPings:
+				return
+			case <-tick.C:
+				line := `{"id": null, "method": "mining.ping", "params": []}` + "\n"
+				if i%2 == 1 {
+					line = `{"method": "mining.ping", "params": []}` + "\n"
+				}
+				if _, err := io.WriteString(f, line); err != nil {
+					return
+				}
+			}
+		}
+	}()
+
+	e := nextEvent(t, events)
+	close(stopPings)
+	<-pingsDone
+	if e.Kind != "session" || e.Templates != 0 {
+		t.Fatalf("unexpected session event: %+v", e)
+	}
+	if e.Detail["subscribed_at"] == nil {
+		t.Errorf("expected subscribed_at to be set: %+v", e)
+	}
+	if end, _ := e.Detail["end"].(string); !strings.HasPrefix(end, "no mining.notify for ") {
+		t.Errorf("session end = %q, want prefix %q", end, "no mining.notify for ")
+	}
+	for l := range clientData {
+		t.Errorf("unexpected client reply to mining.ping notification: %q", l)
+	}
+
+	// Reconnects cleanly and resumes collecting templates.
+	f2 := pool.accept(t)
+	f2.handshake(t)
+	f2.send(t, notifyLine("recovered"))
+	if d := nextDoc(t, docs); d.Params[pJobID].s != "recovered" {
+		t.Errorf("got job %q, want recovered", d.Params[pJobID].s)
+	}
+	if m.Reconnects.Load() < 1 {
+		t.Errorf("reconnects = %d, want >= 1", m.Reconnects.Load())
+	}
+}
+
+// #521: responses to periodic latency probes and keep-alive subscribes must not suppress notify-timeout reconnects.
+func TestNotifyTimeoutReconnectsDespiteProbeAndKeepAliveReplies(t *testing.T) {
+	pool := newFakePool(t)
+	c, docs, m, cancel := testCollector(t, poolURL(pool), func(s *StratumConfig) {
+		s.ReadTimeout = 5 * time.Second
+		s.NotifyTimeout = 300 * time.Millisecond
+		s.ProbeInterval = 60 * time.Millisecond
+		s.KeepAlive = true
+		s.KeepAliveEvery = 90 * time.Millisecond
+		s.RetryDelay = 50 * time.Millisecond
+	})
+	defer cancel()
+	events := make(chan IngestEvent, 8)
+	c.Event = func(e IngestEvent) { events <- e }
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go c.Run(ctx)
+
+	f := pool.accept(t)
+	f.handshake(t)
+	f.send(t, notifyLine("initial"))
+	if d := nextDoc(t, docs); d.Params[pJobID].s != "initial" {
+		t.Fatalf("got %q", d.Params[pJobID].s)
+	}
+
+	// Answer every subscribe probe / keep-alive until the collector drops the connection on NotifyTimeout.
+	answered := make(chan int, 1)
+	go func() {
+		n := 0
+		for {
+			_ = f.SetReadDeadline(time.Now().Add(2 * time.Second))
+			l, err := f.r.ReadString('\n')
+			if err != nil {
+				answered <- n
+				return
+			}
+			v, err := pyLoads([]byte(l))
+			if err != nil {
+				continue
+			}
+			if _, err := io.WriteString(f, subResult(reqID(v))); err != nil {
+				answered <- n
+				return
+			}
+			n++
+		}
+	}()
+
+	e := nextEvent(t, events)
+	if n := <-answered; n < 2 {
+		t.Errorf("expected at least 2 probe/keep-alive replies before timeout, got %d", n)
+	}
+	if e.Kind != "session" || e.Templates != 1 {
+		t.Fatalf("unexpected session event: %+v", e)
+	}
+	if end, _ := e.Detail["end"].(string); !strings.HasPrefix(end, "no mining.notify for ") {
+		t.Errorf("session end = %q, want prefix %q", end, "no mining.notify for ")
+	}
+	f2 := pool.accept(t)
+	f2.handshake(t)
+	if m.Reconnects.Load() < 1 {
+		t.Errorf("reconnects = %d, want >= 1", m.Reconnects.Load())
+	}
+}
+
+// A normal mining.notify stream refreshes lastNotify and must not trigger spurious reconnects past NotifyTimeout.
+func TestNormalNotifyStreamDoesNotTriggerNotifyTimeout(t *testing.T) {
+	pool := newFakePool(t)
+	c, docs, m, cancel := testCollector(t, poolURL(pool), func(s *StratumConfig) {
+		s.ReadTimeout = 5 * time.Second
+		s.NotifyTimeout = 200 * time.Millisecond
+		s.RetryDelay = 50 * time.Millisecond
+	})
+	defer cancel()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go c.Run(ctx)
+
+	f := pool.accept(t)
+	f.handshake(t)
+	for i := 0; i < 10; i++ { // 10 * 55 ms = 550 ms > 2.5 * NotifyTimeout
+		f.send(t, notifyLine(fmt.Sprintf("j%d", i)))
+		d := nextDoc(t, docs)
+		if d.Params[pJobID].s != fmt.Sprintf("j%d", i) {
+			t.Fatalf("got %q, want j%d", d.Params[pJobID].s, i)
+		}
+		time.Sleep(55 * time.Millisecond)
+	}
+	if pool.count() != 1 || m.Reconnects.Load() != 0 {
+		t.Errorf("spurious reconnect: conns=%d reconnects=%d", pool.count(), m.Reconnects.Load())
+	}
+}
+
+// NotifyTimeout == 0 disables notify-inactivity reconnects: non-notify traffic keeps the session alive.
+func TestNotifyTimeoutZeroDisablesReconnect(t *testing.T) {
+	pool := newFakePool(t)
+	c, docs, m, cancel := testCollector(t, poolURL(pool), func(s *StratumConfig) {
+		s.ReadTimeout = 250 * time.Millisecond
+		s.NotifyTimeout = 0
+		s.RetryDelay = 50 * time.Millisecond
+	})
+	defer cancel()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go c.Run(ctx)
+
+	f := pool.accept(t)
+	f.handshake(t)
+	for i := 0; i < 7; i++ { // 7 * 75 ms = 525 ms > 2 * ReadTimeout
+		f.send(t, `{"id": null, "method": "mining.ping", "params": []}`+"\n")
+		time.Sleep(75 * time.Millisecond)
+	}
+	f.send(t, notifyLine("still-alive"))
+	if d := nextDoc(t, docs); d.Params[pJobID].s != "still-alive" {
+		t.Errorf("got %q, want still-alive", d.Params[pJobID].s)
+	}
+	if pool.count() != 1 || m.Reconnects.Load() != 0 {
+		t.Errorf("unexpected reconnect with NotifyTimeout=0: conns=%d reconnects=%d", pool.count(), m.Reconnects.Load())
+	}
+}
+
+// #521: mining.ping with a non-null id receives a "pong" reply, yet still triggers NotifyTimeout without mining.notify.
+func TestMiningPingWithIDRepliesPongAndStillTimesOut(t *testing.T) {
+	pool := newFakePool(t)
+	c, _, m, cancel := testCollector(t, poolURL(pool), func(s *StratumConfig) {
+		s.ReadTimeout = 5 * time.Second
+		s.NotifyTimeout = 300 * time.Millisecond
+		s.RetryDelay = 50 * time.Millisecond
+	})
+	defer cancel()
+	events := make(chan IngestEvent, 8)
+	c.Event = func(e IngestEvent) { events <- e }
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go c.Run(ctx)
+
+	f := pool.accept(t)
+	f.handshake(t)
+
+	for _, tc := range []struct {
+		ping string
+		want string
+	}{
+		{`{"id": 42, "method": "mining.ping", "params": []}` + "\n", `{"id": 42, "result": "pong", "error": null}` + "\n"},
+		{`{"id": "p-1", "method": "mining.ping", "params": []}` + "\n", `{"id": "p-1", "result": "pong", "error": null}` + "\n"},
+	} {
+		f.send(t, tc.ping)
+		_, raw := f.readReq(t)
+		if raw != tc.want {
+			t.Errorf("pong reply = %q, want %q", raw, tc.want)
+		}
+	}
+
+	// Keep sending pings until NotifyTimeout fires.
+	stopPings := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(40 * time.Millisecond)
+		defer tick.Stop()
+		for id := 100; ; id++ {
+			select {
+			case <-stopPings:
+				return
+			case <-tick.C:
+				if _, err := io.WriteString(f, fmt.Sprintf(`{"id": %d, "method": "mining.ping", "params": []}`+"\n", id)); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	// Drain pong replies so the collector's write buffer never blocks.
+	go func() {
+		for {
+			if _, err := f.r.ReadString('\n'); err != nil {
+				return
+			}
+		}
+	}()
+
+	e := nextEvent(t, events)
+	close(stopPings)
+	if e.Kind != "session" {
+		t.Fatalf("unexpected event: %+v", e)
+	}
+	if end, _ := e.Detail["end"].(string); !strings.HasPrefix(end, "no mining.notify for ") {
+		t.Errorf("session end = %q, want prefix %q", end, "no mining.notify for ")
+	}
+	pool.accept(t).handshake(t)
+	if m.Reconnects.Load() < 1 {
+		t.Errorf("reconnects = %d, want >= 1", m.Reconnects.Load())
+	}
+}
+
+// Relay mode stays transparent: mining.ping is forwarded to the miner without the collector injecting a "pong" reply,
+// and NotifyTimeout does not tear down an active miner's relayed session.
+func TestRelayForwardsMiningPingWithoutReplyingOrTimingOut(t *testing.T) {
+	pool := newFakePool(t)
+	c, docs, _, cancel := testCollector(t, poolURL(pool), func(s *StratumConfig) {
+		s.ReadTimeout = 5 * time.Second
+		s.NotifyTimeout = 150 * time.Millisecond
+	})
+	defer cancel()
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	addr := ln.Addr().String()
+	ln.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = c.RunRelay(ctx, addr) }()
+
+	var miner net.Conn
+	var err error
+	for i := 0; i < 50; i++ {
+		if miner, err = net.Dial("tcp", addr); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer miner.Close()
+	mr := bufio.NewReader(miner)
+	f := pool.accept(t)
+
+	// Watch the pool socket to ensure the collector never injects a "pong" reply on the miner's behalf.
+	poolGot := make(chan string, 4)
+	go func() {
+		for {
+			l, err := f.r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			poolGot <- l
+		}
+	}()
+
+	ping := `{"id": 99, "method": "mining.ping", "params": []}` + "\n"
+	for i := 0; i < 6; i++ { // 6 * 45 ms = 270 ms > NotifyTimeout
+		f.send(t, ping)
+		_ = miner.SetReadDeadline(time.Now().Add(2 * time.Second))
+		l, err := mr.ReadString('\n')
+		if err != nil || l != ping {
+			t.Fatalf("miner read %q (%v), want %q", l, err, ping)
+		}
+		time.Sleep(45 * time.Millisecond)
+	}
+	select {
+	case unexpected := <-poolGot:
+		t.Fatalf("collector injected reply on relay connection: %q", unexpected)
+	default:
+	}
+
+	f.send(t, notifyLine("after-pings"))
+	if d := nextDoc(t, docs); d.Params[pJobID].s != "after-pings" {
+		t.Errorf("got %q, want after-pings", d.Params[pJobID].s)
+	}
+}

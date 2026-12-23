@@ -334,3 +334,116 @@ func TestSV2ConfigRejectsV1OnlyOptions(t *testing.T) {
 		t.Errorf("plain sv2 config: %v", err)
 	}
 }
+
+func sv2OpenTestSession(t *testing.T, pool *fakeSV2Pool) *sv2Conn {
+	t.Helper()
+	conn := pool.accept(t)
+	pc := pool.respond(t, conn)
+	deadline := time.Now().Add(5 * time.Second)
+	f, err := pc.recv(deadline)
+	if err != nil || f.typ != sv2SetupConnection {
+		t.Fatalf("setup: %v %#x", err, f.typ)
+	}
+	if err := pc.send(sv2SetupConnectionSuccess, []byte{2, 0, 0, 0, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	f, err = pc.recv(deadline)
+	if err != nil || f.typ != sv2OpenExtendedChannel {
+		t.Fatalf("open: %v %#x", err, f.typ)
+	}
+	if err := pc.send(sv2OpenExtendedSuccess, sv2SuccessMsg(7, []byte{0xaa, 0xbb, 0xcc, 0xdd}, 4)); err != nil {
+		t.Fatal(err)
+	}
+	return pc
+}
+
+// #521: non-template SV2 frames (SetTarget, unactivated future jobs) must not keep a wedged SV2 session alive.
+func TestSV2NotifyTimeoutReconnectsDespiteNonTemplateFrames(t *testing.T) {
+	pool := newFakeSV2Pool(t)
+	c, _, m, _ := testCollector(t, pool.url(nil), func(s *StratumConfig) {
+		s.ReadTimeout = 5 * time.Second
+		s.NotifyTimeout = 250 * time.Millisecond
+		s.RetryDelay = 50 * time.Millisecond
+	})
+	events := make(chan IngestEvent, 8)
+	c.Event = func(e IngestEvent) { events <- e }
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go c.Run(ctx)
+
+	pc := sv2OpenTestSession(t, pool)
+	stopFrames := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(40 * time.Millisecond)
+		defer tick.Stop()
+		merkle := [][]byte{bytes.Repeat([]byte{1}, 32)}
+		suffix := []byte{0xff, 0xff, 0xff, 0xff, 0x00}
+		for i := uint32(1); ; i++ {
+			select {
+			case <-stopFrames:
+				return
+			case <-tick.C:
+				var err error
+				if i%2 == 0 {
+					err = pc.send(sv2SetTarget, make([]byte, 36))
+				} else {
+					// Future job without SetNewPrevHash: held, never activated as a template.
+					err = pc.send(sv2NewExtendedMiningJob, sv2JobMsg(7, i, nil, 0x20000000, merkle, sv2TestPrefix, suffix))
+				}
+				if err != nil {
+					return
+				}
+			}
+		}
+	}()
+
+	e := nextEvent(t, events)
+	close(stopFrames)
+	if e.Kind != "session" || e.Templates != 0 {
+		t.Fatalf("unexpected session event: %+v", e)
+	}
+	if end, _ := e.Detail["end"].(string); !strings.HasPrefix(end, "no sv2 template for ") {
+		t.Errorf("session end = %q, want prefix %q", end, "no sv2 template for ")
+	}
+	sv2OpenTestSession(t, pool)
+	if m.Reconnects.Load() < 1 {
+		t.Errorf("reconnects = %d, want >= 1", m.Reconnects.Load())
+	}
+}
+
+// Activated SV2 jobs refresh lastNotify and must not trigger spurious reconnects past NotifyTimeout.
+func TestSV2ActivatedJobsKeepSessionAlive(t *testing.T) {
+	pool := newFakeSV2Pool(t)
+	c, docs, m, _ := testCollector(t, pool.url(nil), func(s *StratumConfig) {
+		s.ReadTimeout = 5 * time.Second
+		s.NotifyTimeout = 200 * time.Millisecond
+		s.RetryDelay = 50 * time.Millisecond
+	})
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go c.Run(ctx)
+
+	pc := sv2OpenTestSession(t, pool)
+	prev := bytes.Repeat([]byte{0x11}, 32)
+	merkle := [][]byte{bytes.Repeat([]byte{1}, 32)}
+	suffix := []byte{0xff, 0xff, 0xff, 0xff, 0x00}
+	if err := pc.send(sv2NewExtendedMiningJob, sv2JobMsg(7, 1, nil, 0x20000000, merkle, sv2TestPrefix, suffix)); err != nil {
+		t.Fatal(err)
+	}
+	if err := pc.send(sv2SetNewPrevHash, sv2PrevHashMsg(7, 1, prev, 1797564191, 0x17021709)); err != nil {
+		t.Fatal(err)
+	}
+	nextDoc(t, docs)
+
+	for i := uint32(2); i <= 10; i++ { // 9 * 55 ms = 495 ms > 2 * NotifyTimeout
+		nt := uint32(1797564191) + i
+		if err := pc.send(sv2NewExtendedMiningJob, sv2JobMsg(7, i, &nt, 0x20000000, merkle, sv2TestPrefix, suffix)); err != nil {
+			t.Fatal(err)
+		}
+		nextDoc(t, docs)
+		time.Sleep(55 * time.Millisecond)
+	}
+	if m.Reconnects.Load() != 0 {
+		t.Errorf("spurious sv2 reconnects: %d", m.Reconnects.Load())
+	}
+}

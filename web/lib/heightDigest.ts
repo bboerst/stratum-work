@@ -35,6 +35,7 @@ import {
   type DigestBlockSql, type TemplateCountSql,
 } from './db/height-digest';
 import { blockMatches, matchesByPool, type BlockMatches, type CoinbaseFit, type MatchState } from './blockTemplateMatches';
+import { blockArrivalMs } from './blockArrival';
 import { blacklistedPoolNames } from './poolBlacklist';
 import { getSummary } from './forksSummary';
 import { pagePath, rankAtHeight, type ShareKind } from './forksPath';
@@ -275,10 +276,8 @@ export function stat(values: readonly number[], digits = 2): Stat | null {
   return { median: round(median, digits), min: round(s[0], digits), max: round(s[s.length - 1], digits), n: s.length };
 }
 
-/** A block's arrival at our node, when it is one: not a block found later by the reconciliation, or never seen live. */
-function arrival(b: DigestBlockSql | undefined): number | null {
-  return b && b.seen_ms !== null && b.seen_via !== 'reconcile' ? Number(b.seen_ms) : null;
-}
+/** A block's arrival at our node, when it is one (lib/blockArrival.ts). */
+const arrival = (b: DigestBlockSql | undefined): number | null => blockArrivalMs(b);
 
 interface FeedNumbers {
   feed: string; connections: number; templates: number; sets: number; empty_templates: number;

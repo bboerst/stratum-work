@@ -321,10 +321,13 @@ export async function getLiveStaleEpisodePoolRows(excludePools: string[], range:
 // ---------------------------------------------------------------------------------------------------------------------
 // Invalid coinbase findings
 
+export type InvalidCoinbaseReason = 'out_of_bounds' | 'over_subsidy';
+
 export interface InvalidCoinbaseOffender {
   pool_name?: string;
   total_sats?: number;
   subsidy_sats?: number;
+  reason?: InvalidCoinbaseReason;
 }
 
 export interface InvalidCoinbaseFlagSql {
@@ -338,8 +341,9 @@ export interface InvalidCoinbaseFlagSql {
 
 /**
  * The invalid_coinbase_no_merkle findings (blocks.analysis.flags, the backend's analysis of the templates at a height:
- * a coinbase paying more than the subsidy with no transactions to pay the fees) of best-chain blocks, with the best
- * block at height - 1 and the arrivals. A handful of rows, through the blocks_interesting index.
+ * an empty template paying more than the subsidy, or any template with a coinbase output < 0 or > MAX_MONEY or outputs
+ * totalling > MAX_MONEY) of best-chain blocks, with the best block at height - 1 and the arrivals. A handful of rows,
+ * through the blocks_interesting index.
  */
 export async function getInvalidCoinbaseFlags(): Promise<InvalidCoinbaseFlagSql[]> {
   const arrival = (a: string) => `(extract(epoch FROM coalesce(${a}.seen_at, ${a}.block_time)) * 1000)::bigint`;
@@ -432,8 +436,8 @@ export interface DrillTemplateRow extends TemplateRow {
 export interface DrillBlockRow {
   block_hash: string;                   // display hex
   height: number;
-  arrival_ms: string;                   // coalesce(seen_at, block_time); a stale-only block: first_seen
-  seen: boolean;                        // arrival_ms is a time we saw it (seen_at; first_seen), not the header time
+  arrival_ms: string;                   // live seen_at (excluding seen_via = 'reconcile'), else block_time; stale-only: first_seen
+  seen: boolean;                        // arrival_ms is a live seen time (seen_at with seen_via != 'reconcile'; first_seen for stale), not header time
   stale_only: boolean;                  // known from stale_blocks only: first_seen is when the backend's chain-tips
                                         // poll first recorded it (on a new block or a timer), not our node's arrival
   best: boolean;
@@ -506,8 +510,8 @@ export async function getDrillBlocks(height: number): Promise<DrillBlockRow[]> {
   const pool = getPgPool();
   const blocks = (await pool.query<DrillBlockRow>(
     `SELECT encode(b.block_hash, 'hex') AS block_hash, b.height,
-            (extract(epoch FROM coalesce(b.seen_at, b.block_time)) * 1000)::bigint AS arrival_ms,
-            b.seen_at IS NOT NULL AS seen, false AS stale_only,
+            (extract(epoch FROM coalesce(CASE WHEN b.seen_via IS DISTINCT FROM 'reconcile' THEN b.seen_at END, b.block_time)) * 1000)::bigint AS arrival_ms,
+            (b.seen_at IS NOT NULL AND b.seen_via IS DISTINCT FROM 'reconcile') AS seen, false AS stale_only,
             EXISTS (SELECT 1 FROM blocks_best bb WHERE bb.block_hash = b.block_hash) AS best,
             nullif(b.mining_pool->>'name', '') AS miner
        FROM blocks b WHERE b.height BETWEEN $1::int - 1 AND $1::int

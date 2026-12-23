@@ -65,16 +65,35 @@ export function tileHeights<E extends TileEpisode>(episodes: readonly E[], kinds
   return [...by].sort((a, b) => b[0] - a[0]).map(([height, eps]) => ({ height, episodes: eps }));
 }
 
+export interface ListedHeights<E extends TileEpisode = TileEpisode> {
+  rows: HeightRow<E>[];
+  /** Per group, the distinct Bitcoin heights with an episode of it (matches what toggling that filter shows). */
+  counts: Partial<Record<ForkGroup, number>>;
+  /** Per group, the Bitcoin episodes of it (exceeds `counts[g]` when one height has several episodes of the same group). */
+  episodeCounts: Partial<Record<ForkGroup, number>>;
+  /** Episodes inside the currently listed `rows`. */
+  shownEpisodes: number;
+}
+
 /**
  * The Forks page's list (components/redesign/ForksPage.tsx): the tile's rows over every kind of Bitcoin episode, a
  * height shown when any of its episodes is in a chosen filter group (lib/forksPage.ts groupOf; the row then draws all
- * of them, as the tile does). counts: per group, the heights with an episode of it.
+ * of them, as the tile does). counts: per group, the heights with an episode of it; episodeCounts: the episodes.
  */
-export function listHeights<E extends TileEpisode>(episodes: readonly E[], on: ReadonlySet<ForkGroup>): { rows: HeightRow<E>[]; counts: Partial<Record<ForkGroup, number>> } {
+export function listHeights<E extends TileEpisode>(episodes: readonly E[], on: ReadonlySet<ForkGroup>): ListedHeights<E> {
   const all = tileHeights(episodes, PAGE_KINDS);
   const counts: Partial<Record<ForkGroup, number>> = {};
-  for (const r of all) for (const g of new Set(r.episodes.map(groupOf))) counts[g] = (counts[g] ?? 0) + 1;
-  return { rows: all.filter(r => r.episodes.some(e => on.has(groupOf(e)))), counts };
+  const episodeCounts: Partial<Record<ForkGroup, number>> = {};
+  for (const r of all) {
+    for (const e of r.episodes) {
+      const g = groupOf(e);
+      episodeCounts[g] = (episodeCounts[g] ?? 0) + 1;
+    }
+    for (const g of new Set(r.episodes.map(groupOf))) counts[g] = (counts[g] ?? 0) + 1;
+  }
+  const rows = all.filter(r => r.episodes.some(e => on.has(groupOf(e))));
+  const shownEpisodes = rows.reduce((s, r) => s + r.episodes.length, 0);
+  return { rows, counts, episodeCounts, shownEpisodes };
 }
 
 /**
@@ -187,6 +206,17 @@ const same = (a: Mix, b: Mix) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2]
 export function logX(max: number, width: number): (t: number) => number {
   const d = Math.log10(1 + Math.max(max, 1) / 40);
   return t => (Math.log10(1 + Math.max(0, t) / 40) / d) * width;
+}
+
+/**
+ * Clamp an SVG label of width `labelW` around `x` inside [0, w]: "start" at the left edge, "end" at the right edge,
+ * "middle" otherwise, so labels never spill out of the chart column over adjacent text or past the card edge.
+ */
+export function clampLabel(x: number, labelW: number, w: number): { x: number; anchor: "start" | "middle" | "end" } {
+  const half = labelW / 2;
+  if (w <= labelW || x <= half) return { x: 0, anchor: "start" };
+  if (x >= w - half) return { x: w, anchor: "end" };
+  return { x, anchor: "middle" };
 }
 
 /** "29d", "3h", "12m", "40s": how long ago, for a row's header. */

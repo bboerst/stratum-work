@@ -10,6 +10,7 @@ import sys
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tests"))
@@ -22,6 +23,22 @@ PREV813 = "0000000000000000000387aabb95cecfc38d2a61b4e2590ae4cc77d267b70a05"   #
 H188 = "000000000000025a11322ba47946066544f25573085c55b8244f3454db8abc27"
 H974 = "000000000000000000005c1f917e558adf7d182c64a5f397241bbae68829be6c"
 NOHEADER = "0000000000000000001bc87b3d85516a0b00bf873a43dbef986125c269c210d8"
+# Real 3-block stale branch (heights 961,632–961,634) from github.com/bitcoin-data/stale-blocks (CC0 1.0)
+H961632 = "0000000000000000000169eb6f811ddbd0daf343af7b62180cdb13e7c78dbc16"
+H961633 = "0000000000000000000139eda19858a84b2ed80cb6056ba8449f0792d13d0968"
+H961634 = "000000000000000000018a6d35606341c25087871c1743332ed0546f686c450c"
+PREV961632 = "00000000000000000000807f9dc917442a67910426d79ebb2f8aa2149327ce8a"
+BRANCH_961 = {
+    H961632: {"hash": H961632, "height": 961632, "header": bytes.fromhex(
+        "1000d6278ace279314a28a2fbb9ed7260491672a4417c99d7f8000000000000000000000"
+        "9b527fba6703332cdb7ba0e442dc6c77cc197ecf5378a49812651f3d900140d49c8d776a3d350217d28d6bbf")},
+    H961633: {"hash": H961633, "height": 961633, "header": bytes.fromhex(
+        "10e00b2016bc8dc7e713db0c18627baf43f3dad0db1d816feb6901000000000000000000"
+        "d3493b0dde87e1ce2e9212a97624cd855fe47f36a82c9793aa26701fe9f39d8f66a4776a3d35021701c486da")},
+    H961634: {"hash": H961634, "height": 961634, "header": bytes.fromhex(
+        "10a00a2068093dd192079f44a86b05b60cd82e4ba85898a1ed3901000000000000000000"
+        "995ed821d73b185b2e70ee6ea0ae760aebbd0908c59bd94fce4b796bf85a236ea4047c6a3d350217861b9ab6")},
+}
 T0 = datetime(2023, 10, 21, 12, 0, tzinfo=timezone.utc)
 OTHER = "00" * 4 + "11" * 28      # our best block at the stale block's height (a competitor)
 
@@ -204,22 +221,32 @@ class AddressTests(unittest.TestCase):
 class FakeStore:
     """The importer's store calls, in memory."""
 
-    def __init__(self, candidates, best, lo=100_000, hi=980_000):
+    def __init__(self, candidates, best, lo=100_000, hi=980_000, stale=None):
         self.candidates, self.best, self.range = candidates, best, (lo, hi)
         self.rows, self.queries, self.parent_reads = {}, [], []
+        self.stale = dict(stale or {})
 
     def block_height_range(self):
         return self.range
 
     def unknown_parent_candidates(self, a, b):
         self.queries.append((a, b))
-        return [c for c in self.candidates if a <= c["height"] <= b and c["block_hash"] not in self.rows]
+        return [c for c in self.candidates
+                if a <= c["height"] <= b and c["block_hash"] not in self.rows and c["block_hash"] not in self.stale]
 
     def best_blocks_at(self, heights):
         return {h: self.best[h] for h in heights if h in self.best}
 
+    def stale_blocks_at(self, heights):
+        hs = set(heights)
+        out = {}
+        for bh, r in {**self.stale, **self.rows}.items():
+            if r["height"] in hs and r.get("reorged_in_at") is None:
+                out.setdefault(r["height"], []).append({"block_hash": bh, "fork_height": r["fork_height"]})
+        return out
+
     def blocks_or_stale_hashes(self, hashes):
-        return {h for h in hashes if h in self.rows or h in getattr(self, "known", ())}
+        return {h for h in hashes if h in self.rows or h in self.stale or h in getattr(self, "known", ())}
 
     def templates_on_parent(self, height, block_hash):
         self.parent_reads.append((height, block_hash))
@@ -355,6 +382,188 @@ class ListedTests(unittest.TestCase):
         self.assertEqual((s["candidates_listed"], s["listed_built_on"]), (4, 2))
         self.assertEqual(self.store.rows[H813]["first_seen"], T0)
         self.assertIsNone(self.store.rows[H188]["first_seen"])
+
+
+def _synthetic_header(prev_hash: str, seed: int, bits: int = 0x207FFFFF):
+    """Build a synthetic 80-byte header meeting `bits` (regtest target: ~2 hashes on average)."""
+    target = si.bits_target(bits)
+    prev = bytes.fromhex(prev_hash)[::-1]
+    prefix = (0x20000000).to_bytes(4, "little", signed=True) + prev + b"\x11" * 32 + (1_700_000_000 + seed).to_bytes(4, "little") + bits.to_bytes(4, "little")
+    for nonce in range(seed * 1000, seed * 1000 + 1000):
+        raw = prefix + nonce.to_bytes(4, "little")
+        bh = si.parse_header(raw)["block_hash"]
+        if int(bh, 16) <= target:
+            return bh, raw
+    raise AssertionError("failed to find synthetic nonce")
+
+
+class DeepBranchTests(unittest.TestCase):
+    """#496: accept a stale parent (in stale_blocks or validated earlier in the same run)."""
+
+    def setUp(self):
+        bits = 0x1702353D
+        self.best = {
+            961631: [{"block_hash": PREV961632, "bits": 0x17023AD4}],
+            961632: [{"block_hash": "00" * 4 + "22" * 28, "bits": bits}],
+            961633: [{"block_hash": "00" * 4 + "33" * 28, "bits": bits}],
+            961634: [{"block_hash": "00" * 4 + "44" * 28, "bits": bits}],
+        }
+
+    def test_real_multi_block_chain_in_one_run_listed(self):
+        store = FakeStore([], self.best, lo=961600, hi=961650)
+        s = si.run(store, BRANCH_961, listed=True)
+        self.assertEqual((s["candidates_listed"], s["validated"], s["stored"], s["rejected"]), (3, 3, 3, []))
+        for bh, h, prev in ((H961632, 961632, PREV961632), (H961633, 961633, H961632), (H961634, 961634, H961633)):
+            r = store.rows[bh]
+            self.assertEqual((r["height"], r["prev_hash"], r["fork_height"], r["tip_hash"]), (h, prev, 961631, H961634))
+        # idempotent re-run
+        again = si.run(store, BRANCH_961, listed=True)
+        self.assertEqual((again["candidates_listed"], again["validated"], again["stored"]), (0, 0, 0))
+
+    def test_real_multi_block_chain_unsorted_candidates(self):
+        # Even if a store yields candidates out of height order, run() sorts by height so in-batch parents validate first.
+        cands = [candidate(H961634, 961635, pools=1), candidate(H961632, 961633, pools=2), candidate(H961633, 961634, pools=1)]
+        store = FakeStore(cands, self.best, lo=961600, hi=961650)
+        s = si.run(store, BRANCH_961, chunk=100)
+        self.assertEqual((s["validated"], s["stored"], s["rejected"]), (3, 3, []))
+        self.assertEqual({bh: (r["fork_height"], r["tip_hash"]) for bh, r in store.rows.items()}, {
+            H961632: (961631, H961634),
+            H961633: (961631, H961634),
+            H961634: (961631, H961634),
+        })
+
+    def test_parent_already_in_stale_blocks(self):
+        existing = {H961632: {"height": 961632, "fork_height": 961631, "tip_hash": H961632}}
+        store = FakeStore([], self.best, lo=961600, hi=961650, stale=existing)
+        s = si.run(store, BRANCH_961, listed=True)
+        self.assertEqual((s["candidates_listed"], s["validated"], s["stored"], s["rejected"]), (2, 2, 2, []))
+        self.assertNotIn(H961632, store.rows)    # existing DB row left untouched
+        for bh, h in ((H961633, 961633), (H961634, 961634)):
+            self.assertEqual((store.rows[bh]["height"], store.rows[bh]["fork_height"], store.rows[bh]["tip_hash"]),
+                             (h, 961631, H961634))
+
+    def test_dry_run_validates_deep_branch_without_mutating_store(self):
+        existing = {H961632: {"height": 961632, "fork_height": 961631, "tip_hash": H961632}}
+        store = FakeStore([], self.best, lo=961600, hi=961650, stale=existing)
+        dry = si.run(store, BRANCH_961, dry_run=True, listed=True)
+        self.assertEqual((dry["validated"], dry["stored"], len(store.rows)), (2, 0, 0))
+        self.assertEqual(store.stale_blocks_at([961632, 961633, 961634]),
+                         {961632: [{"block_hash": H961632, "fork_height": 961631}]})
+
+    def test_stale_parent_still_enforces_pow_and_bits(self):
+        stale = {961632: [{"block_hash": H961632, "fork_height": 961631}]}
+        e = BRANCH_961[H961633]
+        # valid against stale parent
+        hd, reason = si.validate(candidate(H961633, 961634), e, self.best, stale)
+        self.assertIsNone(reason)
+        self.assertEqual(hd["fork_height"], 961631)
+        # bits mismatch still rejected
+        bad_bits_best = dict(self.best)
+        bad_bits_best[961633] = [{"block_hash": OTHER, "bits": 0x1702353E}]
+        self.assertEqual(si.validate(candidate(H961633, 961634), e, bad_bits_best, stale)[1], "bits_mismatch")
+        # invalid PoW still rejected
+        bad_hdr = tampered(e["header"], 72, (0x1700353D).to_bytes(4, "little"))
+        bad_bh = si.parse_header(bad_hdr)["block_hash"]
+        self.assertEqual(
+            si.validate(candidate(bad_bh, 961634), dict(e, hash=bad_bh, header=bad_hdr), self.best, stale)[1], "pow")
+
+    def test_orphan_and_mismatched_stale_parent_rejected(self):
+        # 961634 alone with no 961633 parent anywhere -> prev_mismatch
+        self.assertEqual(si.validate(candidate(H961634, 961635), BRANCH_961[H961634], self.best, {})[1], "prev_mismatch")
+        # parent hash exists in stale_blocks, but at the WRONG height -> prev_mismatch
+        wrong_height = {961631: [{"block_hash": H961632, "fork_height": 961630}],
+                        961633: [{"block_hash": H961632, "fork_height": 961631}]}
+        self.assertEqual(si.validate(candidate(H961633, 961634), BRANCH_961[H961633], self.best, wrong_height)[1],
+                         "prev_mismatch")
+        # stale block at right height (961632), but DIFFERENT hash -> prev_mismatch
+        wrong_hash = {961632: [{"block_hash": OTHER, "fork_height": 961631}]}
+        self.assertEqual(si.validate(candidate(H961633, 961634), BRANCH_961[H961633], self.best, wrong_hash)[1],
+                         "prev_mismatch")
+
+    def test_reactivated_parent_uses_active_chain_fork_height(self):
+        # If 961632 was reorged back onto the active chain, blocks_best has it and stale_blocks_at ignores it.
+        best = dict(self.best)
+        best[961632] = [{"block_hash": H961632, "bits": 0x1702353D}]
+        stale_db = {H961632: {"height": 961632, "fork_height": 961631, "reorged_in_at": T0}}
+        store = FakeStore([], best, lo=961600, hi=961650, stale=stale_db)
+        s = si.run(store, {H961633: BRANCH_961[H961633]}, listed=True)
+        self.assertEqual((s["validated"], s["stored"]), (1, 1))
+        self.assertEqual(store.rows[H961633]["fork_height"], 961632)
+
+    def test_vpn_rejected_parent_does_not_allow_child(self):
+        cands = [dict(candidate(H961632, 961633, pools=1), first_seen=None), candidate(H961633, 961634, pools=1)]
+        store = FakeStore(cands, self.best, lo=961600, hi=961650)
+        s = si.run(store, BRANCH_961, chunk=100)
+        self.assertEqual(s["stored"], 0)
+        self.assertEqual([(r["block_hash"], r["reason"]) for r in s["rejected"]], [
+            (H961632, "only VPN connections built on it: no arrival time"),
+            (H961633, "prev_mismatch"),
+        ])
+
+    def test_multiple_branches_at_same_height_and_subfork_tips(self):
+        # Synthetic easy-target headers to exercise branching topologies:
+        #   active: 99 -> 100 -> 101 -> 102
+        #   branch A (forks at 99):  A100 -> A101 -> A102
+        #   sub-branch off A100:     A100 -> A101_side (shorter, tip = A101_side; A100 keeps deeper tip A102)
+        #   branch B (forks at 100): B101 -> B102 (different fork_height at same heights 101–102, tip = B102)
+        active99 = "00" * 31 + "01"
+        active100 = "00" * 31 + "02"
+        bits = 0x207FFFFF
+        a100, ha100 = _synthetic_header(active99, 1, bits)
+        a101, ha101 = _synthetic_header(a100, 2, bits)
+        a102, ha102 = _synthetic_header(a101, 3, bits)
+        a101s, ha101s = _synthetic_header(a100, 4, bits)
+        b101, hb101 = _synthetic_header(active100, 5, bits)
+        b102, hb102 = _synthetic_header(b101, 6, bits)
+        ds = {
+            a100: {"hash": a100, "height": 100, "header": ha100},
+            a101: {"hash": a101, "height": 101, "header": ha101},
+            a102: {"hash": a102, "height": 102, "header": ha102},
+            a101s: {"hash": a101s, "height": 101, "header": ha101s},
+            b101: {"hash": b101, "height": 101, "header": hb101},
+            b102: {"hash": b102, "height": 102, "header": hb102},
+        }
+        best = {
+            99: [{"block_hash": active99, "bits": bits}],
+            100: [{"block_hash": active100, "bits": bits}],
+            101: [{"block_hash": "fe" * 32, "bits": bits}],
+            102: [{"block_hash": "fd" * 32, "bits": bits}],
+        }
+        store = FakeStore([], best, lo=98, hi=105)
+        with mock.patch.object(si, "POW_LIMIT", (1 << 256) - 1):
+            s = si.run(store, ds, listed=True)
+        self.assertEqual((s["validated"], s["stored"], s["rejected"]), (6, 6, []))
+        self.assertEqual({bh: (r["fork_height"], r["tip_hash"]) for bh, r in store.rows.items()}, {
+            a100: (99, a102),
+            a101: (99, a102),
+            a102: (99, a102),
+            a101s: (99, a101s),
+            b101: (100, b102),
+            b102: (100, b102),
+        })
+
+    def test_fetch_failure_on_parent_defers_descendants_until_retry(self):
+        # If 961633 hits a transient BlockFetchFailed, it is not added to stale: 961634 is not stored with a dangling
+        # prev_hash in this run. On the next run when 961633 succeeds, both 961633 and 961634 store together with
+        # matching fork_height and tip_hash.
+        def read_block(height, bh):
+            if bh == H961633:
+                raise si.BlockFetchFailed("timeout")
+            return None
+
+        store = FakeStore([], self.best, lo=961600, hi=961650)
+        s = si.run(store, BRANCH_961, listed=True, read_block=read_block)
+        self.assertEqual((s["validated"], s["stored"], [x["block_hash"] for x in s["block_fetch_failed"]]),
+                         (2, 1, [H961633]))
+        self.assertEqual([(r["block_hash"], r["reason"]) for r in s["rejected"]], [(H961634, "prev_mismatch")])
+        self.assertEqual(list(store.rows), [H961632])
+        self.assertEqual((store.rows[H961632]["fork_height"], store.rows[H961632]["tip_hash"]), (961631, H961632))
+        # Next run retries 961633 (succeeding) and picks up 961634 together
+        retry = si.run(store, BRANCH_961, listed=True)
+        self.assertEqual((retry["candidates_listed"], retry["validated"], retry["stored"], retry["rejected"]),
+                         (2, 2, 2, []))
+        for bh in (H961633, H961634):
+            self.assertEqual((store.rows[bh]["fork_height"], store.rows[bh]["tip_hash"]), (961631, H961634))
 
 
 class FetchTests(unittest.TestCase):
@@ -550,8 +759,9 @@ class PostgresImportTests(unittest.TestCase):
         self.addCleanup(self._cleanup_now)
 
     def _cleanup(self, c):
-        c.execute("DELETE FROM stale_blocks WHERE block_hash = %s", (bytes.fromhex(H813),))
-        c.execute("DELETE FROM blocks WHERE height BETWEEN 813209 AND 813210")
+        c.execute("DELETE FROM stale_blocks WHERE block_hash = ANY(%s)",
+                  ([bytes.fromhex(h) for h in (H813, H961632, H961633, H961634)],))
+        c.execute("DELETE FROM blocks WHERE height BETWEEN 813209 AND 813210 OR height BETWEEN 961631 AND 961634")
         c.execute("DELETE FROM templates WHERE height = 813211")
         c.execute("DELETE FROM sources WHERE site = 'si'")
 
@@ -684,6 +894,34 @@ class PostgresImportTests(unittest.TestCase):
         with self.psycopg.connect(self.admin) as c:
             self.assertEqual(c.execute("SELECT count(*) FROM stale_blocks WHERE block_hash = %s",
                                        (bytes.fromhex(H813),)).fetchone()[0], 0)
+
+    def test_deep_stale_branch_in_postgres(self):
+        """#496: multi-block stale branch across stored and in-batch parents."""
+        bits = 0x1702353D
+        t = datetime(2026, 8, 8, 19, 30, tzinfo=timezone.utc)
+        with self.psycopg.connect(self.admin) as c:
+            for h, bh, b in ((961631, PREV961632, 0x17023AD4), (961632, "00" * 4 + "22" * 28, bits),
+                             (961633, "00" * 4 + "33" * 28, bits), (961634, "00" * 4 + "44" * 28, bits)):
+                c.execute("INSERT INTO blocks (block_hash, height, block_time, seen_at, coinbase_script_sig, bits) "
+                          "VALUES (%s, %s, %s, %s, '\\x00', %s)", (bytes.fromhex(bh), h, t, t, b))
+        # First import only 961632 (simulating it already stored), then 961633..961634 in a second run.
+        s1 = si.run(self.store, {H961632: BRANCH_961[H961632]}, from_height=961633, to_height=961635, listed=True)
+        self.assertEqual((s1["validated"], s1["stored"]), (1, 1))
+        self.assertEqual(self.store.stale_blocks_at([961632]),
+                         {961632: [{"block_hash": H961632, "fork_height": 961631}]})
+        s2 = si.run(self.store, BRANCH_961, from_height=961633, to_height=961635, listed=True)
+        self.assertEqual((s2["candidates_listed"], s2["validated"], s2["stored"], s2["rejected"]), (2, 2, 2, []))
+        with self.psycopg.connect(self.admin) as c:
+            rows = c.execute(
+                "SELECT height, encode(block_hash, 'hex'), fork_height, encode(tip_hash, 'hex') "
+                "FROM stale_blocks WHERE height BETWEEN 961632 AND 961634 ORDER BY height").fetchall()
+        self.assertEqual(rows, [
+            (961632, H961632, 961631, H961632),
+            (961633, H961633, 961631, H961634),
+            (961634, H961634, 961631, H961634),
+        ])
+        again = si.run(self.store, BRANCH_961, from_height=961633, to_height=961635, listed=True)
+        self.assertEqual((again["candidates_listed"], again["stored"]), (0, 0))
 
 
 if __name__ == "__main__":

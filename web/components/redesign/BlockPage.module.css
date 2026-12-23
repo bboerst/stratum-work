@@ -196,7 +196,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 3px 0;
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--sw-text) 7%, transparent);
+  box-shadow: inset 0 -1px 0 var(--home-row-line, color-mix(in srgb, var(--sw-text) 7%, transparent));
 }
 .kvr > span:first-child {
   color: var(--sw-muted);
@@ -352,7 +352,7 @@
 }
 .raw td {
   padding: 4px 10px;
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--sw-text) 7%, transparent);
+  box-shadow: inset 0 -1px 0 var(--home-row-line, color-mix(in srgb, var(--sw-text) 7%, transparent));
   white-space: nowrap;
 }
 .raw th:first-child,
@@ -472,7 +472,7 @@
   column-gap: 12px;
   align-items: start;
   padding: 6px 18px;
-  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--sw-text) 7%, transparent);
+  box-shadow: inset 0 -1px 0 var(--home-row-line, color-mix(in srgb, var(--sw-text) 7%, transparent));
 }
 .outHead {
   padding: 4px 18px 6px;

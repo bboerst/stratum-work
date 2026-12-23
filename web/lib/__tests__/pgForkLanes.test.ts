@@ -31,21 +31,25 @@ describe.skipIf(!enabled)('Postgres fork timeline (one height, runs per pool)', 
   const blk = (k: string) => '0000' + r3 + k.repeat(26) + '00';
   const [B2, B1, B0, S1, U] = [blk('c2'), blk('c1'), blk('c0'), blk('5c'), blk('e1')];
   const SITE = `zz-lanes-${run}`;
-  // a coinbase with a 4-byte extranonce2 paying `sats` to OP_TRUE
+  // a coinbase with a 4-byte extranonce2 paying `sats` (or multiple signed 64-bit values) to OP_TRUE
   const CB1 = '01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0c0340420f';
-  const cb2 = (sats: number) => 'ffffffff01' + Buffer.from(new BigUint64Array([BigInt(sats)]).buffer).toString('hex') + '015100000000';
+  const MOD_64 = BigInt(1) << BigInt(64);
+  const cb2Values = (vals: readonly bigint[]) => 'ffffffff' + vals.length.toString(16).padStart(2, '0')
+    + vals.map(v => Buffer.from(new BigUint64Array([v < BigInt(0) ? v + MOD_64 : v]).buffer).toString('hex') + '0151').join('')
+    + '00000000';
+  const cb2 = (sats: number) => cb2Values([BigInt(sats)]);
   const SUBSIDY = 312_500_000;
   let admin: Client;
   const sid: Record<string, number> = {};
   let lanes: typeof import('../forkLanes');
 
-  const insert = (src: string, s: number, height: number, job: string, parent: string, o: { empty?: boolean; paid?: number; ntime?: number } = {}) =>
+  const insert = (src: string, s: number, height: number, job: string, parent: string, o: { empty?: boolean; paid?: number; outputs?: readonly bigint[]; ntime?: number } = {}) =>
     admin.query(
       `INSERT INTO templates (received_at, source_id, height, job_id, prev_hash, coinbase1, coinbase2, merkle_branches,
                               version, nbits, ntime, clean_jobs, extranonce1, extranonce2_length)
        VALUES (to_timestamp($1::float8), $2, $3, $4, stratum_prev_hash_to_block_hash(decode($5, 'hex')), decode($6, 'hex'),
                decode($7, 'hex'), decode($8, 'hex'), 536870912, $9, $10, true, decode('c0ffee00', 'hex'), 4)`,
-      [T0 + s, sid[src], height, job, parent, CB1, cb2(o.paid ?? SUBSIDY + 1_000_000), o.empty ? '' : '22'.repeat(32), BITS,
+      [T0 + s, sid[src], height, job, parent, CB1, o.outputs ? cb2Values(o.outputs) : cb2(o.paid ?? SUBSIDY + 1_000_000), o.empty ? '' : '22'.repeat(32), BITS,
        o.ntime ?? 1_790_000_000 + Math.floor(s * 10)]);
   const block = (hash: string, height: number, arrival: number) => admin.query(
     `INSERT INTO blocks (block_hash, height, block_time, seen_at, coinbase_script_sig, bits, mining_pool)
@@ -81,10 +85,12 @@ describe.skipIf(!enabled)('Postgres fork timeline (one height, runs per pool)', 
         { pool_name: hidden, total_sats: SUBSIDY + 1_000_000, subsidy_sats: SUBSIDY }] } }] })]);
 
     await insert(one, 1, H, 'o1', B1);
-    await insert(one, 2, H, 'o2', B1, { empty: true });                         // invalid work
+    await insert(one, 2, H, 'o2', B1, { empty: true });                         // invalid work (empty over subsidy)
     await insert(one, 3, H, 'o3', B1, { empty: true });
     await insert(one, 9, H, 'o4', B1);
     await insert(one, 10, H, 'o5', B1, { empty: true, paid: SUBSIDY });         // empty, but pays the subsidy: valid
+    await insert(one, 12, H, 'o6', B1, { outputs: [BigInt(-1), BigInt(SUBSIDY + 100)] }); // non-empty out-of-bounds: invalid
+    await insert(one, 15, H, 'o7', B1);                                         // back to valid non-empty work
     await insert(`${two}/a`, 4, H, 't1', S1);
     await insert(`${two}/b`, 4.2, H, 'u1', B1);                                  // the other connection: another parent
     await insert(`${two}/a`, 20, H, 't2', S1);
@@ -130,8 +136,10 @@ describe.skipIf(!enabled)('Postgres fork timeline (one height, runs per pool)', 
   it('marks exactly the templates the finding is about as invalid', async () => {
     const r = await read([hidden]);
     const b1 = r.parents.findIndex(p => p.hash === B1);
-    // (the empty template at +10 s pays the subsidy: valid, but empty)
-    expect(lane(r, one).runs).toEqual([[0, b1, 0, 0], [1000, b1, 1, 1], [8000, b1, 0, 0], [9000, b1, 0, 1]]);
+    // +10 s is empty at subsidy (valid); +12 s is non-empty with a signed-negative output (invalid, empty=0)
+    expect(lane(r, one).runs).toEqual([
+      [0, b1, 0, 0], [1000, b1, 1, 1], [8000, b1, 0, 0], [9000, b1, 0, 1], [11_000, b1, 1, 0], [14_000, b1, 0, 0],
+    ]);
   });
 
   it('draws a return to the block before, read per connection on its first connection only', async () => {

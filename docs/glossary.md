@@ -56,7 +56,7 @@ These follow Bitcoin Core's words.
 | · **never appeared** | an unrecorded block that no pool's node accepted: only empty templates were built on it, with no rival block yet, and pools went back to the block before. Invalid, or never sent; which isn't known. | inferred |
 | · **other chain** | the parent belongs to another chain mined on the same endpoint. | inferred |
 | · **invalid parent** | the parent can't be a valid Bitcoin block (closest: *invalid*). | inferred |
-| **invalid coinbase** | An episode, not a fork: templates whose coinbase pays more than the block can (an empty template paying more than the subsidy). | finding |
+| **invalid coinbase** | An episode, not a fork: templates whose coinbase breaks consensus value rules (an empty template paying more than the subsidy, or any template with an output below 0 or above 21M BTC or outputs totalling above 21M BTC). | finding |
 | **incident** | A written-up investigation of one or more episodes, with its evidence. Kept outside this repository. | — |
 
 ## Time

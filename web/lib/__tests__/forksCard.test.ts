@@ -82,7 +82,7 @@ describe('cardModel', () => {
   it('an invalid coinbase: our block outlined, no parent; a race with one names the offenders', () => {
     const m = cardModel(ep({ kind: 'invalid_coinbase', pools: pools(2), templates: 3 }), blocks);
     expect(m.tiles.map(t => t.style)).toEqual(['strip', 'overpaid']);
-    expect(m).toMatchObject({ builtOn: '2 pools overpaid the coinbase', facts: '3 templates', link: false, ourTip: false });
+    expect(m).toMatchObject({ builtOn: '2 pools sent an invalid coinbase', facts: '3 templates', link: false, ourTip: false });
     const race = cardModel(ep({ invalid_coinbase: { height: 900_001, pools: [
       { pool: 'Pool A', templates: 1, total_sats: 1, subsidy_sats: 1 }, { pool: 'Pool B', templates: 1, total_sats: 1, subsidy_sats: 1 },
     ] } }), blocks);

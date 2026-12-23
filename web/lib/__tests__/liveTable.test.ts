@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { SortedRow } from "@/types/tableTypes";
 import { SET_COLOURS, assignSetSlots, feedsBySet, setKey, setNote, slotColour, sinceFirst, sortLiveRows, txRange, txUpperBound } from "../liveTable";
 
@@ -35,6 +37,45 @@ describe("transaction sets", () => {
     expect(slotColour(0)).toBe("var(--sw-set-1)");
     expect(slotColour(SET_COLOURS - 1)).toBe(`var(--sw-set-${SET_COLOURS})`);
     expect(slotColour(undefined)).toBeNull();
+  });
+  it("set palette colours in globals.css stay clear of Bitcoin orange (#f7931a) in both themes", () => {
+    const css = readFileSync(join(__dirname, "../../app/globals.css"), "utf8");
+    const matches = [...css.matchAll(/--sw-set-[1-6]:\s*(#[0-9a-f]{6})/gi)].map(m => m[1].toLowerCase());
+    expect(matches.length).toBe(SET_COLOURS * 2);
+    const lin = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    const oklab = (h: string): [number, number, number] => {
+      const [r, g, b] = [1, 3, 5].map(i => lin(parseInt(h.slice(i, i + 2), 16) / 255));
+      const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+      const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+      const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+      return [
+        (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s) * 100,
+        (1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s) * 100,
+        (0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s) * 100,
+      ];
+    };
+    const hue = (h: string) => {
+      const [r, g, b] = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+      if (d === 0) return 0;
+      const raw = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      return ((raw * 60) + 360) % 360;
+    };
+    const hueDist = (a: number, b: number) => { const d = Math.abs(a - b); return Math.min(d, 360 - d); };
+    const dist = (a: [number, number, number], b: [number, number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const btcHue = hue("#f7931a");
+    for (const c of matches) {
+      // hue ≥ 20° away from Bitcoin orange (#f7931a, 33°) keeps no slot readable as "winner" (#d55e00 was 7° away)
+      expect(hueDist(hue(c), btcHue), `${c} too close in hue to #f7931a`).toBeGreaterThanOrEqual(20);
+    }
+    // every pair within each theme stays well separated (OKLab ΔE ≥ 16)
+    for (const slice of [matches.slice(0, SET_COLOURS), matches.slice(SET_COLOURS)]) {
+      for (let i = 0; i < slice.length; i++) {
+        for (let j = i + 1; j < slice.length; j++) {
+          expect(dist(oklab(slice[i]), oklab(slice[j])), `${slice[i]} vs ${slice[j]}`).toBeGreaterThanOrEqual(16);
+        }
+      }
+    }
   });
   it("feeds per set at the current height only, without extra connection rows", () => {
     const m = feedsBySet([

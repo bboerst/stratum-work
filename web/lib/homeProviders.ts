@@ -221,3 +221,19 @@ export function segmentInfo(chart: ProviderChart, i: number, j: number): Segment
     k: c.k,
   };
 }
+
+/**
+ * Place a hover tooltip of size tipW × tipH beside pointer (x, y) inside a chart box of size w × h, clamped so it
+ * never crosses any edge of the box (over the chain above, the table below, or off either side).
+ */
+export function placeTip(x: number, y: number, tipW: number, tipH: number, w: number, h: number, gap = 14): { left: number; top: number } {
+  const maxL = Math.max(0, w - tipW);
+  const maxT = Math.max(0, h - tipH);
+  const left = x + gap + tipW <= w
+    ? x + gap
+    : x - gap - tipW >= 0
+      ? x - gap - tipW
+      : Math.max(0, Math.min(maxL, x - tipW / 2));
+  const top = Math.max(0, Math.min(maxT, y - tipH / 2));
+  return { left, top };
+}

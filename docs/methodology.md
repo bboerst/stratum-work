@@ -472,7 +472,9 @@ heading, the timeline beside the block's facts and the template that became it, 
 template.
 
 - **Templates over H (the timeline):** from the earliest *reliable* feed's first template for H (the zero) to the
-  block reaching our node, on a log time axis (the [Forks tile](#forks-on-home)'s). One row per reliable feed, by first
+  block reaching our node (using the site's one block-arrival rule in [Blocks](#blocks): `seen_at` recorded live,
+  `seen_via = 'zmq'` or pre-18 November 2026 `seen_via` NULL, never `seen_via = 'reconcile'`), on a log time axis (the
+  [Forks tile](#forks-on-home)'s). One row per reliable feed, by first
   template: a hollow dot at its first template when that was empty (the coinbase alone), a soft grey bar while it sent
   only empty templates, a solid dot at its first template with transactions, then a faint line to the block. An orange
   diamond marks where a feed first received the block's transaction set (**verified**, as below). The time at the right
@@ -561,6 +563,10 @@ announcement arrived (**observed**, `seen_via = 'zmq'`).
   would pass for an arrival time. The replaced block stays stored and is marked stale, not deleted.
 - A seen time with `seen_via` NULL (blocks before 18 November 2026) was taken when the block had been processed and
   saved, about 1 s after it arrived (median 0.84 s in one sample), so it runs late by about that much.
+- Every view that places a block's arrival — the height digest, the Block page timeline and raw list, the matched
+  template's lead, and the fork timelines — applies this one rule (`seen_at` present and `seen_via` not `'reconcile'`).
+  Fork timelines fall back to the first template built on a block (labelled "first built on") when no live arrival was
+  recorded.
 
 A block's header time is set by the miner and can be minutes off, so it isn't used as an arrival time.
 
@@ -754,7 +760,7 @@ compressed axis never folds over a block's line.
 The row reads it thin: one stream per pool (the de-duplicated templates), as runs, each starting where a pool's
 parent changes, its work turns invalid or valid, or its templates turn empty or full. An **empty template** (no
 merkle branches: the coinbase only) is drawn as a thin bar; it is a fact about the template, not about the block it
-builds on, so it says nothing about why the pool sent it (invalid work, always empty, keeps its full rose bar). The
+builds on, so it says nothing about why the pool sent it (invalid work keeps its full rose bar even when empty). The
 read covers the height's time window widened to the row's episodes, since a feed can stay on a losing parent for
 hours. Each pool's last run ends when that pool first worked on the next height, or at its own last template when we
 saw none there: silence isn't drawn as work. These ends, like the switches, are what the chart's compressed time axis
@@ -790,16 +796,19 @@ Opening a row shows the chart at full size; a row's evidence (the checks its kin
 labelled by the parent it built on) is behind a toggle there.
 
 **Invalid coinbase**: the backend's analysis flags a block whose height had templates paying more than the subsidy
-with no transactions to pay fees from (`invalid_coinbase_no_merkle` in `blocks.analysis`, one entry per template).
+with no transactions to pay fees from, or any template (empty or non-empty) whose coinbase has an output below 0
+(signed 64-bit) or above 21 million BTC (`MAX_MONEY`), or whose outputs total more than 21 million BTC
+(`invalid_coinbase_no_merkle` in `blocks.analysis`, one entry per template).
 Each episode at that height that was at our tip (within one block of it, and not another chain's) carries it as a
 badge: the pools and what they paid against the subsidy. A finding at a height where nothing forked is a row of its
 own (kind `invalid_coinbase`), so no finding is lost. A pool excluded from the live site is in the badge too: a finding
 on a block of the active chain is history.
 The page's "Invalid" filter takes all invalid work, work that could never make a valid block: invalid parents and
 invalid coinbases. On a row's timeline a template is marked invalid only where the finding names its pool at that
-height, by the finding's own rule: empty, and its coinbase pays more than the subsidy, reassembled with the stored
-extranonce2 length or the one other length that parses. So the marks agree with the finding, on whichever block the
-work was (it can be the block that stayed).
+height, by the finding's own rule: empty and paying more than the subsidy, or any template (empty or non-empty) with an
+output below 0 (signed 64-bit) or above 21 million BTC (`MAX_MONEY`) or outputs totalling more than 21 million BTC,
+reassembled with the stored extranonce2 length or the one other length that parses. So the marks agree with the
+finding, on whichever block the work was (it can be the block that stayed).
 
 **Providers per episode** (**modelled**; in the API's `providers`; the redesigned page counts them per parent from the
 same epoch grouping). Several pools on one parent can be one template provider sending the same
@@ -824,8 +833,10 @@ two competing blocks, the share of blocks building on each over time, the next b
 the rows; nothing new is measured or inferred. Rows are shown twenty at a time, and a row's runs are read when it is
 shown. The filters are the episode kinds (race, unrecorded block, never appeared, invalid, undetermined; an invalid
 parent and an invalid coinbase on our own chain share "Invalid"): a height is listed when any of its episodes is of a
-chosen kind, and its row draws all of them. Another chain's episodes have no blocks of ours to compete with, so they
-are off by default and, when chosen, listed one line each (height on that chain, pools, how long, the parent hash).
+chosen kind, and its row draws all of them. The Forks heading and each Bitcoin filter count Bitcoin **heights**
+(matching the rows shown; a height with two kinds counts in both, and the hover states the episode count when it
+differs). Another chain's episodes have no blocks of ours to compete with, so they are off by default, counted
+separately as **episodes**, and, when chosen, listed one line each (height on that chain, pools, how long, the parent hash).
 A short link to an episode (`/forks/<height>`, `/forks/<height>/<kind>`) opens the page at its row, marked; the
 height's Block page has the templates on more than one parent and the findings.
 

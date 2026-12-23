@@ -3,6 +3,7 @@ import {
   AXIS_MIN_MS, bandSteps, blockSetKey, blockTimeline, compactSpan, coverage, epochOf, findingLines, hasFork,
   logAxis, logGrid, offChainFeeds, rawRow, rawTemplates, rawUs, shortSpan, zeroFromRows,
 } from '../blockPage';
+import { blockArrivalMs } from '../blockArrival';
 import { feedWeights } from '../homeForks';
 import type { DigestBlock, DigestFeed, DigestParent, HeightDigest } from '../heightDigest';
 import type { SortedRow } from '@/types/tableTypes';
@@ -85,12 +86,30 @@ describe('blockTimeline', () => {
     expect(t.midHeight).toEqual(['M']);
     expect(t.untimed).toEqual(['V']);
   });
-  it('places no block without a live arrival or a zero, and ends at the latest mark', () => {
-    const t = blockTimeline({ feeds, block: digestBlock({ seen_via: 'reconcile' }) }, 1_000_000_000);
-    expect(t.blockMs).toBeNull();
-    expect(t.rows.every(r => r.matchMs === null)).toBe(true);
-    expect(t.endMs).toBe(350);
+  it('places pre-Nov-18 live arrivals (seen_via null with seen_ms) and rejects reconciled or unseen blocks', () => {
+    const preNov18 = blockTimeline({ feeds, block: digestBlock({ seen_via: null }) }, 1_000_000_000);
+    expect(preNov18.blockMs).toBe(460_000);
+    expect(preNov18.rows.find(r => r.feed === 'B')?.matchMs).toBe(450_000);
+    expect(preNov18.endMs).toBe(460_000);
+
+    const reconciled = blockTimeline({ feeds, block: digestBlock({ seen_via: 'reconcile' }) }, 1_000_000_000);
+    expect(reconciled.blockMs).toBeNull();
+    expect(reconciled.rows.every(r => r.matchMs === null)).toBe(true);
+    expect(reconciled.endMs).toBe(350);
+
+    const unseen = blockTimeline({ feeds, block: digestBlock({ seen_ms: null, seen_via: null }) }, 1_000_000_000);
+    expect(unseen.blockMs).toBeNull();
     expect(blockTimeline({ feeds, block: digestBlock() }, null).blockMs).toBeNull();
+  });
+});
+
+describe('blockArrivalMs', () => {
+  it('accepts zmq and pre-Nov-18 null seen_via, rejects reconcile and null seen_ms', () => {
+    expect(blockArrivalMs({ seen_ms: 1000, seen_via: 'zmq' })).toBe(1000);
+    expect(blockArrivalMs({ seen_ms: '1000', seen_via: null })).toBe(1000);
+    expect(blockArrivalMs({ seen_ms: 1000, seen_via: 'reconcile' })).toBeNull();
+    expect(blockArrivalMs({ seen_ms: null, seen_via: null })).toBeNull();
+    expect(blockArrivalMs(null)).toBeNull();
   });
 });
 

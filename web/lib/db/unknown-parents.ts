@@ -432,8 +432,8 @@ export interface DrillTemplateRow extends TemplateRow {
 export interface DrillBlockRow {
   block_hash: string;                   // display hex
   height: number;
-  arrival_ms: string;                   // coalesce(seen_at, block_time); a stale-only block: first_seen
-  seen: boolean;                        // arrival_ms is a time we saw it (seen_at; first_seen), not the header time
+  arrival_ms: string;                   // live seen_at (excluding seen_via = 'reconcile'), else block_time; stale-only: first_seen
+  seen: boolean;                        // arrival_ms is a live seen time (seen_at with seen_via != 'reconcile'; first_seen for stale), not header time
   stale_only: boolean;                  // known from stale_blocks only: first_seen is when the backend's chain-tips
                                         // poll first recorded it (on a new block or a timer), not our node's arrival
   best: boolean;
@@ -506,8 +506,8 @@ export async function getDrillBlocks(height: number): Promise<DrillBlockRow[]> {
   const pool = getPgPool();
   const blocks = (await pool.query<DrillBlockRow>(
     `SELECT encode(b.block_hash, 'hex') AS block_hash, b.height,
-            (extract(epoch FROM coalesce(b.seen_at, b.block_time)) * 1000)::bigint AS arrival_ms,
-            b.seen_at IS NOT NULL AS seen, false AS stale_only,
+            (extract(epoch FROM coalesce(CASE WHEN b.seen_via IS DISTINCT FROM 'reconcile' THEN b.seen_at END, b.block_time)) * 1000)::bigint AS arrival_ms,
+            (b.seen_at IS NOT NULL AND b.seen_via IS DISTINCT FROM 'reconcile') AS seen, false AS stale_only,
             EXISTS (SELECT 1 FROM blocks_best bb WHERE bb.block_hash = b.block_hash) AS best,
             nullif(b.mining_pool->>'name', '') AS miner
        FROM blocks b WHERE b.height BETWEEN $1::int - 1 AND $1::int

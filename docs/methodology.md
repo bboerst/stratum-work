@@ -472,7 +472,9 @@ heading, the timeline beside the block's facts and the template that became it, 
 template.
 
 - **Templates over H (the timeline):** from the earliest *reliable* feed's first template for H (the zero) to the
-  block reaching our node, on a log time axis (the [Forks tile](#forks-on-home)'s). One row per reliable feed, by first
+  block reaching our node (using the site's one block-arrival rule in [Blocks](#blocks): `seen_at` recorded live,
+  `seen_via = 'zmq'` or pre-18 November 2026 `seen_via` NULL, never `seen_via = 'reconcile'`), on a log time axis (the
+  [Forks tile](#forks-on-home)'s). One row per reliable feed, by first
   template: a hollow dot at its first template when that was empty (the coinbase alone), a soft grey bar while it sent
   only empty templates, a solid dot at its first template with transactions, then a faint line to the block. An orange
   diamond marks where a feed first received the block's transaction set (**verified**, as below). The time at the right
@@ -561,6 +563,10 @@ announcement arrived (**observed**, `seen_via = 'zmq'`).
   would pass for an arrival time. The replaced block stays stored and is marked stale, not deleted.
 - A seen time with `seen_via` NULL (blocks before 18 November 2026) was taken when the block had been processed and
   saved, about 1 s after it arrived (median 0.84 s in one sample), so it runs late by about that much.
+- Every view that places a block's arrival — the height digest, the Block page timeline and raw list, the matched
+  template's lead, and the fork timelines — applies this one rule (`seen_at` present and `seen_via` not `'reconcile'`).
+  Fork timelines fall back to the first template built on a block (labelled "first built on") when no live arrival was
+  recorded.
 
 A block's header time is set by the miner and can be minutes off, so it isn't used as an arrival time.
 
@@ -824,8 +830,10 @@ two competing blocks, the share of blocks building on each over time, the next b
 the rows; nothing new is measured or inferred. Rows are shown twenty at a time, and a row's runs are read when it is
 shown. The filters are the episode kinds (race, unrecorded block, never appeared, invalid, undetermined; an invalid
 parent and an invalid coinbase on our own chain share "Invalid"): a height is listed when any of its episodes is of a
-chosen kind, and its row draws all of them. Another chain's episodes have no blocks of ours to compete with, so they
-are off by default and, when chosen, listed one line each (height on that chain, pools, how long, the parent hash).
+chosen kind, and its row draws all of them. The Forks heading and each Bitcoin filter count Bitcoin **heights**
+(matching the rows shown; a height with two kinds counts in both, and the hover states the episode count when it
+differs). Another chain's episodes have no blocks of ours to compete with, so they are off by default, counted
+separately as **episodes**, and, when chosen, listed one line each (height on that chain, pools, how long, the parent hash).
 A short link to an episode (`/forks/<height>`, `/forks/<height>/<kind>`) opens the page at its row, marked; the
 height's Block page has the templates on more than one parent and the findings.
 

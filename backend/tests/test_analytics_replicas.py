@@ -26,7 +26,7 @@ def tpl(pool="PoolA", site="s1", replica="a", ntime="66000000", prev="11" * 32, 
 class InvalidCoinbaseTests(unittest.TestCase):
     def run_it(self, templates):
         # every template with no branches pays more than the subsidy
-        with mock.patch.object(icm, "parse_tx_total_output_value_sats", return_value=SUBSIDY + 1):
+        with mock.patch.object(icm, "parse_tx_output_values_sats", return_value=(SUBSIDY + 1,)):
             return icm.analyze_invalid_coinbase_without_merkle(templates, H, LOG)
 
     def pools(self, flag):

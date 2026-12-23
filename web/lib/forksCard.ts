@@ -86,7 +86,7 @@ export function cardModel(e: Episode, blocks: CardBlock[] | null): CardModel {
     tiles,
     link: chain && !overpaid,
     ourTip: !chain && !overpaid,
-    builtOn: overpaid ? `${plural(pools.length, "pool")} overpaid the coinbase` : `← ${plural(pools.length, "pool")} built on it`,
+    builtOn: overpaid ? `${plural(pools.length, "pool")} sent an invalid coinbase` : `← ${plural(pools.length, "pool")} built on it`,
     pools: nameList(pools),
     invalidCoinbase: ic && ic.length ? `✗ invalid coinbase: ${nameList(ic, POOL_LINE_CHARS - 20)}` : null,
     facts: overpaid ? plural(e.templates, "template") : `for ${fmtDuration(e.duration_ms)} · ${plural(e.templates, "template")}`,

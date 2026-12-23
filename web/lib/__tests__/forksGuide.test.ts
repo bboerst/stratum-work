@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { btc, forksGuide, lasted, RECENT_MAX } from '../forksGuide';
-import type { Episode } from '../unknownParents';
+import { invalidCoinbaseOf, type Episode } from '../unknownParents';
 
 const T0 = Date.UTC(2026, 9, 13, 3, 33, 10);
 const ep = (o: Partial<Episode> & { height: number; kind: Episode['kind'] }): Episode => ({
@@ -41,7 +41,7 @@ describe('/llms/forks text', () => {
 
   it('ends with chart data: one row per invalid episode, oldest first, numbers as written', () => {
     const chart = text.slice(text.indexOf('## Chart data: invalid work'), text.indexOf('## The data behind this page'));
-    expect(chart).toContain('| 894658 | 2026-06-19 | overpaying empty template | 1 | 2 |  | 0.05898868 | https://example.org/forks/894658 |');
+    expect(chart).toContain('| 894658 | 2026-06-19 | invalid coinbase | 1 | 2 |  | 0.05898868 | https://example.org/forks/894658 |');
     expect(chart).toContain('| 971185 | 2026-10-13 | invalid parent | 3 | 171 | 938 |  | https://example.org/forks/971185 |');
     expect(chart.indexOf('894658')).toBeLessThan(chart.indexOf('971185'));
   });
@@ -65,7 +65,37 @@ describe('/llms/forks text', () => {
     expect(recent).not.toContain('971,185');
     expect(recent).not.toContain('6,976,415');
     expect(text).toMatch(/\| another chain's block \(work for another coin on the same endpoint\) \| 0 \| 1 \|/);
-    expect(text).toContain('1 fork episode above also had empty templates');
+    expect(text).toContain('1 fork episode above also had templates with an invalid coinbase');
+  });
+
+  it('describes negative, over-MAX_MONEY, and cancelling-pair coinbase findings without bogus over-reward amounts', () => {
+    const neg = ep({ height: 975_000, kind: 'invalid_coinbase',
+      invalid_coinbase: { height: 975_000, pools: [
+        { pool: 'NegPool', templates: 1, total_sats: -1, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+        { pool: 'BigPool', templates: 1, total_sats: 21_000_000 * 1e8 + 1, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+        { pool: 'CancelPool', templates: 1, total_sats: 312_500_099, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+      ] } });
+    const out = render([neg]);
+    expect(out).toContain('| NegPool | 1 | -0.00000001 BTC | out-of-bounds output |');
+    expect(out).toContain('| BigPool | 1 | 21000000.00000001 BTC | exceeds 21M BTC |');
+    expect(out).toContain('| CancelPool | 1 | 3.12500099 BTC | out-of-bounds output |');
+    expect(out).not.toContain('with no transactions to pay fees from');
+    expect(out).not.toContain('-3.12500001');
+  });
+
+  it('invalidCoinbaseOf preserves negative total_sats and propagates out_of_bounds reason', () => {
+    const ic = invalidCoinbaseOf({
+      height: 975_000, parent: 'a'.repeat(64), parent_arrival_ms: '1000', arrival_ms: '2000', tip: 975_000,
+      offenders: [
+        { pool_name: 'NegPool', total_sats: -1, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+        { pool_name: 'MixedPool', total_sats: 312_500_099, subsidy_sats: 312_500_000, reason: 'over_subsidy' },
+        { pool_name: 'MixedPool', total_sats: 312_500_099, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+      ],
+    }, []);
+    expect(ic).toEqual({ height: 975_000, pools: [
+      { pool: 'MixedPool', templates: 2, total_sats: 312_500_099, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+      { pool: 'NegPool', templates: 1, total_sats: -1, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+    ] });
   });
 
   it('caps the recent table and stays small', () => {

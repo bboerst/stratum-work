@@ -6,8 +6,10 @@
  * races costs a few KB per row (the height page's /api/analysis-data is megabytes per height).
  *
  * A template is marked invalid only where the backend's invalid-coinbase finding names its pool at that height, and
- * by that finding's rule (backend/analytics/invalid_coinbase_no_merkle.py): empty, and its coinbase pays more than the
- * subsidy, reassembled with the stored extranonce2 length or the one other length that parses.
+ * by that finding's rule (backend/analytics/invalid_coinbase_no_merkle.py): an empty template whose coinbase pays more
+ * than the subsidy, or any template (empty or non-empty) whose coinbase has an output < 0 (signed 64-bit) or > 21M BTC
+ * (MAX_MONEY), or whose outputs total > 21M BTC, reassembled with the stored extranonce2 length or the one other length
+ * that parses.
  */
 import { getFirstWork, getLaneEnds, getLaneFacts, getLaneReturns, getLaneTemplates, type LaneTemplateSql } from './db/fork-lanes';
 import { getDrillBlocks } from './db/unknown-parents';
@@ -44,34 +46,52 @@ export interface ForkLanes {
 
 const MAX_EXTRANONCE2 = 16;      // the backend's EXTRANONCE2_LENGTHS: 0..16
 const NULL_PREVOUT = '00'.repeat(32) + 'ffffffff';
+const ZERO = BigInt(0);
+export const MAX_MONEY_SATS = BigInt(21_000_000) * BigInt(100_000_000);
 
-/** What a template's coinbase pays, by the backend's reassembly rule; null when that can't be told. */
-export function coinbaseTotal(cb1: string, en1: string, stored: number, cb2: string): number | null {
-  const total = (length: number): number | null => {
+/** Per-output signed 64-bit values (satoshis) of a template's coinbase, by the backend's reassembly rule; null when
+ *  that can't be told. */
+export function coinbaseOutputs(cb1: string, en1: string, stored: number, cb2: string): bigint[] | null {
+  const outputs = (length: number): bigint[] | null => {
     const parsed = parseCoinbase(cb1, en1, length, cb2);
     if (!parsed.ok || parsed.outputs.length === 0) return null;
     const prevout = parsed.fields.find(f => f.kind === 'prevout');
     const raw = cb1 + en1 + '00'.repeat(length) + cb2;
     if (!prevout || raw.slice(prevout.start * 2, prevout.end * 2).toLowerCase() !== NULL_PREVOUT) return null;
-    return parsed.outputs.reduce((sum, o) => sum + o.value, 0);
+    return parsed.outputs.map(o => o.valueSigned);
   };
-  const asStored = total(stored);
+  const asStored = outputs(stored);
   if (asStored !== null) return asStored;
-  const found: number[] = [];
+  const found: bigint[][] = [];
   for (let n = 0; n <= MAX_EXTRANONCE2; n++) {
     if (n === stored) continue;
-    const t = total(n);
-    if (t !== null) found.push(t);
+    const v = outputs(n);
+    if (v !== null) found.push(v);
   }
   return found.length === 1 ? found[0] : null;
+}
+
+/** What a template's coinbase pays (sum of signed 64-bit outputs), by the backend's reassembly rule; null when that
+ *  can't be told. */
+export function coinbaseTotal(cb1: string, en1: string, stored: number, cb2: string): number | null {
+  const values = coinbaseOutputs(cb1, en1, stored, cb2);
+  if (values === null) return null;
+  return Number(values.reduce((sum, v) => sum + v, ZERO));
 }
 
 /** Whether a template is one the finding is about. `subsidies`: the finding's subsidy per pool it names. */
 export function isInvalidWork(t: LaneTemplateSql, subsidies: ReadonlyMap<string, number>): boolean {
   const subsidy = subsidies.get(t.pool);
-  if (!t.empty || subsidy === undefined || t.coinbase1 === null || t.coinbase2 === null) return false;
-  const paid = coinbaseTotal(t.coinbase1, t.extranonce1 ?? '', Number(t.extranonce2_length ?? 0), t.coinbase2);
-  return paid !== null && paid > subsidy;
+  if (subsidy === undefined || t.coinbase1 === null || t.coinbase2 === null) return false;
+  const values = coinbaseOutputs(t.coinbase1, t.extranonce1 ?? '', Number(t.extranonce2_length ?? 0), t.coinbase2);
+  if (values === null) return false;
+  let total = ZERO;
+  for (const v of values) {
+    if (v < ZERO || v > MAX_MONEY_SATS) return true;
+    total += v;
+  }
+  if (total > MAX_MONEY_SATS) return true;
+  return t.empty && total > BigInt(subsidy);
 }
 
 /**

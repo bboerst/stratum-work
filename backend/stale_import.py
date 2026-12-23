@@ -467,7 +467,6 @@ def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str
         s["validated"] += 1
         s["difficulty_unchecked"] += not hd["difficulty_checked"]
         h = c["height"] - 1
-        stale.setdefault(h, []).append({"block_hash": hd["block_hash"], "fork_height": hd["fork_height"]})
         row = {"block_hash": hd["block_hash"], "height": h, "prev_hash": hd["prev_hash"],
                "version": hd["version"], "block_time": datetime.fromtimestamp(hd["time"], timezone.utc),
                "bits": hd["bits"], "nonce": hd["nonce"], "merkle_root": hd["merkle_root"],
@@ -486,6 +485,7 @@ def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str
             except ValueError as e:
                 s["full_block_rejected"].append({"block_hash": row["block_hash"], "reason": str(e)})
                 log.warning("Full block %s rejected, storing the header only: %s", row["block_hash"], e)
+        stale.setdefault(h, []).append({"block_hash": hd["block_hash"], "fork_height": hd["fork_height"]})
         pending.append((c, row))
     _assign_branch_tips([row for _, row in pending])
     if not dry_run:

@@ -542,9 +542,10 @@ class DeepBranchTests(unittest.TestCase):
             b102: (100, b102),
         })
 
-    def test_fetch_failure_on_parent_keeps_valid_descendants_consistent(self):
-        # If 961633 hits a transient BlockFetchFailed, 961632 and 961634 still validate and store; each stored row's
-        # tip_hash points to a stored block, and 961633 is reported in block_fetch_failed for retry.
+    def test_fetch_failure_on_parent_defers_descendants_until_retry(self):
+        # If 961633 hits a transient BlockFetchFailed, it is not added to stale: 961634 is not stored with a dangling
+        # prev_hash in this run. On the next run when 961633 succeeds, both 961633 and 961634 store together with
+        # matching fork_height and tip_hash.
         def read_block(height, bh):
             if bh == H961633:
                 raise si.BlockFetchFailed("timeout")
@@ -553,13 +554,16 @@ class DeepBranchTests(unittest.TestCase):
         store = FakeStore([], self.best, lo=961600, hi=961650)
         s = si.run(store, BRANCH_961, listed=True, read_block=read_block)
         self.assertEqual((s["validated"], s["stored"], [x["block_hash"] for x in s["block_fetch_failed"]]),
-                         (3, 2, [H961633]))
-        self.assertEqual(store.rows[H961632]["tip_hash"], H961632)
-        self.assertEqual((store.rows[H961634]["fork_height"], store.rows[H961634]["tip_hash"]), (961631, H961634))
-        # Next run retries 961633 and stores it
+                         (2, 1, [H961633]))
+        self.assertEqual([(r["block_hash"], r["reason"]) for r in s["rejected"]], [(H961634, "prev_mismatch")])
+        self.assertEqual(list(store.rows), [H961632])
+        self.assertEqual((store.rows[H961632]["fork_height"], store.rows[H961632]["tip_hash"]), (961631, H961632))
+        # Next run retries 961633 (succeeding) and picks up 961634 together
         retry = si.run(store, BRANCH_961, listed=True)
-        self.assertEqual((retry["candidates_listed"], retry["validated"], retry["stored"]), (1, 1, 1))
-        self.assertEqual((store.rows[H961633]["fork_height"], store.rows[H961633]["tip_hash"]), (961631, H961633))
+        self.assertEqual((retry["candidates_listed"], retry["validated"], retry["stored"], retry["rejected"]),
+                         (2, 2, 2, []))
+        for bh in (H961633, H961634):
+            self.assertEqual((store.rows[bh]["fork_height"], store.rows[bh]["tip_hash"]), (961631, H961634))
 
 
 class FetchTests(unittest.TestCase):

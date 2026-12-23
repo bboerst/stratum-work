@@ -32,7 +32,7 @@ export interface ForkEpisode {
     pow_bits: string;
     stale_block: { height: number; header_source: string | null; miner: string | null; prev: string | null } | null;
   };
-  invalid_coinbase: { height: number; pools: { pool: string; templates: number; total_sats: number; subsidy_sats: number | null }[] } | null;
+  invalid_coinbase: { height: number; pools: { pool: string; templates: number; total_sats: number; subsidy_sats: number | null; reason?: 'out_of_bounds' | 'over_subsidy' }[] } | null;
 }
 
 /**

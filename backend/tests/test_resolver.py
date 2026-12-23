@@ -13,9 +13,11 @@ import os
 import pathlib
 import random
 import sys
+import tempfile
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tests"))
@@ -267,6 +269,131 @@ class CliTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(rs.main(["--backfill", "--to-height", "201"], store=st), 2)   # window still open
             self.assertEqual(rs.main([], store=st), 2)
+
+
+class MemoryTests(unittest.TestCase):
+    def test_current_rss_mb_parses_statm_and_handles_missing_or_malformed(self):
+        with tempfile.TemporaryDirectory() as td:
+            statm = pathlib.Path(td) / "statm"
+            statm.write_text("50000 10240 2000 1 0 3000 0\n", encoding="ascii")
+            with mock.patch("resolver.os.sysconf", return_value=4096):
+                self.assertEqual(rs.current_rss_mb(str(statm)), 40.0)
+            statm.write_text("50000 -5\n", encoding="ascii")
+            with mock.patch("resolver.os.sysconf", return_value=4096):
+                self.assertIsNone(rs.current_rss_mb(str(statm)))
+            statm.write_text("onlyonefield\n", encoding="ascii")
+            self.assertIsNone(rs.current_rss_mb(str(statm)))
+            statm.write_text("50000 notanint\n", encoding="ascii")
+            self.assertIsNone(rs.current_rss_mb(str(statm)))
+            statm.write_text("50000 10240\n", encoding="ascii")
+            with mock.patch("resolver.os.sysconf", side_effect=AttributeError("no sysconf")):
+                self.assertIsNone(rs.current_rss_mb(str(statm)))
+            self.assertIsNone(rs.current_rss_mb(str(pathlib.Path(td) / "does-not-exist")))
+        if pathlib.Path("/proc/self/statm").exists():
+            rss = rs.current_rss_mb()
+            self.assertIsInstance(rss, float)
+            self.assertGreater(rss, 0.0)
+
+    def test_malloc_trim_with_explicit_libc_and_safe_noop_without_symbol(self):
+        calls = []
+
+        class FakeLibc:
+            def __init__(self, rc):
+                self.rc = rc
+
+            def malloc_trim(self, pad):
+                calls.append(pad)
+                return self.rc
+
+        self.assertTrue(rs.malloc_trim(FakeLibc(1)))
+        self.assertFalse(rs.malloc_trim(FakeLibc(0)))
+        self.assertEqual(calls, [0, 0])
+
+        class NoTrimLibc:
+            pass
+
+        self.assertFalse(rs.malloc_trim(NoTrimLibc()))
+
+        class FailingLibc:
+            def malloc_trim(self, pad):
+                raise OSError("trim failed")
+
+        self.assertFalse(rs.malloc_trim(FailingLibc()))
+
+    def test_malloc_trim_default_loader_handles_missing_libc_or_symbol(self):
+        orig = rs._libc_trim
+        self.addCleanup(lambda: setattr(rs, "_libc_trim", orig))
+
+        rs._libc_trim = rs._LIBC_UNSET
+        with mock.patch("resolver.ctypes.CDLL", side_effect=OSError("no libc.so.6")):
+            self.assertFalse(rs.malloc_trim())
+        self.assertIsNone(rs._libc_trim)
+
+        rs._libc_trim = rs._LIBC_UNSET
+        with mock.patch("resolver.ctypes.CDLL", return_value=object()):
+            self.assertFalse(rs.malloc_trim())
+        self.assertIsNone(rs._libc_trim)
+
+        seen = []
+
+        class StubFn:
+            argtypes = None
+            restype = None
+
+            def __call__(self, pad):
+                seen.append(pad)
+                return 1
+
+        class StubLibc:
+            malloc_trim = StubFn()
+
+        rs._libc_trim = rs._LIBC_UNSET
+        with mock.patch("resolver.ctypes.CDLL", return_value=StubLibc()):
+            self.assertTrue(rs.malloc_trim())
+            self.assertTrue(rs.malloc_trim())
+        self.assertEqual(seen, [0, 0])
+
+    def test_resolve_runs_cleanup_and_logs_current_and_max_rss(self):
+        st = fake(range(70))
+        events = []
+
+        def fake_gc():
+            events.append("gc")
+            return 0
+
+        def fake_trim():
+            events.append("trim")
+            return True
+
+        with mock.patch("resolver.gc.collect", side_effect=fake_gc), \
+                mock.patch("resolver.malloc_trim", side_effect=fake_trim), \
+                mock.patch("resolver.current_rss_mb", return_value=112.4), \
+                self.assertLogs(LOG, level="INFO") as cm:
+            stats = rs.resolve(st, [100, 102], batch=1, log=LOG)
+        self.assertEqual(events, ["gc", "trim", "gc", "trim"])
+        self.assertEqual([s["rss_mb"] for s in stats], [112.4, 112.4])
+        self.assertEqual(len(cm.output), 2)
+        for line in cm.output:
+            self.assertIn(", rss 112 MB, max rss ", line)
+
+    def test_resolve_omits_current_rss_when_unavailable_and_cleans_up_on_error(self):
+        st = fake(range(70))
+        with mock.patch("resolver._release_memory") as rel, \
+                mock.patch("resolver.current_rss_mb", return_value=None), \
+                self.assertLogs(LOG, level="INFO") as cm:
+            stats = rs.resolve(st, [100], log=LOG)
+        self.assertEqual(rel.call_count, 1)
+        self.assertIsNone(stats[0]["rss_mb"])
+        self.assertNotIn(", rss ", cm.output[0])
+        self.assertIn(", max rss ", cm.output[0])
+
+        def boom(h, templates, rows):
+            raise RuntimeError("write failed")
+
+        with mock.patch("resolver._release_memory") as rel:
+            with self.assertRaises(RuntimeError):
+                rs.resolve(st, [100], write=boom, log=LOG)
+        self.assertEqual(rel.call_count, 1)
 
 
 @unittest.skipUnless(os.getenv("PG_TEST_HOST"), "set PG_TEST_HOST etc. to run against a migrated Postgres")

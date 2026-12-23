@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildRuns, coinbaseTotal, isInvalidWork } from '../forkLanes';
+import { buildRuns, coinbaseOutputs, coinbaseTotal, isInvalidWork, MAX_MONEY_SATS } from '../forkLanes';
 import type { LaneTemplateSql } from '../db/fork-lanes';
 
 // A coinbase paying 3.25 BTC (one output), with a 4-byte extranonce2 between coinbase1 and coinbase2.
@@ -8,6 +8,23 @@ const CB1 = '0100000001000000000000000000000000000000000000000000000000000000000
 const CB2 = 'ffffffff' + '01' + '40d75f1300000000' + '0151' + '00000000';
 const PAID = coinbaseTotal(CB1, 'aabbccdd', 4, CB2);
 const SUBSIDY = 312_500_000;
+
+const ZERO = BigInt(0);
+const ONE = BigInt(1);
+const MOD_64 = ONE << BigInt(64);
+const INT64_MIN = -(ONE << BigInt(63));
+const INT64_MAX = (ONE << BigInt(63)) - ONE;
+
+/** Build coinbase2 with the given signed/unsigned 64-bit satoshi output values (LE 8 bytes each) to OP_TRUE. */
+function cb2With(values: readonly bigint[]): string {
+  const out = values.map(v => {
+    const u = v < ZERO ? v + MOD_64 : v;
+    const buf = new ArrayBuffer(8);
+    new DataView(buf).setBigUint64(0, u, true);
+    return Buffer.from(buf).toString('hex') + '0151';
+  }).join('');
+  return 'ffffffff' + values.length.toString(16).padStart(2, '0') + out + '00000000';
+}
 
 const t = (pool: string, us: number, parent: string, o: Partial<LaneTemplateSql> = {}): LaneTemplateSql => ({
   pool, at_us: String(us), parent, nbits: '386000000', empty: false,
@@ -29,11 +46,43 @@ describe('coinbaseTotal (the finding\'s reassembly rule)', () => {
 
 describe('isInvalidWork', () => {
   const finding = new Map([['A', SUBSIDY]]);
-  it('only an empty template of a pool the finding names, paying more than the subsidy', () => {
+  const tplWith = (values: readonly bigint[], empty: boolean, en2Len = 4) =>
+    t('A', 1, 'p', { empty, coinbase1: CB1, extranonce1: 'aabbccdd', coinbase2: cb2With(values), extranonce2_length: en2Len });
+
+  it('flags empty templates of a named pool paying more than the subsidy, not valid non-empty ones', () => {
     expect(isInvalidWork(bad('A', 1, 'p'), finding)).toBe(true);
     expect(isInvalidWork(bad('B', 1, 'p'), finding)).toBe(false);                  // not in the finding
     expect(isInvalidWork({ ...bad('A', 1, 'p'), empty: false }, finding)).toBe(false);
     expect(isInvalidWork(bad('A', 1, 'p'), new Map([['A', PAID!]]))).toBe(false);  // not above the subsidy
+  });
+
+  it('accepts exact 0 and MAX_MONEY_SATS boundaries for non-empty templates', () => {
+    expect(isInvalidWork(tplWith([ZERO], true), finding)).toBe(false);
+    expect(isInvalidWork(tplWith([ZERO], false), finding)).toBe(false);
+    expect(isInvalidWork(tplWith([MAX_MONEY_SATS], false), finding)).toBe(false);
+    expect(isInvalidWork(tplWith([MAX_MONEY_SATS, ZERO], false), finding)).toBe(false);
+    expect(isInvalidWork(tplWith([MAX_MONEY_SATS], true), finding)).toBe(true);    // empty still exceeds subsidy
+  });
+
+  it('flags outputs > MAX_MONEY_SATS and totals > MAX_MONEY_SATS on empty and non-empty templates', () => {
+    for (const empty of [true, false]) {
+      expect(isInvalidWork(tplWith([MAX_MONEY_SATS + ONE], empty), finding)).toBe(true);
+      expect(isInvalidWork(tplWith([MAX_MONEY_SATS, ONE], empty), finding)).toBe(true);
+      expect(isInvalidWork(tplWith([INT64_MAX], empty), finding)).toBe(true);
+    }
+  });
+
+  it('flags signed-negative (top bit set) outputs and cancelling negative+positive sums on empty and non-empty templates', () => {
+    expect(coinbaseOutputs(CB1, 'aabbccdd', 4, cb2With([-ONE]))).toEqual([-ONE]);
+    expect(coinbaseOutputs(CB1, 'aabbccdd', 4, cb2With([INT64_MIN]))).toEqual([INT64_MIN]);
+    for (const empty of [true, false]) {
+      expect(isInvalidWork(tplWith([-ONE], empty), finding)).toBe(true);
+      expect(isInvalidWork(tplWith([INT64_MIN], empty), finding)).toBe(true);
+      expect(isInvalidWork(tplWith([BigInt(-100), BigInt(100)], empty), finding)).toBe(true);
+      expect(isInvalidWork(tplWith([-ONE, BigInt(SUBSIDY)], empty), finding)).toBe(true);
+    }
+    // Wrong stored extranonce2_length still repairs and flags a non-empty negative output.
+    expect(isInvalidWork(tplWith([BigInt(-100), BigInt(100)], false, 8), finding)).toBe(true);
   });
 });
 

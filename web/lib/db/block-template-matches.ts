@@ -37,7 +37,7 @@ export interface FirstLatencySql { source_id: number; at_us: string; latency_ms:
 export async function getMatchBlocks(height: number): Promise<MatchBlockSql[]> {
   const { rows } = await getPgPool().query<MatchBlockSql>(
     `SELECT encode(b.block_hash, 'hex') AS block_hash, b.mining_pool->>'name' AS pool,
-            (extract(epoch FROM b.seen_at) * 1000)::bigint::text AS seen_ms,
+            (extract(epoch FROM CASE WHEN b.seen_via IS DISTINCT FROM 'reconcile' THEN b.seen_at END) * 1000)::bigint::text AS seen_ms,
             (length(b.merkle_branches) / 32)::int AS branches, b.coinbase_tx IS NOT NULL AS coinbase_known
        FROM blocks_best b WHERE b.height = $1 ORDER BY b.block_hash`, [height]);
   return rows;

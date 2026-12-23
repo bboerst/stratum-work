@@ -49,6 +49,7 @@ export function pgConfigFromEnv(env: Env = process.env): PoolConfig {
     application_name: 'stratum-work-web',
     max: 5,                          // small pool: every query is a short indexed lookup
     idleTimeoutMillis: 600_000,       // 10 min: a new connection costs a TLS handshake, SCRAM and a cold backend
+    maxLifetimeSeconds: 1800,         // 30 min: recycle active connections to bound per-backend heap/allocator retention under steady traffic
     connectionTimeoutMillis: 10_000,
     statement_timeout: 30_000,
   };

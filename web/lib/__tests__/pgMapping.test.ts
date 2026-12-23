@@ -232,8 +232,23 @@ describe('other rows', () => {
 describe('configuration', () => {
   it('builds the pool config from separate fields', () => {
     const c = pgConfigFromEnv({ PG_HOST: 'db', PG_PORT: '6432', PG_DATABASE: 'd', PG_USER: 'u', PG_PASSWORD: 'p' });
-    expect(c).toMatchObject({ host: 'db', port: 6432, database: 'd', user: 'u', password: 'p', ssl: false, max: 5 });
-    expect(pgConfigFromEnv({})).toMatchObject({ host: 'postgres', port: 5432, database: 'stratum', user: 'web' });
+    expect(c).toMatchObject({
+      host: 'db',
+      port: 6432,
+      database: 'd',
+      user: 'u',
+      password: 'p',
+      ssl: false,
+      max: 5,
+      maxLifetimeSeconds: 1800,
+    });
+    expect(pgConfigFromEnv({})).toMatchObject({
+      host: 'postgres',
+      port: 5432,
+      database: 'stratum',
+      user: 'web',
+      maxLifetimeSeconds: 1800,
+    });
     expect(pgConfigFromEnv({}).password).toBeUndefined();
   });
 

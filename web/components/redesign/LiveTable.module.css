@@ -7,6 +7,7 @@
   --tip: #f3f3f3;
   --hl: rgba(255, 255, 255, 0.06);
   --flash: rgba(120, 150, 210, 0.16);
+  --row-line: var(--sw-line);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -18,6 +19,7 @@
   --tip: #141414;
   --hl: rgba(0, 0, 0, 0.05);
   --flash: rgba(60, 100, 170, 0.1);
+  --row-line: var(--sw-line-2);
 }
 
 .card {
@@ -222,7 +224,7 @@
 }
 .tbl td {
   padding: 5px 10px;
-  border-bottom: 1px dotted var(--sw-line);
+  border-bottom: 1px dotted var(--row-line);
   white-space: nowrap;
   vertical-align: middle;
 }

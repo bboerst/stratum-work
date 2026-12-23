@@ -25,7 +25,7 @@ export function size(bytes: number): string {
 }
 
 export const FINDING: Record<string, string> = {
-  invalid_coinbase_no_merkle: 'an invalid coinbase: empty templates at this height whose coinbase paid more than the block subsidy',
+  invalid_coinbase_no_merkle: 'an invalid coinbase: empty templates paying more than the block subsidy, or templates with coinbase outputs below 0 or above 21 million BTC or totalling above 21 million BTC',
   prev_hash_fork: 'templates at this height on more than one parent',
 };
 export const FIT: Record<string, string> = { coinbase: 'fits', layout: 'layout only', merkle: 'set only' };

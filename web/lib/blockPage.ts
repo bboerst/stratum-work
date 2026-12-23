@@ -11,6 +11,7 @@
  * an upper bound and it isn't placed (#104).
  */
 import type { HeightDigest } from "./heightDigest";
+import { blockArrivalMs } from "./blockArrival";
 import type { SortedRow } from "@/types/tableTypes";
 import { formatPrevBlockHash } from "@/utils/formatters";
 import { coinbaseTagText, parseCoinbase } from "@/utils/coinbaseParser";
@@ -56,7 +57,8 @@ export interface Timeline {
  */
 export function blockTimeline(d: Pick<HeightDigest, "feeds" | "block">, zeroMs: number | null): Timeline {
   const blk = d.block;
-  const blockMs = blk && blk.seen_via === "zmq" && blk.seen_ms !== null && zeroMs !== null ? blk.seen_ms - zeroMs : null;
+  const seenMs = blockArrivalMs(blk);
+  const blockMs = seenMs !== null && zeroMs !== null ? seenMs - zeroMs : null;
   const lead = new Map((blk?.match.state === "verified" ? blk.match.feeds : []).flatMap(f => (f.lead_ms === null ? [] : [[f.feed, f.lead_ms] as const])));
   const rows: TimelineRow[] = [];
   const midHeight: string[] = [];
@@ -326,7 +328,7 @@ export function findingLines(d: Pick<HeightDigest, "height" | "block" | "parents
       case "finding": {
         const f = d.block?.findings.find(x => x.key === dp.key);
         if (dp.key === "invalid_coinbase_no_merkle") {
-          out.push({ text: "Invalid coinbase: empty templates paid more than the block subsidy",
+          out.push({ text: "Invalid coinbase: empty templates over the subsidy, or coinbase outputs below 0 or above 21M BTC (per output or total)",
             detail: `${f?.pools?.length ? `${names(f.pools.map(p => `${p.pool} (${n0(p.templates)})`))}; ` : ""}observed, checked against the stored templates when the block arrived` });
         } else if (dp.key === "prev_hash_fork") {
           fork = true;

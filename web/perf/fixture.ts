@@ -3,6 +3,8 @@
 // OP_RETURNs, merkle branches shared between pools), so every run of every branch sees the same work. Never real
 // data: this repository is public.
 
+import { createHash } from "node:crypto";
+
 export interface FixtureOptions {
   pools: number;
   /** Heights of history to pre-fill (the app keeps 3). */
@@ -56,6 +58,8 @@ export interface Template {
   ntime: string;
   lat_ms: number;
   lat_m: string;
+  conns?: string[];
+  vpn?: boolean;
 }
 
 export class Fixture {
@@ -291,17 +295,26 @@ export class Fixture {
   forkLanes(nowS: number, height: number) {
     const r = rng(this.opts.seed + height);
     const active = this.prevHash(height - 1), stale = "00".repeat(9) + randHex(r, 19) + "0000";
+    const fromMs = this.blockTime(height - 1) * 1000;
+    const blockMs = this.blockTime(height) * 1000;
+    const spanMs = Math.max(80_000, blockMs - fromMs);
     const lanes = Array.from({ length: Math.min(30, this.opts.pools) }, (_, k) => {
-      const start = Math.floor(r() * 3000), onStale = k % 5 === 0;
-      const runs: [number, number, 0 | 1][] = [[start, onStale ? 1 : 0, 0]];
-      if (k % 7 === 3) runs.push([start + 1000, onStale ? 1 : 0, 1], [start + 20_000, onStale ? 1 : 0, 0]);
-      if (onStale && k % 10 === 0) runs.push([start + 40_000 + Math.floor(r() * 20_000), 0, 0]);
-      return { pool: this.pools[k].name, runs, end: 70_000 + Math.floor(r() * 20_000) };
+      const start = Math.floor(r() * 3000), onStale = k % 5 === 0, emptyFirst = k % 2 === 0;
+      const runs: [number, number, 0 | 1, 0 | 1][] = [[start, onStale ? 1 : 0, 0, emptyFirst ? 1 : 0]];
+      if (emptyFirst) runs.push([start + 350 + Math.floor(r() * 600), onStale ? 1 : 0, 0, 0]);
+      if (k % 7 === 3) runs.push([start + 1500, onStale ? 1 : 0, 1, 1], [start + 20_000, onStale ? 1 : 0, 0, 0]);
+      if (onStale && k % 10 === 0) runs.push([start + 40_000 + Math.floor(r() * 20_000), 0, 0, 0]);
+      return { pool: this.pools[k].name, runs, end: spanMs + Math.floor(r() * 2000) };
     });
     return {
-      height, active, from_ms: this.blockTime(height - 1) * 1000, last_ms: 80_000,
+      height, active, from_ms: fromMs, last_ms: spanMs,
       parents: [{ hash: active, status: "canonical", kind: null }, { hash: stale, status: "stale", kind: null }],
-      lanes, blocks: [{ hash: active, height: height - 1, seen_ms: this.blockTime(height - 1) * 1000, best: true, miner: this.pools[1].name }],
+      lanes,
+      blocks: [
+        { hash: active, height: height - 1, seen_ms: fromMs - 150, best: true, miner: this.pools[1].name, stale_only: false, work_ms: null },
+        { hash: stale, height: height - 1, seen_ms: null, best: false, miner: this.pools[5 % this.opts.pools].name, stale_only: true, work_ms: fromMs + 120 },
+        { hash: this.prevHash(height), height, seen_ms: blockMs, best: true, miner: this.pools[0].name, stale_only: false, work_ms: null },
+      ],
     };
   }
 
@@ -366,11 +379,12 @@ export class Fixture {
     return { from_height: tip - 2015, to_height: tip, blocks: 2016, feeds, not_collected: 120, unidentified: 7, generated_at: nowS * 1000 };
   }
 
-  /** /api/blocks?n=… : the last n blocks up to the tip. */
-  blocks(nowS: number, n: number) {
+  /** /api/blocks?n=…[&height=…]: n blocks up to the tip, or centered around a requested past height. */
+  blocks(nowS: number, n: number, aroundHeight?: number | null) {
     const tip = this.tipAt(nowS);
+    const top = aroundHeight && aroundHeight > 0 ? Math.min(tip, aroundHeight + Math.floor(n / 2)) : tip;
     const blocks = Array.from({ length: n }, (_, k) => {
-      const h = tip - k;
+      const h = top - k;
       return {
         height: h,
         block_hash: this.prevHash(h),
@@ -381,6 +395,258 @@ export class Fixture {
         weight: 3_990_000,
       };
     });
-    return { blocks, has_more: true, next_height: tip - n };
+    return { blocks, has_more: true, next_height: top - n };
+  }
+
+  /**
+   * Deterministic per-height templates for the Block page (/api/mining-notify, /api/block-template-matches,
+   * /api/block-coinbase, /api/height-digest). Uses its own RNG stream so prefill() and the live stream never shift.
+   */
+  private heightBundle(height: number) {
+    const r = rng(this.opts.seed + 19 + height);
+    const prevBlockS = this.blockTime(height - 1);
+    const blockS = this.blockTime(height);
+    const zeroMs = prevBlockS * 1000 + 250;
+    const blockMs = blockS * 1000;
+    const spanS = Math.max(10, blockS - prevBlockS);
+    const staleHash = "00".repeat(9) + randHex(r, 19) + "0000";
+    const winBranches = Array.from({ length: 12 }, (_, k) => this.branchPool[(height * 11 + k * 5) % this.branchPool.length]);
+    const makeRow = (
+      poolIndex: number,
+      timeS: number,
+      seq: number,
+      opts: { empty?: boolean; branches?: string[]; feeSats?: number; prevHash?: string; conns?: string[]; vpn?: boolean } = {},
+    ): Template => {
+      const p = this.pools[poolIndex];
+      const ntime = Math.floor(timeS);
+      const sigBefore =
+        push(hexOf(height, 3)) +
+        (p.clock !== null ? push(hexOf(ntime + p.clock, 4)) : "") +
+        push(ascii(p.tag)) +
+        (p.mm ? push("fabe6d6d" + randHex(r, 32) + hexOf(8, 4) + hexOf(0, 4)) : "");
+      const en2Len = 8;
+      const sigLen = sigBefore.length / 2 + p.en1.length / 2 + en2Len + 4;
+      const coinbase1 = hexOf(2, 4) + "01" + "00".repeat(32) + "ffffffff" + sigLen.toString(16).padStart(2, "0") + sigBefore;
+      const sats = 312_500_000 + (opts.feeSats ?? 1_500_000);
+      const outputs: string[] = [
+        hexOf(sats, 4) + "00000000" + push(this.payoutScript(poolIndex)),
+        "0000000000000000" + push("6a24aa21a9ed" + randHex(r, 32)),
+      ];
+      if (p.mm) outputs.push("0000000000000000" + push("6a" + push(ascii("RSKBLOCK:") + randHex(r, 32))));
+      const coinbase2 = randHex(r, 4) + "ffffffff" + outputs.length.toString(16).padStart(2, "0") + outputs.join("") + "00000000";
+      const branches = opts.empty
+        ? []
+        : opts.branches ?? Array.from({ length: 10 + Math.floor(r() * 3) }, (_, k) =>
+          this.branchPool[(height * 7 + k * 3 + (r() < 0.2 ? Math.floor(r() * 64) : 0)) % this.branchPool.length]);
+      return {
+        pool_name: p.name,
+        timestamp: (BigInt(Math.round(timeS * 1e6)) * BigInt(1000)).toString(16),
+        job_id: `h${height}-${seq.toString(16)}`,
+        height,
+        prev_hash: opts.prevHash ?? this.prevHash(height - 1),
+        version: "20000000",
+        coinbase1,
+        coinbase2,
+        extranonce1: p.en1,
+        extranonce2_length: en2Len,
+        clean_jobs: seq === 0,
+        merkle_branches: branches,
+        nbits: "17023a04",
+        ntime: ntime.toString(16),
+        lat_ms: 20 + Math.round(r() * 120),
+        lat_m: "tcp",
+        ...(opts.conns ? { conns: opts.conns } : {}),
+        ...(opts.vpn ? { vpn: true } : {}),
+      };
+    };
+
+    const rows: Template[] = [];
+    const feedStats: {
+      feed: string; firstMs: number | null; emptyMs: number | null; reliable: boolean;
+      templates: number; sets: number; emptyTemplates: number; parents: number;
+    }[] = [];
+    let seq = 0;
+    let winnerRow: Template | null = null;
+    let secondMatchUs = 0;
+    let firstMatchUs = 0;
+    const matchLeadS = 14;
+    const matchTimeS = blockS - matchLeadS;
+    const staleFeeds: string[] = [];
+
+    for (let i = 0; i < this.opts.pools; i++) {
+      const vpnOnly = i === this.opts.pools - 1;
+      const midHeight = i === this.opts.pools - 2;
+      const emptyFirst = i % 2 === 0;
+      const onStale = i > 0 && i <= 3;
+      if (onStale) staleFeeds.push(this.pools[i].name);
+      const firstOffsetMs = i === 0 ? 0 : Math.round(40 + i * 28 + r() * 90);
+      const emptyDurMs = emptyFirst ? (i === 4 ? 18_000 : Math.round(250 + r() * 900)) : 0;
+      let emptyCount = 0;
+      const distinctSets = new Set<string>();
+
+      for (let k = 0; k < this.opts.templatesPerHeight; k++) {
+        let tS: number;
+        if (k === 0) tS = (zeroMs + firstOffsetMs) / 1000;
+        else if (k === 1 && emptyFirst) tS = (zeroMs + firstOffsetMs + emptyDurMs) / 1000;
+        else if (k === this.opts.templatesPerHeight - 1 && (i === 0 || i === 1)) tS = matchTimeS + i * 0.12;
+        else tS = prevBlockS + 1 + ((k / this.opts.templatesPerHeight) * (spanS - 20)) + i * 0.05;
+        const isEmpty = k === 0 && emptyFirst;
+        const isMatch = (i === 0 || i === 1) && k === this.opts.templatesPerHeight - 1;
+        const prevHash = onStale && k === 0 ? staleHash : this.prevHash(height - 1);
+        const row = makeRow(i, tS, seq++, {
+          empty: isEmpty,
+          branches: isMatch ? winBranches : undefined,
+          feeSats: 1_200_000 + k * 80_000,
+          prevHash,
+          vpn: vpnOnly,
+        });
+        if (isEmpty) emptyCount++;
+        else distinctSets.add(row.merkle_branches.join(","));
+        if (i === 0 && isMatch) { winnerRow = row; firstMatchUs = Math.round(tS * 1e6); }
+        if (i === 1 && isMatch) secondMatchUs = Math.round(tS * 1e6);
+        rows.push(row);
+      }
+
+      feedStats.push({
+        feed: this.pools[i].name,
+        firstMs: vpnOnly ? null : firstOffsetMs,
+        emptyMs: vpnOnly ? null : emptyDurMs,
+        reliable: !vpnOnly && !midHeight,
+        templates: this.opts.templatesPerHeight,
+        sets: distinctSets.size,
+        emptyTemplates: emptyCount,
+        parents: onStale ? 2 : 1,
+      });
+    }
+
+    rows.sort((a, b) => Number(BigInt("0x" + a.timestamp) - BigInt("0x" + b.timestamp)));
+    return { rows, feedStats, winnerRow: winnerRow!, firstMatchUs, secondMatchUs, zeroMs, blockMs, prevBlockS, staleHash, staleFeeds };
+  }
+
+  /** /api/mining-notify?height=…[&connections=all]: every stored template for a height. */
+  miningNotify(_nowS: number, height: number, connectionsAll = false): Template[] {
+    const { rows } = this.heightBundle(height);
+    if (!connectionsAll) return rows;
+    return rows.map((row, idx) => ({ ...row, conns: idx % 3 === 0 ? ["a", "b"] : ["a"] }));
+  }
+
+  /** /api/block-template-matches?height=…: verified template matches for the block at `height`. */
+  blockTemplateMatches(_nowS: number, height: number) {
+    const { firstMatchUs, secondMatchUs, blockMs } = this.heightBundle(height);
+    return {
+      height,
+      blocks: [
+        {
+          hash: this.prevHash(height),
+          pool: this.pools[0].name,
+          seen_ms: blockMs,
+          transactions_known: true,
+          coinbase_known: true,
+          state: "verified",
+          matches: [
+            { pool: this.pools[0].name, connection: "a", first_us: String(firstMatchUs), timing: true, lat_ms: 28, lat_m: "tcp", templates: 2, coinbase: "coinbase" },
+            { pool: this.pools[0].name, connection: "b", first_us: String(firstMatchUs + 45_000), timing: true, lat_ms: 52, lat_m: "tcp", templates: 1, coinbase: "layout" },
+            { pool: this.pools[1].name, connection: "a", first_us: String(secondMatchUs), timing: true, lat_ms: 35, lat_m: "tcp", templates: 1, coinbase: "merkle" },
+          ],
+          closest: null,
+        },
+      ],
+    };
+  }
+
+  /** /api/block-coinbase?height=…: the block's coinbase bytes (framed by the winning template) and real txid. */
+  blockCoinbase(_nowS: number, height: number) {
+    const { winnerRow } = this.heightBundle(height);
+    const coinbase = winnerRow.coinbase1 + winnerRow.extranonce1 + "00".repeat(winnerRow.extranonce2_length) + winnerRow.coinbase2;
+    const h1 = createHash("sha256").update(Buffer.from(coinbase, "hex")).digest();
+    const txid = createHash("sha256").update(h1).digest().reverse().toString("hex");
+    return {
+      height,
+      blocks: [{ hash: this.prevHash(height), txid, coinbase }],
+    };
+  }
+
+  /** /api/height-digest?height=…: full height digest for the redesigned Block page. */
+  heightDigest(nowS: number, height: number) {
+    const { feedStats, firstMatchUs, secondMatchUs, zeroMs, blockMs, prevBlockS, staleHash, staleFeeds } = this.heightBundle(height);
+    const tip = this.tipAt(nowS);
+    const durationMs = blockMs - prevBlockS * 1000;
+    const minutes = durationMs / 60_000;
+    return {
+      height,
+      tip_height: tip,
+      generated_at: Math.round(nowS * 1000),
+      state: "mined",
+      final: true,
+      previous_block_seen_ms: prevBlockS * 1000,
+      first_template_ms: zeroMs,
+      duration_ms: durationMs,
+      block: {
+        hash: this.prevHash(height),
+        pool: this.pools[0].name,
+        identified_by: "address",
+        template_creator: null,
+        seen_ms: blockMs,
+        seen_via: "zmq",
+        time_ms: blockMs - 4000,
+        transactions: 3120,
+        size: 1_540_000,
+        weight: 3_992_000,
+        findings: [],
+        match: {
+          state: "verified",
+          feeds: [
+            { feed: this.pools[0].name, connections: ["a", "b"], lead_ms: Math.round(blockMs - firstMatchUs / 1000), templates: 3, coinbase: "coinbase" },
+            { feed: this.pools[1].name, connections: ["a"], lead_ms: Math.round(blockMs - secondMatchUs / 1000), templates: 1, coinbase: "merkle" },
+          ],
+          closest: null,
+        },
+      },
+      feeds: feedStats.map((f) => ({
+        feed: f.feed,
+        connections: 2,
+        templates: f.templates,
+        sets: f.sets,
+        empty_templates: f.emptyTemplates,
+        empty_ms: f.emptyMs,
+        first_ms: f.firstMs,
+        reliable: f.reliable,
+        parents: f.parents,
+        templates_per_min: Math.round((f.templates / minutes) * 100) / 100,
+        sets_per_min: Math.round((f.sets / minutes) * 100) / 100,
+        base: { heights: 20, templates_per_min: 1.2, sets_per_min: 1.1, empty_ms: 400, first_ms: 120 },
+      })),
+      absent_feeds: [],
+      parents: [
+        { hash: this.prevHash(height - 1), kind: "active", pool: null, feeds: this.opts.pools, templates: this.opts.pools * this.opts.templatesPerHeight - staleFeeds.length, names: [] },
+        { hash: staleHash, kind: "stale", pool: this.pools[5 % this.opts.pools].name, feeds: staleFeeds.length, templates: staleFeeds.length, names: staleFeeds },
+      ],
+      pairs: [{ feeds: [this.pools[0].name, this.pools[1].name], shared: 6, of: 10, prev: [18, 20] }],
+      pairs_omitted: 0,
+      forks: {
+        tip_height: tip,
+        episodes: [{ parent: staleHash, kind: "stale", feeds: staleFeeds, templates: staleFeeds.length, duration_ms: 45_000, link: `/forks/${height}` }],
+      },
+      baseline: {
+        from_height: height - 20,
+        to_height: height - 1,
+        heights: 20,
+        blocks: 20,
+        feeds: { median: this.opts.pools, min: this.opts.pools - 1, max: this.opts.pools, n: 20 },
+        empty_start_feeds: { median: 15, min: 12, max: 18, n: 20 },
+        interval_s: { median: 580, min: 120, max: 1400, n: 20 },
+        transactions: { median: 3000, min: 2200, max: 3800, n: 20 },
+        size: { median: 1_500_000, min: 1_200_000, max: 1_800_000, n: 20 },
+        findings: 0,
+        match: { verified: 14, empty_block: 0, no_match: 6, unknown: 0 },
+        match_lead_s: { median: 12.5, min: 1.2, max: 45.0, n: 14 },
+        forks: 0,
+      },
+      departures: [
+        { kind: "fork", parent: staleHash, parent_kind: "stale", feeds: staleFeeds.length, templates: staleFeeds.length, prev: 0 },
+        { kind: "empty_long", feed: this.pools[4].name, value_ms: 18_000, median_ms: 400, max_ms: 2100 },
+      ],
+      links: { page: `/height/${height}`, text: `/llms/height/${height}`, forks: `/forks/${height}` },
+    };
   }
 }

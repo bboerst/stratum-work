@@ -9,12 +9,13 @@ import http from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { chromium, type Browser, type Page } from "playwright";
-import { Fixture } from "./fixture";
+import { BASE_HEIGHT, Fixture } from "./fixture";
 import { addressFromScript } from "../utils/addressFromScript";
+import { redesignEnabled } from "../lib/redesign";
 import { aggregate, schedule, type Side } from "./interleave";
 import { markdown, type PageMetrics, type Results } from "./report";
 
-interface Options {
+export interface Options {
   baseUrl: string;
   pages: string[];
   runs: number;
@@ -34,18 +35,21 @@ interface Options {
   profile?: string;
   /** Turn the realtime table's "Connections: All" setting on (#321) before each page loads. */
   connectionsAll: boolean;
+  /** Require the target server(s) to serve the redesigned DOM (defaults from ENABLE_REDESIGN). */
+  redesign: boolean;
 }
 
-function parseArgs(argv: string[]): Options {
+export function parseArgs(argv: string[], env: Record<string, string | undefined> = process.env): Options {
   const o: Options = {
-    baseUrl: process.env.PERF_BASE_URL ?? "http://127.0.0.1:3000",
-    pages: ["/", "/timing", "/sankey", "/v/pool-clocks", "/forks", "/providers", "/v"],
+    baseUrl: env.PERF_BASE_URL ?? "http://127.0.0.1:3000",
+    pages: ["/", "/timing", "/sankey", "/v/pool-clocks", "/forks", "/providers", "/v", `/height/${BASE_HEIGHT}`],
     runs: 3,
     settleSeconds: 5,
     streamSeconds: 30,
     rate: 10,
     cpu: 4,
     connectionsAll: false,
+    redesign: redesignEnabled(env),
     out: "perf-results.json",
     compareOut: "perf-compare.json",
   };
@@ -63,6 +67,8 @@ function parseArgs(argv: string[]): Options {
     else if (k === "--rate") o.rate = Number(take());
     else if (k === "--cpu") o.cpu = Number(take());
     else if (k === "--connections-all") o.connectionsAll = true;
+    else if (k === "--redesign") o.redesign = true;
+    else if (k === "--no-redesign") o.redesign = false;
     else if (k === "--out") o.out = take();
     else if (k === "--markdown") o.markdown = take();
     else if (k === "--compare") o.compare = take();
@@ -76,6 +82,42 @@ function parseArgs(argv: string[]): Options {
   if (o.compare && o.compareUrl) throw new Error("--compare (a results file) and --compare-url (a running build) are exclusive");
   if (!Number.isInteger(o.runs) || o.runs < 1) throw new Error("--runs must be a positive integer");
   return o;
+}
+
+/**
+ * Seconds to shift each run's Fixture anchor earlier than `nowS`.
+ *
+ * `Fixture` sets `tipTimeS = Math.floor(startS) - 300`, so the 6th prefill batch lands at `Math.floor(startS) + i*0.05`
+ * (spanning 1.45 s right across `startS`), and the 7th batch 50 s later. Shifting the anchor 5 s back puts all 30 pools
+ * of the 6th batch strictly in the past before `/api/realtime-prefill` fires and keeps the 7th batch 45 s in the future
+ * (well past `connectedAt`), so every run starts from the exact same prefill count and PRNG state (#442).
+ */
+export const PREFILL_ANCHOR_OFFSET_S = 5;
+
+export function createRunFixture(nowS = Date.now() / 1000): Fixture {
+  return new Fixture(undefined, nowS - PREFILL_ANCHOR_OFFSET_S);
+}
+
+/** True when a served HTML document has the redesign root marker (`<html ... data-redesign>` from app/layout.tsx). */
+export function hasRedesignHtml(html: string): boolean {
+  return /<html\b[^>]*\bdata-redesign\b/i.test(html);
+}
+
+/** Verify `/` on `baseUrl` serves the redesigned HTML before spending minutes measuring (#455). */
+export async function verifyRedesign(baseUrl: string, fetchFn: typeof fetch = fetch): Promise<void> {
+  const url = `${baseUrl.replace(/\/+$/, "")}/`;
+  const res = await fetchFn(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`redesign check failed: GET ${url} returned ${res.status}`);
+  const html = await res.text();
+  if (!hasRedesignHtml(html)) {
+    throw new Error(`${url} did not serve the redesigned DOM (missing data-redesign on <html>); start the server with ENABLE_REDESIGN=true`);
+  }
+}
+
+/** Warm a server's SSR/route cache for `path` so neither side pays a cold first-request penalty during timed runs. */
+async function warmupRoute(baseUrl: string, path: string, fetchFn: typeof fetch = fetch): Promise<void> {
+  const res = await fetchFn(baseUrl + path, { cache: "no-store" });
+  await res.text();
 }
 
 // ── replayed stream ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -92,13 +134,19 @@ function parseArgs(argv: string[]): Options {
  * an exact copy notice instead, about the extra messages the real stream adds. History then holds each such
  * connection's last word too, so a re-read agrees with what the stream said.
  */
-function startReplay(fixture: Fixture, rate: number, blockAfterS: number) {
+export function startReplay(fixture: Fixture, rate: number, blockAfterS: number) {
   const clients = new Set<http.ServerResponse>();
+  const timers = new Set<ReturnType<typeof setInterval>>();
   // One page is measured at a time: the open connection's start and what it has sent.
   let connectedAt: number | null = null;
   let sentLog: { at: number; t: ReturnType<Fixture["template"]> }[] = [];
   // Each second connection's last word: its own template (and when), or null after a copy notice.
   let connectionLog = new Map<string, { at: number; t: ReturnType<Fixture["template"]> | null }>();
+  const clearState = () => {
+    connectedAt = null;
+    sentLog = [];
+    connectionLog = new Map();
+  };
   const history = (nowS: number, connections: boolean) => {
     const base = fixture.prefill(Math.min(nowS, connectedAt ?? nowS));
     const sent = sentLog.filter((e) => e.at <= nowS - 1).map((e) => e.t);
@@ -150,11 +198,13 @@ function startReplay(fixture: Fixture, rate: number, blockAfterS: number) {
       const due = Math.floor(elapsed * rate);
       for (; sent < due; sent++) send(fixture.template(sent % fixture.opts.pools, height, now), sent % fixture.opts.pools);
     }, 50);
+    timers.add(timer);
     clients.add(res);
     req.on("close", () => {
       clearInterval(timer);
+      timers.delete(timer);
       clients.delete(res);
-      connectedAt = null;
+      if (clients.size === 0) clearState();
     });
   });
   return new Promise<{ url: string; close: () => void; history: (nowS: number, connections: boolean) => ReturnType<typeof history> }>((resolve) =>
@@ -164,7 +214,11 @@ function startReplay(fixture: Fixture, rate: number, blockAfterS: number) {
         url: `http://127.0.0.1:${port}/stream`,
         history,
         close: () => {
+          for (const t of timers) clearInterval(t);
+          timers.clear();
           for (const c of clients) c.end();
+          clients.clear();
+          clearState();
           server.close();
         },
       });
@@ -209,110 +263,137 @@ interface Target {
 }
 
 async function measure(
-  browser: Browser, o: Options, t: Target, fixture: Fixture,
-  { url: streamUrl, history }: { url: string; history: (nowS: number, connections: boolean) => ReturnType<Fixture["prefill"]> }, path: string,
+  browser: Browser, o: Options, t: Target, path: string,
 ): Promise<PageMetrics> {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  // The coinbase output labels' address map (#344): half the pools' payout addresses, as about half of real ones are listed
-  const poolAddresses = Object.fromEntries(fixture.pools.flatMap((p, i) => {
-    const a = i % 2 === 0 ? addressFromScript(Buffer.from(fixture.payoutScript(i), "hex")) : null;
-    return a ? [[a, { pool: p.name }]] : [];
-  }));
-  const page: Page = await ctx.newPage();
-  await page.addInitScript(INIT);
-  if (o.connectionsAll) await page.addInitScript(() => { try { localStorage.setItem("connectionsAll", "true"); } catch {} });
-  await page.route("**/api/**", (route) => {
-    const url = new URL(route.request().url());
-    if (url.hostname === "mempool.space") t.lookups.mempoolSpace++;
-    const nowS = Date.now() / 1000;
-    const json = (body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
-    switch (url.pathname) {
-      case "/api/runtime-config":
-        // Fee rates from this deployment's /api/tx (#198), as a Postgres deployment serves them
-        return json({ streamEndpoint: streamUrl, historicalDataEnabled: true, txApi: { source: "local", mempoolSpaceFallback: false } });
-      case "/api/tx":
-        t.lookups.tx++;
-        return json({ enabled: true, supported: true, txs: syntheticTxs(url.searchParams.get("txids") ?? "") });
-      case "/api/realtime-prefill":
-        return json(history(nowS, url.searchParams.get("connections") === "all"));
-      case "/api/blocks":
-        return json(fixture.blocks(nowS, Math.min(Number(url.searchParams.get("n") ?? 20), 50)));
-      case "/api/feed-shares":
-        return json(fixture.feedShares(nowS));
-      case "/api/block-providers":
-        return json(fixture.blockProviders(nowS, Number(url.searchParams.get("from") ?? 0)));
-      case "/api/analysis-data":
-        return json(url.searchParams.get("interesting") ? { items: [] } : { results: [] });
-      case "/api/forks": {
-        const parent = url.searchParams.get("parent");
-        if (url.searchParams.get("view") === "strip") return json(fixture.forksStrip(nowS));
-        return json(parent ? fixture.unknownParentDrill(nowS, parent) : fixture.unknownParents(nowS));
+  // Fresh Fixture and replay server per measurement so no stream sentLog, PRNG state or wall-clock prefill step can
+  // leak from one run into the next (#442).
+  const fixture = createRunFixture();
+  const replay = await startReplay(fixture, o.rate, o.settleSeconds + o.streamSeconds / 2);
+  let ctx: Awaited<ReturnType<Browser["newContext"]>> | null = null;
+  try {
+    const { url: streamUrl, history } = replay;
+    ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    // The coinbase output labels' address map (#344): half the pools' payout addresses, as about half of real ones are listed
+    const poolAddresses = Object.fromEntries(fixture.pools.flatMap((p, i) => {
+      const a = i % 2 === 0 ? addressFromScript(Buffer.from(fixture.payoutScript(i), "hex")) : null;
+      return a ? [[a, { pool: p.name }]] : [];
+    }));
+    const page: Page = await ctx.newPage();
+    await page.addInitScript(INIT);
+    if (o.connectionsAll) await page.addInitScript(() => { try { localStorage.setItem("connectionsAll", "true"); } catch {} });
+    await page.route("**/api/**", (route) => {
+      const url = new URL(route.request().url());
+      if (url.hostname === "mempool.space") t.lookups.mempoolSpace++;
+      const nowS = Date.now() / 1000;
+      const json = (body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+      switch (url.pathname) {
+        case "/api/runtime-config":
+          // Fee rates from this deployment's /api/tx (#198), as a Postgres deployment serves them
+          return json({ streamEndpoint: streamUrl, historicalDataEnabled: true, txApi: { source: "local", mempoolSpaceFallback: false } });
+        case "/api/tx":
+          t.lookups.tx++;
+          return json({ enabled: true, supported: true, txs: syntheticTxs(url.searchParams.get("txids") ?? "") });
+        case "/api/realtime-prefill":
+          return json(history(nowS, url.searchParams.get("connections") === "all"));
+        case "/api/blocks": {
+          const around = url.searchParams.get("height");
+          return json(fixture.blocks(nowS, Math.min(Number(url.searchParams.get("n") ?? 20), 50), around ? Number(around) : null));
+        }
+        case "/api/height-digest":
+          return json(fixture.heightDigest(nowS, Number(url.searchParams.get("height") ?? BASE_HEIGHT)));
+        case "/api/block-template-matches":
+          return json(fixture.blockTemplateMatches(nowS, Number(url.searchParams.get("height") ?? BASE_HEIGHT)));
+        case "/api/block-coinbase":
+          return json(fixture.blockCoinbase(nowS, Number(url.searchParams.get("height") ?? BASE_HEIGHT)));
+        case "/api/mining-notify":
+          return json(fixture.miningNotify(nowS, Number(url.searchParams.get("height") ?? BASE_HEIGHT), url.searchParams.get("connections") === "all"));
+        case "/api/feed-shares":
+          return json(fixture.feedShares(nowS));
+        case "/api/block-providers":
+          return json(fixture.blockProviders(nowS, Number(url.searchParams.get("from") ?? 0)));
+        case "/api/analysis-data":
+          return json(url.searchParams.get("interesting") ? { items: [] } : { results: [] });
+        case "/api/forks": {
+          const parent = url.searchParams.get("parent");
+          if (url.searchParams.get("view") === "strip") return json(fixture.forksStrip(nowS));
+          return json(parent ? fixture.unknownParentDrill(nowS, parent) : fixture.unknownParents(nowS));
+        }
+        case "/api/forks/timeline":
+          return json(fixture.forkLanes(nowS, Number(url.searchParams.get("height"))));
+        case "/api/template-providers":
+          return json(fixture.templateProviders(nowS, url.searchParams.get("range") ?? "all"));
+        case "/api/pool-addresses":
+          return json(poolAddresses);
+        case "/api/stream":
+          return route.abort();
+        default:
+          return json([]);
       }
-      case "/api/forks/timeline":
-        return json(fixture.forkLanes(nowS, Number(url.searchParams.get("height"))));
-      case "/api/template-providers":
-        return json(fixture.templateProviders(nowS, url.searchParams.get("range") ?? "all"));
-      case "/api/pool-addresses":
-        return json(poolAddresses);
-      case "/api/stream":
-        return route.abort();
-      default:
-        return json([]);
+    });
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send("Performance.enable");
+    if (o.cpu > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: o.cpu });
+    const metrics = async () =>
+      Object.fromEntries(((await cdp.send("Performance.getMetrics")) as { metrics: { name: string; value: number }[] }).metrics.map((m) => [m.name, m.value]));
+    const heap = async () => {
+      await cdp.send("HeapProfiler.collectGarbage");
+      return (await metrics()).JSHeapUsedSize / 1e6;
+    };
+
+    if (t.profile) {
+      await cdp.send("Profiler.enable");
+      await cdp.send("Profiler.setSamplingInterval", { interval: 200 });
+      await cdp.send("Profiler.start");
     }
-  });
-  const cdp = await ctx.newCDPSession(page);
-  await cdp.send("Performance.enable");
-  if (o.cpu > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: o.cpu });
-  const metrics = async () =>
-    Object.fromEntries(((await cdp.send("Performance.getMetrics")) as { metrics: { name: string; value: number }[] }).metrics.map((m) => [m.name, m.value]));
-  const heap = async () => {
-    await cdp.send("HeapProfiler.collectGarbage");
-    return (await metrics()).JSHeapUsedSize / 1e6;
-  };
+    await page.goto(t.baseUrl + path, { waitUntil: "load" });
+    await page.waitForTimeout(o.settleSeconds * 1000);
+    if (o.redesign) {
+      const ok = await page.evaluate(() =>
+        document.documentElement.hasAttribute("data-redesign") && Boolean(document.querySelector("header[data-topbar]"))
+      );
+      if (!ok) {
+        throw new Error(`${t.baseUrl}${path} did not render the redesigned DOM (missing data-redesign / header[data-topbar])`);
+      }
+    }
+    if (t.profile) {
+      const { profile } = (await cdp.send("Profiler.stop")) as { profile: unknown };
+      mkdirSync(t.profile, { recursive: true });
+      writeFileSync(`${t.profile}/${path.replace(/[^a-z0-9]+/gi, "_") || "root"}-load.cpuprofile`, JSON.stringify(profile));
+      await cdp.send("Profiler.start");
+    }
+    const m1 = await metrics();
+    const loadEndMs = await page.evaluate(() => performance.now());
+    const heap1 = await heap();
+    const frames0 = await page.evaluate(() => (window as unknown as { __perf: { frames: number } }).__perf.frames);
+    await page.waitForTimeout(o.streamSeconds * 1000);
+    const frames1 = await page.evaluate(() => (window as unknown as { __perf: { frames: number } }).__perf.frames);
+    if (t.profile) {
+      const { profile } = (await cdp.send("Profiler.stop")) as { profile: unknown };
+      writeFileSync(`${t.profile}/${path.replace(/[^a-z0-9]+/gi, "_") || "root"}-stream.cpuprofile`, JSON.stringify(profile));
+    }
+    const heap2 = await heap();
+    const m2 = await metrics();
+    const lt = await page.evaluate(() => (window as unknown as { __perf: { lt: [number, number][] } }).__perf.lt);
 
-  if (t.profile) {
-    await cdp.send("Profiler.enable");
-    await cdp.send("Profiler.setSamplingInterval", { interval: 200 });
-    await cdp.send("Profiler.start");
+    const loadLt = lt.filter(([s]) => s < loadEndMs).map(([, d]) => d);
+    const streamLt = lt.filter(([s]) => s >= loadEndMs).map(([, d]) => d);
+    const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+    return {
+      loadScriptS: m1.ScriptDuration,
+      loadLongestTaskMs: loadLt.length ? Math.max(...loadLt) : 0,
+      loadLongTasksMs: sum(loadLt),
+      streamCpuPct: ((m2.TaskDuration - m1.TaskDuration) / o.streamSeconds) * 100,
+      streamLongTasks: streamLt.length,
+      streamLongestTaskMs: streamLt.length ? Math.max(...streamLt) : 0,
+      fps: (frames1 - frames0) / o.streamSeconds,
+      heapMB: heap2,
+      heapGrowthMB: heap2 - heap1,
+      domNodes: m2.Nodes,
+    };
+  } finally {
+    await ctx?.close();
+    replay.close();
   }
-  await page.goto(t.baseUrl + path, { waitUntil: "load" });
-  await page.waitForTimeout(o.settleSeconds * 1000);
-  if (t.profile) {
-    const { profile } = (await cdp.send("Profiler.stop")) as { profile: unknown };
-    mkdirSync(t.profile, { recursive: true });
-    writeFileSync(`${t.profile}/${path.replace(/[^a-z0-9]+/gi, "_") || "root"}-load.cpuprofile`, JSON.stringify(profile));
-    await cdp.send("Profiler.start");
-  }
-  const m1 = await metrics();
-  const loadEndMs = await page.evaluate(() => performance.now());
-  const heap1 = await heap();
-  const frames0 = await page.evaluate(() => (window as unknown as { __perf: { frames: number } }).__perf.frames);
-  await page.waitForTimeout(o.streamSeconds * 1000);
-  const frames1 = await page.evaluate(() => (window as unknown as { __perf: { frames: number } }).__perf.frames);
-  if (t.profile) {
-    const { profile } = (await cdp.send("Profiler.stop")) as { profile: unknown };
-    writeFileSync(`${t.profile}/${path.replace(/[^a-z0-9]+/gi, "_") || "root"}-stream.cpuprofile`, JSON.stringify(profile));
-  }
-  const heap2 = await heap();
-  const m2 = await metrics();
-  const lt = await page.evaluate(() => (window as unknown as { __perf: { lt: [number, number][] } }).__perf.lt);
-  await ctx.close();
-
-  const loadLt = lt.filter(([s]) => s < loadEndMs).map(([, d]) => d);
-  const streamLt = lt.filter(([s]) => s >= loadEndMs).map(([, d]) => d);
-  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
-  return {
-    loadScriptS: m1.ScriptDuration,
-    loadLongestTaskMs: loadLt.length ? Math.max(...loadLt) : 0,
-    loadLongTasksMs: sum(loadLt),
-    streamCpuPct: ((m2.TaskDuration - m1.TaskDuration) / o.streamSeconds) * 100,
-    streamLongTasks: streamLt.length,
-    streamLongestTaskMs: streamLt.length ? Math.max(...streamLt) : 0,
-    fps: (frames1 - frames0) / o.streamSeconds,
-    heapMB: heap2,
-    heapGrowthMB: heap2 - heap1,
-    domNodes: m2.Nodes,
-  };
 }
 
 // ── main ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -327,17 +408,21 @@ async function main() {
     const baseUrl = side === "primary" ? o.baseUrl : o.compareUrl!;
     targets[side] = { baseUrl, profile: profileDir(side), lookups: { tx: 0, mempoolSpace: 0 } };
   }
-  const fixture = new Fixture();
-  const replay = await startReplay(fixture, o.rate, o.settleSeconds + o.streamSeconds / 2);
+  if (o.redesign) {
+    for (const side of sides) await verifyRedesign(targets[side].baseUrl);
+  }
   const browser = await chromium.launch();
   const pages = { primary: {}, compare: {} } as Record<Side, Record<string, PageMetrics>>;
   try {
     const steps = schedule(o.pages, o.runs, Boolean(o.compareUrl));
     for (const path of o.pages) {
       const runs = { primary: [], compare: [] } as Record<Side, PageMetrics[]>;
-      for (const side of sides) targets[side].lookups = { tx: 0, mempoolSpace: 0 };
+      for (const side of sides) {
+        targets[side].lookups = { tx: 0, mempoolSpace: 0 };
+        await warmupRoute(targets[side].baseUrl, path);
+      }
       for (const step of steps.filter((s) => s.path === path)) {
-        runs[step.side].push(await measure(browser, o, targets[step.side], fixture, replay, path));
+        runs[step.side].push(await measure(browser, o, targets[step.side], path));
       }
       for (const side of sides) {
         const { tx, mempoolSpace } = targets[side].lookups;
@@ -352,7 +437,6 @@ async function main() {
     }
   } finally {
     await browser.close();
-    replay.close();
   }
   const { out, markdown: md, compare, compareUrl, compareLabel, compareOut, ...options } = o;
   const results: Results = { label: o.label, options: { ...options, ...(compareUrl ? { interleaved: true } : {}) }, pages: pages.primary };

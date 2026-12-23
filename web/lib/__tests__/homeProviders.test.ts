@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { GroupColumn, TemplateGroup } from "../templateProviders";
 import { NOT_ON_FEEDS, UNIDENTIFIED } from "../templateProviders";
-import { baseName, poolShareAt, providerChart, segmentInfo, shortDates } from "../homeProviders";
-import { POOL_COLOURS, SPARE_COLOURS, poolColour } from "../poolPalette";
+import { baseName, placeTip, poolShareAt, providerChart, segmentInfo, shortDates } from "../homeProviders";
+import { POOL_COLOURS, SPARE_COLOURS, poolColour, poolFill } from "../poolPalette";
 
 // synthetic groups only (public repository): providers P…, pools X…
 function g(kind: TemplateGroup["kind"], name: string, n: number, o: Partial<TemplateGroup> = {}): TemplateGroup {
@@ -92,6 +92,29 @@ describe("pool colours", () => {
     expect(SPARE_COLOURS).toContain(poolColour("XQ"));
     const named = Object.keys(POOL_COLOURS)[0];
     expect(poolColour(named)).toBe(POOL_COLOURS[named]);
+    expect(poolFill("#3b82f6")).toContain("--home-pool-blend");
+  });
+});
+
+describe("tooltip bounds", () => {
+  it("stays strictly inside the chart box at every edge and on narrow screens", () => {
+    const inside = (x: number, y: number, tipW: number, tipH: number, w: number, h: number) => {
+      const { left, top } = placeTip(x, y, tipW, tipH, w, h);
+      expect(left).toBeGreaterThanOrEqual(0);
+      expect(top).toBeGreaterThanOrEqual(0);
+      expect(left + Math.min(tipW, w)).toBeLessThanOrEqual(w);
+      expect(top + Math.min(tipH, h)).toBeLessThanOrEqual(h);
+      return { left, top };
+    };
+    // desktop left side: right of pointer, clamped vertically
+    expect(inside(100, 10, 300, 190, 900, 250)).toEqual({ left: 114, top: 0 });
+    expect(inside(100, 240, 300, 190, 900, 250)).toEqual({ left: 114, top: 60 });
+    // desktop right side: flips left of pointer
+    expect(inside(850, 120, 300, 190, 900, 250)).toEqual({ left: 536, top: 25 });
+    // narrow mobile box: centered and clamped so it never leaves [0, w]
+    expect(inside(180, 110, 300, 180, 330, 220)).toEqual({ left: 30, top: 20 });
+    // tip larger than box: pinned to 0, 0
+    expect(inside(150, 100, 320, 260, 300, 220)).toEqual({ left: 0, top: 0 });
   });
 });
 

@@ -77,7 +77,8 @@ export interface ParsedScriptSig extends ByteRange {
 
 export interface ParsedOutput {
   index: number;
-  value: number; // satoshis
+  value: number; // satoshis (unsigned; exact up to 2^53)
+  valueSigned: bigint; // exact signed 64-bit satoshis (Bitcoin CAmount: top bit set is negative)
   script: ByteRange;
 }
 
@@ -106,6 +107,10 @@ export const MAX_EXTRANONCE2_LENGTH = 64;
 export const MIN_TAG_LENGTH = 5; // random binary has a run of 4 printable bytes about once every 50 positions
 export const TIME_WINDOW_SECONDS = 2 * 3600;
 
+const ONE = BigInt(1);
+const SHIFT_32 = BigInt(32);
+const SIGN_BIT_64 = ONE << BigInt(63);
+const MOD_64 = ONE << BigInt(64);
 const AUXPOW_MAGIC = [0xfa, 0xbe, 0x6d, 0x6d];
 const HEX_RE = /^(?:[0-9a-fA-F]{2})*$/;
 
@@ -140,6 +145,11 @@ class Reader {
     const b = this.b, p = this.pos;
     this.pos += 4;
     return (b[p] | (b[p + 1] << 8) | (b[p + 2] << 16)) + b[p + 3] * 0x1000000;
+  }
+  u64BigInt(): bigint | null {
+    const lo = this.u32();
+    const hi = this.u32();
+    return lo === null || hi === null ? null : (BigInt(hi) << SHIFT_32) | BigInt(lo);
   }
   u64(): number | null {
     const lo = this.u32();
@@ -258,8 +268,10 @@ export function parseCoinbase(
   if (outputs > MAX_OUTPUTS) return fail(`too many outputs (${outputs})`);
   for (let i = 0; i < outputs; i++) {
     p = r.pos;
-    const value = r.u64();
-    if (value === null) return fail(`truncated output ${i} value`);
+    const rawValue = r.u64BigInt();
+    if (rawValue === null) return fail(`truncated output ${i} value`);
+    const value = Number(rawValue);
+    const valueSigned = rawValue >= SIGN_BIT_64 ? rawValue - MOD_64 : rawValue;
     field("outputValue", p, i);
     p = r.pos;
     const len = r.varint();
@@ -269,7 +281,7 @@ export function parseCoinbase(
     const s = r.pos;
     r.pos += len;
     field("outputScript", s, i);
-    result.outputs.push({ index: i, value, script: { start: s, end: r.pos } });
+    result.outputs.push({ index: i, value, valueSigned, script: { start: s, end: r.pos } });
   }
 
   if (result.segwit) {

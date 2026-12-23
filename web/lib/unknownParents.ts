@@ -132,8 +132,9 @@ export interface StaleBlockFacts {
 }
 
 /**
- * The invalid_coinbase_no_merkle finding of our best block at the episode's height: templates there whose coinbase paid
- * more than the subsidy with no transactions to pay fees from. Per pool (the finding lists one entry per template).
+ * The invalid_coinbase_no_merkle finding of our best block at the episode's height: empty templates whose coinbase paid
+ * more than the subsidy, or any template (empty or non-empty) whose coinbase had an output < 0 (signed 64-bit) or
+ * > MAX_MONEY (21M BTC) or outputs totalling > MAX_MONEY. Per pool (the finding lists one entry per template).
  */
 export interface InvalidCoinbase {
   height: number;
@@ -310,9 +311,11 @@ export function invalidCoinbaseOf(flag: InvalidCoinbaseFlagSql, excludePools: st
   for (const o of flag.offenders ?? []) {
     const pool = o.pool_name || 'Unknown';
     if (excludePools.includes(pool)) continue;
-    const p = by.get(pool) ?? { pool, templates: 0, total_sats: 0, subsidy_sats: null };
+    const total = Number(o.total_sats ?? 0);
+    const prev = by.get(pool);
+    const p = prev ?? { pool, templates: 0, total_sats: total, subsidy_sats: null };
     p.templates++;
-    p.total_sats = Math.max(p.total_sats, Number(o.total_sats ?? 0));
+    if (prev) p.total_sats = Math.max(p.total_sats, total);
     if (typeof o.subsidy_sats === 'number') p.subsidy_sats = o.subsidy_sats;
     by.set(pool, p);
   }

@@ -338,8 +338,9 @@ export interface InvalidCoinbaseFlagSql {
 
 /**
  * The invalid_coinbase_no_merkle findings (blocks.analysis.flags, the backend's analysis of the templates at a height:
- * a coinbase paying more than the subsidy with no transactions to pay the fees) of best-chain blocks, with the best
- * block at height - 1 and the arrivals. A handful of rows, through the blocks_interesting index.
+ * an empty template paying more than the subsidy, or any template with a coinbase output < 0 or > MAX_MONEY or outputs
+ * totalling > MAX_MONEY) of best-chain blocks, with the best block at height - 1 and the arrivals. A handful of rows,
+ * through the blocks_interesting index.
  */
 export async function getInvalidCoinbaseFlags(): Promise<InvalidCoinbaseFlagSql[]> {
   const arrival = (a: string) => `(extract(epoch FROM coalesce(${a}.seen_at, ${a}.block_time)) * 1000)::bigint`;

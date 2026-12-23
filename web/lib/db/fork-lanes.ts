@@ -1,8 +1,8 @@
 /**
  * The Forks page's timeline of one height (lib/forkLanes.ts): who sent work on which parent, and when. A thin read of
- * the de-duplicated templates (one stream per pool, templates_dedup): no template bytes, except the coinbase of an
- * empty template from a pool in the height's stored invalid-coinbase finding, which is what says which of its
- * templates the finding is about.
+ * the de-duplicated templates (one stream per pool, templates_dedup): no template bytes, except the coinbase of a
+ * template from a pool in the height's stored invalid-coinbase finding, which is what says which of its templates the
+ * finding is about.
  *
  * Bounded by the height's receive window, widened to the episodes shown at that height (a feed can stay on a losing
  * parent for hours). getLaneReturns adds where a pool went back to the block before (height - 2), per
@@ -20,7 +20,7 @@ export interface LaneTemplateSql {
   parent: string;                // display-order hex
   nbits: string;
   empty: boolean;
-  coinbase1: string | null;      // only an empty template of a pool in the finding
+  coinbase1: string | null;      // only a template of a pool in the finding
   extranonce1: string | null;
   coinbase2: string | null;
   extranonce2_length: number | null;
@@ -64,7 +64,7 @@ export async function getLaneTemplates(
   let coinbase = `NULL::text AS coinbase1, NULL::text AS extranonce1, NULL::text AS coinbase2, NULL::int AS extranonce2_length`;
   if (findingPools.length > 0) {
     params.push(findingPools);
-    const checked = `coalesce(octet_length(j.merkle_branches), 0) = 0 AND j.pool = ANY ($5::text[])`;
+    const checked = `j.pool = ANY ($5::text[])`;
     coinbase = `CASE WHEN ${checked} THEN encode(j.coinbase1, 'hex') END AS coinbase1,
             CASE WHEN ${checked} THEN encode(j.extranonce1, 'hex') END AS extranonce1,
             CASE WHEN ${checked} THEN encode(j.coinbase2, 'hex') END AS coinbase2,

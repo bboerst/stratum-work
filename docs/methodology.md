@@ -754,7 +754,7 @@ compressed axis never folds over a block's line.
 The row reads it thin: one stream per pool (the de-duplicated templates), as runs, each starting where a pool's
 parent changes, its work turns invalid or valid, or its templates turn empty or full. An **empty template** (no
 merkle branches: the coinbase only) is drawn as a thin bar; it is a fact about the template, not about the block it
-builds on, so it says nothing about why the pool sent it (invalid work, always empty, keeps its full rose bar). The
+builds on, so it says nothing about why the pool sent it (invalid work keeps its full rose bar even when empty). The
 read covers the height's time window widened to the row's episodes, since a feed can stay on a losing parent for
 hours. Each pool's last run ends when that pool first worked on the next height, or at its own last template when we
 saw none there: silence isn't drawn as work. These ends, like the switches, are what the chart's compressed time axis
@@ -799,9 +799,10 @@ own (kind `invalid_coinbase`), so no finding is lost. A pool excluded from the l
 on a block of the active chain is history.
 The page's "Invalid" filter takes all invalid work, work that could never make a valid block: invalid parents and
 invalid coinbases. On a row's timeline a template is marked invalid only where the finding names its pool at that
-height, by the finding's own rule: empty, and its coinbase pays more than the subsidy, reassembled with the stored
-extranonce2 length or the one other length that parses. So the marks agree with the finding, on whichever block the
-work was (it can be the block that stayed).
+height, by the finding's own rule: empty and paying more than the subsidy, or any template (empty or non-empty) with an
+output below 0 (signed 64-bit) or above 21 million BTC (`MAX_MONEY`) or outputs totalling more than 21 million BTC,
+reassembled with the stored extranonce2 length or the one other length that parses. So the marks agree with the
+finding, on whichever block the work was (it can be the block that stayed).
 
 **Providers per episode** (**modelled**; in the API's `providers`; the redesigned page counts them per parent from the
 same epoch grouping). Several pools on one parent can be one template provider sending the same

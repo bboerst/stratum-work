@@ -116,7 +116,7 @@ export interface ForkStoryOptions {
 /** An episode only VPN connections saw: what and who, never when (their receive times include the tunnel). */
 function untimedStory(o: ForkStoryOptions, base: string, page: string): string {
   const e = o.episode;
-  const what = e.kind === "invalid_coinbase" ? "empty templates that paid out more than the block reward" : `templates on ${KIND_SHORT[e.kind]}`;
+  const what = e.kind === "invalid_coinbase" ? "templates with an invalid coinbase" : `templates on ${KIND_SHORT[e.kind]}`;
   return [
     `# Height ${num(e.height)}: ${what}`, "",
     `Page (cite this): ${page} · All episodes: ${base}/llms/forks`, "",
@@ -135,7 +135,7 @@ export function forkStoryText(o: ForkStoryOptions): string {
   const t0 = e.first_ms;
   const out: string[] = [];
   const what = e.kind === "invalid_coinbase"
-    ? "empty templates that paid out more than the block reward"
+    ? "templates with an invalid coinbase"
     : `templates on ${KIND_SHORT[e.kind]}`;
 
   out.push(`# Height ${num(e.height)}: ${what}, feed by feed`, "");
@@ -146,8 +146,14 @@ export function forkStoryText(o: ForkStoryOptions): string {
   out.push("## The episode", "");
   out.push(`${num(e.pools.length)} feeds sent ${num(e.templates)} templates for height ${num(e.height)} on ${e.kind === "invalid_coinbase" ? "the active chain's block" : KIND_SHORT[e.kind]} (parent \`${e.parent}\`). The first arrived at ${utcMs(e.first_ms)}, the last ${lasted(e.duration_ms)} later. Our best block was at ${e.facts.tip_at_first === null ? "an unknown height" : num(e.facts.tip_at_first)} when it began${e.facts.tip_at_last !== null && e.facts.tip_at_last !== e.facts.tip_at_first ? ` and at ${num(e.facts.tip_at_last)} when it ended` : ""}.${e.kind === "invalid_parent" ? " The parent's hash misses Bitcoin's difficulty target, so no block built on it could be valid." : ""}${e.auxpow_share !== null ? ` ${Math.round(e.auxpow_share * 100)}% of its templates carried a merged-mining commitment.` : ""}`);
   if (e.invalid_coinbase) {
-    const parts = e.invalid_coinbase.pools.map(p => `${cell(p.pool)} ${num(p.templates)} (largest ${btc(p.total_sats)}${p.subsidy_sats !== null ? `, ${btc(p.total_sats - p.subsidy_sats)} over` : ""})`);
-    out.push("", `At this height some feeds also sent empty templates that paid out more than the block reward, which no valid block can: ${parts.join("; ")}.`);
+    const MAX_MONEY_SATS = 21_000_000 * 1e8;
+    const parts = e.invalid_coinbase.pools.map(p => {
+      const detail = p.total_sats > MAX_MONEY_SATS ? ", exceeds 21M BTC"
+        : p.subsidy_sats !== null && p.total_sats > p.subsidy_sats ? `, ${btc(p.total_sats - p.subsidy_sats)} over`
+        : p.subsidy_sats !== null ? ", out-of-bounds output" : "";
+      return `${cell(p.pool)} ${num(p.templates)} (largest ${btc(p.total_sats)}${detail})`;
+    });
+    out.push("", `At this height some feeds also sent templates with an invalid coinbase, which no valid block can: ${parts.join("; ")}.`);
   }
   out.push("");
 

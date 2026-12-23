@@ -304,9 +304,18 @@ function WhyUnknown({ episode, drill }: { episode: Episode; drill: DrillResponse
         <text x={(chain ? unknownX : xNext) + TW + 12} y={Y1 + 26} fontSize={11} className="fill-foreground/70">← {pools.length} pool{pools.length > 1 ? "s" : ""} built on it</text>
         <text x={(chain ? unknownX : xNext) + TW + 12} y={Y1 + 42} fontSize={10} className="fill-foreground/50">{pools.slice(0, 4).join(", ")}{pools.length > 4 ? ` +${pools.length - 4}` : ""}</text>
         {episode.invalid_coinbase && (() => {
+          const MAX_MONEY_SATS = 21_000_000 * 1e8;
           const ic = episode.invalid_coinbase.pools.map(p => p.pool);
+          const formatPool = (p: { pool: string; total_sats: number; subsidy_sats: number | null }) => {
+            const total = `${(p.total_sats / 1e8).toFixed(8)} BTC`;
+            if (p.total_sats > MAX_MONEY_SATS) return `${p.pool}: ${total} (exceeds 21M BTC limit)`;
+            if (p.total_sats < 0) return `${p.pool}: ${total} (out-of-bounds output)`;
+            if (p.subsidy_sats !== null && p.total_sats > p.subsidy_sats) return `${p.pool}: ${total} vs ${(p.subsidy_sats / 1e8).toFixed(3)} subsidy`;
+            if (p.subsidy_sats !== null) return `${p.pool}: ${total} (out-of-bounds output)`;
+            return `${p.pool}: ${total}`;
+          };
           return <text x={(chain ? unknownX : xNext) + TW + 12} y={Y1 + 58} fontSize={10} className="fill-rose-500">
-            <title>{episode.invalid_coinbase.pools.map(p => `${p.pool}: ${(p.total_sats / 1e8).toFixed(8)} BTC${p.subsidy_sats ? ` vs ${(p.subsidy_sats / 1e8).toFixed(3)} subsidy` : ""}`).join("\n")}</title>
+            <title>{episode.invalid_coinbase.pools.map(formatPool).join("\n")}</title>
             ✗ invalid coinbase: {ic.slice(0, 3).join(", ")}{ic.length > 3 ? ` +${ic.length - 3}` : ""}
           </text>;
         })()}

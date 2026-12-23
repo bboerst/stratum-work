@@ -60,4 +60,37 @@ describe('/llms/forks/<height>: one episode, feed by feed', () => {
     expect(subsidy(971_185)).toBe(312_500_000);
     expect(subsidy(64 * 210_000)).toBe(0);
   });
+
+  it('detects non-empty signed-negative and cancelling-pair coinbases with signed totals', () => {
+    const CB1 = '01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0c0340420f';
+    const le64 = (v: bigint) => {
+      const u = v < BigInt(0) ? v + (BigInt(1) << BigInt(64)) : v;
+      const buf = new ArrayBuffer(8);
+      new DataView(buf).setBigUint64(0, u, true);
+      return Buffer.from(buf).toString('hex');
+    };
+    const cb2Neg = 'ffffffff01' + le64(BigInt(-1)) + '015100000000';
+    const cb2Cancel = 'ffffffff02' + le64(BigInt(-1)) + '0151' + le64(BigInt(312_500_100)) + '015100000000';
+    const d: Drill = {
+      ...drill,
+      templates: [
+        tpl('Neg', 0, 'this', BAD, 971_185, { merkle_branches: 5, coinbase1: CB1, extranonce1: 'aabbccdd', extranonce2_length: 4, coinbase2: cb2Neg }),
+        tpl('Cancel', 100, 'this', BAD, 971_185, { merkle_branches: 5, coinbase1: CB1, extranonce1: 'aabbccdd', extranonce2_length: 4, coinbase2: cb2Cancel }),
+      ],
+    };
+    const stories = feedStories(d);
+    expect(stories.find(s => s.feed === 'Neg')!.overpaid).toEqual({ on: 1, elsewhere: 0, most: -1, outOfBounds: true });
+    expect(stories.find(s => s.feed === 'Cancel')!.overpaid).toEqual({ on: 1, elsewhere: 0, most: 312_500_099, outOfBounds: true });
+    const epCancel: Episode = {
+      ...episode,
+      invalid_coinbase: { height: 971_185, pools: [
+        { pool: 'Cancel', templates: 1, total_sats: 312_500_099, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+      ] },
+    };
+    const out = forkStoryText({ origin: 'https://example.org', episode: epCancel, drill: d, pagePath: '/forks/971185', others: [], tipHeight: 979_170, generatedAt: T0 + 1e9 });
+    expect(out).toContain('| Invalid coinbase templates |');
+    expect(out).toContain('1 on the episode\'s parent; out-of-bounds (total -0.00000001 BTC) |');
+    expect(out).toContain('Cancel 1 (largest 3.12500099 BTC, out-of-bounds output)');
+    expect(out).not.toContain('18446744073709552000');
+  });
 });

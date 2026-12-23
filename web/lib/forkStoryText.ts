@@ -10,9 +10,13 @@
  * received by our collectors. A block's time here is when the first of these feeds built on it (observed), not its
  * header time (set by its miner). No cause, intent or operator is stated.
  */
+import { coinbaseOutputs, MAX_MONEY_SATS as MAX_MONEY_SATS_BIG } from "./forkLanes";
 import { btc, KIND_SHORT, lasted } from "./forksGuide";
 import { answerHeader } from "./llmsAnswer";
 import type { Drill, Episode, UnknownParentTemplate } from "./unknownParents";
+
+const ZERO = BigInt(0);
+const MAX_MONEY_SATS = Number(MAX_MONEY_SATS_BIG);
 
 const num = (n: number) => n.toLocaleString("en-US");
 const utcMs = (ms: number) => `${new Date(ms).toISOString().slice(11, 23)} UTC`;
@@ -30,12 +34,40 @@ export interface FeedStory {
   last: UnknownParentTemplate;
   count: number;
   empty: number;                          // of those, with no transactions
-  overpaid: { on: number; elsewhere: number; most: number };   // empty templates paying more than the subsidy: on the episode's parent, on others; the largest payout
+  overpaid: { on: number; elsewhere: number; most: number; outOfBounds?: boolean };   // invalid coinbase templates: on the episode's parent, on others; largest signed total
   after: UnknownParentTemplate | null;    // its first template after the last one on the episode's parent
 }
 
 /** The block subsidy at a height, in satoshis. */
 export const subsidy = (height: number) => height >= 64 * 210_000 ? 0 : Math.floor(5_000_000_000 / 2 ** Math.floor(height / 210_000));
+
+function invalidCoinbaseOf(t: UnknownParentTemplate): { kind: "out_of_bounds" | "over_subsidy"; total: number } | null {
+  if (t.coinbase1 && t.coinbase2) {
+    const values = coinbaseOutputs(t.coinbase1, t.extranonce1, t.extranonce2_length, t.coinbase2);
+    if (values === null) return null;
+    let total = ZERO;
+    let outOfBounds = false;
+    for (const v of values) {
+      if (v < ZERO || v > MAX_MONEY_SATS_BIG) outOfBounds = true;
+      total += v;
+    }
+    if (total > MAX_MONEY_SATS_BIG) outOfBounds = true;
+    if (outOfBounds) return { kind: "out_of_bounds", total: Number(total) };
+    if (t.merkle_branches === 0 && total > BigInt(subsidy(t.height))) {
+      return { kind: "over_subsidy", total: Number(total) };
+    }
+    return null;
+  }
+  const outOfBounds = t.coinbase_out_of_bounds === true
+    || t.outputs.some(o => o.value < 0 || o.value > MAX_MONEY_SATS)
+    || t.output_total < 0
+    || t.output_total > MAX_MONEY_SATS;
+  if (outOfBounds) return { kind: "out_of_bounds", total: t.output_total };
+  if (t.merkle_branches === 0 && t.output_total > subsidy(t.height)) {
+    return { kind: "over_subsidy", total: t.output_total };
+  }
+  return null;
+}
 
 /** Per feed, in the order they reached the episode's parent. */
 export function feedStories(drill: Drill): FeedStory[] {
@@ -52,11 +84,18 @@ export function feedStories(drill: Drill): FeedStory[] {
     const [last, i1] = on[on.length - 1];
     const before = [...ts.slice(0, i0)].reverse().find(t => t.parent !== "this") ?? null;
     const after = ts.slice(i1 + 1).find(t => t.parent !== "this") ?? null;
-    const over = ts.filter(t => t.merkle_branches === 0 && t.output_total > subsidy(t.height));
+    const inv = ts.map(t => [t, invalidCoinbaseOf(t)] as const)
+      .filter((x): x is readonly [UnknownParentTemplate, NonNullable<ReturnType<typeof invalidCoinbaseOf>>] => x[1] !== null);
+    const hasOutOfBounds = inv.some(([, x]) => x.kind === "out_of_bounds");
+    const most = inv.length === 0 ? 0 : inv.reduce((m, [, x]) => Math.max(m, x.total), inv[0][1].total);
     out.push({
       feed, before, first, last, count: on.length, empty: on.filter(([t]) => t.merkle_branches === 0).length, after,
-      overpaid: { on: over.filter(t => t.parent === "this").length, elsewhere: over.filter(t => t.parent !== "this").length,
-        most: over.reduce((m, t) => Math.max(m, t.output_total), 0) },
+      overpaid: {
+        on: inv.filter(([t]) => t.parent === "this").length,
+        elsewhere: inv.filter(([t]) => t.parent !== "this").length,
+        most,
+        ...(hasOutOfBounds ? { outOfBounds: true } : {}),
+      },
     });
   }
   return out.sort((a, b) => a.first.received_at - b.first.received_at);
@@ -146,11 +185,11 @@ export function forkStoryText(o: ForkStoryOptions): string {
   out.push("## The episode", "");
   out.push(`${num(e.pools.length)} feeds sent ${num(e.templates)} templates for height ${num(e.height)} on ${e.kind === "invalid_coinbase" ? "the active chain's block" : KIND_SHORT[e.kind]} (parent \`${e.parent}\`). The first arrived at ${utcMs(e.first_ms)}, the last ${lasted(e.duration_ms)} later. Our best block was at ${e.facts.tip_at_first === null ? "an unknown height" : num(e.facts.tip_at_first)} when it began${e.facts.tip_at_last !== null && e.facts.tip_at_last !== e.facts.tip_at_first ? ` and at ${num(e.facts.tip_at_last)} when it ended` : ""}.${e.kind === "invalid_parent" ? " The parent's hash misses Bitcoin's difficulty target, so no block built on it could be valid." : ""}${e.auxpow_share !== null ? ` ${Math.round(e.auxpow_share * 100)}% of its templates carried a merged-mining commitment.` : ""}`);
   if (e.invalid_coinbase) {
-    const MAX_MONEY_SATS = 21_000_000 * 1e8;
     const parts = e.invalid_coinbase.pools.map(p => {
       const detail = p.total_sats > MAX_MONEY_SATS ? ", exceeds 21M BTC"
-        : p.subsidy_sats !== null && p.total_sats > p.subsidy_sats ? `, ${btc(p.total_sats - p.subsidy_sats)} over`
-        : p.subsidy_sats !== null ? ", out-of-bounds output" : "";
+        : p.reason === "out_of_bounds" || p.total_sats < 0 || (p.subsidy_sats !== null && p.total_sats <= p.subsidy_sats) ? ", out-of-bounds output"
+        : p.subsidy_sats !== null ? `, ${btc(p.total_sats - p.subsidy_sats)} over`
+        : "";
       return `${cell(p.pool)} ${num(p.templates)} (largest ${btc(p.total_sats)}${detail})`;
     });
     out.push("", `At this height some feeds also sent templates with an invalid coinbase, which no valid block can: ${parts.join("; ")}.`);
@@ -167,14 +206,18 @@ export function forkStoryText(o: ForkStoryOptions): string {
 
   out.push("## Feed by feed", "");
   const anyOver = stories.some(s => s.overpaid.on + s.overpaid.elsewhere > 0);
+  const anyBounds = stories.some(s => s.overpaid.outOfBounds);
   out.push("In the order the feeds reached the episode's parent. \"Built on before\" is the block its previous template built on; \"Last on it\" is its last template on the episode's parent; \"Next work\" is when its next template arrived and what it built on.", "");
-  out.push(`| Feed | Built on before | Switched | Templates on it (empty) | Last on it | Next work |${anyOver ? " Empty templates paying more than the reward |" : ""}`,
+  out.push(`| Feed | Built on before | Switched | Templates on it (empty) | Last on it | Next work |${anyOver ? (anyBounds ? " Invalid coinbase templates |" : " Empty templates paying more than the reward |") : ""}`,
     `|---|---|---|---|---|---|${anyOver ? "---|" : ""}`);
   for (const s of stories) {
     const next = s.after ? `${rel(s.after.received_at, t0)}: ${whereTo(s, blocks)}${lagBehind(s, blocks)}` : whereTo(s, blocks);
     const o = s.overpaid;
+    const detail = o.outOfBounds
+      ? (o.most > MAX_MONEY_SATS ? `exceeds 21M BTC (${btc(o.most)})` : `out-of-bounds (total ${btc(o.most)})`)
+      : `up to ${btc(o.most)}`;
     const over = !anyOver ? "" : o.on + o.elsewhere === 0 ? " none |"
-      : ` ${o.on} on the episode's parent${o.elsewhere ? `, ${o.elsewhere} on another` : ""}; up to ${btc(o.most)} |`;
+      : ` ${o.on} on the episode's parent${o.elsewhere ? `, ${o.elsewhere} on another` : ""}; ${detail} |`;
     out.push(`| ${cell(s.feed)} | ${whereFrom(s, blocks)} | ${rel(s.first.received_at, t0)} | ${num(s.count)} (${num(s.empty)}) | ${rel(s.last.received_at, t0)} | ${next} |${over}`);
   }
   out.push("");

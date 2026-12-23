@@ -14,7 +14,7 @@ import { templateRowToMiningNotify } from './db/pg-mapping';
 import {
   DEFAULT_RANGE, DRILL_MARGIN_MS, RANGE_BLOCKS, getDrillRows, getEpisodeFacts, getEpisodePoolRows, getInvalidCoinbaseFlags,
   getStaleEpisodePoolRows, type DrillTemplateRow, type EpisodeFactsSql, type EpisodePoolSql, type InvalidCoinbaseFlagSql,
-  type ParentLabel, type UnknownParentsRange,
+  type InvalidCoinbaseReason, type ParentLabel, type UnknownParentsRange,
 } from './db/unknown-parents';
 import {
   NEAR_TIP, bitcoinDifficulty, connectionLabel, parentKind, parentPowOk, tipOffset, type ParentKind,
@@ -63,9 +63,12 @@ export interface UnknownParentTemplate {
   auxpow_merkle_size: number | null;
   outputs: UnknownParentOutput[];
   output_total: number;
+  coinbase_out_of_bounds?: boolean;
 }
 
 const MAX_OUTPUTS_SHOWN = 20;
+const ZERO = BigInt(0);
+const MAX_MONEY_SATS_BIG = BigInt(21_000_000) * BigInt(100_000_000);
 
 export function toUnknownParentTemplate(row: DrillTemplateRow): UnknownParentTemplate {
   const t = maskTemplate(templateRowToMiningNotify(row));
@@ -73,7 +76,7 @@ export function toUnknownParentTemplate(row: DrillTemplateRow): UnknownParentTem
   const bytes = Buffer.from(coinbaseHex(t.coinbase1, t.extranonce1, t.extranonce2_length, t.coinbase2) ?? '', 'hex');
   const outputs = parsed.outputs.slice(0, MAX_OUTPUTS_SHOWN).map(o => {
     const script = bytes.subarray(o.script.start, o.script.end);
-    const out: UnknownParentOutput = { value: o.value, script_hex: script.toString('hex') };
+    const out: UnknownParentOutput = { value: Number(o.valueSigned), script_hex: script.toString('hex') };
     const address = addressFromScript(script);
     if (address) out.address = address;
     else {
@@ -82,6 +85,9 @@ export function toUnknownParentTemplate(row: DrillTemplateRow): UnknownParentTem
     }
     return out;
   });
+  const signedTotal = parsed.outputs.reduce((s, o) => s + o.valueSigned, ZERO);
+  const coinbaseOutOfBounds = parsed.ok && (
+    parsed.outputs.some(o => o.valueSigned < ZERO || o.valueSigned > MAX_MONEY_SATS_BIG) || signedTotal > MAX_MONEY_SATS_BIG);
   const aux = parsed.scriptSig?.auxpow ?? null;
   // The SQL summary's rule (magic anywhere in coinbase1 or coinbase2), so the flag matches the AuxPoW share.
   const auxpow = t.coinbase1.includes('fabe6d6d') || t.coinbase2.includes('fabe6d6d') || aux !== null;
@@ -97,7 +103,8 @@ export function toUnknownParentTemplate(row: DrillTemplateRow): UnknownParentTem
     scriptsig_height: parsed.scriptSig?.height ?? null,
     coinbase_tags: parsed.scriptSig ? coinbaseTagText(parsed) : '',
     auxpow, auxpow_root: aux?.root ?? null, auxpow_merkle_size: aux?.merkleSize ?? null,
-    outputs, output_total: parsed.outputs.reduce((s, o) => s + o.value, 0),
+    outputs, output_total: Number(signedTotal),
+    ...(coinbaseOutOfBounds ? { coinbase_out_of_bounds: true } : {}),
   };
 }
 
@@ -138,7 +145,7 @@ export interface StaleBlockFacts {
  */
 export interface InvalidCoinbase {
   height: number;
-  pools: { pool: string; templates: number; total_sats: number; subsidy_sats: number | null }[];
+  pools: { pool: string; templates: number; total_sats: number; subsidy_sats: number | null; reason?: InvalidCoinbaseReason }[];
 }
 
 /**
@@ -317,6 +324,8 @@ export function invalidCoinbaseOf(flag: InvalidCoinbaseFlagSql, excludePools: st
     p.templates++;
     if (prev) p.total_sats = Math.max(p.total_sats, total);
     if (typeof o.subsidy_sats === 'number') p.subsidy_sats = o.subsidy_sats;
+    if (o.reason === 'out_of_bounds') p.reason = 'out_of_bounds';
+    else if (o.reason === 'over_subsidy' && p.reason !== 'out_of_bounds') p.reason = 'over_subsidy';
     by.set(pool, p);
   }
   if (by.size === 0) return null;

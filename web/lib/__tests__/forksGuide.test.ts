@@ -68,24 +68,34 @@ describe('/llms/forks text', () => {
     expect(text).toContain('1 fork episode above also had templates with an invalid coinbase');
   });
 
-  it('describes negative and over-MAX_MONEY coinbase findings without negative over-reward amounts', () => {
+  it('describes negative, over-MAX_MONEY, and cancelling-pair coinbase findings without bogus over-reward amounts', () => {
     const neg = ep({ height: 975_000, kind: 'invalid_coinbase',
       invalid_coinbase: { height: 975_000, pools: [
-        { pool: 'NegPool', templates: 1, total_sats: -1, subsidy_sats: 312_500_000 },
-        { pool: 'BigPool', templates: 1, total_sats: 21_000_000 * 1e8 + 1, subsidy_sats: 312_500_000 },
+        { pool: 'NegPool', templates: 1, total_sats: -1, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+        { pool: 'BigPool', templates: 1, total_sats: 21_000_000 * 1e8 + 1, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+        { pool: 'CancelPool', templates: 1, total_sats: 312_500_099, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
       ] } });
     const out = render([neg]);
     expect(out).toContain('| NegPool | 1 | -0.00000001 BTC | out-of-bounds output |');
     expect(out).toContain('| BigPool | 1 | 21000000.00000001 BTC | exceeds 21M BTC |');
+    expect(out).toContain('| CancelPool | 1 | 3.12500099 BTC | out-of-bounds output |');
+    expect(out).not.toContain('with no transactions to pay fees from');
     expect(out).not.toContain('-3.12500001');
   });
 
-  it('invalidCoinbaseOf preserves negative total_sats without clamping to 0', () => {
+  it('invalidCoinbaseOf preserves negative total_sats and propagates out_of_bounds reason', () => {
     const ic = invalidCoinbaseOf({
       height: 975_000, parent: 'a'.repeat(64), parent_arrival_ms: '1000', arrival_ms: '2000', tip: 975_000,
-      offenders: [{ pool_name: 'NegPool', total_sats: -1, subsidy_sats: 312_500_000 }],
+      offenders: [
+        { pool_name: 'NegPool', total_sats: -1, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+        { pool_name: 'MixedPool', total_sats: 312_500_099, subsidy_sats: 312_500_000, reason: 'over_subsidy' },
+        { pool_name: 'MixedPool', total_sats: 312_500_099, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+      ],
     }, []);
-    expect(ic).toEqual({ height: 975_000, pools: [{ pool: 'NegPool', templates: 1, total_sats: -1, subsidy_sats: 312_500_000 }] });
+    expect(ic).toEqual({ height: 975_000, pools: [
+      { pool: 'MixedPool', templates: 2, total_sats: 312_500_099, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+      { pool: 'NegPool', templates: 1, total_sats: -1, subsidy_sats: 312_500_000, reason: 'out_of_bounds' },
+    ] });
   });
 
   it('caps the recent table and stays small', () => {

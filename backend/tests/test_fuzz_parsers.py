@@ -351,8 +351,10 @@ class PoolCoinbaseFuzz(unittest.TestCase):
         if should_flag:
             self.assertIsNotNone(flag)
             self.assertEqual(flag["key"], "invalid_coinbase_no_merkle")
+            expected_reason = "out_of_bounds" if out_of_bounds else "over_subsidy"
             self.assertEqual(flag["details"]["offenders"],
-                             [{"pool_name": "PoolA", "total_sats": total, "subsidy_sats": subsidy}])
+                             [{"pool_name": "PoolA", "total_sats": total, "subsidy_sats": subsidy,
+                               "reason": expected_reason}])
         else:
             self.assertIsNone(flag)
 

@@ -321,10 +321,13 @@ export async function getLiveStaleEpisodePoolRows(excludePools: string[], range:
 // ---------------------------------------------------------------------------------------------------------------------
 // Invalid coinbase findings
 
+export type InvalidCoinbaseReason = 'out_of_bounds' | 'over_subsidy';
+
 export interface InvalidCoinbaseOffender {
   pool_name?: string;
   total_sats?: number;
   subsidy_sats?: number;
+  reason?: InvalidCoinbaseReason;
 }
 
 export interface InvalidCoinbaseFlagSql {

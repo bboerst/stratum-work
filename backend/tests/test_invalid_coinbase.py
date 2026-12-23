@@ -85,6 +85,7 @@ class AnalyzerTests(unittest.TestCase):
         bad = split_coinbase([output(546, P2SH), output(SUBSIDY + 1_000_000, P2SH)], declared_extra=4)
         flag, report = icm.analyze_coinbases([tpl(bad)], H, LOG)
         self.assertEqual(flag["details"]["offenders"][0]["total_sats"], SUBSIDY + 546 + 1_000_000)
+        self.assertEqual(flag["details"]["offenders"][0]["reason"], "over_subsidy")
         self.assertEqual(report, {"repaired": [{"pool_name": "PoolA", "stored_extranonce2_length": 4,
                                                 "extranonce2_length": 8, "templates": 1}], "unparsed": []})
 
@@ -161,10 +162,11 @@ class AnalyzerTests(unittest.TestCase):
                 self.assertEqual(flag["details"]["offenders"][0]["total_sats"], expected_total)
 
     def test_mixed_negative_and_positive_outputs_with_benign_total_are_flagged(self):
-        # Negative + positive outputs can sum to 0 or <= subsidy yet remain consensus-invalid.
+        # Negative + positive outputs can sum to 0, <= subsidy, or > subsidy yet remain consensus-invalid.
         cases = [
             ([output(-100, P2SH), output(100, P2SH)], 0),
             ([output(-1, P2SH), output(SUBSIDY, P2SH)], SUBSIDY - 1),
+            ([output(-1, P2SH), output(SUBSIDY + 100, P2SH)], SUBSIDY + 99),
             ([output(-(icm.MAX_MONEY_SATS + 1), P2SH), output(icm.MAX_MONEY_SATS + 1, P2SH)], 0),
         ]
         for outs, expected_total in cases:
@@ -174,6 +176,7 @@ class AnalyzerTests(unittest.TestCase):
                 self.assertIsNone(report)
                 self.assertIsNotNone(flag)
                 self.assertEqual(flag["details"]["offenders"][0]["total_sats"], expected_total)
+                self.assertEqual(flag["details"]["offenders"][0]["reason"], "out_of_bounds")
 
     def test_repaired_non_empty_coinbase_with_negative_output_is_flagged_and_reported(self):
         bad = split_coinbase([output(-1, P2SH), output(1, P2SH)], declared_extra=4)

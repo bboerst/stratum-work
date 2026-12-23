@@ -166,8 +166,9 @@ def analyze_coinbases(templates: List[Dict[str, Any]], height: int,
         out_of_bounds = any(v < 0 or v > MAX_MONEY_SATS for v in values) or total > MAX_MONEY_SATS
         if out_of_bounds or (is_empty and total > subsidy):
             collector = (t.get("site"), t.get("replica"))
+            reason = "out_of_bounds" if out_of_bounds else "over_subsidy"
             by_key.setdefault(_template_key(t), {}).setdefault(collector, []).append(
-                {"pool_name": pool, "total_sats": total, "subsidy_sats": subsidy})
+                {"pool_name": pool, "total_sats": total, "subsidy_sats": subsidy, "reason": reason})
 
     report = None
     if repaired or unparsed:

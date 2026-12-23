@@ -326,7 +326,7 @@ export function findingLines(d: Pick<HeightDigest, "height" | "block" | "parents
       case "finding": {
         const f = d.block?.findings.find(x => x.key === dp.key);
         if (dp.key === "invalid_coinbase_no_merkle") {
-          out.push({ text: "Invalid coinbase: empty templates over the subsidy or out-of-bounds outputs",
+          out.push({ text: "Invalid coinbase: empty templates over the subsidy, or coinbase outputs below 0 or above 21M BTC (per output or total)",
             detail: `${f?.pools?.length ? `${names(f.pools.map(p => `${p.pool} (${n0(p.templates)})`))}; ` : ""}observed, checked against the stored templates when the block arrived` });
         } else if (dp.key === "prev_hash_fork") {
           fork = true;

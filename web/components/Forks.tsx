@@ -57,7 +57,7 @@ interface Episode {
 
 interface InvalidCoinbase {
   height: number;
-  pools: { pool: string; templates: number; total_sats: number; subsidy_sats: number | null }[];
+  pools: { pool: string; templates: number; total_sats: number; subsidy_sats: number | null; reason?: "out_of_bounds" | "over_subsidy" }[];
 }
 
 interface SummaryResponse {
@@ -306,10 +306,10 @@ function WhyUnknown({ episode, drill }: { episode: Episode; drill: DrillResponse
         {episode.invalid_coinbase && (() => {
           const MAX_MONEY_SATS = 21_000_000 * 1e8;
           const ic = episode.invalid_coinbase.pools.map(p => p.pool);
-          const formatPool = (p: { pool: string; total_sats: number; subsidy_sats: number | null }) => {
+          const formatPool = (p: { pool: string; total_sats: number; subsidy_sats: number | null; reason?: "out_of_bounds" | "over_subsidy" }) => {
             const total = `${(p.total_sats / 1e8).toFixed(8)} BTC`;
             if (p.total_sats > MAX_MONEY_SATS) return `${p.pool}: ${total} (exceeds 21M BTC limit)`;
-            if (p.total_sats < 0) return `${p.pool}: ${total} (out-of-bounds output)`;
+            if (p.reason === "out_of_bounds" || p.total_sats < 0) return `${p.pool}: ${total} (out-of-bounds output)`;
             if (p.subsidy_sats !== null && p.total_sats > p.subsidy_sats) return `${p.pool}: ${total} vs ${(p.subsidy_sats / 1e8).toFixed(3)} subsidy`;
             if (p.subsidy_sats !== null) return `${p.pool}: ${total} (out-of-bounds output)`;
             return `${p.pool}: ${total}`;

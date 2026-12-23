@@ -74,7 +74,7 @@ export default function AnalyticsPanel({ height }: { height: number }) {
   }
 
   function renderInvalidTemplates(flag: AnalysisFlag) {
-    const offenders = (flag.details && (flag.details as { offenders?: Array<{ pool_name?: string; total_sats?: number; subsidy_sats?: number }> }).offenders) || [];
+    const offenders = (flag.details && (flag.details as { offenders?: Array<{ pool_name?: string; total_sats?: number; subsidy_sats?: number; reason?: string }> }).offenders) || [];
     if (!offenders || offenders.length === 0) return null;
     // Helpers
     const MAX_MONEY_SATS = 21_000_000 * 100_000_000;
@@ -86,19 +86,22 @@ export default function AnalyticsPanel({ height }: { height: number }) {
       maxOverSats: number; 
       maxTotalSats: number; 
       subsidySats: number | undefined;
+      hasOutOfBounds: boolean;
     }>();
     offenders.forEach((o) => {
       const name = o.pool_name || "Unknown";
       const total = o.total_sats ?? 0;
       const over = total - (o.subsidy_sats ?? 0);
+      const isBounds = o.reason === "out_of_bounds";
       const prev = byPool.get(name);
       if (prev) {
         prev.count += 1;
         prev.maxOverSats = Math.max(prev.maxOverSats, over);
         prev.maxTotalSats = Math.max(prev.maxTotalSats, total);
         prev.subsidySats = typeof o.subsidy_sats === 'number' ? o.subsidy_sats : prev.subsidySats;
+        prev.hasOutOfBounds = prev.hasOutOfBounds || isBounds;
       } else {
-        byPool.set(name, { pool: name, count: 1, maxOverSats: over, maxTotalSats: total, subsidySats: o.subsidy_sats });
+        byPool.set(name, { pool: name, count: 1, maxOverSats: over, maxTotalSats: total, subsidySats: o.subsidy_sats, hasOutOfBounds: isBounds });
       }
     });
     const items = Array.from(byPool.values()).sort((a, b) => b.count - a.count || a.pool.localeCompare(b.pool));
@@ -109,7 +112,7 @@ export default function AnalyticsPanel({ height }: { height: number }) {
           {items.map((it) => {
             const detail = it.maxTotalSats > MAX_MONEY_SATS
               ? ' (exceeds 21M BTC limit)'
-              : it.maxTotalSats < 0
+              : it.hasOutOfBounds || it.maxTotalSats < 0
               ? ' (out-of-bounds coinbase output)'
               : typeof it.subsidySats === 'number' && it.maxTotalSats > it.subsidySats
               ? ` (subsidy ${toBtc(it.subsidySats)} BTC, over +${toBtc(it.maxOverSats)} BTC)`

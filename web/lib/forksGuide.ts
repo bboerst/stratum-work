@@ -91,13 +91,14 @@ function invalidSection(e: Episode, all: readonly Episode[], origin: string, n: 
     const feeds = ic ? ic.pools : [];
     const subsidy = feeds.find(p => p.subsidy_sats !== null)?.subsidy_sats ?? null;
     const tpl = feeds.reduce((s, p) => s + p.templates, 0);
-    const allOverSubsidy = feeds.length > 0 && feeds.every(
-      p => p.subsidy_sats !== null && p.total_sats > p.subsidy_sats && p.total_sats <= MAX_MONEY_SATS);
+    const isBounds = (p: (typeof feeds)[number]) => p.reason === "out_of_bounds" || p.total_sats < 0 || p.total_sats > MAX_MONEY_SATS
+      || (p.subsidy_sats !== null && p.total_sats <= p.subsidy_sats);
+    const allOverSubsidy = feeds.length > 0 && feeds.every(p => p.subsidy_sats !== null && !isBounds(p));
     out.push(`### ${n}. Height ${num(e.height)}, ${day(e)}: ${allOverSubsidy ? "templates with an invalid coinbase (over the block reward)" : "templates with an invalid coinbase"}`, "");
     if (allOverSubsidy) {
       out.push(`At height ${num(e.height)}, ${plural(feeds.length, "feed")} sent ${plural(tpl, "template")} whose coinbase paid out more than the ${subsidy === null ? "block reward" : btc(subsidy)} block reward with no transactions to pay fees from, so a block built from one would have been rejected by every node.`);
     } else {
-      out.push(`At height ${num(e.height)}, ${plural(feeds.length, "feed")} sent ${plural(tpl, "template")} with an invalid coinbase (an empty template paying more than the ${subsidy === null ? "block reward" : btc(subsidy)} block reward, or coinbase outputs below 0 or above 21 million BTC), so a block built from one would have been rejected by every node.`);
+      out.push(`At height ${num(e.height)}, ${plural(feeds.length, "feed")} sent ${plural(tpl, "template")} with an invalid coinbase (an empty template paying more than the ${subsidy === null ? "block reward" : btc(subsidy)} block reward, or coinbase outputs below 0 or above 21 million BTC or totalling above 21 million BTC), so a block built from one would have been rejected by every node.`);
     }
     if (e.kind !== "invalid_coinbase") {
       out.push(`The same height also had a fork: ${plural(e.pools.length, "feed")} built on ${builtOn(e)} for ${lasted(e.duration_ms)}, from ${when}.`);
@@ -107,9 +108,9 @@ function invalidSection(e: Episode, all: readonly Episode[], origin: string, n: 
       out.push("| Feed | Templates | Largest payout | Over the reward by |", "|---|---|---|---|");
       for (const p of feeds) {
         const over = p.total_sats > MAX_MONEY_SATS ? "exceeds 21M BTC"
+          : isBounds(p) ? "out-of-bounds output"
           : p.subsidy_sats === null ? "not known"
-          : p.total_sats > p.subsidy_sats ? btc(p.total_sats - p.subsidy_sats)
-          : "out-of-bounds output";
+          : btc(p.total_sats - p.subsidy_sats);
         out.push(`| ${cell(p.pool)} | ${num(p.templates)} | ${btc(p.total_sats)} | ${over} |`);
       }
       out.push("");
@@ -143,7 +144,7 @@ export function forksGuide({ origin, episodes, tipHeight, fromHeight, generatedA
     : `No tip is stored yet. Cite the pages linked below; this page is ${base}/llms/forks.`, "");
 
   out.push("## Read this first", "");
-  out.push(`- **Words.** A **feed** is the templates we collect from one pool endpoint, under our own label (often the pool's name, not a claim that the pool built them). An **episode** is the templates built on one parent other than our best block. **Invalid work** is work that could never make a valid block, whoever found the proof of work: templates on a parent that is not a valid block, or templates with an invalid coinbase (empty templates paying more than the block reward, or coinbase outputs below 0 or above 21 million BTC).`);
+  out.push(`- **Words.** A **feed** is the templates we collect from one pool endpoint, under our own label (often the pool's name, not a claim that the pool built them). An **episode** is the templates built on one parent other than our best block. **Invalid work** is work that could never make a valid block, whoever found the proof of work: templates on a parent that is not a valid block, or templates with an invalid coinbase (empty templates paying more than the block reward, or coinbase outputs below 0 or above 21 million BTC or totalling above 21 million BTC).`);
   out.push("- **What this page does not show:** why a pool sent the work, whether a miner found a block on it (a block on invalid work would be rejected, so it never reaches the chain), or anything about endpoints we don't collect.");
   out.push(`- **How to cite.** Link each episode's page (${base}/forks/<height>): it draws the episode on a block-height axis. Its picture, ${base}/forks/<height>/opengraph-image, is a 1,200 × 630 PNG of the episode; if your client can't show an image from its URL, link it as a figure. ${base}/forks lists every episode; its "Invalid" filter shows the invalid work.`);
   out.push(`- **Go deeper.** ${base}/llms/forks/<height> tells one episode feed by feed: what each feed was building on before, when it switched, how many templates it sent (empty or not, and which overpaid), when it left, and whether it went back to its previous work or on to the next block, with the blocks around it. That is where the story is.`);
@@ -185,7 +186,8 @@ export function forksGuide({ origin, episodes, tipHeight, fromHeight, generatedA
   for (const e of [...invalid].sort((a, b) => a.height - b.height)) {
     const ic = e.invalid_coinbase?.pools ?? [];
     const parent = e.kind === "invalid_parent";
-    const over = ic.filter(p => p.subsidy_sats !== null && p.total_sats > p.subsidy_sats).map(p => p.total_sats - p.subsidy_sats!);
+    const over = ic.filter(p => p.reason !== "out_of_bounds" && p.subsidy_sats !== null && p.total_sats > p.subsidy_sats && p.total_sats <= MAX_MONEY_SATS)
+      .map(p => p.total_sats - p.subsidy_sats!);
     const feeds = parent ? e.pools.length : ic.length;
     const templates = parent ? e.templates : ic.reduce((t, p) => t + p.templates, 0);
     const secs = parent && e.duration_ms !== null ? Math.round(e.duration_ms / 1000) : "";

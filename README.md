@@ -393,6 +393,7 @@ No sample carries a pool label: each collector is one process and one pool conne
 | `stratum_collector_info` | gauge | 1, with labels `pool`, `site`, `replica`, `version` |
 | `stratum_collector_templates_received_total` | counter | `mining.notify` messages received (stored as templates) |
 | `stratum_collector_last_notify_timestamp_seconds` | gauge | Receipt time of the last template (unix seconds); 0 before the first one |
+| `stratum_collector_last_notify_height` | gauge | BIP34 height of the last template; 0 before the first one or if unparseable |
 | `stratum_collector_start_time_seconds` | gauge | Process start (unix seconds) |
 | `stratum_collector_notify_malformed_total`, `_rejected_total`, `_bursts_total`, `_reconnects_total` | counter | Quarantined `mining.notify`, quarantined messages, burst records, lost or failed connections |
 | `stratum_collector_subscribed`, `_ready`, `_kernel_rx_timestamps` | gauge | 1 while subscribed, while `/readyz` succeeds, if receipt times are kernel timestamps |
@@ -414,6 +415,22 @@ time() - max by (pool) (
 ) > 300
 ```
 A replica that isn't scraped at all drops out of the `max`; check `up` for that.
+
+A pool whose job distribution froze can still replay one cached stale template on every reconnect, resetting
+`last_notify_timestamp_seconds`. With several pools scraped together, compare each pool's height against the fleet
+median (`quantile(0.5, ...)` is unaffected by a few frozen or other-chain feeds; `> 0` skips restarted collectors
+before their first template):
+```promql
+(
+  scalar(quantile(0.5, stratum_collector_last_notify_height > 0))
+  - max by (pool) (
+      (stratum_collector_last_notify_height > 0)
+      * on (job, instance) group_left (pool) stratum_collector_info
+    )
+  >= 2
+)
+and on () (count(stratum_collector_last_notify_height > 0) >= 3)
+```
 
 ### Backend (`BACKEND_METRICS_PORT`, off by default)
 | Metric | Type | What |

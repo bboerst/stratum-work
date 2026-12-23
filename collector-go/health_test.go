@@ -19,7 +19,7 @@ func TestReadiness(t *testing.T) {
 	if ok, _ := m.Ready(10 * time.Minute); ok {
 		t.Error("ready before the first mining.notify")
 	}
-	m.Notify(time.Now().UnixNano(), time.Now().UnixNano())
+	m.Notify(time.Now().UnixNano(), time.Now().UnixNano(), 980000)
 	if ok, why := m.Ready(10 * time.Minute); !ok {
 		t.Error(why)
 	}
@@ -27,7 +27,7 @@ func TestReadiness(t *testing.T) {
 	if ok, _ := m.Ready(10 * time.Minute); ok {
 		t.Error("ready with a stale notify")
 	}
-	m.Notify(time.Now().UnixNano(), time.Now().UnixNano())
+	m.Notify(time.Now().UnixNano(), time.Now().UnixNano(), 980000)
 	m.SetSubscribed(false)
 	if ok, _ := m.Ready(10 * time.Minute); ok {
 		t.Error("ready while disconnected")
@@ -60,7 +60,7 @@ func TestHealthEndpointsAndMetrics(t *testing.T) {
 	}
 	m.SetSubscribed(true)
 	now := time.Now().UnixNano()
-	m.Notify(now, now+80_000)
+	m.Notify(now, now+80_000, 980001)
 	if code, _ := get(t, h, "/readyz"); code != 200 {
 		t.Error("readyz", code)
 	}
@@ -83,6 +83,7 @@ func TestHealthEndpointsAndMetrics(t *testing.T) {
 	for _, want := range []string{
 		`stratum_collector_info{pool="F2\"Pool",replica="b",site="s",version="dev"} 1`,
 		"stratum_collector_templates_received_total 1",
+		"stratum_collector_last_notify_height 980001",
 		"stratum_collector_subscribed 1",
 		"stratum_collector_ready 1",
 		`stratum_collector_sink_queue_depth{sink="postgres"} 1`,
@@ -131,6 +132,7 @@ func TestLastTemplateAndStartTimeGauges(t *testing.T) {
 	_, body := get(t, h, "/metrics")
 	for _, want := range []string{
 		"# TYPE stratum_collector_last_notify_timestamp_seconds gauge",
+		"# TYPE stratum_collector_last_notify_height gauge",
 		"# TYPE stratum_collector_start_time_seconds gauge",
 	} {
 		if !strings.Contains(body, want+"\n") {
@@ -140,24 +142,39 @@ func TestLastTemplateAndStartTimeGauges(t *testing.T) {
 	if v := sampleValue(t, body, "stratum_collector_last_notify_timestamp_seconds"); v != 0 {
 		t.Errorf("last notify before any template = %v, want 0", v)
 	}
+	if v := sampleValue(t, body, "stratum_collector_last_notify_height"); v != 0 {
+		t.Errorf("last notify height before any template = %v, want 0", v)
+	}
 	start := sampleValue(t, body, "stratum_collector_start_time_seconds")
 	if now := float64(time.Now().Unix()); start <= 0 || start > now+1 {
 		t.Errorf("start time %v, now %v", start, now)
 	}
 
 	ts := time.Date(2026, 11, 20, 12, 0, 0, 250_000_000, time.UTC).UnixNano()
-	m.Notify(ts, ts+1000)
+	m.Notify(ts, ts+1000, 980622)
 	_, body = get(t, h, "/metrics")
 	if v, want := sampleValue(t, body, "stratum_collector_last_notify_timestamp_seconds"), float64(ts)/1e9; v != want {
 		t.Errorf("last notify = %v, want %v (the receipt time)", v, want)
 	}
+	if v := sampleValue(t, body, "stratum_collector_last_notify_height"); v != 980622 {
+		t.Errorf("last notify height = %v, want 980622", v)
+	}
 	if v := sampleValue(t, body, "stratum_collector_start_time_seconds"); v != start {
 		t.Errorf("start time moved: %v -> %v", start, v)
 	}
-	m.Notify(ts+int64(time.Second), ts+int64(time.Second))
+	m.Notify(ts+int64(time.Second), ts+int64(time.Second), 1_000_001)
 	_, body = get(t, h, "/metrics")
 	if v, want := sampleValue(t, body, "stratum_collector_last_notify_timestamp_seconds"), float64(ts+int64(time.Second))/1e9; v != want {
 		t.Errorf("last notify = %v, want %v", v, want)
+	}
+	if v := sampleValue(t, body, "stratum_collector_last_notify_height"); v != 1_000_001 {
+		t.Errorf("last notify height = %v, want 1000001", v)
+	}
+	// Unparseable BIP34 height (0) is recorded honestly as 0 rather than leaving a prior height stale.
+	m.Notify(ts+int64(2*time.Second), ts+int64(2*time.Second), 0)
+	_, body = get(t, h, "/metrics")
+	if v := sampleValue(t, body, "stratum_collector_last_notify_height"); v != 0 {
+		t.Errorf("last notify height after unparseable = %v, want 0", v)
 	}
 }
 
@@ -171,7 +188,7 @@ func TestMetricsRenderConcurrentWithNotify(t *testing.T) {
 		defer close(done)
 		for i := 0; i < 500; i++ {
 			now := time.Now().UnixNano()
-			m.Notify(now, now+int64(i))
+			m.Notify(now, now+int64(i), 980000+int64(i))
 		}
 	}()
 	for i := 0; i < 50; i++ {
@@ -184,5 +201,8 @@ func TestMetricsRenderConcurrentWithNotify(t *testing.T) {
 	}
 	if v := sampleValue(t, body, "stratum_collector_last_notify_timestamp_seconds"); v <= 0 {
 		t.Errorf("last notify = %v", v)
+	}
+	if v := sampleValue(t, body, "stratum_collector_last_notify_height"); v != 980499 {
+		t.Errorf("last notify height = %v, want 980499", v)
 	}
 }

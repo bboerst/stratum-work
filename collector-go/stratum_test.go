@@ -1112,3 +1112,66 @@ func TestRelayForwardsMiningPingWithoutReplyingOrTimingOut(t *testing.T) {
 		t.Errorf("got %q, want after-pings", d.Params[pJobID].s)
 	}
 }
+
+func TestLastNotifyHeightTracksParsedBIP34Height(t *testing.T) {
+	pool := newFakePool(t)
+	c, docs, m, cancel := testCollector(t, poolURL(pool), nil)
+	defer cancel()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go c.Run(ctx)
+
+	f := pool.accept(t)
+	f.handshake(t)
+	if h := m.LastNotifyHeight.Load(); h != 0 {
+		t.Fatalf("height before first notify = %d, want 0", h)
+	}
+
+	notifyWithCB1 := func(job, cb1 string) string {
+		return `{"id": null, "method": "mining.notify", "params": ["` + job + `", "` + strings.Repeat("11", 32) + `", "` +
+			cb1 + `", "ffffffff", [], "20000000", "1702e5b4", "69d72a43", true]}` + "\n"
+	}
+
+	// Normal notify sets height from coinbase1 BIP34 (testCB1 = 975507).
+	f.send(t, notifyLine("j1"))
+	if d := nextDoc(t, docs); d.Height != 975507 {
+		t.Fatalf("doc height = %d, want 975507", d.Height)
+	}
+	if h := m.LastNotifyHeight.Load(); h != 975507 {
+		t.Errorf("height after j1 = %d, want 975507", h)
+	}
+
+	// Malformed notify (quarantined) and non-notify messages must not overwrite LastNotifyHeight.
+	// Use a mining.ping with an id as a synchronization barrier (pong is sent after earlier lines are processed).
+	f.send(t, `{"id": null, "method": "mining.notify", "params": ["bad"]}`+"\n")
+	f.send(t, `{"id": null, "method": "mining.set_difficulty", "params": [2048]}`+"\n")
+	f.send(t, `{"id": 77, "method": "mining.ping", "params": []}`+"\n")
+	if resp, _ := f.readReq(t); reqID(resp) != "77" {
+		t.Fatalf("expected pong for id 77, got %s", pyDumps(resp))
+	}
+	if m.NotifyMalformed.Load() != 1 {
+		t.Errorf("malformed = %d, want 1", m.NotifyMalformed.Load())
+	}
+	if h := m.LastNotifyHeight.Load(); h != 975507 {
+		t.Errorf("height after malformed/non-notify = %d, want 975507", h)
+	}
+
+	// Next valid notify with height 975508 (0x0ee294) advances the metric.
+	cbNext := "01000000" + "01" + strings.Repeat("00", 32) + "ffffffff" + "4b0394e20e" + strings.Repeat("00", 8)
+	f.send(t, notifyWithCB1("j2", cbNext))
+	if d := nextDoc(t, docs); d.Height != 975508 {
+		t.Fatalf("doc height = %d, want 975508", d.Height)
+	}
+	if h := m.LastNotifyHeight.Load(); h != 975508 {
+		t.Errorf("height after j2 = %d, want 975508", h)
+	}
+
+	// Valid notify with unparseable BIP34 coinbase1 records 0.
+	f.send(t, notifyWithCB1("j3", "deadbeef"))
+	if d := nextDoc(t, docs); d.Height != 0 {
+		t.Fatalf("doc height = %d, want 0", d.Height)
+	}
+	if h := m.LastNotifyHeight.Load(); h != 0 {
+		t.Errorf("height after unparseable cb1 = %d, want 0", h)
+	}
+}

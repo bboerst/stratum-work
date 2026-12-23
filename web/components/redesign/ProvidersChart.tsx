@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useId, useState } from "react";
-import { columnStart, segmentInfo, type ProviderChart, type Segment, type SegmentInfo } from "@/lib/homeProviders";
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { columnStart, placeTip, segmentInfo, type ProviderChart, type Segment, type SegmentInfo } from "@/lib/homeProviders";
 import { MINER_BUILT_COLOUR, poolColour, poolFill } from "@/lib/poolPalette";
 import { columnAt, pathsByKey, type Box } from "@/lib/svgBands";
 import s from "./home/Home.module.css";
@@ -174,12 +174,19 @@ const list = (xs: [string, number][], max: number) => {
 
 /** The hover: the provider and its share of the epoch, how that moved, who is in it, and the epoch. */
 function ChartTip({ info, fill, x, y, w, h, pick }: { info: SegmentInfo; fill: string; x: number; y: number; w: number; h: number; pick: boolean }) {
-  const left = x > w - 340 ? undefined : x + 14, right = x > w - 340 ? w - x + 14 : undefined;
-  // above the pointer in the chart's lower part, below it in the upper: the hover stays over the chart's card
-  const style: React.CSSProperties = y > h * 0.45 ? { left, right, bottom: h - y + 12 } : { left, right, top: y + 12 };
+  const ref = useRef<HTMLDivElement>(null);
+  // initial estimate before paint, refined with the tooltip's real box in useLayoutEffect so it stays strictly inside [0, w] × [0, h]
+  const init = placeTip(x, y, Math.min(320, w), Math.min(180, h), w, h);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const pos = placeTip(x, y, el.offsetWidth, el.offsetHeight, w, h);
+    el.style.left = `${pos.left}px`;
+    el.style.top = `${pos.top}px`;
+  }, [x, y, w, h, info]);
   const grouped = info.kind === "provider" && !info.notCollected && info.pools.length > 1;
   return (
-    <div className={s.tip} style={style} role="tooltip">
+    <div ref={ref} className={s.tip} style={{ left: init.left, top: init.top }} role="tooltip">
       <div className={s.tipHead}>
         <i style={{ background: fill }} className={info.notCollected ? s.tipHatch : undefined} />
         <b>{info.name}</b>

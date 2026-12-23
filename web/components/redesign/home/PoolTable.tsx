@@ -103,20 +103,33 @@ const FeeCell = memo(function FeeCell({ fees, ev }: { fees: number | null; ev: C
   );
 });
 
-function HashrateCell({ feeds, data }: { feeds: string[]; data: ReturnType<typeof useReportedHashrate> }) {
+function hashrateInfo(feeds: string[], data: ReturnType<typeof useReportedHashrate>) {
   const r = sumSeries(feeds, data);
-  if (!r) return <td className={s.hr} title={data ? `No reported hashrate for ${feeds.join(", ")}` : "Loading the reported hashrate"} />;
+  if (!r) return { pts: null, last: null, title: data ? `No reported hashrate for ${feeds.join(", ")}` : "Loading the reported hashrate" };
   const vals = r.series.filter((x): x is number => x !== null);
-  if (!vals.length) return <td className={s.hr} />;
+  if (!vals.length) return { pts: null, last: null, title: `No reported hashrate for ${feeds.join(", ")}` };
   const mx = Math.max(...vals), mn = Math.min(...vals), rng = mx - mn || mx || 1;
   const pts = r.series.map((v, i) => (v === null ? null : `${i},${(13.5 - ((v - mn) / rng) * 13).toFixed(2)}`)).filter(Boolean).join(" ");
   const last = vals[vals.length - 1];
   const title = `${ehText(last)} EH/s reported by the pool (miningpoolstats), last ${SERIES_DAYS} days; not measured here`
     + `${r.reported.length > 1 ? ` (sum of ${r.reported.join(", ")})` : ""}${r.missing.length ? ` · no report for ${r.missing.join(", ")}` : ""}`;
+  return { pts, last, title };
+}
+
+function HashrateCell({ feeds, data, open, onToggle }: {
+  feeds: string[]; data: ReturnType<typeof useReportedHashrate>; open: boolean; onToggle: () => void;
+}) {
+  const { pts, last, title } = hashrateInfo(feeds, data);
+  if (last === null || !pts) return <td className={s.hr} title={title} />;
   return (
     <td className={s.hr} title={title}>
-      <svg viewBox={`0 0 ${POINTS - 1} 14`} preserveAspectRatio="none" aria-hidden="true"><polyline points={pts} vectorEffect="non-scaling-stroke" /></svg>
-      <span>{ehText(last)}</span>
+      <button type="button" className={s.hrBtn} aria-expanded={open} onClick={onToggle} title={title}>
+        <span className={s.hrPhoneLabel}>reported</span>
+        <svg viewBox={`0 0 ${POINTS - 1} 14`} preserveAspectRatio="none" aria-hidden="true"><polyline points={pts} vectorEffect="non-scaling-stroke" /></svg>
+        <span className={s.hrVal}>{ehText(last)}</span>
+        <span className={s.hrPhoneLabel}>EH/s</span>
+        <span className={s.hrCaret} aria-hidden="true">{open ? "▾" : "▸"}</span>
+      </button>
     </td>
   );
 }
@@ -175,6 +188,7 @@ interface Props {
 function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, changes }: Props) {
   const [sort, setSort] = useState<PoolSort>("share");
   const [showHr, setShowHr] = useState(false);
+  const [expandedHr, setExpandedHr] = useState<string | null>(null);
   useEffect(() => {
     // the viewer's last choices, read after the first render (browser storage isn't there on the server)
     const st = readStorage(SORT_KEY), hr = readStorage(HR_KEY);
@@ -183,7 +197,8 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, cha
     if (hr === "1") setShowHr(true);
   }, []);
   const chooseSort = useCallback((v: PoolSort) => { setSort(v); writeStorage(SORT_KEY, v); }, []);
-  const toggleHr = useCallback(() => setShowHr(v => { writeStorage(HR_KEY, v ? "0" : "1"); return !v; }), []);
+  const toggleHr = useCallback(() => setShowHr(v => { writeStorage(HR_KEY, v ? "0" : "1"); if (v) setExpandedHr(null); return !v; }), []);
+  const toggleHrDetail = useCallback((pool: string) => setExpandedHr(cur => (cur === pool ? null : pool)), []);
   const hr = useReportedHashrate(showHr);
 
   const pools = useMemo(() => sortPoolRows(poolRows(rows, f => byFeed?.get(f), shares?.blocks ?? null), sort), [rows, byFeed, shares, sort]);
@@ -279,26 +294,36 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, cha
         </thead>
         <tbody ref={body}>
           {pools.map(p => {
+            const feedNames = p.feeds.map(f => f.pool_name);
+            const hrOpen = showHr && expandedHr === p.pool;
+            const hrDetail = hrOpen ? hashrateInfo(feedNames, hr).title : null;
             return (
-              <tr key={p.pool} data-pool={p.pool}>
-                <td className={s.pool} title={p.tags.length ? `${p.pool} · coinbase: ${p.tags.join(" | ")}` : p.pool}>
-                  {p.pool}{p.tags.length > 0 && <span className={s.tg}>{p.tags.join(" ")}</span>}
-                </td>
-                <td className={s.sh} title={shareTitle(p)}>
-                  <span className={s.share}>
-                    {p.share !== null && <span className={s.bar} style={{ width: `${Math.max(1, (p.share / maxShare) * 60)}px`, background: poolFill(poolColour(p.pool)) }} />}
-                    {p.share === null ? "–" : `${p.share.toFixed(1)}%`}
-                  </span>
-                </td>
-                {showHr ? <HashrateCell feeds={p.feeds.map(f => f.pool_name)} data={hr} /> : <td className={s.hr} />}
-                <td className={s.feeds}>
-                  {p.feeds.map(f => {
-                    const slot = f.height === height ? slots.get(setKey(f.merkle_branches)) : undefined;
-                    return <FeedChip key={f.pool_name} feed={f.pool_name} stamp={stampOf(f)} slot={slot} title={chipTitle(f, slot)} />;
-                  })}
-                </td>
-                <FeeCell fees={p.fees} ev={newestFor(p)} />
-              </tr>
+              <React.Fragment key={p.pool}>
+                <tr data-pool={p.pool}>
+                  <td className={s.pool} title={p.tags.length ? `${p.pool} · coinbase: ${p.tags.join(" | ")}` : p.pool}>
+                    {p.pool}{p.tags.length > 0 && <span className={s.tg}>{p.tags.join(" ")}</span>}
+                  </td>
+                  <td className={s.sh} title={shareTitle(p)}>
+                    <span className={s.share}>
+                      {p.share !== null && <span className={s.bar} style={{ width: `${Math.max(1, (p.share / maxShare) * 60)}px`, background: poolFill(poolColour(p.pool)) }} />}
+                      {p.share === null ? "–" : `${p.share.toFixed(1)}%`}
+                    </span>
+                  </td>
+                  {showHr ? <HashrateCell feeds={feedNames} data={hr} open={hrOpen} onToggle={() => toggleHrDetail(p.pool)} /> : <td className={s.hr} />}
+                  <td className={s.feeds}>
+                    {p.feeds.map(f => {
+                      const slot = f.height === height ? slots.get(setKey(f.merkle_branches)) : undefined;
+                      return <FeedChip key={f.pool_name} feed={f.pool_name} stamp={stampOf(f)} slot={slot} title={chipTitle(f, slot)} />;
+                    })}
+                  </td>
+                  <FeeCell fees={p.fees} ev={newestFor(p)} />
+                </tr>
+                {hrDetail && (
+                  <tr className={s.hrDetailRow}>
+                    <td colSpan={5}>{hrDetail}</td>
+                  </tr>
+                )}
+              </React.Fragment>
             );
           })}
         </tbody>

@@ -92,8 +92,8 @@ export default function SankeyPage() {
           <LiveBlocksStrip />
         </div>
         {/* This page's controls sit beside its title rather than in the top bar (#386) */}
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
-          <h1 className="text-2xl font-bold">Sankey Merkle Branches</h1>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-[22px] font-semibold tracking-[-0.01em]">Sankey</h1>
           <div className="flex items-center gap-2 sm:gap-3">
             <SankeyMenu
               paused={paused}

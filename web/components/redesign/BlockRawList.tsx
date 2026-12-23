@@ -68,7 +68,7 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
   const shown = all ? list : list.slice(0, FIRST);
   const choose = (m: RawMode) => { setMode(m); if (menu.current) menu.current.open = false; };
   const select = useCallback((k: string) => setSelected(p => (p === k ? null : k)), []);
-  const COLS = 12;
+  const COLS = allConnections ? 12 : 11;
 
   return (
     <section className={`${h.card} ${b.rawCard}`} aria-label={`Templates for ${fmt(height)}`}>
@@ -107,7 +107,7 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
             <tr>
               <th title="When our collector received it (UTC), not latency adjusted">received utc</th>
               <th>feed</th>
-              <th title="Our connection(s) that received an exact copy, earliest first (every connection on)">conn</th>
+              {allConnections && <th title="Our connection(s) that received an exact copy, earliest first">conn</th>}
               <th title="The parent it builds on (display order)">prev_hash</th>
               <th>version</th>
               <th>nbits</th>
@@ -135,7 +135,7 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
                       {x.feed}
                       {isBlock && <span style={{ color: BTC }} title="This template carried exactly the block's transactions (verified)"> ◆</span>}
                     </td>
-                    <td className={h.dim}>{x.conns.length ? <>{x.conns[0]}{x.conns.length > 1 && <span className={b.faint}> {x.conns.slice(1).join(" ")}</span>}</> : "–"}</td>
+                    {allConnections && <td className={h.dim}>{x.conns.length ? <>{x.conns[0]}{x.conns.length > 1 && <span className={b.faint}> {x.conns.slice(1).join(" ")}</span>}</> : "–"}</td>}
                     <td className={h.dim} title={x.prevHash}>…{x.prevHash.slice(-8)}</td>
                     <td className={h.dim}>{x.version}</td>
                     <td className={h.dim}>{x.nbits}</td>

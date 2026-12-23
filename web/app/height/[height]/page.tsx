@@ -5,7 +5,7 @@ import RealtimeTable from "@/components/RealtimeTable";
 import BlocksStrip from "@/components/BlocksStrip";
 import RealtimeTableMenu from "@/components/RealtimeTableMenu";
 import { useBlocks } from "@/lib/BlocksContext";
-import { useSelectedTemplate } from "@/lib/SelectedTemplateContext";
+import { selectedTemplateForHeight, useSelectedTemplate } from "@/lib/SelectedTemplateContext";
 import BlockTemplateCard from "@/components/BlockTemplateCard";
 import HistoricalChartWrapper from "@/components/HistoricalChartWrapper";
 import HistoricalPoolTiming from "@/components/HistoricalPoolTiming";
@@ -36,6 +36,7 @@ function ClassicHeightPage({ blockHeight }: { blockHeight: number | null }) {
   const [showSettings, setShowSettings] = useState(false);
   const { resetBlocksState } = useBlocks();
   const { selectedTemplate, setSelectedTemplate } = useSelectedTemplate();
+  const activeTemplate = selectedTemplateForHeight(selectedTemplate, blockHeight);
   
 
   // Handle block click
@@ -87,7 +88,7 @@ function ClassicHeightPage({ blockHeight }: { blockHeight: number | null }) {
         {/* A past height has no Analytics Panel, so this page never hides the table for one: the panel's open state
             belongs to the live view and is ignored here (#387). A phone hides the column only for the selected
             template's details. */}
-        <div className={`flex-1 min-w-0 ${selectedTemplate ? "max-md:hidden" : ""}`}>
+        <div className={`flex-1 min-w-0 ${activeTemplate ? "max-md:hidden" : ""}`}>
           {blockHeight !== null && blockHeight > 0 && (
             <div className="px-4">
               <CollapsibleRow title="Findings" defaultExpanded={true}>
@@ -129,7 +130,7 @@ function ClassicHeightPage({ blockHeight }: { blockHeight: number | null }) {
         </div>
         
         {/* Selected Template Panel */}
-        {selectedTemplate && (
+        {activeTemplate && (
           <div ref={showDetailsOnPhone} className="w-full md:w-[600px] shrink-0 md:border-l border-border bg-background md:sticky md:top-0 md:h-[calc(100dvh-10rem)] md:min-h-96 md:overflow-y-auto">
             <div className="p-4">
               <div className="flex justify-between items-center mb-4">
@@ -142,7 +143,7 @@ function ClassicHeightPage({ blockHeight }: { blockHeight: number | null }) {
                   ×
                 </button>
               </div>
-              <BlockTemplateCard latestMessage={selectedTemplate} />
+              <BlockTemplateCard latestMessage={activeTemplate} />
             </div>
           </div>
         )}

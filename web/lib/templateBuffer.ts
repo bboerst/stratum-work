@@ -70,23 +70,57 @@ export function timestampMicros(timestamp: string | undefined | null): bigint | 
 }
 
 /**
- * De-duplication key: pool + own receive time in µs + the template's content (ntime, coinbase1, coinbase2).
+ * A u32 hex field (version, nbits, ntime) normalised the way Postgres returns it: 8 lower-case hex digits without a
+ * `0x` prefix. Non-u32 strings are lower-cased as given; missing values become `''`.
+ */
+function u32Hex(v: string | undefined | null): string {
+  if (typeof v !== 'string') return '';
+  if (/^(0[xX])?[0-9a-fA-F]{1,8}$/.test(v)) return v.replace(/^0[xX]/, '').toLowerCase().padStart(8, '0');
+  return v.toLowerCase();
+}
+
+/**
+ * Exact-copy de-duplication key: pool + content (`height`, `prev_hash`, `merkle_branches`, `version`, `nbits`,
+ * `ntime`), matching `templates_dedup` and `lib/streamDedup.ts` (#397).
  *
- * It's the same for a template whether it came from the stream or the API (the API's id, `<source>-<µs>-<hash>`,
- * isn't in the stream). Pool + µs alone is NOT unique: the collector stamps every notification from one socket read
- * with the same receive time, so one pool can send two templates in the same µs (3 of 16,310 on dev data,
- * 2026-11-12, always with different ntime/coinbase). Hex is lower-cased because Postgres returns lower-case and the
- * stream keeps the pool's casing.
+ * Keying on content instead of receive time merges copies of the same template seen on different connections (e.g.
+ * the live stream on connection A and prefill/backfill history on connection B), keeping the earliest non-VPN receive
+ * time and the union of observation segments. Per-connection fields (`job_id`, `extranonce1`, `coinbase1`,
+ * `coinbase2`, receive time) are omitted because pools may vary them across connections. Hex is lower-cased (and u32
+ * fields padded to 8 digits) because Postgres returns lower-case padded hex while the live stream keeps the pool's
+ * formatting.
  */
 export function templateKey(
-  t: Pick<StratumV1Data, 'pool_name' | 'timestamp'> & Partial<Pick<StratumV1Data, 'received_timestamp' | 'ntime' | 'coinbase1' | 'coinbase2'>>,
+  t: Pick<StratumV1Data, 'pool_name' | 'timestamp'>
+    & Partial<Pick<StratumV1Data, 'received_timestamp' | 'height' | 'prev_hash' | 'merkle_branches' | 'version' | 'nbits' | 'ntime'>>,
 ): string | null {
-  // The row's own receive time: a history read's `timestamp` can be the first-seen time over other connections' copies,
-  // while the live stream sends the shown connection's own, so keying on `timestamp` would buffer one template twice.
-  const us = timestampMicros(t.received_timestamp ?? t.timestamp);
-  if (us === null || !t.pool_name) return null;
-  const content = [t.ntime, t.coinbase1, t.coinbase2].map(v => (v ?? '').toLowerCase()).join('|');
-  return `${t.pool_name}|${us.toString()}|${content}`;
+  if (!t.pool_name || timestampMicros(t.timestamp) === null) return null;
+  const height = Number.isInteger(t.height) ? String(t.height) : '';
+  const prevHash = (t.prev_hash ?? '').toLowerCase();
+  const branches = Array.isArray(t.merkle_branches)
+    ? t.merkle_branches.map(b => (typeof b === 'string' ? b.toLowerCase() : '')).join(',')
+    : '';
+  return [
+    t.pool_name,
+    height,
+    prevHash,
+    branches,
+    u32Hex(t.version),
+    u32Hex(t.nbits),
+    u32Hex(t.ntime),
+  ].join('\0');
+}
+
+/**
+ * Whether an incoming duplicate copy should replace `existing`'s timing and data: a VPN-only copy (`vpn: true`)
+ * never overwrites a non-VPN receive time (`timing_source` rule), a non-VPN copy always replaces a VPN-only copy,
+ * and otherwise the earliest `timeMs` wins.
+ */
+function preferTiming(existing: BufferedTemplate, incomingTimeMs: number, incomingVpn: boolean): boolean {
+  const existingVpn = existing.data.vpn === true;
+  if (incomingVpn && !existingVpn) return false;
+  if (!incomingVpn && existingVpn) return true;
+  return incomingTimeMs < existing.timeMs;
 }
 
 function compareEntries(a: BufferedTemplate, b: BufferedTemplate): number {
@@ -181,6 +215,7 @@ export class TemplateBuffer {
     { live = false }: { live?: boolean } = {},
   ): number {
     let added = 0;
+    let merged = false;
     let outOfOrder = false;
     const firstSeq = this.nextSeq;
     const newestByPool = this.newestByPool();
@@ -217,17 +252,32 @@ export class TemplateBuffer {
         seg = `l${this.liveRunAll}.${this.liveRunByPool.get(pool) ?? 0}`;
       }
 
+      const timeMs = Number(timestampMicros(data.timestamp)!) / 1000;
       const existing = this.byKey.get(key);
       if (existing) {
-        // Seen again (the pre-fill and the stream meet, or a later history read): this observation saw it too.
+        // Seen again (the pre-fill and the stream meet, a later history read, or a copy from another connection):
+        // union the observation segments and keep the earliest non-VPN receive time (#397).
         if (!existing.segs.includes(seg)) {
           existing.segs.push(seg);
           recompute.add(pool);
         }
+        if (live && !existing.live) existing.live = true;
+        if (preferTiming(existing, timeMs, data.vpn === true)) {
+          const prevRecvMs = existing.recvMs;
+          existing.timeMs = timeMs;
+          existing.recvMs = recvMs;
+          existing.data = data;
+          if (recvMs !== prevRecvMs) {
+            const list = this.byPool.get(pool);
+            if (list) list.sort(compareReceived);
+          }
+          recompute.add(pool);
+          merged = true;
+          if (existing.seq < firstSeq) outOfOrder = true;
+        }
         continue;
       }
 
-      const timeMs = Number(timestampMicros(data.timestamp)!) / 1000;
       const newest = newestByPool.get(pool);
       if (newest !== undefined && timeMs < newest) outOfOrder = true;
       if (newest === undefined || timeMs > newest) newestByPool.set(pool, timeMs);
@@ -268,7 +318,7 @@ export class TemplateBuffer {
     }
     if (added > 0) this.trim();
     if (outOfOrder) this.epoch++;
-    if (added > 0 || relinked) this.changed();
+    if (added > 0 || relinked || merged) this.changed();
     return added;
   }
 

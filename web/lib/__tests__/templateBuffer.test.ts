@@ -24,6 +24,8 @@ function tpl(pool: string, height: number, offsetMs: number, extra: Partial<Stra
     height,
     prev_hash: '00',
     version: '20000000',
+    nbits: '1702c4e4',
+    ntime: (0x69d72a00 + offsetMs).toString(16).padStart(8, '0'),
     coinbase1: '',
     coinbase2: '',
     extranonce1: '',
@@ -37,12 +39,27 @@ function tpl(pool: string, height: number, offsetMs: number, extra: Partial<Stra
 }
 
 describe('templateKey', () => {
-  it('matches stream (ns) and Postgres (µs) forms of the same receive time, without job_id', () => {
-    const live = tpl('A', 100, 5);
+  it('matches stream and Postgres copies of the same content across different receive times and per-connection fields', () => {
+    const live = tpl('A', 100, 5, {
+      site: 'site1', replica: 'a', extranonce1: 'aaaa', coinbase1: '01aa', coinbase2: 'ff01',
+    });
     const withoutJobId = { ...live, job_id: undefined as unknown as string };
-    const fromPostgres = { ...live, timestamp: hexNsFromPostgres(5) };
+    const fromPostgresSameConn = { ...live, timestamp: hexNsFromPostgres(5) };
+    const fromOtherConn = {
+      ...live,
+      timestamp: hexNsFromPostgres(85),
+      received_timestamp: hexNsFromPostgres(95),
+      site: 'site2',
+      replica: 'b',
+      source_id: 42,
+      job_id: 'other-job',
+      extranonce1: 'bbbb',
+      coinbase1: '01bb',
+      coinbase2: 'ff02',
+    };
     expect(templateKey(live)).toBe(templateKey(withoutJobId));
-    expect(templateKey(live)).toBe(templateKey(fromPostgres));
+    expect(templateKey(live)).toBe(templateKey(fromPostgresSameConn));
+    expect(templateKey(live)).toBe(templateKey(fromOtherConn));
   });
 
   it('keeps two templates from one pool in the same microsecond (one socket read) apart', () => {
@@ -54,15 +71,37 @@ describe('templateKey', () => {
     expect(buffer.add([a, b])).toBe(2);
   });
 
-  it('ignores hex case (Postgres returns lower-case, the stream keeps the pool\'s casing)', () => {
-    const live = tpl('A', 100, 5, { ntime: '69D72A43', coinbase1: '01AA', coinbase2: 'FF01' });
-    const fromPostgres = { ...live, timestamp: hexNsFromPostgres(5), ntime: '69d72a43', coinbase1: '01aa', coinbase2: 'ff01' };
+  it('ignores hex case and 0x/padding on u32 fields (Postgres returns padded lower-case, the stream keeps pool casing)', () => {
+    const live = tpl('A', 100, 5, {
+      prev_hash: 'AABB',
+      merkle_branches: ['CCDD'],
+      version: '0x20000000',
+      nbits: '1702C4E4',
+      ntime: '69D72A43',
+    });
+    const fromPostgres = {
+      ...live,
+      timestamp: hexNsFromPostgres(5),
+      prev_hash: 'aabb',
+      merkle_branches: ['ccdd'],
+      version: '20000000',
+      nbits: '1702c4e4',
+      ntime: '69d72a43',
+    };
     expect(templateKey(live)).toBe(templateKey(fromPostgres));
   });
 
-  it('differs by pool and by microsecond', () => {
-    expect(templateKey(tpl('A', 100, 5))).not.toBe(templateKey(tpl('B', 100, 5)));
-    expect(templateKey(tpl('A', 100, 5))).not.toBe(templateKey(tpl('A', 100, 6)));
+  it('differs by pool and every exact-copy content field (height, prev_hash, merkle_branches, version, nbits, ntime)', () => {
+    const base = tpl('A', 100, 5, {
+      prev_hash: 'aa', merkle_branches: ['11'], version: '20000000', nbits: '1702c4e4', ntime: '69d72a43',
+    });
+    expect(templateKey(base)).not.toBe(templateKey({ ...base, pool_name: 'B' }));
+    expect(templateKey(base)).not.toBe(templateKey({ ...base, height: 101 }));
+    expect(templateKey(base)).not.toBe(templateKey({ ...base, prev_hash: 'bb' }));
+    expect(templateKey(base)).not.toBe(templateKey({ ...base, merkle_branches: ['22'] }));
+    expect(templateKey(base)).not.toBe(templateKey({ ...base, version: '20000004' }));
+    expect(templateKey(base)).not.toBe(templateKey({ ...base, nbits: '1702c4e5' }));
+    expect(templateKey(base)).not.toBe(templateKey({ ...base, ntime: '69d72a44' }));
   });
 
   it('rejects malformed timestamps and missing pools', () => {
@@ -500,5 +539,181 @@ describe('gaps: property test against a known sequence', () => {
       check();
       expect(b.pendingGaps(Infinity), `seed ${seed}`).toBe(0);
     }
+  });
+});
+
+describe('cross-connection merging (#397)', () => {
+  const live = (b: TemplateBuffer, t: StratumV1Data[]) => b.add(t, undefined, { live: true });
+  const copyOn = (
+    base: StratumV1Data,
+    site: string,
+    offsetMs: number,
+    extra: Partial<StratumV1Data> = {},
+  ): StratumV1Data => ({
+    ...base,
+    site,
+    replica: 'a',
+    timestamp: hexNs(offsetMs),
+    received_timestamp: undefined,
+    job_id: `${site}-${base.ntime}`,
+    extranonce1: site === 'site1' ? '1111' : '2222',
+    coinbase1: site === 'site1' ? 'aa01' : 'bb01',
+    coinbase2: site === 'site1' ? 'cc01' : 'dd01',
+    ...extra,
+  });
+
+  it('merges live stream (connection A) and prefill/backfill (connection B) without false gapBefore', () => {
+    const b = new TemplateBuffer();
+    b.setTip(99);
+    const jobs = [1, 2, 3, 4].map(i => tpl('PoolA', 100, i * 1000, {
+      merkle_branches: [`${i}`.padStart(64, '0')],
+    }));
+
+    // Prefill comes from connection B (50 ms later than connection A).
+    b.add([
+      copyOn(jobs[0], 'site2', 1050, { timestamp: hexNsFromPostgres(1050), received_timestamp: hexNsFromPostgres(1050) }),
+      copyOn(jobs[1], 'site2', 2050, { timestamp: hexNsFromPostgres(2050), received_timestamp: hexNsFromPostgres(2050) }),
+    ]);
+
+    // Live stream comes from connection A (which cannot write to Postgres): overlaps on jobs[1] and continues.
+    live(b, [
+      copyOn(jobs[1], 'site1', 2000),
+      copyOn(jobs[2], 'site1', 3000),
+      copyOn(jobs[3], 'site1', 4000),
+    ]);
+
+    // A subsequent backfill read also returns connection B's rows for the whole window.
+    expect(b.add([
+      copyOn(jobs[0], 'site2', 1050, { timestamp: hexNsFromPostgres(1050), received_timestamp: hexNsFromPostgres(1050) }),
+      copyOn(jobs[1], 'site2', 2050, { timestamp: hexNsFromPostgres(2050), received_timestamp: hexNsFromPostgres(2050) }),
+      copyOn(jobs[2], 'site2', 3050, { timestamp: hexNsFromPostgres(3050), received_timestamp: hexNsFromPostgres(3050) }),
+      copyOn(jobs[3], 'site2', 4050, { timestamp: hexNsFromPostgres(4050), received_timestamp: hexNsFromPostgres(4050) }),
+    ])).toBe(0);
+
+    const entries = b.entries();
+    expect(entries).toHaveLength(4);
+    expect(entries.every(e => !e.gapBefore)).toBe(true);
+    expect(b.pendingGaps(60_000)).toBe(0);
+    // Earliest receive time preserved for every merged template.
+    expect(entries.map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1050, 2000, 3000, 4000]);
+    // Observation segments are unioned on merged entries.
+    expect(entries[1].segs.length).toBeGreaterThanOrEqual(2);
+    expect(entries[2].segs.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('closes an initial prefill/stream seam when backfill arrives from another connection', () => {
+    const b = new TemplateBuffer();
+    b.setTip(99);
+    const jobs = [1, 2, 3].map(i => tpl('PoolA', 100, i * 1000));
+
+    // Prefill from connection B stops before live stream starts on connection A.
+    b.add([copyOn(jobs[0], 'site2', 1050, { timestamp: hexNsFromPostgres(1050), received_timestamp: hexNsFromPostgres(1050) })]);
+    live(b, [copyOn(jobs[1], 'site1', 2000), copyOn(jobs[2], 'site1', 3000)]);
+
+    expect(b.entries().map(e => !!e.gapBefore)).toEqual([false, true, false]);
+    const epochBefore = b.epoch;
+
+    // Backfill from connection B covers all three: merges into the live entries and closes the seam.
+    b.add([
+      copyOn(jobs[0], 'site2', 1050, { timestamp: hexNsFromPostgres(1050), received_timestamp: hexNsFromPostgres(1050) }),
+      copyOn(jobs[1], 'site2', 2050, { timestamp: hexNsFromPostgres(2050), received_timestamp: hexNsFromPostgres(2050) }),
+      copyOn(jobs[2], 'site2', 3050, { timestamp: hexNsFromPostgres(3050), received_timestamp: hexNsFromPostgres(3050) }),
+    ]);
+
+    expect(b.size).toBe(3);
+    expect(b.entries().map(e => !!e.gapBefore)).toEqual([false, false, false]);
+    expect(b.pendingGaps(60_000)).toBe(0);
+    expect(b.epoch).toBeGreaterThan(epochBefore);
+  });
+
+  it('links consecutive live bars cleanly when the history read has no rows for the pool', () => {
+    const b = new TemplateBuffer();
+    b.setTip(99);
+    // History has rows only for another pool.
+    b.add([tpl('OtherPool', 100, 500)]);
+    live(b, [tpl('PoolA', 100, 1000), tpl('PoolA', 100, 2000), tpl('PoolA', 100, 3000)]);
+    // Backfill still has no rows for PoolA.
+    b.add([tpl('OtherPool', 100, 500), tpl('OtherPool', 100, 2500)]);
+
+    const poolA = b.entries().filter(e => e.data.pool_name === 'PoolA');
+    expect(poolA).toHaveLength(3);
+    expect(poolA.every(e => !e.gapBefore)).toBe(true);
+  });
+
+  it('keeps the earliest receive time regardless of whether the earlier copy arrives first or second', () => {
+    const job = tpl('PoolA', 100, 2000);
+    const earlier = copyOn(job, 'site1', 2000);
+    const later = copyOn(job, 'site2', 2080, { timestamp: hexNsFromPostgres(2080), received_timestamp: hexNsFromPostgres(2080) });
+
+    // Later arrives first, then earlier arrives: updates timeMs, recvMs, data, and bumps epoch.
+    const b1 = new TemplateBuffer();
+    b1.add([later]);
+    const epoch1 = b1.epoch;
+    const version1 = b1.version;
+    expect(live(b1, [earlier])).toBe(0);
+    expect(b1.size).toBe(1);
+    expect(Math.round(b1.entries()[0].timeMs - BASE_MS)).toBe(2000);
+    expect(b1.entries()[0].data).toBe(earlier);
+    expect(b1.epoch).toBe(epoch1 + 1);
+    expect(b1.version).toBeGreaterThan(version1);
+
+    // Earlier arrives first, then later arrives: keeps earlier copy and object identity.
+    const b2 = new TemplateBuffer();
+    live(b2, [earlier]);
+    const firstData = b2.entries()[0].data;
+    expect(b2.add([later])).toBe(0);
+    expect(b2.size).toBe(1);
+    expect(Math.round(b2.entries()[0].timeMs - BASE_MS)).toBe(2000);
+    expect(b2.entries()[0].data).toBe(firstData);
+    expect(b2.entries()[0].segs).toHaveLength(2);
+  });
+
+  it('never lets a VPN copy overwrite a non-VPN receive time, and lets a non-VPN copy replace a VPN-only copy', () => {
+    const job = tpl('PoolA', 100, 2000);
+    const nonVpn = copyOn(job, 'site1', 2050);
+    const vpnEarlier = copyOn(job, 'site2', 1900, { vpn: true });
+
+    // Non-VPN already buffered; earlier VPN copy must not overwrite its receive time or data.
+    const b1 = new TemplateBuffer();
+    live(b1, [nonVpn]);
+    b1.add([vpnEarlier]);
+    expect(b1.size).toBe(1);
+    expect(Math.round(b1.entries()[0].timeMs - BASE_MS)).toBe(2050);
+    expect(b1.entries()[0].data).toBe(nonVpn);
+    expect(b1.entries()[0].data.vpn).toBeUndefined();
+
+    // VPN-only copy buffered first; later non-VPN copy must replace its receive time and data.
+    const b2 = new TemplateBuffer();
+    b2.add([vpnEarlier]);
+    const epochBefore = b2.epoch;
+    live(b2, [nonVpn]);
+    expect(b2.size).toBe(1);
+    expect(Math.round(b2.entries()[0].timeMs - BASE_MS)).toBe(2050);
+    expect(b2.entries()[0].data).toBe(nonVpn);
+    expect(b2.entries()[0].data.vpn).toBeUndefined();
+    expect(b2.epoch).toBe(epochBefore + 1);
+  });
+
+  it('still sets gapBefore when a template is genuinely missed between observations', () => {
+    const b = new TemplateBuffer();
+    b.setTip(99);
+    const jobs = [1, 2, 3, 4].map(i => tpl('PoolA', 100, i * 1000));
+
+    live(b, [copyOn(jobs[0], 'site1', 1000)]);
+    b.markGap('PoolA'); // stream missed jobs[1]
+    live(b, [copyOn(jobs[2], 'site1', 3000), copyOn(jobs[3], 'site1', 4000)]);
+
+    // Partial backfill from connection B without the missed template leaves the gap intact.
+    b.add([copyOn(jobs[0], 'site2', 1050, { timestamp: hexNsFromPostgres(1050), received_timestamp: hexNsFromPostgres(1050) })]);
+    expect(b.entries().map(e => !!e.gapBefore)).toEqual([false, true, false]);
+
+    // Once backfill brings the missed template jobs[1], the gap closes cleanly.
+    b.add([
+      copyOn(jobs[0], 'site2', 1050, { timestamp: hexNsFromPostgres(1050), received_timestamp: hexNsFromPostgres(1050) }),
+      copyOn(jobs[1], 'site2', 2050, { timestamp: hexNsFromPostgres(2050), received_timestamp: hexNsFromPostgres(2050) }),
+      copyOn(jobs[2], 'site2', 3050, { timestamp: hexNsFromPostgres(3050), received_timestamp: hexNsFromPostgres(3050) }),
+    ]);
+    expect(b.size).toBe(4);
+    expect(b.entries().map(e => !!e.gapBefore)).toEqual([false, false, false, false]);
   });
 });

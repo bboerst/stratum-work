@@ -119,6 +119,18 @@ func TestTryResolveConsumesPendingID(t *testing.T) {
 	}
 }
 
+func TestTryResolveIgnoresServerRequests(t *testing.T) {
+	tr := NewLatencyTracker(false)
+	tr.RecordSend(1, 0)
+	ping, _ := pyLoads([]byte(`{"id": 1, "method": "mining.ping", "params": []}`))
+	if tr.TryResolve(ping, ms(10)) {
+		t.Fatal("server-initiated mining.ping must not resolve a pending client request")
+	}
+	if !tr.TryResolve(idMsg(1), ms(20)) {
+		t.Fatal("pending id should still resolve on the real response")
+	}
+}
+
 func TestTryResolvePythonIDEquality(t *testing.T) {
 	// Python dict lookup: 1.0 == 1 == True; "1" is a different key.
 	for raw, want := range map[string]bool{`{"id": 1.0}`: true, `{"id": true}`: true, `{"id": "1"}`: false, `{"id": [1]}`: false} {

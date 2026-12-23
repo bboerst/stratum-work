@@ -84,9 +84,13 @@ func pyIDKey(v pyValue) (int64, bool) {
 	return 0, false
 }
 
-// TryResolve consumes a response to a tracked request id. True means msg answered one (it is not a notification).
+// TryResolve consumes a response to a tracked request id. True means msg answered one (it is not a notification or
+// a server-initiated request).
 func (t *LatencyTracker) TryResolve(msg pyValue, recvMonoNs int64) bool {
 	if msg.kind != pyDict {
+		return false
+	}
+	if m, ok := msg.get("method"); ok && m.truthy() {
 		return false
 	}
 	idv, ok := msg.get("id")

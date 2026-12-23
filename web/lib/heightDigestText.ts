@@ -109,7 +109,7 @@ export interface HeightDigestTextOptions {
   origin: string;
 }
 
-function renderDigestText(d: HeightDigest, base: string, limits: TextLimits, notable: { primary: ReadonlySet<string>; secondary: ReadonlySet<string> }): string {
+function renderDigestParts(d: HeightDigest, base: string, limits: TextLimits, notable: { primary: ReadonlySet<string>; secondary: ReadonlySet<string> }): { head: string; tail: string } {
   const h = d.height, H = int(h);
   const b = d.baseline;
   const n = Math.max(0, b.to_height - b.from_height + 1);
@@ -159,7 +159,7 @@ function renderDigestText(d: HeightDigest, base: string, limits: TextLimits, not
     if (single.length > limits.maxDepartures) {
       const rest = single.length - limits.maxDepartures;
       const shownAny = limits.maxDepartures > 0 || absent.length > 1 || added.length > 1 || pairNew.length > 1 || pairGone.length > 1;
-      p(`- ${int(rest)} ${shownAny ? 'more ' : ''}are in the JSON (\`departures\`).`);
+      p(`- ${int(rest)} ${shownAny ? 'more ' : ''}${rest === 1 ? 'is' : 'are'} in the JSON (\`departures\`).`);
     }
   }
   p('');
@@ -306,27 +306,26 @@ function renderDigestText(d: HeightDigest, base: string, limits: TextLimits, not
       p(`- The Forks summary has no episode at this height${d.forks.tip_height !== null ? ` (computed at tip ${int(d.forks.tip_height)})` : ''}.`);
     }
   }
-  p('');
-
-  // --- routine --------------------------------------------------------------------------------------------------------
-  p('## Routine at almost every height: not findings', '',
+  const tailLines = [
+    // --- routine ------------------------------------------------------------------------------------------------------
+    '## Routine at almost every height: not findings', '',
     'These are true of nearly every block. Do not report one as something found at this height; if you mention one, say it is routine.', '',
     '- Several feeds\' templates start with the same first transaction. It is usually the best-paying one in the mempool; only equal merkle branches show identical sets.',
     '- Feeds have different merkle branches. Different template providers build different sets from the same mempool.',
     '- Feeds send empty templates in the first seconds after a block. The usual reading (inferred, not measured) is that the pool mines on the new block before it has validated it.',
     '- Several feeds change their template at the same moment. Many restart their refresh timer at each new block, so they line up.',
     '- A block has no matching stored template: a pool we don\'t collect, or work sent to connections we don\'t hold.',
-    '- Every feed builds on the same parent. A different parent is a fork.', '');
-
-  // --- method ---------------------------------------------------------------------------------------------------------
-  p('## How these numbers were made', '',
+    '- Every feed builds on the same parent. A different parent is a fork.', '',
+    // --- method -------------------------------------------------------------------------------------------------------
+    '## How these numbers were made', '',
     `- Templates for height ${H} are work for the block after height ${int(h - 1)}: those received between the two blocks reaching our node (2 hours wider each side), on every connection of a feed.`,
     `- The baseline is heights ${int(b.from_height)} to ${int(b.to_height)}, counted the same way (${int(b.heights)} with templates, ${int(b.blocks)} with a block).`,
     `- A departure (modelled) is a value more than ${FACTOR} times the highest of at least ${MIN_BASE} heights before, or under 1/${FACTOR} of the lowest. A late first template or a long empty start must also exceed the highest by ${span(FLOOR_MS)}; per-minute rates are compared only at a mined height of ${span(RATE_MIN_MS)} or more; a feed is "usually there" at ${Math.round(USUAL_SHARE * 100)}% of the heights. Always listed: a stored finding, an empty block, a feed on another parent.`,
     '- A pool excluded from the live site has its feed left out of a height above the tip, and of the baseline it is compared with.',
     `- Words: ${DOCS_RAW_URL}/glossary.md. Methods: ${DOCS_RAW_URL}/methodology.md ("Which templates belong to a height", "Blocks", "Forks", "Height digest").`,
-    `- Quote this page with its URL, the tip height and the time it was computed.`);
-  return `${out.join('\n')}\n`;
+    `- Quote this page with its URL, the tip height and the time it was computed.`,
+  ];
+  return { head: out.join('\n'), tail: `\n\n${tailLines.join('\n')}\n` };
 }
 
 /**
@@ -366,29 +365,25 @@ function sliceUtf8(s: string, maxBytes: number): string {
   return s.slice(0, end);
 }
 
-const ROUTINE_MARKER = '\n## Routine at almost every height: not findings';
-const TRUNCATION_NOTE = '\n\n... (truncated to stay under 10 KB; see the JSON for the full digest)\n';
+const TRUNCATION_NOTE = '\n\n... (truncated to stay under 10 KB; see the JSON for the full digest)';
 
 /**
  * Last-resort UTF-8-safe byte clamp when even fully trimmed structural sections exceed TEXT_MAX_BYTES
- * (for example, an adversarial single field). Preserves the Routine and Method tail whenever it fits.
+ * (for example, an adversarial single field). Uses the structural head/tail split directly so injected
+ * heading text inside head fields can never spoof the Routine/Method boundary.
  */
-function clampToMaxBytes(text: string): string {
-  if (byteLen(text) < TEXT_MAX_BYTES) return text;
+function clampToMaxBytes({ head, tail }: { head: string; tail: string }): string {
+  const full = `${head}${tail}`;
+  if (byteLen(full) < TEXT_MAX_BYTES) return full;
   const maxAllowed = TEXT_MAX_BYTES - 1;
-  const tailIdx = text.indexOf(ROUTINE_MARKER);
-  if (tailIdx > 0) {
-    const head = text.slice(0, tailIdx);
-    const tail = text.slice(tailIdx);
-    const headBudget = maxAllowed - byteLen(TRUNCATION_NOTE) - byteLen(tail);
-    if (headBudget >= 0) {
-      const cut = sliceUtf8(head, headBudget);
-      const nl = cut.lastIndexOf('\n');
-      const cleanHead = nl > 0 ? cut.slice(0, nl) : cut;
-      return `${cleanHead}${TRUNCATION_NOTE}${tail}`;
-    }
+  const headBudget = maxAllowed - byteLen(TRUNCATION_NOTE) - byteLen(tail);
+  if (headBudget >= 0) {
+    const cut = sliceUtf8(head, headBudget);
+    const nl = cut.lastIndexOf('\n');
+    const cleanHead = nl > 0 ? cut.slice(0, nl) : cut;
+    return `${cleanHead}${TRUNCATION_NOTE}${tail}`;
   }
-  const cut = sliceUtf8(text, maxAllowed - 1);
+  const cut = sliceUtf8(full, maxAllowed - 1);
   const nl = cut.lastIndexOf('\n');
   return `${nl > 0 ? cut.slice(0, nl) : cut}\n`;
 }
@@ -417,7 +412,8 @@ export function heightDigestText(d: HeightDigest, { origin }: HeightDigestTextOp
     maxForkEpisodes: d.forks?.episodes.length ?? 0,
     maxListItems: 12,
   };
-  const render = (l: TextLimits) => renderDigestText(d, base, l, notable);
+  const renderParts = (l: TextLimits) => renderDigestParts(d, base, l, notable);
+  const render = (l: TextLimits) => { const { head, tail } = renderParts(l); return `${head}${tail}`; };
 
   const initial = render(limits);
   if (byteLen(initial) < TEXT_MAX_BYTES) return initial;
@@ -451,7 +447,7 @@ export function heightDigestText(d: HeightDigest, { origin }: HeightDigestTextOp
     const out = trim(key, floor);
     if (out !== null) return out;
   }
-  return clampToMaxBytes(render(limits));
+  return clampToMaxBytes(renderParts(limits));
 }
 
 /** The page for a height the digest can't be made for: historical data is off. */

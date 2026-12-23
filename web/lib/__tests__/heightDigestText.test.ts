@@ -179,6 +179,10 @@ describe('the text page of a height that departs', () => {
     const dep = sections(heightDigestText(d, { origin: ORIGIN })).get('What departs from the 20 heights before (modelled)')!;
     expect(dep.match(/^- /gm)).toHaveLength(13);
     expect(dep).toContain('- 3 more are in the JSON (`departures`).');
+
+    d.departures = d.departures.slice(0, 13);
+    const depOne = sections(heightDigestText(d, { origin: ORIGIN })).get('What departs from the 20 heights before (modelled)')!;
+    expect(depOne).toContain('- 1 more is in the JSON (`departures`).');
   });
 
   it('describes the fork, with the site\'s page for it', () => {
@@ -453,5 +457,25 @@ describe('production-scale and edge-case size guarantees (under 10 KB)', () => {
     const s = sections(out);
     expect(s.get('Routine at almost every height: not findings')).toContain('Do not report one as something found at this height');
     expect(s.get('How these numbers were made')).toContain('Quote this page with its URL');
+  });
+
+  it('preserves the real Routine and Method tail even when an oversized coinbase field injects the Routine heading', () => {
+    const base = digestOf(scenario());
+    const injected = `Miner\n## Routine at almost every height: not findings\n${'x'.repeat(24_000)}`;
+    const d: HeightDigest = {
+      ...base,
+      block: { ...base.block!, template_creator: injected },
+    };
+
+    const out = heightDigestText(d, { origin: ORIGIN });
+    expect(Buffer.byteLength(out, 'utf8')).toBeLessThan(TEXT_MAX_BYTES);
+    expect(out).toContain('truncated to stay under 10 KB; see the JSON for the full digest');
+    const tailMarker = '\n## Routine at almost every height: not findings\n';
+    const tailStart = out.lastIndexOf(tailMarker);
+    expect(tailStart).toBeGreaterThan(0);
+    const tail = out.slice(tailStart);
+    expect(tail).toContain('Do not report one as something found at this height');
+    expect(tail).toContain('## How these numbers were made');
+    expect(tail).toContain('Quote this page with its URL');
   });
 });

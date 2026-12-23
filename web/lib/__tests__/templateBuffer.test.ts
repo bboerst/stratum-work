@@ -1016,4 +1016,33 @@ describe('cross-connection merging (#397)', () => {
     expect(bHist.entries()[0].segs).toHaveLength(3); // h1 + l0.0 + h2
     expect(bHist.entries()[1].segs).toHaveLength(2); // h1 + l0.0
   });
+
+  it('separates templates that share a compact bucket fingerprint but differ in prev_hash or middle merkle branches', () => {
+    const b = new TemplateBuffer();
+    b.setTip(99);
+    const branchFirst = 'aabbccdd' + '00'.repeat(28);
+    const branchMid1 = '11'.repeat(32);
+    const branchMid2 = '22'.repeat(32);
+    const branchLast = 'eeff0011' + 'ff'.repeat(28);
+
+    // Same pool, height, ntime, branch count, first/last branch prefix -> same compact bucket fingerprint, different content.
+    const t1 = tpl('PoolA', 100, 1000, {
+      ntime: '69d72a43', prev_hash: 'aa', merkle_branches: [branchFirst, branchMid1, branchLast], site: 'site1', replica: 'a',
+    });
+    const t2 = tpl('PoolA', 100, 1050, {
+      ntime: '69d72a43', prev_hash: 'aa', merkle_branches: [branchFirst, branchMid2, branchLast], site: 'site1', replica: 'a',
+    });
+    const t3 = tpl('PoolA', 100, 1100, {
+      ntime: '69d72a43', prev_hash: 'bb', merkle_branches: [branchFirst, branchMid1, branchLast], site: 'site1', replica: 'a',
+    });
+
+    expect(b.add([t1, t2, t3])).toBe(3);
+    expect(b.size).toBe(3);
+
+    // Cross-connection copy of t2 merges ONLY into t2, leaving t1 and t3 untouched.
+    const t2Copy = copyOn(t2, 'site2', 1020);
+    expect(live(b, [t2Copy])).toBe(0);
+    expect(b.size).toBe(3);
+    expect(b.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 1020, 1100]);
+  });
 });

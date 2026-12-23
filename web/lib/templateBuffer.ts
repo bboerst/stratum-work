@@ -3,7 +3,8 @@
  *
  * The buffer lives above the visuals (in DataStreamProvider), so switching between the table, timing chart and
  * Sankey keeps everything collected so far. It's seeded once from history (/api/realtime-prefill) and then fed by
- * /api/stream. The two overlap, so entries are de-duplicated on templateKey().
+ * /api/stream. The two overlap (sometimes across different collector connections, #397), so copies of the same
+ * template content (`templateKey()`) are paired per occurrence rather than by receive time.
  *
  * Pure TypeScript, no React: unit-tested in lib/__tests__/templateBuffer.test.ts.
  */
@@ -108,9 +109,22 @@ function ownRecvUs(data: Pick<StratumV1Data, 'timestamp' | 'received_timestamp'>
   return timestampMicros(data.received_timestamp ?? data.timestamp) ?? timestampMicros(data.timestamp)!;
 }
 
+interface CopyRecord {
+  data: StratumV1Data;
+  segs: string[];
+  live: boolean;
+  recvUs: bigint;
+  recvMs: number;
+  timeMs: number;
+  source: string | null;
+  vpn: boolean;
+}
+
 interface EntryMeta {
   contentKey: string;
   cleanJobs: boolean;
+  /** Distinct copies merged into this occurrence (typically 1–2); `entry` fields are derived from these. */
+  copies: CopyRecord[];
   /** Per-connection own receive time (µs) seen on this occurrence, so a repeat on the same connection never collapses. */
   sources: Map<string, bigint>;
 }
@@ -125,6 +139,26 @@ interface PendingItem {
   timeMs: number;
   cleanJobs: boolean;
   source: string | null;
+  vpn: boolean;
+}
+
+interface MatchScore {
+  exact: number;
+  count: number;
+  delta: number;
+}
+
+function isBetterScore(a: MatchScore, b: MatchScore): boolean {
+  if (a.exact !== b.exact) return a.exact > b.exact;
+  if (a.count !== b.count) return a.count > b.count;
+  return a.delta < b.delta;
+}
+
+/** Whether `incoming` has a better timing copy than `current` (non-VPN always beats VPN; otherwise earliest `timeMs`). */
+function preferCopyTiming(current: { timeMs: number; vpn: boolean }, incoming: { timeMs: number; vpn: boolean }): boolean {
+  if (incoming.vpn && !current.vpn) return false;
+  if (!incoming.vpn && current.vpn) return true;
+  return incoming.timeMs < current.timeMs;
 }
 
 /**
@@ -278,8 +312,10 @@ export class TemplateBuffer {
     // contiguous stretch across them: each such row splits the pool's rows into separate observations.
     const skippedByPool = responseSeg === null ? null : this.belowFloorByPool(templates, isAllowed);
 
-    // Pass 1: validate rows and assign observation segments in arrival order (preserving markGap ordering).
+    // Pass 1: validate rows, assign observation segments in arrival order (preserving markGap ordering), and drop
+    // exact idempotent intra-batch re-deliveries of the same notification.
     const items: PendingItem[] = [];
+    const seenInBatch = new Set<string>();
     let seenMaxHeight = this.maxTemplateHeight;
     for (const data of templates) {
       // Other chains' templates arrive untagged (collectors don't classify, docs/design/one-templates-table.md): the
@@ -309,6 +345,11 @@ export class TemplateBuffer {
       } else {
         seg = `l${this.liveRunAll}.${this.liveRunByPool.get(pool) ?? 0}`;
       }
+      const cleanJobs = cleanJobsFlag(data.clean_jobs);
+      const source = sourceKey(data);
+      const deliveryKey = `${contentKey}\0${seg}\0${source ?? ''}\0${recvUs.toString()}\0${cleanJobs ? 1 : 0}\0${(data.coinbase1 ?? '').toLowerCase()}\0${(data.coinbase2 ?? '').toLowerCase()}`;
+      if (seenInBatch.has(deliveryKey)) continue;
+      seenInBatch.add(deliveryKey);
       if (seenMaxHeight === null || data.height > seenMaxHeight) seenMaxHeight = data.height;
       items.push({
         data,
@@ -318,31 +359,40 @@ export class TemplateBuffer {
         recvUs,
         recvMs,
         timeMs,
-        cleanJobs: cleanJobsFlag(data.clean_jobs),
-        source: sourceKey(data),
+        cleanJobs,
+        source,
+        vpn: data.vpn === true,
       });
     }
 
-    // Match incoming items against pre-existing occurrences 1-to-1 per content key, so same-observation repeats
-    // stay distinct while cross-connection copies (and overlapping history/live reads) pair cleanly (#397).
-    const matched = this.pairOccurrences(items, live);
+    // Match incoming items against pre-existing occurrences monotonically (order-preserving DP) per content key,
+    // re-pairing earlier tentative single-item matches when a subsequent sequential arrival completes a larger
+    // non-crossing pairing (#397).
+    const { matched, rePairedPools } = this.pairOccurrences(items, live);
+    for (const pool of rePairedPools) {
+      const list = this.byPool.get(pool);
+      if (list) list.sort(compareReceived);
+      recompute.add(pool);
+      merged = true;
+      outOfOrder = true;
+    }
 
     // Pass 2: apply merges and insertions in arrival order.
     for (let idx = 0; idx < items.length; idx++) {
       const item = items[idx];
-      const { data, pool, contentKey, seg, recvUs, recvMs, timeMs, cleanJobs, source } = item;
+      const { data, pool, contentKey, seg, recvUs, recvMs, timeMs, cleanJobs, source, vpn } = item;
       const existing = matched.get(idx);
       if (existing) {
         // Seen again (the pre-fill and the stream meet, a later history read, or a copy from another connection):
-        // union the observation segments and keep the earliest non-VPN receive time (#397).
+        // attach copy, union observation segments, and keep the earliest non-VPN receive time (#397).
         const meta = this.metaByEntry.get(existing);
-        if (meta && source !== null && !meta.sources.has(source)) meta.sources.set(source, recvUs);
+        if (meta) this.recordCopy(meta, item, live);
         if (!existing.segs.includes(seg)) {
           existing.segs.push(seg);
           recompute.add(pool);
         }
         if (live && !existing.live) existing.live = true;
-        if (preferTiming(existing, timeMs, data.vpn === true)) {
+        if (preferTiming(existing, timeMs, vpn)) {
           const prevRecvMs = existing.recvMs;
           existing.timeMs = timeMs;
           existing.recvMs = recvMs;
@@ -372,7 +422,12 @@ export class TemplateBuffer {
       occ.push(entry);
       const sources = new Map<string, bigint>();
       if (source !== null) sources.set(source, recvUs);
-      this.metaByEntry.set(entry, { contentKey, cleanJobs, sources });
+      this.metaByEntry.set(entry, {
+        contentKey,
+        cleanJobs,
+        copies: [{ data, segs: [seg], live, recvUs, recvMs, timeMs, source, vpn }],
+        sources,
+      });
 
       let list = this.byPool.get(pool);
       if (!list) this.byPool.set(pool, (list = []));
@@ -485,19 +540,175 @@ export class TemplateBuffer {
     return this.snapshot;
   }
 
+  /** Records a merged copy on `meta` (deduplicating repeated history reads of the same copy). */
+  private recordCopy(meta: EntryMeta, item: PendingItem, live: boolean): void {
+    if (item.source !== null && !meta.sources.has(item.source)) meta.sources.set(item.source, item.recvUs);
+    const same = meta.copies.find(c => c.source === item.source && c.recvUs === item.recvUs);
+    if (same) {
+      if (!same.segs.includes(item.seg)) same.segs.push(item.seg);
+      if (live) same.live = true;
+      return;
+    }
+    meta.copies.push({
+      data: item.data,
+      segs: [item.seg],
+      live,
+      recvUs: item.recvUs,
+      recvMs: item.recvMs,
+      timeMs: item.timeMs,
+      source: item.source,
+      vpn: item.vpn,
+    });
+  }
+
+  /** Re-derives an entry's timing, data, segs, live flag and per-source map from `meta.copies` after re-pairing. */
+  private recomputeEntry(entry: BufferedTemplate, meta: EntryMeta): void {
+    let best = meta.copies[0];
+    for (let i = 1; i < meta.copies.length; i++) {
+      if (preferCopyTiming(best, meta.copies[i])) best = meta.copies[i];
+    }
+    entry.data = best.data;
+    entry.timeMs = best.timeMs;
+    entry.recvMs = best.recvMs;
+    const segs: string[] = [];
+    const sources = new Map<string, bigint>();
+    let anyLive = false;
+    for (const c of meta.copies) {
+      for (const s of c.segs) if (!segs.includes(s)) segs.push(s);
+      if (c.live) anyLive = true;
+      if (c.source !== null && !sources.has(c.source)) sources.set(c.source, c.recvUs);
+    }
+    entry.segs = segs;
+    if (anyLive) entry.live = true;
+    else delete entry.live;
+    meta.sources = sources;
+  }
+
   /**
-   * Pairs incoming items with pre-existing buffered occurrences of the same content key (1-to-1 per batch):
-   * - An occurrence already seen in `item.seg` is never reused (same-observation repeats stay separate).
-   * - `clean_jobs` must match (a `clean_jobs` transition is a distinct notify).
-   * - A connection that already saw an occurrence at `prevUs` only matches that occurrence at the exact same `recvUs`
-   *   (a same-connection repeat at another timestamp is always a new occurrence, even across `markGap()`).
-   * - Two live-stream arrivals from the same or unknown connection at different `recvUs` never collapse (the stream
-   *   already deduplicates cross-connection copies server-side; only exact replays match across live runs).
-   * - Otherwise (cross-connection copies between live and history, or across history reads), exact `recvUs` matches
-   *   win first, followed by closest receive time within `MAX_COPY_DELTA_MS`.
+   * Computes whether `item` can pair with `entry` (at chronological index `entryIdx` in `candidates`), returning
+   * its match score (`exact`: 1 for exact timestamp match, 0 for cross-connection within `MAX_COPY_DELTA_MS`) or null.
    */
-  private pairOccurrences(items: PendingItem[], live: boolean): Map<number, BufferedTemplate> {
+  private pairEdge(
+    item: PendingItem,
+    entry: BufferedTemplate,
+    entryIdx: number,
+    lo: number,
+    hi: number,
+    live: boolean,
+  ): { exact: number; delta: number } | null {
+    const meta = this.metaByEntry.get(entry);
+    if (!meta || meta.cleanJobs !== item.cleanJobs) return null;
+    const entryRecvUs = ownRecvUs(entry.data);
+    const sameRecvUs = item.recvUs === entryRecvUs;
+
+    if (entry.segs.includes(item.seg)) {
+      // Same observation segment: never collapse a distinct re-send (different timestamp or coinbase).
+      // Only an exact idempotent re-delivery of the same notification merges into the existing entry.
+      const sameSource = item.source === null || meta.sources.get(item.source) === item.recvUs;
+      const sameCoinbase =
+        (item.data.coinbase1 ?? '').toLowerCase() === (entry.data.coinbase1 ?? '').toLowerCase() &&
+        (item.data.coinbase2 ?? '').toLowerCase() === (entry.data.coinbase2 ?? '').toLowerCase();
+      if (!sameRecvUs || !sameSource || !sameCoinbase) return null;
+      return { exact: 1, delta: 0 };
+    }
+
+    const prevUs = item.source !== null ? meta.sources.get(item.source) : undefined;
+    if (prevUs !== undefined) {
+      // Same connection: only an exact timestamp match can be the same notification.
+      return prevUs === item.recvUs ? { exact: 1, delta: 0 } : null;
+    }
+
+    if (live && entry.live && item.source === null && !sameRecvUs) {
+      // Two live arrivals without connection tags at different times: distinct transmissions, not a replay.
+      return null;
+    }
+
+    if (sameRecvUs) return { exact: 1, delta: 0 };
+
+    // Cross-connection pairing must respect chronological order relative to earlier/later occurrences of this
+    // segment or connection already attached to `candidates`.
+    if (entryIdx <= lo || entryIdx >= hi) return null;
+    const delta = Math.min(Math.abs(item.recvMs - entry.recvMs), Math.abs(item.timeMs - entry.timeMs));
+    return delta <= MAX_COPY_DELTA_MS ? { exact: 0, delta } : null;
+  }
+
+  /**
+   * Monotonic (order-preserving, non-crossing) DP matching of `sortedItems` against `sortedCandidates`.
+   * Lexicographically maximizes (exact matches, total matched count, -total |Δt|).
+   */
+  private monotonicMatch<A, B>(
+    sortedItems: A[],
+    sortedCandidates: B[],
+    edgeFn: (a: A, b: B, aIdx: number, bIdx: number) => { exact: number; delta: number } | null,
+  ): { pairs: [number, number][]; score: MatchScore } {
+    const k = sortedItems.length;
+    const m = sortedCandidates.length;
+    const zero: MatchScore = { exact: 0, count: 0, delta: 0 };
+    const dp: MatchScore[][] = Array.from({ length: k + 1 }, () => Array.from({ length: m + 1 }, () => zero));
+    // 0 = skip item (up), 1 = skip candidate (left), 2 = match (diag)
+    const choice: Uint8Array[] = Array.from({ length: k + 1 }, () => new Uint8Array(m + 1));
+
+    for (let i = 1; i <= k; i++) {
+      for (let j = 1; j <= m; j++) {
+        let best = dp[i - 1][j];
+        let dir = 0;
+        if (isBetterScore(dp[i][j - 1], best)) {
+          best = dp[i][j - 1];
+          dir = 1;
+        }
+        const edge = edgeFn(sortedItems[i - 1], sortedCandidates[j - 1], i - 1, j - 1);
+        if (edge !== null) {
+          const diag = dp[i - 1][j - 1];
+          const cand: MatchScore = {
+            exact: diag.exact + edge.exact,
+            count: diag.count + 1,
+            delta: diag.delta + edge.delta,
+          };
+          if (isBetterScore(cand, best)) {
+            best = cand;
+            dir = 2;
+          }
+        }
+        dp[i][j] = best;
+        choice[i][j] = dir;
+      }
+    }
+
+    const pairs: [number, number][] = [];
+    let i = k;
+    let j = m;
+    while (i > 0 && j > 0) {
+      const dir = choice[i][j];
+      if (dir === 2) {
+        pairs.push([i - 1, j - 1]);
+        i--;
+        j--;
+      } else if (dir === 0) {
+        i--;
+      } else {
+        j--;
+      }
+    }
+    pairs.reverse();
+    return { pairs, score: dp[k][m] };
+  }
+
+  /**
+   * Pairs incoming items with pre-existing buffered occurrences of the same content key using order-preserving
+   * (non-crossing) monotonic DP (#397):
+   * - Exact timestamp / same-connection matches always take priority.
+   * - Multi-occurrence batches (e.g. `[1000, 1200]` vs `[1143, 1343]`) never cross `copy_no` 1 and 2 even when
+   *   cross-site lag exceeds half the re-send interval.
+   * - When a sequential live arrival (`add([1143])`, then `add([1343])`) reveals that an earlier single-item
+   *   tentative match left an earlier occurrence unmatched, the segment's copies are re-paired monotonically
+   *   against the underlying entries to maximize matched occurrences without crossing.
+   */
+  private pairOccurrences(
+    items: PendingItem[],
+    live: boolean,
+  ): { matched: Map<number, BufferedTemplate>; rePairedPools: Set<string> } {
     const matched = new Map<number, BufferedTemplate>();
+    const rePairedPools = new Set<string>();
     const byContentIdx = new Map<string, number[]>();
     for (let i = 0; i < items.length; i++) {
       const ck = items[i].contentKey;
@@ -508,67 +719,137 @@ export class TemplateBuffer {
     }
 
     for (const [ck, idxs] of byContentIdx) {
-      const candidates = this.byContent.get(ck);
-      if (!candidates || candidates.length === 0) continue;
-      const pairs: { itemIdx: number; entryIdx: number; exact: number; delta: number }[] = [];
-      for (const itemIdx of idxs) {
+      const rawCandidates = this.byContent.get(ck);
+      if (!rawCandidates || rawCandidates.length === 0) continue;
+      const candidates = rawCandidates.slice().sort(compareReceived);
+      const sortedIdxs = idxs.slice().sort((a, b) => items[a].recvMs - items[b].recvMs || a - b);
+
+      // Compute per-item monotonic index bounds (lo, hi) from any earlier/later occurrence already claimed by the
+      // same observation segment or connection.
+      const bounds = sortedIdxs.map(itemIdx => {
         const item = items[itemIdx];
-        for (let entryIdx = 0; entryIdx < candidates.length; entryIdx++) {
-          const entry = candidates[entryIdx];
+        let lo = -1;
+        let hi = candidates.length;
+        for (let b = 0; b < candidates.length; b++) {
+          const entry = candidates[b];
           const meta = this.metaByEntry.get(entry);
           if (!meta || meta.cleanJobs !== item.cleanJobs) continue;
-          const entryRecvUs = ownRecvUs(entry.data);
-          const sameRecvUs = item.recvUs === entryRecvUs;
+          const sameSegCopy = meta.copies.find(c => c.segs.includes(item.seg));
+          const sameSrcUs = item.source !== null ? meta.sources.get(item.source) : undefined;
+          const refUs = sameSegCopy?.recvUs ?? sameSrcUs;
+          if (refUs === undefined) continue;
+          if (refUs < item.recvUs && b > lo) lo = b;
+          else if (refUs > item.recvUs && b < hi) hi = b;
+        }
+        return { lo, hi };
+      });
 
-          if (entry.segs.includes(item.seg)) {
-            // Same observation segment: never collapse a distinct re-send (different timestamp or coinbase).
-            // Only an exact idempotent re-delivery of the same notification merges into the existing entry.
-            const sameSource = item.source === null || meta.sources.get(item.source) === item.recvUs;
-            const sameCoinbase =
-              (item.data.coinbase1 ?? '').toLowerCase() === (entry.data.coinbase1 ?? '').toLowerCase() &&
-              (item.data.coinbase2 ?? '').toLowerCase() === (entry.data.coinbase2 ?? '').toLowerCase();
-            if (!sameRecvUs || !sameSource || !sameCoinbase) continue;
-            pairs.push({ itemIdx, entryIdx, exact: 0, delta: 0 });
-            continue;
+      const { pairs } = this.monotonicMatch(
+        sortedIdxs,
+        candidates,
+        (itemIdx, entry, aPos, bPos) =>
+          this.pairEdge(items[itemIdx], entry, bPos, bounds[aPos].lo, bounds[aPos].hi, live),
+      );
+      for (const [aPos, bPos] of pairs) {
+        matched.set(sortedIdxs[aPos], candidates[bPos]);
+      }
+
+      // Sequential re-pair check: if any incoming item remained unmatched while an earlier occurrence from the same
+      // segment already attached tentatively to a later candidate (e.g. H=[1000,1200], then L=[1143], then L=[1343]),
+      // re-pair all copies of that segment monotonically against the entries' underlying copies if it strictly
+      // increases the matched count.
+      const unmatchedSegs = new Set<string>();
+      for (const itemIdx of sortedIdxs) {
+        if (!matched.has(itemIdx)) unmatchedSegs.add(`${items[itemIdx].seg}\0${items[itemIdx].cleanJobs ? 1 : 0}`);
+      }
+      for (const segKey of unmatchedSegs) {
+        const sep = segKey.lastIndexOf('\0');
+        const seg = segKey.slice(0, sep);
+        const cleanJobs = segKey.slice(sep + 1) === '1';
+        const segItems = sortedIdxs.filter(idx => items[idx].seg === seg && items[idx].cleanJobs === cleanJobs);
+        if (segItems.length === 0) continue;
+
+        // Gather existing entries that have non-`seg` backing copies (and any detachable copies belonging solely to `seg`).
+        const baseEntries: { entry: BufferedTemplate; meta: EntryMeta; baseTimeMs: number; baseRecvMs: number }[] = [];
+        const detachable: { entry: BufferedTemplate; meta: EntryMeta; copy: CopyRecord }[] = [];
+        for (const entry of candidates) {
+          const meta = this.metaByEntry.get(entry);
+          if (!meta || meta.cleanJobs !== cleanJobs) continue;
+          const segOnly = meta.copies.filter(c => c.segs.length === 1 && c.segs[0] === seg);
+          const others = meta.copies.filter(c => !(c.segs.length === 1 && c.segs[0] === seg));
+          if (others.length === 0) continue; // entry exists solely because of `seg`: not an external base
+          let bestOther = others[0];
+          for (let i = 1; i < others.length; i++) {
+            if (preferCopyTiming(bestOther, others[i])) bestOther = others[i];
           }
+          baseEntries.push({ entry, meta, baseTimeMs: bestOther.timeMs, baseRecvMs: bestOther.recvMs });
+          for (const c of segOnly) detachable.push({ entry, meta, copy: c });
+        }
+        if (detachable.length === 0 || baseEntries.length <= detachable.length) continue;
 
-          const prevUs = item.source !== null ? meta.sources.get(item.source) : undefined;
-          if (prevUs !== undefined) {
-            // Same connection: only an exact timestamp match can be the same notification.
-            if (prevUs !== item.recvUs) continue;
-            pairs.push({ itemIdx, entryIdx, exact: 0, delta: 0 });
-            continue;
-          }
+        baseEntries.sort((a, b) => a.baseRecvMs - b.baseRecvMs || a.entry.seq - b.entry.seq);
+        const oldMatched = detachable.length + segItems.filter(idx => matched.has(idx)).length;
 
-          if (live && entry.live && item.source === null && !sameRecvUs) {
-            // Two live arrivals without connection tags at different times: distinct transmissions, not a replay.
-            continue;
-          }
+        type RePairNode =
+          | { kind: 'old'; copy: CopyRecord; recvMs: number; timeMs: number; recvUs: bigint; source: string | null }
+          | { kind: 'new'; itemIdx: number; recvMs: number; timeMs: number; recvUs: bigint; source: string | null };
+        const nodes: RePairNode[] = [
+          ...detachable.map(d => ({
+            kind: 'old' as const,
+            copy: d.copy,
+            recvMs: d.copy.recvMs,
+            timeMs: d.copy.timeMs,
+            recvUs: d.copy.recvUs,
+            source: d.copy.source,
+          })),
+          ...segItems.map(itemIdx => ({
+            kind: 'new' as const,
+            itemIdx,
+            recvMs: items[itemIdx].recvMs,
+            timeMs: items[itemIdx].timeMs,
+            recvUs: items[itemIdx].recvUs,
+            source: items[itemIdx].source,
+          })),
+        ].sort((a, b) => a.recvMs - b.recvMs);
 
-          if (sameRecvUs) {
-            pairs.push({ itemIdx, entryIdx, exact: 0, delta: 0 });
-            continue;
-          }
+        const rep = this.monotonicMatch(nodes, baseEntries, (node, base) => {
+          const sameSourceOther = node.source !== null && base.meta.copies.some(
+            c => !(c.segs.length === 1 && c.segs[0] === seg) && c.source === node.source && c.recvUs !== node.recvUs,
+          );
+          if (sameSourceOther) return null;
+          const exact = base.meta.copies.some(
+            c => !(c.segs.length === 1 && c.segs[0] === seg) && c.recvUs === node.recvUs,
+          );
+          if (exact) return { exact: 1, delta: 0 };
+          const delta = Math.min(Math.abs(node.recvMs - base.baseRecvMs), Math.abs(node.timeMs - base.baseTimeMs));
+          return delta <= MAX_COPY_DELTA_MS ? { exact: 0, delta } : null;
+        });
 
-          const delta = Math.min(Math.abs(item.recvMs - entry.recvMs), Math.abs(item.timeMs - entry.timeMs));
-          if (delta <= MAX_COPY_DELTA_MS) {
-            pairs.push({ itemIdx, entryIdx, exact: 1, delta });
+        if (rep.score.count <= oldMatched) continue;
+
+        // Apply the strictly larger monotonic re-pairing: detach old `seg` copies, re-attach according to `rep.pairs`,
+        // and route matched incoming items through `matched`.
+        for (const d of detachable) {
+          const pos = d.meta.copies.indexOf(d.copy);
+          if (pos >= 0) d.meta.copies.splice(pos, 1);
+        }
+        for (const itemIdx of segItems) matched.delete(itemIdx);
+        for (const [nPos, bPos] of rep.pairs) {
+          const node = nodes[nPos];
+          const target = baseEntries[bPos];
+          if (node.kind === 'old') {
+            target.meta.copies.push(node.copy);
+          } else {
+            matched.set(node.itemIdx, target.entry);
           }
         }
-      }
-
-      if (pairs.length === 0) continue;
-      pairs.sort((a, b) => a.exact - b.exact || a.delta - b.delta || a.itemIdx - b.itemIdx || a.entryIdx - b.entryIdx);
-      const usedItems = new Set<number>();
-      const usedEntries = new Set<number>();
-      for (const p of pairs) {
-        if (usedItems.has(p.itemIdx) || usedEntries.has(p.entryIdx)) continue;
-        usedItems.add(p.itemIdx);
-        usedEntries.add(p.entryIdx);
-        matched.set(p.itemIdx, candidates[p.entryIdx]);
+        for (const base of baseEntries) {
+          this.recomputeEntry(base.entry, base.meta);
+          rePairedPools.add(base.entry.data.pool_name);
+        }
       }
     }
-    return matched;
+    return { matched, rePairedPools };
   }
 
   clear(): void {

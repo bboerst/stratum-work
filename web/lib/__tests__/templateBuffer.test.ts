@@ -828,4 +828,112 @@ describe('cross-connection merging (#397)', () => {
     expect(live(b, [newer])).toBe(1);
     expect(b.size).toBe(1);
   });
+
+  it('does not cross copy_no 1 and 2 when cross-site lag exceeds half the re-send interval', () => {
+    const emptyBase = tpl('PoolA', 100, 1000, { merkle_branches: [], ntime: '69d72a43', clean_jobs: false });
+
+    for (const lagMs of [50, 101, 143, 150]) {
+      const h1 = copyOn(emptyBase, 'site1', 1000, {
+        timestamp: hexNsFromPostgres(1000), received_timestamp: hexNsFromPostgres(1000), job_id: 'h-1',
+      });
+      const h2 = copyOn(emptyBase, 'site1', 1200, {
+        timestamp: hexNsFromPostgres(1200), received_timestamp: hexNsFromPostgres(1200), job_id: 'h-2',
+      });
+      const l1 = copyOn(emptyBase, 'site2', 1000 + lagMs, { job_id: 'l-1' });
+      const l2 = copyOn(emptyBase, 'site2', 1200 + lagMs, { job_id: 'l-2' });
+
+      // 1. History-first batch, then live batch
+      const bBatch = new TemplateBuffer();
+      bBatch.setTip(99);
+      bBatch.add([h1, h2]);
+      expect(live(bBatch, [l1, l2])).toBe(0);
+      expect(bBatch.size).toBe(2);
+      expect(bBatch.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 1200]);
+      expect(bBatch.entries().every(e => !e.gapBefore && e.segs.length === 2)).toBe(true);
+
+      // 2. History-first batch, then live arriving sequentially one-by-one
+      const bSeq = new TemplateBuffer();
+      bSeq.setTip(99);
+      bSeq.add([h1, h2]);
+      live(bSeq, [l1]);
+      live(bSeq, [l2]);
+      expect(bSeq.size).toBe(2);
+      expect(bSeq.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 1200]);
+      expect(bSeq.entries().every(e => !e.gapBefore && e.segs.length === 2)).toBe(true);
+
+      // 3. Live-first (sequential), then history batch
+      const bLiveFirst = new TemplateBuffer();
+      bLiveFirst.setTip(99);
+      live(bLiveFirst, [l1]);
+      live(bLiveFirst, [l2]);
+      expect(bLiveFirst.add([h1, h2])).toBe(0);
+      expect(bLiveFirst.size).toBe(2);
+      expect(bLiveFirst.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 1200]);
+      expect(bLiveFirst.entries().every(e => !e.gapBefore && e.segs.length === 2)).toBe(true);
+
+      // 4. Reverse lag: live faster than history (sequential)
+      const hSlow1 = copyOn(emptyBase, 'site2', 1000 + lagMs, {
+        timestamp: hexNsFromPostgres(1000 + lagMs), received_timestamp: hexNsFromPostgres(1000 + lagMs), job_id: 'hs-1',
+      });
+      const hSlow2 = copyOn(emptyBase, 'site2', 1200 + lagMs, {
+        timestamp: hexNsFromPostgres(1200 + lagMs), received_timestamp: hexNsFromPostgres(1200 + lagMs), job_id: 'hs-2',
+      });
+      const lFast1 = copyOn(emptyBase, 'site1', 1000, { job_id: 'lf-1' });
+      const lFast2 = copyOn(emptyBase, 'site1', 1200, { job_id: 'lf-2' });
+      const bNeg = new TemplateBuffer();
+      bNeg.setTip(99);
+      bNeg.add([hSlow1, hSlow2]);
+      live(bNeg, [lFast1]);
+      live(bNeg, [lFast2]);
+      expect(bNeg.size).toBe(2);
+      expect(bNeg.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 1200]);
+      expect(bNeg.entries().every(e => !e.gapBefore && e.segs.length === 2)).toBe(true);
+    }
+  });
+
+  it('pairs a 5 s re-send with 4 s cross-site lag monotonically without swapping, and handles mid-height join on copy_no 2', () => {
+    const base = tpl('PoolA', 100, 1000, { merkle_branches: ['ee'.repeat(32)], ntime: '69d72a43', clean_jobs: false });
+    const h1 = copyOn(base, 'site1', 1000, {
+      timestamp: hexNsFromPostgres(1000), received_timestamp: hexNsFromPostgres(1000), job_id: 'h-1000',
+    });
+    const h2 = copyOn(base, 'site1', 6000, {
+      timestamp: hexNsFromPostgres(6000), received_timestamp: hexNsFromPostgres(6000), job_id: 'h-6000',
+    });
+    const l1 = copyOn(base, 'site2', 5000, { job_id: 'l-5000' });
+    const l2 = copyOn(base, 'site2', 10000, { job_id: 'l-10000' });
+
+    // Batch and sequential: both keep (1000<->5000, 6000<->10000).
+    for (const sequential of [false, true]) {
+      const b = new TemplateBuffer();
+      b.setTip(99);
+      b.add([h1, h2]);
+      if (sequential) {
+        live(b, [l1]);
+        live(b, [l2]);
+      } else {
+        live(b, [l1, l2]);
+      }
+      expect(b.size).toBe(2);
+      expect(b.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 6000]);
+      expect(b.entries().every(e => !e.gapBefore && e.segs.length === 2)).toBe(true);
+    }
+
+    // Mid-height join on copy_no 2 alone (10000 ms) pairs with h2 (6000 ms), leaving h1 (1000 ms) intact.
+    const bMid = new TemplateBuffer();
+    bMid.setTip(99);
+    bMid.add([h1, h2]);
+    live(bMid, [l2]);
+    expect(bMid.size).toBe(2);
+    expect(bMid.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 6000]);
+    expect(bMid.entries()[0].segs).toHaveLength(1);
+    expect(bMid.entries()[1].segs).toHaveLength(2);
+  });
+
+  it('deduplicates an exact identical notification repeated within a single add() batch', () => {
+    const b = new TemplateBuffer();
+    b.setTip(99);
+    const t = tpl('PoolA', 100, 1000, { site: 'site1', replica: 'a', coinbase1: 'aa', coinbase2: 'bb' });
+    expect(live(b, [t, { ...t }])).toBe(1);
+    expect(b.size).toBe(1);
+  });
 });

@@ -3,7 +3,8 @@
  * routine observation is never presented as a finding (in the text or by its order), the glossary's words, and its size.
  */
 import { describe, expect, it } from 'vitest';
-import { heightDigestText, span } from '../heightDigestText';
+import { TEXT_MAX_BYTES, TEXT_MAX_PAIRS, heightDigestText, span } from '../heightDigestText';
+import type { Departure, DigestFeed, DigestPair, HeightDigest } from '../heightDigest';
 import { FEEDS, H, INTERVAL_MS, digestOf, hashOf, plan, scenario, seenAt, type FeedPlan } from './heightDigestSynthetic';
 
 const ORIGIN = 'https://example.org';
@@ -81,8 +82,8 @@ describe('the text page of an ordinary height', () => {
 
   it('states the feeds next to what is usual for each, and the pairs with identical sets', () => {
     expect(s.get('Feeds (observed)')).toContain('9 feeds sent templates for height 900,100; the 20 heights before had a median of 9 (from 9 to 9).');
-    expect(s.get('Feeds (observed)')).toContain('| Alpha | 2 | 21 (2.1; 2.1) | 20 (2; 2) | 2 s (2 s) | +0 s (+0 s) |');
-    expect(s.get('Feeds (observed)')).toContain('| Gamma | 1 | 30 (3; 3) | 30 (3; 3) | none (none) | +0.7 s (+0.7 s) |');
+    expect(s.get('Feeds (observed)')).toContain('| Alpha | 21/20 (2; 2) | 2s (2s) | +0s (+0s) |');
+    expect(s.get('Feeds (observed)')).toContain('| Gamma | 30/30 (3; 3) | none (none) | +0.7s (+0.7s) |');
     expect(s.get('Feeds with identical transaction sets (observed)')).toContain('| Alpha, Beta | 20 | 20 | 20 / 20 |');
     expect(s.get('Feeds with identical transaction sets (observed)')).toContain('judged per difficulty epoch (2,016 blocks), never from one height');
   });
@@ -110,13 +111,13 @@ describe('the text page of an ordinary height', () => {
     expect(page).not.toMatch(/\b(Alpha|Beta|Gamma) pool\b/i);
   });
 
-  it('is well under 10 KB, also with 30 feeds', () => {
+  it('stays strictly under 10 KB, also with 30 feeds', () => {
     expect(Buffer.byteLength(page)).toBeLessThan(8500);
     const many: FeedPlan[] = [...FEEDS, ...Array.from({ length: 21 }, (_, i) => ({ feed: `Feed${String(i).padStart(2, '0')}`, lagMs: 1200 + i * 10, sets: i < 8 ? 'z' : undefined }))];
     const big = heightDigestText(digestOf(scenario(many, {}, INTERVAL_MS, many)), { origin: ORIGIN });
     expect(big).toContain('| Feed20 |');
-    expect(big).toContain('20 more pairs with fewer identical sets');   // 28 + 2 pairs, 10 shown
-    expect(Buffer.byteLength(big)).toBeLessThan(10_500);
+    expect(big).toContain(`${30 - TEXT_MAX_PAIRS} more pairs with fewer identical sets`);   // 28 + 2 pairs
+    expect(Buffer.byteLength(big)).toBeLessThan(TEXT_MAX_BYTES);
   });
 });
 
@@ -138,18 +139,46 @@ describe('the text page of a height that departs', () => {
       'The Alpha feed sent only empty templates for 40 s (observed); at the 20 heights before that lasted at most 2 s (median 2 s).',
       'The Kappa feed sent only empty templates at this height: 1, none with transactions (observed).',
       'The Iota feed sent 0.1 distinct transaction sets per minute (observed); at the 20 heights before it sent 2 to 2 (median 2).',
-      'The Alpha and Zeta feeds received 19 identical transaction sets (observed; the feed with fewer had 19 sets).',
+      '2 pairs of feeds received identical transaction sets here after none at the 20 heights before when both sent sets (observed): Alpha/Zeta (19/19), Beta/Zeta (19/19).',
       'One height is not evidence of a template provider in common',
     ]) expect(departs, sentence).toContain(sentence);
     expect(departs).not.toContain('Nothing.');
-    // 14 departures, 12 written out: the page says the rest are in the JSON
+    // 12 single departures + 1 grouped pair_new line
     expect(departs.match(/^- /gm)).toHaveLength(13);
-    expect(departs).toContain('- 2 more are in the JSON (`departures`).');
   });
 
-  it('says when two feeds no longer receive identical sets', () => {
+  it('says when two feeds begin or stop receiving identical sets, and groups many of them into one line', () => {
     expect(text(scenario(plan({ Theta: { sets: 'own' } })))).toContain(
       '- The Eta and Theta feeds received no identical transaction set here (observed); they did at 20 of the 20 heights before at which both sent sets.');
+    expect(text(scenario(plan({ Zeta: { sets: 'Iota' } })))).toContain(
+      '- The Iota and Zeta feeds received 20 identical transaction sets (observed; the feed with fewer had 20 sets).');
+    // multiple pair_gone departures collapse to a single bullet instead of repeating one sentence per pair
+    const manyGone = digestOf(scenario());
+    manyGone.departures = Array.from({ length: 15 }, (_, i) => ({
+      kind: 'pair_gone' as const,
+      feeds: [`FeedA${i}`, `FeedB${i}`] as [string, string],
+      prev: [18, 20] as [number, number],
+    }));
+    const goneDeparts = sections(heightDigestText(manyGone, { origin: ORIGIN })).get('What departs from the 20 heights before (modelled)')!;
+    expect(goneDeparts).toContain('- 15 pairs of feeds received no identical transaction set here though they usually did at the 20 heights before (observed):');
+    expect(goneDeparts).toContain('and 5 more.');
+    expect(goneDeparts.match(/^- /gm)).toHaveLength(1);
+  });
+
+  it('notes remaining single departures when there are more than 12', () => {
+    const d = digestOf(scenario());
+    d.departures = Array.from({ length: 15 }, (_, i) => ({
+      kind: 'rate' as const,
+      feed: `Feed${String(i).padStart(2, '0')}`,
+      what: 'sets' as const,
+      value: 0.2,
+      median: 2,
+      min: 1.5,
+      max: 2.5,
+    }));
+    const dep = sections(heightDigestText(d, { origin: ORIGIN })).get('What departs from the 20 heights before (modelled)')!;
+    expect(dep.match(/^- /gm)).toHaveLength(13);
+    expect(dep).toContain('- 3 more are in the JSON (`departures`).');
   });
 
   it('describes the fork, with the site\'s page for it', () => {
@@ -167,7 +196,7 @@ describe('the text page of a height that departs', () => {
   it('still keeps the routine observations out of the departures, and its words to the glossary\'s', () => {
     expect(departs).not.toMatch(/same first transaction|different merkle branches|at the same moment|same parent|no (matching )?stored template/i);
     expect(page).not.toMatch(AVOIDED);
-    expect(Buffer.byteLength(page)).toBeLessThan(10_500);
+    expect(Buffer.byteLength(page)).toBeLessThan(TEXT_MAX_BYTES);
   });
 });
 
@@ -197,5 +226,166 @@ describe('the text page says what it could not compare or read', () => {
     expect(text(scenario(), { forks: { tip_height: H - 1, episodes: [] } }))
       .toContain('The Forks summary was computed when the tip was height 900,099, before this height: it cannot list an episode here yet. That is not "none found".');
     expect(text(scenario(), { forks: null })).toContain('The Forks summary could not be read, so no episode is listed here.');
+  });
+});
+
+function makeFeed(name: string, i: number): DigestFeed {
+  return {
+    feed: name, connections: 3, templates: 65 + i * 3, sets: 52 + i * 2, empty_templates: 1,
+    empty_ms: i % 3 === 0 ? 0 : 250 + i * 15, first_ms: i * 40, reliable: true, parents: 1,
+    templates_per_min: 3.25 + (i % 5) * 0.4, sets_per_min: 2.6 + (i % 5) * 0.35,
+    base: { heights: 20, templates_per_min: 3.3, sets_per_min: 2.65, empty_ms: i % 3 === 0 ? 0 : 310, first_ms: i * 35 },
+  };
+}
+
+function makePairs(feeds: readonly DigestFeed[], count: number): DigestPair[] {
+  const out: DigestPair[] = [];
+  for (let a = 0; a < feeds.length && out.length < count; a++) {
+    for (let b = a + 1; b < feeds.length && out.length < count; b++) {
+      out.push({ feeds: [feeds[a].feed, feeds[b].feed], shared: 50 - (out.length % 20), of: 52, prev: [20, 20] });
+    }
+  }
+  return out;
+}
+
+describe('production-scale and edge-case size guarantees (under 10 KB)', () => {
+  const requiredHeadings = [
+    'What departs from the 20 heights before (modelled)',
+    'The block',
+    'Feeds (observed)',
+    'Feeds with identical transaction sets (observed)',
+    'Forks',
+    'Routine at almost every height: not findings',
+    'How these numbers were made',
+  ];
+
+  it('stays strictly under 10,000 UTF-8 bytes for 28 to 35 prod-scale feeds with 50+ pairs and departures', () => {
+    for (const feedCount of [28, 32, 35]) {
+      const base = digestOf(scenario());
+      const feeds = Array.from({ length: feedCount }, (_, i) => makeFeed(`LongPoolEndpoint-${String(i + 1).padStart(2, '0')}`, i));
+      const allPairs = makePairs(feeds, 55);
+      const d: HeightDigest = {
+        ...base,
+        feeds,
+        pairs: allPairs.slice(0, 50),
+        pairs_omitted: 5,
+        block: {
+          ...base.block!,
+          findings: [{ key: 'invalid_coinbase_no_merkle', pools: [{ pool: feeds[feedCount - 1].feed, templates: 2 }] }],
+          match: {
+            state: 'verified',
+            feeds: [
+              { feed: feeds[0].feed, connections: ['a', 'b', 'c'], lead_ms: 14_200, templates: 3, coinbase: 'coinbase' },
+              { feed: feeds[feedCount - 2].feed, connections: ['a'], lead_ms: 12_100, templates: 2, coinbase: 'merkle' },
+            ],
+            closest: null,
+          },
+        },
+        departures: [
+          { kind: 'finding', key: 'invalid_coinbase_no_merkle', prev: 0 },
+          { kind: 'first_template_late', feed: feeds[feedCount - 1].feed, value_ms: 28_000, median_ms: 400, max_ms: 900 },
+          { kind: 'empty_long', feed: feeds[feedCount - 3].feed, value_ms: 35_000, median_ms: 300, max_ms: 800 },
+          ...Array.from({ length: 12 }, (_, k): Departure => ({
+            kind: 'pair_gone', feeds: [feeds[k].feed, feeds[k + 1].feed], prev: [18, 20],
+          })),
+        ],
+      };
+
+      const out = heightDigestText(d, { origin: ORIGIN });
+      expect(Buffer.byteLength(out, 'utf8'), `${feedCount} feeds`).toBeLessThan(TEXT_MAX_BYTES);
+      // deterministic across repeated calls
+      expect(heightDigestText(d, { origin: ORIGIN })).toBe(out);
+      // all key sections intact in order, with Routine and Method at the end
+      const s = sections(out);
+      expect([...s.keys()].slice(1)).toEqual(requiredHeadings);
+      // critical findings and departing/matching feeds are preserved in the Feeds table even when rows are trimmed
+      expect(out).toContain('invalid_coinbase_no_merkle');
+      const feedsSec = s.get('Feeds (observed)')!;
+      expect(feedsSec).toContain(`| ${feeds[feedCount - 1].feed} |`);
+      expect(feedsSec).toContain(`| ${feeds[feedCount - 2].feed} |`);
+      expect(feedsSec).toContain(`| ${feeds[feedCount - 3].feed} |`);
+      expect(out).toContain('Do not report one as something found at this height');
+      expect(out).toContain('Quote this page with its URL');
+      expect(out).not.toMatch(AVOIDED);
+    }
+  });
+
+  it('handles empty and single-feed heights cleanly', () => {
+    const emptyBase = digestOf(scenario([], null));
+    const emptyPage = heightDigestText(emptyBase, { origin: ORIGIN });
+    expect(Buffer.byteLength(emptyPage, 'utf8')).toBeLessThan(TEXT_MAX_BYTES);
+    expect(emptyPage).toContain('No template is stored for height 900,100 yet.');
+    expect(emptyPage).toContain('No two feeds received an identical non-empty transaction set at this height.');
+
+    const small = heightDigestText(digestOf(scenario([{ feed: 'SoloOne', lagMs: 200, emptyMs: 0 }])), { origin: ORIGIN });
+    expect(Buffer.byteLength(small, 'utf8')).toBeLessThan(TEXT_MAX_BYTES);
+    expect(small).toContain('| SoloOne |');
+    expect(small).toContain('No two feeds received an identical non-empty transaction set at this height.');
+  });
+
+  it('stays strictly under 10,000 UTF-8 bytes in an extreme 40-feed / 100-pair worst case without corrupting structure', () => {
+    const base = digestOf(scenario());
+    // include multi-byte UTF-8 characters in feed names to verify UTF-8 byte accounting
+    const feeds = Array.from({ length: 40 }, (_, i) => makeFeed(`ExtendedPoolName—№${String(i + 1).padStart(2, '0')}`, i));
+    const allPairs = makePairs(feeds, 100);
+    const departures: Departure[] = [
+      { kind: 'finding', key: 'invalid_coinbase_no_merkle', prev: 0 },
+      { kind: 'empty_block', prev: 0 },
+      { kind: 'block_size', what: 'transactions', value: 120, median: 3200, min: 2800, max: 3600 },
+      { kind: 'fork', parent: hashOf(H - 1, 'e'), parent_kind: 'stale', feeds: 4, templates: 28, prev: 1 },
+      ...Array.from({ length: 10 }, (_, k): Departure => ({
+        kind: 'rate', feed: feeds[30 + k].feed, what: 'sets', value: 0.1, median: 2.5, min: 1.8, max: 3.1,
+      })),
+      ...Array.from({ length: 12 }, (_, k): Departure => ({ kind: 'feed_absent', feed: `MissingFeed-${k + 1}`, prev: 19 })),
+      ...Array.from({ length: 12 }, (_, k): Departure => ({ kind: 'feed_new', feed: feeds[k].feed })),
+      ...Array.from({ length: 14 }, (_, k): Departure => ({ kind: 'pair_new', feeds: [feeds[k].feed, feeds[k + 1].feed], shared: 20, of: 20, both: 20 })),
+      ...Array.from({ length: 18 }, (_, k): Departure => ({ kind: 'pair_gone', feeds: [feeds[k + 2].feed, feeds[k + 3].feed], prev: [19, 20] })),
+    ];
+    const d: HeightDigest = {
+      ...base,
+      feeds,
+      absent_feeds: Array.from({ length: 12 }, (_, k) => ({ feed: `MissingFeed-${k + 1}`, prev: 19 })),
+      parents: [
+        { hash: hashOf(H - 1), kind: 'active', pool: null, feeds: 36, templates: 2400, names: [] },
+        { hash: hashOf(H - 1, 'e'), kind: 'stale', pool: 'Pool Two', feeds: 4, templates: 28, names: feeds.slice(0, 4).map(f => f.feed) },
+      ],
+      pairs: allPairs.slice(0, 60),
+      pairs_omitted: 40,
+      forks: {
+        tip_height: H,
+        episodes: [
+          { parent: hashOf(H - 1, 'e'), kind: 'stale', feeds: feeds.slice(0, 4).map(f => f.feed), templates: 28, duration_ms: 145_000, link: `/forks/${H}` },
+        ],
+      },
+      block: {
+        ...base.block!,
+        findings: [{ key: 'invalid_coinbase_no_merkle', pools: [{ pool: feeds[39].feed, templates: 3 }] }],
+        match: {
+          state: 'verified',
+          feeds: feeds.slice(0, 12).map((f, idx) => ({
+            feed: f.feed, connections: ['a', 'b'], lead_ms: 15_000 - idx * 300, templates: 2, coinbase: idx === 0 ? 'coinbase' : 'merkle',
+          })),
+          closest: null,
+        },
+      },
+      departures,
+    };
+
+    const out = heightDigestText(d, { origin: ORIGIN });
+    expect(Buffer.byteLength(out, 'utf8')).toBeLessThan(TEXT_MAX_BYTES);
+    const s = sections(out);
+    expect([...s.keys()].slice(1)).toEqual(requiredHeadings);
+    // critical block/fork/finding facts survive extreme budgeting
+    expect(out).toContain('invalid_coinbase_no_merkle');
+    expect(out).toContain('empty block');
+    expect(out).toContain(`Page: ${ORIGIN}/forks/${H}`);
+    expect(out).toContain('Quote this page with its URL');
+    // omission counts are explicitly stated rather than silently dropped
+    expect(out).toMatch(/(more feeds? in the JSON|All 40 feeds are in the JSON)/);
+    expect(out).toMatch(/(more pairs? with fewer identical sets|100 pairs of feeds .* see `pairs` in the JSON)/);
+    // ends cleanly with a newline and no dangling table separator without rows
+    expect(out.endsWith('\n')).toBe(true);
+    expect(out).not.toMatch(/\|---\|---\n\n/);
+    expect(out).not.toMatch(AVOIDED);
   });
 });

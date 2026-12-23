@@ -65,7 +65,7 @@ Everything is read-only, over GET: JSON under \`/api\`, plain text with Markdown
 
 - **Which feeds share a template provider? Start here:** ${base}/llms/providers (text, about 15 KB: the last full difficulty epoch and the current one) or ${base}/api/template-providers/evidence (the same evidence as JSON, one epoch).
 - **Forks, or work that could never make a valid block? Start here:** ${base}/llms/forks (text, about 16 KB: every episode of invalid work with its numbers, page and picture, then recent forks) or ${base}/api/forks?view=strip (JSON).
-- **One block or height? Start here:** ${digestText} (text, about 10 KB) or ${digestJson} (the same as JSON, 10 to 13 KB). ${base}/llms/height/last is always the tip, as text, for a client that can't fetch JSON. The digest lists what departs from the 20 heights before first, and what is routine last.
+- **One block or height? Start here:** ${digestText} (text, under 10 KB) or ${digestJson} (the same as JSON, 10 to 13 KB). ${base}/llms/height/last is always the tip, as text, for a client that can't fetch JSON. The digest lists what departs from the 20 heights before first, and what is routine last.
 - Glossary (short; read it before naming a pool): ${glossary}
 - Methodology (long; read the sections this file names): ${methodology}
 
@@ -207,7 +207,7 @@ Read the first two before anything else about one block or height, and the next 
 
 | URL | Returns | Size |
 |---|---|---|
-| ${digestText} | One height in sentences and short tables: what departs from the 20 heights before (or "Nothing"), the block and the feeds that carried its exact transaction set, per feed counts and first templates, feeds with identical sets, forks, and the routine observations last. \`last\` is the tip. Methodology, "Height digest" | about 10 KB |
+| ${digestText} | One height in sentences and short tables: what departs from the 20 heights before (or "Nothing"), the block and the feeds that carried its exact transaction set, per feed counts and first templates, feeds with identical sets, forks, and the routine observations last. \`last\` is the tip. Methodology, "Height digest" | under 10 KB |
 | ${digestJson} | The same digest as JSON (fields below). \`height=last\` is the tip | 10 to 13 KB |
 | ${base}/llms/providers | For the last full epoch and the current one, in sentences and tables: each template provider with the feeds it serves, the pool each feed's templates pay and the blocks counted for it; the sets two feeds both received; feeds whose templates pay another pool; the strongest overlaps between feeds under different providers; what the page can't show. Methodology, "Template providers" | about 15 KB |
 | ${base}/api/template-providers/evidence?epoch=last | The same evidence as JSON for one epoch (fields below): \`epoch=last\` (the last full one, the default), \`current\`, or an epoch's number | 8 to 10 KB |

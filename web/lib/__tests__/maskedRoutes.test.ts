@@ -214,7 +214,7 @@ describe('the height digest serves counts, never a template', () => {
     const text = await (await page.GET(new Request(`http://test/llms/height/${H}`), { params: Promise.resolve({ height: String(H) }) })).text();
     expect(JSON.parse(json)).toMatchObject({ height: H, block: { findings: [{ key: 'invalid_coinbase_no_merkle', pools: [{ pool: 'Alpha', templates: 1 }] }], match: { state: 'verified' } } });
     expect(JSON.parse(json).feeds.length).toBeGreaterThan(0);
-    expect(text).toContain('| Alpha | 2 | 21 ');
+    expect(text).toContain('| Alpha | 21/20 ');
     for (const out of [json, text]) {
       for (const raw of [...Object.values(RAW), ACCOUNT, hexOf(ACCOUNT), 'JOBSENTINEL', COINBASE2, COINBASE1_A, TAG]) expect(out).not.toContain(raw);
       expect(out).not.toMatch(/extranonce|job_?id|coinbase1|coinbase2/i);

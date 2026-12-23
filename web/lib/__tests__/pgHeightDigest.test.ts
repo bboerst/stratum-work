@@ -197,7 +197,7 @@ describe.skipIf(!enabled)('Postgres height digest reads', () => {
     expect(md.status).toBe(200);
     expect(md.headers.get('content-type')).toBe('text/plain; charset=utf-8');
     const body = await md.text();
-    expect(body).toContain(`| ${A} | 2 | 4 (0.4; 0.1) | 2 (0.2; 0.1) | 0.5 s (none) | +0 s (+0 s) |`);
+    expect(body).toContain(`| ${A} | 4/2 (0.2; 0.1) | 0.5s (none) | +0s (+0s) |`);
     expect(body).toContain(`http://site.test/height/${K}`);
     expect(body).not.toContain('JOBSENTINEL');
   }, 60_000);

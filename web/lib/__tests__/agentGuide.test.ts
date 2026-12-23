@@ -108,14 +108,14 @@ describe('agentGuide', () => {
     expect(existsSync(fileURLToPath(new URL('../../app/llms/height/[height]/route.ts', import.meta.url)))).toBe(true);
     // named at the top, before the rules, with /llms/height/last for a client that can't fetch JSON
     const top = text.slice(0, text.indexOf('\n## Rules for every answer\n'));
-    expect(top).toContain(`**One block or height? Start here:** ${digestText} (text, about 10 KB) or ${digestJson}`);
+    expect(top).toContain(`**One block or height? Start here:** ${digestText} (text, under 10 KB) or ${digestJson}`);
     expect(top).toContain('https://example.org/llms/height/last is always the tip, as text');
     // the first rule offers the text tip to a client that can't read JSON, before giving up
     expect(text).toContain('https://example.org/api/blocks?n=1, or https://example.org/llms/height/last (the tip\'s digest, as plain text');
     // first rows of the small routes, with sizes, above every other route
     const small = text.slice(text.indexOf('\n## Small routes\n'), text.indexOf('\n## Per-height routes (large)\n'));
     const rows = small.split('\n').filter(l => l.startsWith('| https://'));
-    expect(rows[0]).toMatch(new RegExp(`^\\| ${digestText} \\|.*\\| about 10 KB \\|$`));
+    expect(rows[0]).toMatch(new RegExp(`^\\| ${digestText} \\|.*\\| under 10 KB \\|$`));
     expect(rows[1]).toMatch(new RegExp(`^\\| ${digestJson.replace(/[?]/g, '\\$&')} \\|.*\\| 10 to 13 KB \\|$`));
     expect(small.indexOf(digestJson)).toBeLessThan(small.indexOf('https://example.org/api/blocks?n=20'));
     expect(small).toContain('The per-height routes further down are only for detail the digest doesn\'t hold');

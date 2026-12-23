@@ -936,4 +936,84 @@ describe('cross-connection merging (#397)', () => {
     expect(live(b, [t, { ...t }])).toBe(1);
     expect(b.size).toBe(1);
   });
+
+  it('re-pairs sequentially by connection across markGap(), reconnect replay, and intervening history reads', () => {
+    const emptyBase = tpl('PoolA', 100, 1000, { merkle_branches: [], ntime: '69d72a43', clean_jobs: false });
+    const h1 = copyOn(emptyBase, 'site1', 1000, {
+      timestamp: hexNsFromPostgres(1000), received_timestamp: hexNsFromPostgres(1000), job_id: 'h-1',
+    });
+    const h2 = copyOn(emptyBase, 'site1', 1200, {
+      timestamp: hexNsFromPostgres(1200), received_timestamp: hexNsFromPostgres(1200), job_id: 'h-2',
+    });
+    const l1 = copyOn(emptyBase, 'site2', 1143, { job_id: 'l-1' });
+    const l2 = copyOn(emptyBase, 'site2', 1343, { job_id: 'l-2' });
+
+    // 1. markGap() between live copy_no 1 and copy_no 2 (200 ms re-send, 143 ms lag)
+    const bGap = new TemplateBuffer();
+    bGap.setTip(99);
+    bGap.add([h1, h2]);
+    live(bGap, [l1]);
+    bGap.markGap('PoolA');
+    expect(live(bGap, [l2])).toBe(0);
+    expect(bGap.size).toBe(2);
+    expect(bGap.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 1200]);
+    expect(bGap.entries().every(e => !e.gapBefore && e.segs.length === 2)).toBe(true);
+
+    // 1b. markGap() between live copy_no 1 and copy_no 2 (5 s re-send, 4 s lag)
+    const bigBase = tpl('PoolA', 100, 1000, { merkle_branches: ['ee'.repeat(32)], ntime: '69d72a43', clean_jobs: false });
+    const bh1 = copyOn(bigBase, 'site1', 1000, {
+      timestamp: hexNsFromPostgres(1000), received_timestamp: hexNsFromPostgres(1000), job_id: 'bh-1',
+    });
+    const bh2 = copyOn(bigBase, 'site1', 6000, {
+      timestamp: hexNsFromPostgres(6000), received_timestamp: hexNsFromPostgres(6000), job_id: 'bh-2',
+    });
+    const bl1 = copyOn(bigBase, 'site2', 5000, { job_id: 'bl-1' });
+    const bl2 = copyOn(bigBase, 'site2', 10000, { job_id: 'bl-2' });
+    const bBigGap = new TemplateBuffer();
+    bBigGap.setTip(99);
+    bBigGap.add([bh1, bh2]);
+    live(bBigGap, [bl1]);
+    bBigGap.markGap();
+    expect(live(bBigGap, [bl2])).toBe(0);
+    expect(bBigGap.size).toBe(2);
+    expect(bBigGap.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 6000]);
+    expect(bBigGap.entries().every(e => !e.gapBefore && e.segs.length === 2)).toBe(true);
+
+    // 2. Reconnect replay of copy_no 1 after markGap() before copy_no 2 arrives (separate calls and combined batch)
+    for (const combinedReplay of [false, true]) {
+      const bReplay = new TemplateBuffer();
+      bReplay.setTip(99);
+      bReplay.add([h1, h2]);
+      live(bReplay, [l1]);
+      bReplay.markGap();
+      if (combinedReplay) {
+        expect(live(bReplay, [l1, l2])).toBe(0);
+      } else {
+        expect(live(bReplay, [l1])).toBe(0);
+        expect(live(bReplay, [l2])).toBe(0);
+      }
+      expect(bReplay.size).toBe(2);
+      expect(bReplay.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 1200]);
+      expect(bReplay.entries().every(e => !e.gapBefore)).toBe(true);
+      // copy_no 1 keeps all accumulated segments (h1 + l0.0 + l1.0).
+      expect(bReplay.entries()[0].segs).toHaveLength(3);
+      expect(bReplay.entries()[1].segs).toHaveLength(2);
+    }
+
+    // 3. Intervening history read of connection B between live copy_no 1 and copy_no 2
+    const bHist = new TemplateBuffer();
+    bHist.setTip(99);
+    bHist.add([h1, h2]);
+    live(bHist, [l1]);
+    const hB1 = copyOn(emptyBase, 'site2', 1143, {
+      timestamp: hexNsFromPostgres(1143), received_timestamp: hexNsFromPostgres(1143), job_id: 'hb-1',
+    });
+    expect(bHist.add([hB1])).toBe(0); // adds h2 onto connection B's copy_no 1
+    expect(live(bHist, [l2])).toBe(0);
+    expect(bHist.size).toBe(2);
+    expect(bHist.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 1200]);
+    expect(bHist.entries().every(e => !e.gapBefore)).toBe(true);
+    expect(bHist.entries()[0].segs).toHaveLength(3); // h1 + l0.0 + h2
+    expect(bHist.entries()[1].segs).toHaveLength(2); // h1 + l0.0
+  });
 });

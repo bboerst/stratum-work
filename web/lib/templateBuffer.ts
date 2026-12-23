@@ -563,6 +563,7 @@ export class TemplateBuffer {
 
   /** Re-derives an entry's timing, data, segs, live flag and per-source map from `meta.copies` after re-pairing. */
   private recomputeEntry(entry: BufferedTemplate, meta: EntryMeta): void {
+    if (meta.copies.length === 0) return;
     let best = meta.copies[0];
     for (let i = 1; i < meta.copies.length; i++) {
       if (preferCopyTiming(best, meta.copies[i])) best = meta.copies[i];
@@ -755,90 +756,126 @@ export class TemplateBuffer {
       }
 
       // Sequential re-pair check: if any incoming item remained unmatched while an earlier occurrence from the same
-      // segment already attached tentatively to a later candidate (e.g. H=[1000,1200], then L=[1143], then L=[1343]),
-      // re-pair all copies of that segment monotonically against the entries' underlying copies if it strictly
-      // increases the matched count.
-      const unmatchedSegs = new Set<string>();
+      // connection (`source`, or untagged `seg` when no source is present) already attached tentatively to a later
+      // candidate (e.g. H=[1000,1200], then L=[1143], then markGap()/replay/history read, then L=[1343]), re-pair
+      // all copies of that connection monotonically against the entries' other-connection backing copies if it
+      // strictly increases the matched count without dropping any existing copy.
+      const unmatchedGroups = new Map<string, { source: string | null; seg: string; cleanJobs: boolean }>();
       for (const itemIdx of sortedIdxs) {
-        if (!matched.has(itemIdx)) unmatchedSegs.add(`${items[itemIdx].seg}\0${items[itemIdx].cleanJobs ? 1 : 0}`);
+        if (matched.has(itemIdx)) continue;
+        const it = items[itemIdx];
+        const gKey = it.source !== null
+          ? `src:${it.source}\0${it.cleanJobs ? 1 : 0}`
+          : `seg:${it.seg}\0${it.cleanJobs ? 1 : 0}`;
+        if (!unmatchedGroups.has(gKey)) {
+          unmatchedGroups.set(gKey, { source: it.source, seg: it.seg, cleanJobs: it.cleanJobs });
+        }
       }
-      for (const segKey of unmatchedSegs) {
-        const sep = segKey.lastIndexOf('\0');
-        const seg = segKey.slice(0, sep);
-        const cleanJobs = segKey.slice(sep + 1) === '1';
-        const segItems = sortedIdxs.filter(idx => items[idx].seg === seg && items[idx].cleanJobs === cleanJobs);
-        if (segItems.length === 0) continue;
+      for (const group of unmatchedGroups.values()) {
+        const { source, seg, cleanJobs } = group;
+        const belongsToGroup = (c: CopyRecord) =>
+          source !== null ? c.source === source : c.source === null && c.segs.includes(seg);
+        const itemInGroup = (it: PendingItem) =>
+          it.cleanJobs === cleanJobs && (source !== null ? it.source === source : it.source === null && it.seg === seg);
+        const groupItems = sortedIdxs.filter(idx => itemInGroup(items[idx]));
+        if (groupItems.length === 0) continue;
 
-        // Gather existing entries that have non-`seg` backing copies (and any detachable copies belonging solely to `seg`).
-        const baseEntries: { entry: BufferedTemplate; meta: EntryMeta; baseTimeMs: number; baseRecvMs: number }[] = [];
+        // Partition each entry's copies into detachable copies of this connection vs backing copies of other
+        // connections. Never detach a copy from an entry that has no other backing copies, or a copy locked by an
+        // exact `recvUs` match against another backing copy.
+        const baseEntries: {
+          entry: BufferedTemplate;
+          meta: EntryMeta;
+          others: CopyRecord[];
+          baseTimeMs: number;
+          baseRecvMs: number;
+        }[] = [];
         const detachable: { entry: BufferedTemplate; meta: EntryMeta; copy: CopyRecord }[] = [];
         for (const entry of candidates) {
           const meta = this.metaByEntry.get(entry);
           if (!meta || meta.cleanJobs !== cleanJobs) continue;
-          const segOnly = meta.copies.filter(c => c.segs.length === 1 && c.segs[0] === seg);
-          const others = meta.copies.filter(c => !(c.segs.length === 1 && c.segs[0] === seg));
-          if (others.length === 0) continue; // entry exists solely because of `seg`: not an external base
+          const rawMine = meta.copies.filter(belongsToGroup);
+          const rawOthers = meta.copies.filter(c => !belongsToGroup(c));
+          if (rawOthers.length === 0) continue; // entry exists solely from this connection: not an external base
+          const mine: CopyRecord[] = [];
+          const others = rawOthers.slice();
+          for (const c of rawMine) {
+            if (rawOthers.some(o => o.recvUs === c.recvUs)) others.push(c); // exact-recvUs lock
+            else mine.push(c);
+          }
           let bestOther = others[0];
           for (let i = 1; i < others.length; i++) {
             if (preferCopyTiming(bestOther, others[i])) bestOther = others[i];
           }
-          baseEntries.push({ entry, meta, baseTimeMs: bestOther.timeMs, baseRecvMs: bestOther.recvMs });
-          for (const c of segOnly) detachable.push({ entry, meta, copy: c });
+          baseEntries.push({ entry, meta, others, baseTimeMs: bestOther.timeMs, baseRecvMs: bestOther.recvMs });
+          for (const c of mine) detachable.push({ entry, meta, copy: c });
         }
         if (detachable.length === 0 || baseEntries.length <= detachable.length) continue;
 
         baseEntries.sort((a, b) => a.baseRecvMs - b.baseRecvMs || a.entry.seq - b.entry.seq);
-        const oldMatched = detachable.length + segItems.filter(idx => matched.has(idx)).length;
 
+        // Build chronological nodes for this connection: existing detachable copies (absorbing any incoming replay/
+        // re-read item with the same `recvUs` so it isn't double-counted) plus distinct new incoming items.
         type RePairNode =
-          | { kind: 'old'; copy: CopyRecord; recvMs: number; timeMs: number; recvUs: bigint; source: string | null }
+          | { kind: 'old'; copy: CopyRecord; extraItems: number[]; recvMs: number; timeMs: number; recvUs: bigint; source: string | null }
           | { kind: 'new'; itemIdx: number; recvMs: number; timeMs: number; recvUs: bigint; source: string | null };
-        const nodes: RePairNode[] = [
-          ...detachable.map(d => ({
-            kind: 'old' as const,
-            copy: d.copy,
-            recvMs: d.copy.recvMs,
-            timeMs: d.copy.timeMs,
-            recvUs: d.copy.recvUs,
-            source: d.copy.source,
-          })),
-          ...segItems.map(itemIdx => ({
-            kind: 'new' as const,
-            itemIdx,
-            recvMs: items[itemIdx].recvMs,
-            timeMs: items[itemIdx].timeMs,
-            recvUs: items[itemIdx].recvUs,
-            source: items[itemIdx].source,
-          })),
-        ].sort((a, b) => a.recvMs - b.recvMs);
+        const oldNodes: Extract<RePairNode, { kind: 'old' }>[] = detachable.map(d => ({
+          kind: 'old',
+          copy: d.copy,
+          extraItems: [],
+          recvMs: d.copy.recvMs,
+          timeMs: d.copy.timeMs,
+          recvUs: d.copy.recvUs,
+          source: d.copy.source,
+        }));
+        const newNodes: Extract<RePairNode, { kind: 'new' }>[] = [];
+        let distinctMatchedNew = 0;
+        for (const itemIdx of groupItems) {
+          const it = items[itemIdx];
+          const existingOld = oldNodes.find(n => n.recvUs === it.recvUs);
+          if (existingOld) {
+            existingOld.extraItems.push(itemIdx);
+          } else {
+            if (matched.has(itemIdx)) distinctMatchedNew++;
+            newNodes.push({
+              kind: 'new',
+              itemIdx,
+              recvMs: it.recvMs,
+              timeMs: it.timeMs,
+              recvUs: it.recvUs,
+              source: it.source,
+            });
+          }
+        }
+        const oldMatched = oldNodes.length + distinctMatchedNew;
+        const nodes: RePairNode[] = [...oldNodes, ...newNodes].sort((a, b) => a.recvMs - b.recvMs);
 
         const rep = this.monotonicMatch(nodes, baseEntries, (node, base) => {
-          const sameSourceOther = node.source !== null && base.meta.copies.some(
-            c => !(c.segs.length === 1 && c.segs[0] === seg) && c.source === node.source && c.recvUs !== node.recvUs,
+          const sameSourceOther = node.source !== null && base.others.some(
+            c => c.source === node.source && c.recvUs !== node.recvUs,
           );
           if (sameSourceOther) return null;
-          const exact = base.meta.copies.some(
-            c => !(c.segs.length === 1 && c.segs[0] === seg) && c.recvUs === node.recvUs,
-          );
-          if (exact) return { exact: 1, delta: 0 };
+          if (base.others.some(c => c.recvUs === node.recvUs)) return { exact: 1, delta: 0 };
           const delta = Math.min(Math.abs(node.recvMs - base.baseRecvMs), Math.abs(node.timeMs - base.baseTimeMs));
           return delta <= MAX_COPY_DELTA_MS ? { exact: 0, delta } : null;
         });
 
-        if (rep.score.count <= oldMatched) continue;
+        const pairedOld = rep.pairs.filter(([nPos]) => nodes[nPos].kind === 'old').length;
+        if (rep.score.count <= oldMatched || pairedOld < oldNodes.length) continue;
 
-        // Apply the strictly larger monotonic re-pairing: detach old `seg` copies, re-attach according to `rep.pairs`,
-        // and route matched incoming items through `matched`.
+        // Apply the strictly larger monotonic re-pairing: detach old copies (keeping their full accumulated `segs`),
+        // re-attach according to `rep.pairs`, and route matched incoming items through `matched`.
         for (const d of detachable) {
           const pos = d.meta.copies.indexOf(d.copy);
           if (pos >= 0) d.meta.copies.splice(pos, 1);
         }
-        for (const itemIdx of segItems) matched.delete(itemIdx);
+        for (const itemIdx of groupItems) matched.delete(itemIdx);
         for (const [nPos, bPos] of rep.pairs) {
           const node = nodes[nPos];
           const target = baseEntries[bPos];
           if (node.kind === 'old') {
             target.meta.copies.push(node.copy);
+            for (const itemIdx of node.extraItems) matched.set(itemIdx, target.entry);
           } else {
             matched.set(node.itemIdx, target.entry);
           }

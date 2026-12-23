@@ -163,6 +163,9 @@ func sv2SuccessMsg(channel uint32, prefix []byte, size uint16) []byte {
 // A coinbase prefix with BIP34 height 980,622 (0x0ef68e), cut before the extranonce.
 var sv2TestPrefix, _ = hex.DecodeString("01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0c038ef60e0474657374")
 
+// Same layout with BIP34 height 980,623 (0x0ef68f).
+var sv2TestPrefixNext, _ = hex.DecodeString("01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff0c038ff60e0474657374")
+
 func TestSV2CollectsActivatedJobs(t *testing.T) {
 	pool := newFakeSV2Pool(t)
 	c, docs, m, _ := testCollector(t, pool.url(nil), nil)
@@ -211,6 +214,9 @@ func TestSV2CollectsActivatedJobs(t *testing.T) {
 	if d.Height != 980622 {
 		t.Errorf("height %d", d.Height)
 	}
+	if h := m.LastNotifyHeight.Load(); h != 980622 {
+		t.Errorf("LastNotifyHeight after activated future job = %d, want 980622", h)
+	}
 	r, err := toRow(d, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -226,11 +232,14 @@ func TestSV2CollectsActivatedJobs(t *testing.T) {
 	// Noise chunk, to exercise multi-chunk frames.
 	nt2 := uint32(1797564221)
 	big := append(bytes.Repeat([]byte{0x00}, 65530), 0xff)
-	_ = pc.send(sv2NewExtendedMiningJob, sv2JobMsg(7, 2, &nt2, 0x20000000, merkle, sv2TestPrefix, big))
+	_ = pc.send(sv2NewExtendedMiningJob, sv2JobMsg(7, 2, &nt2, 0x20000000, merkle, sv2TestPrefixNext, big))
 	d = nextDoc(t, docs)
 	r, _ = toRow(d, 1)
 	if r.JobID != "2" || r.CleanJobs || r.Ntime != int64(nt2) || hex.EncodeToString(r.PrevHash) != stratumPrev || len(r.Coinbase2) != len(big) {
 		t.Errorf("non-future job row: job %s clean %v ntime %d cb2 %d", r.JobID, r.CleanJobs, r.Ntime, len(r.Coinbase2))
+	}
+	if h := m.LastNotifyHeight.Load(); h != 980623 {
+		t.Errorf("LastNotifyHeight after non-future job = %d, want 980623", h)
 	}
 	if m.NotifyMalformed.Load() != 1 {
 		t.Errorf("quarantined %d, want 1 (the job before any prev hash)", m.NotifyMalformed.Load())
@@ -408,6 +417,9 @@ func TestSV2NotifyTimeoutReconnectsDespiteNonTemplateFrames(t *testing.T) {
 	sv2OpenTestSession(t, pool)
 	if m.Reconnects.Load() < 1 {
 		t.Errorf("reconnects = %d, want >= 1", m.Reconnects.Load())
+	}
+	if h := m.LastNotifyHeight.Load(); h != 0 {
+		t.Errorf("LastNotifyHeight = %d, want 0 (unactivated future jobs must not update height)", h)
 	}
 }
 

@@ -502,7 +502,7 @@ func (c *Collector) recordTemplate(params [9]pyValue, tsNs, appNs int64) {
 		c.log.Warn("could not parse BIP34 height from coinbase1 (stored as 0)",
 			"coinbase1", truncate(pyStrOf(params[pCoinbase1]), 80))
 	}
-	c.metrics.Notify(tsNs, appNs)
+	c.metrics.Notify(tsNs, appNs, d.Height)
 	for _, e := range c.Bursts.Observe(tsNs, pyStrOf(params[pJobID]), pyStrOf(params[pPrevHash]), params[pCleanJobs].truthy()) {
 		c.event(e)
 	}

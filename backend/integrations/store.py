@@ -927,6 +927,19 @@ class PostgresStore:
             out.setdefault(h, []).append({"block_hash": bh, "bits": bits})
         return out
 
+    def stale_blocks_at(self, heights: List[int]) -> Dict[int, List[Dict[str, Any]]]:
+        """{height: [{block_hash, fork_height}]} of currently stale blocks at these heights (#496)."""
+        if not heights:
+            return {}
+        rows = self._run(lambda c: c.execute(
+            "SELECT height, encode(block_hash, 'hex'), fork_height FROM stale_blocks"
+            " WHERE height = ANY(%s) AND reorged_in_at IS NULL",
+            (list(heights),)).fetchall())
+        out: Dict[int, List[Dict[str, Any]]] = {}
+        for h, bh, fork_height in rows:
+            out.setdefault(h, []).append({"block_hash": bh, "fork_height": fork_height})
+        return out
+
     def blocks_or_stale_hashes(self, hashes: List[str]) -> Set[str]:
         """Which of these hashes (hex as RPC displays them) are blocks we know: in blocks or stale_blocks (the
         importer's --unbuilt candidates, #495)."""

@@ -16,12 +16,15 @@ parent doesn't by itself prove it was a block. A multi-pool parent the dataset l
   - pow       the hash meets the header's bits target (and the target is within mainnet's proof-of-work limit)
   - bits      the header's bits equal the best chain block's at the same height (same difficulty period), when we
               have it; "difficulty_unchecked" counts the blocks where we don't
-  - prev      the header builds on our best block at height - 1 (blocks_best)
+  - prev      the header builds on our best block at height - 1 (blocks_best), or on a stale block at height - 1
+              (already in stale_blocks or validated earlier in the same run)
   - height    the dataset height is the template height - 1, and our best block at that height is another block
 Anything failing is reported and skipped, never stored. A stored row: header_source 'bitcoin-data/stale-blocks',
-chaintip_status = last_status = 'not-in-node' (no status of our node applies), tip_hash itself, fork_height
-height - 1, first_seen the earliest template on it from a timeable connection (when we first had evidence of it; a
-block only VPN connections built on is rejected: no arrival time), was_active false.
+chaintip_status = last_status = 'not-in-node' (no status of our node applies), tip_hash the branch's tip (itself for
+a single block, the deepest descendant in the run for a deeper branch), fork_height the parent's fork_height
+(height - 1 when the parent is on the active chain), first_seen the earliest template on it from a timeable connection
+(when we first had evidence of it; a block only VPN connections built on is rejected: no arrival time), was_active
+false.
 
 Full block: when the dataset has its .bin, the block must parse exactly (every byte), carry the validated header, and
 its transactions must fold to the header's merkle root (backend/coinbase.py); then its coinbase, size, weight and pool
@@ -32,8 +35,9 @@ From the dataset (--listed, #495): a stale block no collected template built on 
 node is the only other way to learn of it, and nodes rarely receive a block that lost (peers announce only their own
 best tip). With --listed the candidates are the dataset's blocks in the height range that we don't know instead, each
 with the templates built on it (one height and one parent per block, never a scan of every template), checked the
-same way: hash, proof of work at our chain's difficulty, parent = our best block at height - 1, height, another best
-block at its height, the merkle root of a full block. Without a template naming it, its proof is its work. A block no
+same way: hash, proof of work at our chain's difficulty, parent = our best block or a stale block at height - 1,
+height, another best block at its height, the merkle root of a full block. Without a template naming it, its proof is
+its work. A block no
 template built on, or only VPN connections did, is stored with first_seen NULL: we have no time of our own for it.
 Parents the dataset doesn't have (multi_pool_not_in_dataset) are only found by the template scan.
 
@@ -136,9 +140,11 @@ def parse_dataset(text: str) -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def validate(candidate: Dict[str, Any], entry: Dict[str, Any], best: Dict[int, List[Dict[str, Any]]]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+def validate(candidate: Dict[str, Any], entry: Dict[str, Any], best: Dict[int, List[Dict[str, Any]]],
+             stale: Optional[Dict[int, List[Dict[str, Any]]]] = None) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """(header fields, None) when the dataset entry is the block the candidate's templates built on, else
-    (None, reason). best: {height: [{block_hash, bits}]} from blocks_best at height - 1 and height."""
+    (None, reason). best: {height: [{block_hash, bits}]} from blocks_best at height - 1 and height.
+    stale: {height: [{block_hash, fork_height}]} of known stale blocks (stored or validated earlier in the run)."""
     h = candidate["height"] - 1          # the stale block's height (templates at h + 1 build on it)
     if entry["header"] is None:
         return None, "no_header"
@@ -159,10 +165,33 @@ def validate(candidate: Dict[str, Any], entry: Dict[str, Any], best: Dict[int, L
     known_bits = {b["bits"] for b in same if b.get("bits") is not None}
     if known_bits and hd["bits"] not in known_bits:
         return None, "bits_mismatch"
-    if hd["prev_hash"] not in {b["block_hash"] for b in best.get(h - 1, [])}:
-        return None, "prev_mismatch"
+    if hd["prev_hash"] in {b["block_hash"] for b in best.get(h - 1, [])}:
+        fork_height = h - 1
+    else:
+        parent = next((b for b in (stale or {}).get(h - 1, []) if b["block_hash"] == hd["prev_hash"]), None)
+        if parent is None:
+            return None, "prev_mismatch"
+        fork_height = parent["fork_height"]
+    hd["fork_height"] = fork_height
     hd["difficulty_checked"] = bool(known_bits)
     return hd, None
+
+
+def _assign_branch_tips(rows: List[Dict[str, Any]]) -> None:
+    """Set each row's tip_hash to its branch's tip in this batch (deepest descendant; ties to lowest hash)."""
+    by_hash = {r["block_hash"]: r for r in rows}
+    children: Dict[str, List[str]] = {}
+    for r in rows:
+        parent = by_hash.get(r["prev_hash"])
+        if parent is not None and parent["height"] == r["height"] - 1:
+            children.setdefault(r["prev_hash"], []).append(r["block_hash"])
+    tips: Dict[str, Tuple[int, str]] = {}
+    for r in sorted(rows, key=lambda r: r["height"], reverse=True):
+        bh = r["block_hash"]
+        child_tips = [tips[ch] for ch in children.get(bh, ())]
+        tip = min(child_tips, key=lambda t: (-t[0], t[1])) if child_tips else (r["height"], bh)
+        tips[bh] = tip
+        r["tip_hash"] = tip[1]
 
 
 # --- full block --------------------------------------------------------------------------------------------------------
@@ -417,10 +446,15 @@ def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str
             elif multi:
                 s["multi_pool_not_in_dataset"].append({"height": c["height"] - 1, "block_hash": c["block_hash"],
                                                        "pools": c["pools"]})
+    candidates.sort(key=lambda c: c["height"])
     best = store.best_blocks_at(sorted({c["height"] - k for c in candidates for k in (1, 2)}))
+    stale: Dict[int, List[Dict[str, Any]]] = {
+        h: list(v) for h, v in store.stale_blocks_at(sorted({c["height"] - 2 for c in candidates})).items()
+    }
+    pending: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     for c in candidates:
         entry = dataset[c["block_hash"]]
-        hd, reason = validate(c, entry, best)
+        hd, reason = validate(c, entry, best, stale)
         if not reason and c["first_seen"] is None and not listed:
             # only kind 'vpn' sources built on it: their receive times are never an arrival, so no first_seen to store
             # (with --listed it is stored like a block nobody built on, first_seen NULL)
@@ -432,10 +466,12 @@ def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str
             continue
         s["validated"] += 1
         s["difficulty_unchecked"] += not hd["difficulty_checked"]
-        row = {"block_hash": hd["block_hash"], "height": c["height"] - 1, "prev_hash": hd["prev_hash"],
+        h = c["height"] - 1
+        stale.setdefault(h, []).append({"block_hash": hd["block_hash"], "fork_height": hd["fork_height"]})
+        row = {"block_hash": hd["block_hash"], "height": h, "prev_hash": hd["prev_hash"],
                "version": hd["version"], "block_time": datetime.fromtimestamp(hd["time"], timezone.utc),
                "bits": hd["bits"], "nonce": hd["nonce"], "merkle_root": hd["merkle_root"],
-               "tip_hash": hd["block_hash"], "fork_height": c["height"] - 2, "first_seen": c["first_seen"],
+               "tip_hash": hd["block_hash"], "fork_height": hd["fork_height"], "first_seen": c["first_seen"],
                "full_block": False}
         try:
             raw = read_block(row["height"], row["block_hash"]) if read_block else None
@@ -450,14 +486,16 @@ def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str
             except ValueError as e:
                 s["full_block_rejected"].append({"block_hash": row["block_hash"], "reason": str(e)})
                 log.warning("Full block %s rejected, storing the header only: %s", row["block_hash"], e)
-        if dry_run:
-            continue
-        if store.insert_imported_stale_block(row):
-            s["stored"] += 1
-            log.info("Stored stale block %s at height %d (%d pools built on it, first at %s%s)", row["block_hash"],
-                     row["height"], c["pools"], row["first_seen"], ", full block" if row["full_block"] else "")
-        else:
-            s["already_stored"] += 1
+        pending.append((c, row))
+    _assign_branch_tips([row for _, row in pending])
+    if not dry_run:
+        for c, row in pending:
+            if store.insert_imported_stale_block(row):
+                s["stored"] += 1
+                log.info("Stored stale block %s at height %d (%d pools built on it, first at %s%s)", row["block_hash"],
+                         row["height"], c["pools"], row["first_seen"], ", full block" if row["full_block"] else "")
+            else:
+                s["already_stored"] += 1
     return s
 
 

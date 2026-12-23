@@ -70,6 +70,13 @@ export function timestampMicros(timestamp: string | undefined | null): bigint | 
 }
 
 /**
+ * Max receive-time spread allowed when pairing cross-connection copies of the same template content
+ * (matches `template_stream_lead()` / `STREAM_LEAD_MS` = 10 s). Two transmissions farther apart than this
+ * are treated as distinct occurrences (e.g. a periodic re-send after a gap) rather than copies of one broadcast.
+ */
+const MAX_COPY_DELTA_MS = 10_000;
+
+/**
  * A u32 hex field (version, nbits, ntime) normalised the way Postgres returns it: 8 lower-case hex digits without a
  * `0x` prefix. Non-u32 strings are lower-cased as given; missing values become `''`.
  */
@@ -79,16 +86,58 @@ function u32Hex(v: string | undefined | null): string {
   return v.toLowerCase();
 }
 
+/** Normalised `clean_jobs` flag (same truthiness as collector-go and templateDataProcessor.ts). */
+function cleanJobsFlag(v: unknown): boolean {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  if (typeof v === 'string') return v !== '';
+  if (Array.isArray(v)) return v.length > 0;
+  if (v && typeof v === 'object') return Object.keys(v).length > 0;
+  return false;
+}
+
+/** Connection identity when present: `(site, replica)` preferred, else `source_id`. */
+function sourceKey(data: Pick<StratumV1Data, 'site' | 'replica' | 'source_id'>): string | null {
+  if (typeof data.site === 'string' && typeof data.replica === 'string') return `c:${data.site}\0${data.replica}`;
+  if (typeof data.source_id === 'number') return `s:${data.source_id}`;
+  return null;
+}
+
+/** This row's own receive time in µs (`received_timestamp ?? timestamp`). */
+function ownRecvUs(data: Pick<StratumV1Data, 'timestamp' | 'received_timestamp'>): bigint {
+  return timestampMicros(data.received_timestamp ?? data.timestamp) ?? timestampMicros(data.timestamp)!;
+}
+
+interface EntryMeta {
+  contentKey: string;
+  cleanJobs: boolean;
+  /** Per-connection own receive time (µs) seen on this occurrence, so a repeat on the same connection never collapses. */
+  sources: Map<string, bigint>;
+}
+
+interface PendingItem {
+  data: StratumV1Data;
+  pool: string;
+  contentKey: string;
+  seg: string;
+  recvUs: bigint;
+  recvMs: number;
+  timeMs: number;
+  cleanJobs: boolean;
+  source: string | null;
+}
+
 /**
- * Exact-copy de-duplication key: pool + content (`height`, `prev_hash`, `merkle_branches`, `version`, `nbits`,
+ * Exact-copy content key: pool + content (`height`, `prev_hash`, `merkle_branches`, `version`, `nbits`,
  * `ntime`), matching `templates_dedup` and `lib/streamDedup.ts` (#397).
  *
- * Keying on content instead of receive time merges copies of the same template seen on different connections (e.g.
- * the live stream on connection A and prefill/backfill history on connection B), keeping the earliest non-VPN receive
- * time and the union of observation segments. Per-connection fields (`job_id`, `extranonce1`, `coinbase1`,
- * `coinbase2`, receive time) are omitted because pools may vary them across connections. Hex is lower-cased (and u32
- * fields padded to 8 digits) because Postgres returns lower-case padded hex while the live stream keeps the pool's
- * formatting.
+ * Keying on content (with per-occurrence pairing inside TemplateBuffer) merges copies of the same template seen on
+ * different connections (e.g. the live stream on connection A and prefill/backfill history on connection B), keeping
+ * the earliest non-VPN receive time and the union of observation segments while still keeping a connection's own
+ * exact re-sends (`copy_no` 1, 2, …) as separate entries. Per-connection fields (`job_id`, `extranonce1`,
+ * `coinbase1`, `coinbase2`, receive time) are omitted because pools may vary them across connections. Hex is
+ * lower-cased (and u32 fields padded to 8 digits) because Postgres returns lower-case padded hex while the live
+ * stream keeps the pool's formatting.
  */
 export function templateKey(
   t: Pick<StratumV1Data, 'pool_name' | 'timestamp'>
@@ -139,6 +188,9 @@ const linked = (a: BufferedTemplate, b: BufferedTemplate) => !b.cut && shareSeg(
 export class TemplateBuffer {
   private readonly limits: TemplateBufferLimits;
   private readonly byKey = new Map<string, BufferedTemplate>();
+  /** Buffered occurrences grouped by exact-copy content key (`templateKey`). */
+  private readonly byContent = new Map<string, BufferedTemplate[]>();
+  private readonly metaByEntry = new WeakMap<BufferedTemplate, EntryMeta>();
   private nextSeq = 1;
   private tip: number | null = null;
   private maxTemplateHeight: number | null = null;
@@ -194,8 +246,8 @@ export class TemplateBuffer {
     this.tip = height;
     if (this.maxTemplateHeight !== null && this.maxTemplateHeight > height + MAX_HEIGHTS_ABOVE_TIP) {
       // Drop anything the new tip shows can't be Bitcoin work.
-      for (const [key, entry] of this.byKey) {
-        if (entry.data.height > height + MAX_HEIGHTS_ABOVE_TIP) this.byKey.delete(key);
+      for (const entry of [...this.byKey.values()]) {
+        if (entry.data.height > height + MAX_HEIGHTS_ABOVE_TIP) this.removeEntry(entry);
       }
       this.dropRemovedFromPools();
       this.recomputeMaxHeight();
@@ -226,6 +278,9 @@ export class TemplateBuffer {
     // contiguous stretch across them: each such row splits the pool's rows into separate observations.
     const skippedByPool = responseSeg === null ? null : this.belowFloorByPool(templates, isAllowed);
 
+    // Pass 1: validate rows and assign observation segments in arrival order (preserving markGap ordering).
+    const items: PendingItem[] = [];
+    let seenMaxHeight = this.maxTemplateHeight;
     for (const data of templates) {
       // Other chains' templates arrive untagged (collectors don't classify, docs/design/one-templates-table.md): the
       // height bounds keep them out: at most MAX_HEIGHTS_ABOVE_TIP above the Bitcoin tip, and not below the kept
@@ -233,17 +288,20 @@ export class TemplateBuffer {
       if (!data || !isAllowed(data.pool_name)) continue;
       if (!Number.isInteger(data.height) || data.height <= 0) continue;
       if (this.tip !== null && data.height > this.tip + MAX_HEIGHTS_ABOVE_TIP) continue;
-      const floor = this.heightFloor();
+      const current = this.tip === null ? seenMaxHeight : seenMaxHeight === null ? this.tip + 1 : Math.max(this.tip + 1, seenMaxHeight);
+      const floor = current === null ? null : current - this.limits.heights + 1;
       if (floor !== null && data.height < floor) {
         // A live template of an old height: the pool's next one must not be compared across it.
         if (live && typeof data.pool_name === 'string') this.markGap(data.pool_name);
         continue;
       }
 
-      const key = templateKey(data);
-      if (key === null) continue;
+      const contentKey = templateKey(data);
+      if (contentKey === null) continue;
       const pool = data.pool_name;
-      const recvMs = Number(timestampMicros(data.received_timestamp ?? data.timestamp) ?? timestampMicros(data.timestamp)!) / 1000;
+      const recvUs = ownRecvUs(data);
+      const recvMs = Number(recvUs) / 1000;
+      const timeMs = Number(timestampMicros(data.timestamp)!) / 1000;
       let seg: string;
       if (responseSeg !== null) {
         const skipped = skippedByPool!.get(pool);
@@ -251,12 +309,34 @@ export class TemplateBuffer {
       } else {
         seg = `l${this.liveRunAll}.${this.liveRunByPool.get(pool) ?? 0}`;
       }
+      if (seenMaxHeight === null || data.height > seenMaxHeight) seenMaxHeight = data.height;
+      items.push({
+        data,
+        pool,
+        contentKey,
+        seg,
+        recvUs,
+        recvMs,
+        timeMs,
+        cleanJobs: cleanJobsFlag(data.clean_jobs),
+        source: sourceKey(data),
+      });
+    }
 
-      const timeMs = Number(timestampMicros(data.timestamp)!) / 1000;
-      const existing = this.byKey.get(key);
+    // Match incoming items against pre-existing occurrences 1-to-1 per content key, so same-observation repeats
+    // stay distinct while cross-connection copies (and overlapping history/live reads) pair cleanly (#397).
+    const matched = this.pairOccurrences(items, live);
+
+    // Pass 2: apply merges and insertions in arrival order.
+    for (let idx = 0; idx < items.length; idx++) {
+      const item = items[idx];
+      const { data, pool, contentKey, seg, recvUs, recvMs, timeMs, cleanJobs, source } = item;
+      const existing = matched.get(idx);
       if (existing) {
         // Seen again (the pre-fill and the stream meet, a later history read, or a copy from another connection):
         // union the observation segments and keep the earliest non-VPN receive time (#397).
+        const meta = this.metaByEntry.get(existing);
+        if (meta && source !== null && !meta.sources.has(source)) meta.sources.set(source, recvUs);
         if (!existing.segs.includes(seg)) {
           existing.segs.push(seg);
           recompute.add(pool);
@@ -282,9 +362,17 @@ export class TemplateBuffer {
       if (newest !== undefined && timeMs < newest) outOfOrder = true;
       if (newest === undefined || timeMs > newest) newestByPool.set(pool, timeMs);
 
-      const entry: BufferedTemplate = { key, seq: this.nextSeq++, timeMs, recvMs, data, segs: [seg] };
+      const seq = this.nextSeq++;
+      const key = `${contentKey}\0${seq}`;
+      const entry: BufferedTemplate = { key, seq, timeMs, recvMs, data, segs: [seg] };
       if (live) entry.live = true;
       this.byKey.set(key, entry);
+      let occ = this.byContent.get(contentKey);
+      if (!occ) this.byContent.set(contentKey, (occ = []));
+      occ.push(entry);
+      const sources = new Map<string, bigint>();
+      if (source !== null) sources.set(source, recvUs);
+      this.metaByEntry.set(entry, { contentKey, cleanJobs, sources });
 
       let list = this.byPool.get(pool);
       if (!list) this.byPool.set(pool, (list = []));
@@ -397,12 +485,110 @@ export class TemplateBuffer {
     return this.snapshot;
   }
 
+  /**
+   * Pairs incoming items with pre-existing buffered occurrences of the same content key (1-to-1 per batch):
+   * - An occurrence already seen in `item.seg` is never reused (same-observation repeats stay separate).
+   * - `clean_jobs` must match (a `clean_jobs` transition is a distinct notify).
+   * - A connection that already saw an occurrence at `prevUs` only matches that occurrence at the exact same `recvUs`
+   *   (a same-connection repeat at another timestamp is always a new occurrence, even across `markGap()`).
+   * - Two live-stream arrivals from the same or unknown connection at different `recvUs` never collapse (the stream
+   *   already deduplicates cross-connection copies server-side; only exact replays match across live runs).
+   * - Otherwise (cross-connection copies between live and history, or across history reads), exact `recvUs` matches
+   *   win first, followed by closest receive time within `MAX_COPY_DELTA_MS`.
+   */
+  private pairOccurrences(items: PendingItem[], live: boolean): Map<number, BufferedTemplate> {
+    const matched = new Map<number, BufferedTemplate>();
+    const byContentIdx = new Map<string, number[]>();
+    for (let i = 0; i < items.length; i++) {
+      const ck = items[i].contentKey;
+      if (!this.byContent.has(ck)) continue;
+      let idxs = byContentIdx.get(ck);
+      if (!idxs) byContentIdx.set(ck, (idxs = []));
+      idxs.push(i);
+    }
+
+    for (const [ck, idxs] of byContentIdx) {
+      const candidates = this.byContent.get(ck);
+      if (!candidates || candidates.length === 0) continue;
+      const pairs: { itemIdx: number; entryIdx: number; exact: number; delta: number }[] = [];
+      for (const itemIdx of idxs) {
+        const item = items[itemIdx];
+        for (let entryIdx = 0; entryIdx < candidates.length; entryIdx++) {
+          const entry = candidates[entryIdx];
+          const meta = this.metaByEntry.get(entry);
+          if (!meta || meta.cleanJobs !== item.cleanJobs) continue;
+          const entryRecvUs = ownRecvUs(entry.data);
+          const sameRecvUs = item.recvUs === entryRecvUs;
+
+          if (entry.segs.includes(item.seg)) {
+            // Same observation segment: never collapse a distinct re-send (different timestamp or coinbase).
+            // Only an exact idempotent re-delivery of the same notification merges into the existing entry.
+            const sameSource = item.source === null || meta.sources.get(item.source) === item.recvUs;
+            const sameCoinbase =
+              (item.data.coinbase1 ?? '').toLowerCase() === (entry.data.coinbase1 ?? '').toLowerCase() &&
+              (item.data.coinbase2 ?? '').toLowerCase() === (entry.data.coinbase2 ?? '').toLowerCase();
+            if (!sameRecvUs || !sameSource || !sameCoinbase) continue;
+            pairs.push({ itemIdx, entryIdx, exact: 0, delta: 0 });
+            continue;
+          }
+
+          const prevUs = item.source !== null ? meta.sources.get(item.source) : undefined;
+          if (prevUs !== undefined) {
+            // Same connection: only an exact timestamp match can be the same notification.
+            if (prevUs !== item.recvUs) continue;
+            pairs.push({ itemIdx, entryIdx, exact: 0, delta: 0 });
+            continue;
+          }
+
+          if (live && entry.live && item.source === null && !sameRecvUs) {
+            // Two live arrivals without connection tags at different times: distinct transmissions, not a replay.
+            continue;
+          }
+
+          if (sameRecvUs) {
+            pairs.push({ itemIdx, entryIdx, exact: 0, delta: 0 });
+            continue;
+          }
+
+          const delta = Math.min(Math.abs(item.recvMs - entry.recvMs), Math.abs(item.timeMs - entry.timeMs));
+          if (delta <= MAX_COPY_DELTA_MS) {
+            pairs.push({ itemIdx, entryIdx, exact: 1, delta });
+          }
+        }
+      }
+
+      if (pairs.length === 0) continue;
+      pairs.sort((a, b) => a.exact - b.exact || a.delta - b.delta || a.itemIdx - b.itemIdx || a.entryIdx - b.entryIdx);
+      const usedItems = new Set<number>();
+      const usedEntries = new Set<number>();
+      for (const p of pairs) {
+        if (usedItems.has(p.itemIdx) || usedEntries.has(p.entryIdx)) continue;
+        usedItems.add(p.itemIdx);
+        usedEntries.add(p.entryIdx);
+        matched.set(p.itemIdx, candidates[p.entryIdx]);
+      }
+    }
+    return matched;
+  }
+
   clear(): void {
     this.byKey.clear();
+    this.byContent.clear();
     this.byPool.clear();
     this.maxTemplateHeight = null;
     this.epoch++;
     this.changed();
+  }
+
+  private removeEntry(entry: BufferedTemplate): void {
+    this.byKey.delete(entry.key);
+    const meta = this.metaByEntry.get(entry);
+    if (!meta) return;
+    const occ = this.byContent.get(meta.contentKey);
+    if (!occ) return;
+    const i = occ.indexOf(entry);
+    if (i >= 0) occ.splice(i, 1);
+    if (occ.length === 0) this.byContent.delete(meta.contentKey);
   }
 
   /** Lowest height kept, or null while the current height is unknown. */
@@ -415,9 +601,9 @@ export class TemplateBuffer {
     const floor = this.heightFloor();
     let removed = false;
     if (floor !== null) {
-      for (const [key, entry] of this.byKey) {
+      for (const entry of [...this.byKey.values()]) {
         if (entry.data.height < floor) {
-          this.byKey.delete(key);
+          this.removeEntry(entry);
           removed = true;
         }
       }
@@ -425,7 +611,7 @@ export class TemplateBuffer {
     if (this.byKey.size > this.limits.maxRows) {
       const oldestFirst = Array.from(this.byKey.values()).sort(compareEntries);
       for (const entry of oldestFirst.slice(0, this.byKey.size - this.limits.maxRows)) {
-        this.byKey.delete(entry.key);
+        this.removeEntry(entry);
       }
       removed = true;
     }

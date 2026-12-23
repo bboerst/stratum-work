@@ -716,4 +716,116 @@ describe('cross-connection merging (#397)', () => {
     expect(b.size).toBe(4);
     expect(b.entries().map(e => !!e.gapBefore)).toEqual([false, false, false, false]);
   });
+
+  it('preserves same-connection live exact re-sends and clean_jobs transitions', () => {
+    const b = new TemplateBuffer();
+    b.setTip(99);
+    const base = tpl('PoolA', 100, 1000, {
+      merkle_branches: ['aa'.repeat(32)],
+      ntime: '69d72a43',
+      clean_jobs: false,
+      site: 'site1',
+      replica: 'a',
+    });
+    const resend = {
+      ...base,
+      timestamp: hexNs(6000),
+      job_id: 'PoolA-6000',
+      clean_jobs: true,
+    };
+
+    expect(live(b, [base])).toBe(1);
+    expect(live(b, [resend])).toBe(1);
+    expect(b.size).toBe(2);
+    const entries = b.entries();
+    expect(entries.map(e => e.data.clean_jobs)).toEqual([false, true]);
+    expect(entries.map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 6000]);
+    expect(entries.every(e => !e.gapBefore)).toBe(true);
+  });
+
+  it('keeps two empty templates with identical merkle_branches and ntime in the same segment or history read', () => {
+    const empty1 = tpl('PoolA', 100, 1000, { merkle_branches: [], ntime: '69d72a43', site: 'site1', replica: 'a' });
+    const empty2 = { ...empty1, timestamp: hexNs(1200), job_id: 'PoolA-1200' };
+
+    const liveBuf = new TemplateBuffer();
+    liveBuf.setTip(99);
+    expect(live(liveBuf, [empty1, empty2])).toBe(2);
+    expect(liveBuf.size).toBe(2);
+    expect(liveBuf.entries().every(e => !e.gapBefore)).toBe(true);
+
+    const histBuf = new TemplateBuffer();
+    histBuf.setTip(99);
+    expect(histBuf.add([
+      { ...empty1, timestamp: hexNsFromPostgres(1000), received_timestamp: hexNsFromPostgres(1000) },
+      { ...empty2, timestamp: hexNsFromPostgres(1200), received_timestamp: hexNsFromPostgres(1200) },
+    ])).toBe(2);
+    expect(histBuf.size).toBe(2);
+    expect(histBuf.entries().every(e => !e.gapBefore)).toBe(true);
+  });
+
+  it('preserves copy_no 1 and 2 from history and pairs cross-connection live occurrences without collapsing them', () => {
+    const templateContent = tpl('PoolA', 100, 2000, {
+      merkle_branches: ['cc'.repeat(32)],
+      ntime: '69d72a43',
+      clean_jobs: false,
+    });
+    const nextJob = tpl('PoolA', 100, 4000, {
+      merkle_branches: ['dd'.repeat(32)],
+      ntime: '69d72a45',
+      clean_jobs: false,
+    });
+
+    // History prefill (connection B) returns copy_no 1 (2050 ms) and copy_no 2 (3050 ms) from templates_dedup.
+    const h1 = copyOn(templateContent, 'site2', 2050, {
+      timestamp: hexNsFromPostgres(2050), received_timestamp: hexNsFromPostgres(2050), job_id: 'b-copy1',
+    });
+    const h2 = copyOn(templateContent, 'site2', 3050, {
+      timestamp: hexNsFromPostgres(3050), received_timestamp: hexNsFromPostgres(3050), job_id: 'b-copy2',
+    });
+    const h3 = copyOn(nextJob, 'site2', 4050, {
+      timestamp: hexNsFromPostgres(4050), received_timestamp: hexNsFromPostgres(4050), job_id: 'b-next',
+    });
+
+    // Scenario A: history first, then live (connection A) joins on copy_no 2 and continues to nextJob.
+    const b1 = new TemplateBuffer();
+    b1.setTip(99);
+    expect(b1.add([h1, h2])).toBe(2);
+    const l2 = copyOn(templateContent, 'site1', 3000, { job_id: 'a-copy2' });
+    const l3 = copyOn(nextJob, 'site1', 4000, { job_id: 'a-next' });
+    expect(live(b1, [l2, l3])).toBe(1); // l2 merges into copy_no 2 (h2), l3 is new
+    expect(b1.add([h1, h2, h3])).toBe(0); // backfill pairs h1->copy1, h2->copy2, h3->l3 cleanly
+
+    expect(b1.size).toBe(3);
+    expect(b1.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([2050, 3000, 4000]);
+    expect(b1.entries().every(e => !e.gapBefore)).toBe(true);
+
+    // Scenario B: live (connection A) starts mid-height with only copy_no 2, then prefill (connection B) lands with both copy_no 1 and 2.
+    const b2 = new TemplateBuffer();
+    b2.setTip(99);
+    expect(live(b2, [l2, l3])).toBe(2);
+    expect(b2.add([h1, h2])).toBe(1); // h2 pairs with l2 (50 ms apart); h1 inserted as distinct copy_no 1
+    expect(b2.size).toBe(3);
+    expect(b2.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([2050, 3000, 4000]);
+    expect(b2.entries().every(e => !e.gapBefore)).toBe(true);
+  });
+
+  it('keeps a live re-send after markGap open as a gap and cleans up content index on trim', () => {
+    const b = new TemplateBuffer({ heights: 2 });
+    b.setTip(99);
+    const t1 = tpl('PoolA', 100, 1000, { ntime: '69d72a43', site: 'site1', replica: 'a' });
+    const t1Resend = { ...t1, timestamp: hexNs(4000), job_id: 'PoolA-4000' };
+
+    live(b, [t1]);
+    b.markGap('PoolA'); // stream dropped between t1 and t1Resend
+    expect(live(b, [t1Resend])).toBe(1);
+    expect(b.size).toBe(2);
+    expect(b.entries().map(e => !!e.gapBefore)).toEqual([false, true]);
+
+    // Advancing the tip evicts height 100; a fresh template at the new height works cleanly without stale index entries.
+    b.setTip(101);
+    expect(b.size).toBe(0);
+    const newer = tpl('PoolA', 102, 5000, { ntime: '69d72a50', site: 'site1', replica: 'a' });
+    expect(live(b, [newer])).toBe(1);
+    expect(b.size).toBe(1);
+  });
 });

@@ -125,6 +125,7 @@ These are local development credentials: don't expose the ports to an untrusted 
 | `COLLECTOR_SITE` / `COLLECTOR_REPLICA` | `local` / `a` | Collector identity in `sources` |
 | `COLLECTOR_SOURCE_KIND` | *(empty)* | Optional label stored as the source's `kind` (`--source-kind`, e.g. `relay`), so collectors of one pool and site that collect differently can be told apart; give a labelled collector its own replica name. `vpn`: a connection through a VPN exit, whose templates count but whose receive times never enter timing ([methodology](docs/methodology.md#several-connections-per-pool)). Empty = no label (unchanged) |
 | `COLLECTOR_NODE` | *(empty)* | The machine whose clock stamps `received_at`, recorded in its `ingest_events` `start` row (in Kubernetes, the pod's `spec.nodeName`) |
+| `COLLECTOR_NOTIFY_TIMEOUT` | `600` | Seconds without a `mining.notify` (or activated SV2 template) before a direct collector reconnects, even when non-notify traffic (`mining.ping`, probe replies) arrives; `0` = off (`--notify-timeout`) |
 | `STREAM_POOL_RATE` / `STREAM_POOL_BURST` | `5` / `20` | Per-pool live display limit (every template is still stored) |
 | `HEIGHT_RATE_LIMIT` / `_WINDOW_S` / `_BURST` | *(off)* / `600` / the limit | Web: past heights each client may read per window from the per-height template routes, up to `_BURST` at once ([public API](#public-api)); unset or `0` = no limit |
 | `EXTRANONCE1_MASK_KEY` | *(random per start)* | Key for masking extranonce1 in everything the web serves, and for the hashed last part of template ids (job ids are never served) |
@@ -392,6 +393,7 @@ No sample carries a pool label: each collector is one process and one pool conne
 | `stratum_collector_info` | gauge | 1, with labels `pool`, `site`, `replica`, `version` |
 | `stratum_collector_templates_received_total` | counter | `mining.notify` messages received (stored as templates) |
 | `stratum_collector_last_notify_timestamp_seconds` | gauge | Receipt time of the last template (unix seconds); 0 before the first one |
+| `stratum_collector_last_notify_height` | gauge | BIP34 height of the last template; 0 before the first one or if unparseable |
 | `stratum_collector_start_time_seconds` | gauge | Process start (unix seconds) |
 | `stratum_collector_notify_malformed_total`, `_rejected_total`, `_bursts_total`, `_reconnects_total` | counter | Quarantined `mining.notify`, quarantined messages, burst records, lost or failed connections |
 | `stratum_collector_subscribed`, `_ready`, `_kernel_rx_timestamps` | gauge | 1 while subscribed, while `/readyz` succeeds, if receipt times are kernel timestamps |
@@ -413,6 +415,22 @@ time() - max by (pool) (
 ) > 300
 ```
 A replica that isn't scraped at all drops out of the `max`; check `up` for that.
+
+A pool whose job distribution froze can still replay one cached stale template on every reconnect, resetting
+`last_notify_timestamp_seconds`. With several pools scraped together, compare each pool's height against the fleet
+median (`quantile(0.5, ...)` is unaffected by a few frozen or other-chain feeds; `> 0` skips restarted collectors
+before their first template):
+```promql
+(
+  scalar(quantile(0.5, stratum_collector_last_notify_height > 0))
+  - max by (pool) (
+      (stratum_collector_last_notify_height > 0)
+      * on (job, instance) group_left (pool) stratum_collector_info
+    )
+  >= 2
+)
+and on () (count(stratum_collector_last_notify_height > 0) >= 3)
+```
 
 ### Backend (`BACKEND_METRICS_PORT`, off by default)
 | Metric | Type | What |

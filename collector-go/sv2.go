@@ -672,10 +672,22 @@ func (c *Collector) sv2Session(ctx context.Context) (err error) {
 	}
 	c.sampleTCPRTT(conn)
 	ch := &sv2Channel{future: map[uint32]sv2ExtJob{}}
-	deadline := time.Now().Add(c.cfg.HandshakeTimeout) // the channel must open within the handshake timeout
+	handshakeDeadline := time.Now().Add(c.cfg.HandshakeTimeout) // the channel must open within the handshake timeout
 	for {
+		deadline := handshakeDeadline
+		notifyBound := false
+		if ch.open {
+			var expired bool
+			deadline, notifyBound, expired = c.readDeadline(time.Now())
+			if expired {
+				return c.notifyTimeoutErr("sv2 template", time.Now())
+			}
+		}
 		f, err := sc.recv(deadline)
 		if err != nil {
+			if notifyBound && isTimeout(err) {
+				return c.notifyTimeoutErr("sv2 template", time.Now())
+			}
 			return err
 		}
 		if !ch.open {
@@ -684,17 +696,14 @@ func (c *Collector) sv2Session(ctx context.Context) (err error) {
 					return err
 				}
 				subscribed = time.Now()
+				c.lastNotify = subscribed
 				c.metrics.SetSubscribed(true)
-				deadline = time.Time{}
 			}
 			if f.typ == sv2OpenChannelError {
 				p := &sv2Parser{b: f.payload}
 				p.u32()
 				return fmt.Errorf("OpenExtendedMiningChannel: %s", truncate(p.str(), 100))
 			}
-		}
-		if ch.open {
-			deadline = time.Now().Add(c.cfg.ReadTimeout)
 		}
 		if err := c.sv2Process(ch, f, conn); err != nil {
 			return err

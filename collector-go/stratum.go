@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/btcsuite/btcd/btcec/v2"
 	"log/slog"
+	"math"
 	"net"
 	"net/url"
 	"strconv"
@@ -110,6 +111,7 @@ type StratumConfig struct {
 	ProxyPort        int
 	HandshakeTimeout time.Duration // TCP/SOCKS connect and each handshake round trip (#146)
 	ReadTimeout      time.Duration // steady-state read timeout (Python: 600 s)
+	NotifyTimeout    time.Duration // steady-state max time without a template even when non-notify traffic arrives; 0 disables
 	RetryDelay       time.Duration // between connection attempts (Python: 5 s)
 	StartDelay       time.Duration // before the first connection (replica stagger; 0 = none)
 	ProbeInterval    time.Duration // latency probes; 0 disables
@@ -138,6 +140,8 @@ type Collector struct {
 	Event  func(IngestEvent)
 	// Templates received in the current connection, for its session record (read-goroutine state).
 	sessionTemplates int
+	// When the current session last received a valid template (or subscribed, if none yet); read-goroutine state.
+	lastNotify time.Time
 
 	sendMu  sync.Mutex
 	nextID  int64
@@ -253,6 +257,35 @@ func (c *Collector) send(method string, params pyValue) (int64, error) {
 	return id, err
 }
 
+// reply writes one JSON-RPC response to a server-initiated request (such as mining.ping).
+func (c *Collector) reply(id, result pyValue) error {
+	c.sendMu.Lock()
+	conn := c.conn
+	if conn == nil {
+		c.sendMu.Unlock()
+		return errors.New("not connected")
+	}
+	resp := pyDictOf("id", id, "result", result, "error", pyValue{kind: pyNull})
+	payload := append(pyDumps(resp), '\n')
+	if c.cfg.HandshakeTimeout > 0 {
+		_ = conn.SetWriteDeadline(time.Now().Add(c.cfg.HandshakeTimeout))
+	}
+	_, err := conn.Write(payload)
+	c.sendMu.Unlock()
+	return err
+}
+
+// isReplyableID reports whether v is a non-null JSON-RPC scalar id we should echo in a response.
+func isReplyableID(v pyValue) bool {
+	switch v.kind {
+	case pyInt, pyStr:
+		return true
+	case pyFloat:
+		return !math.IsNaN(v.f) && !math.IsInf(v.f, 0)
+	}
+	return false
+}
+
 // sampleTCPRTT: the kernel RTT through a SOCKS proxy only measures the local hop, so it's skipped there.
 func (c *Collector) sampleTCPRTT(conn net.Conn) {
 	if c.cfg.UseProxy || conn == nil {
@@ -287,10 +320,12 @@ func (c *Collector) call(r *lineReader, method string, params pyValue, pending *
 		if !ok {
 			continue
 		}
-		if idv, ok := msg.get("id"); ok {
-			if k, ok := pyIDKey(idv); ok && k == id {
-				c.tracker.TryResolve(msg, l.mono)
-				return msg, nil
+		if m, _ := msg.get("method"); !m.truthy() {
+			if idv, ok := msg.get("id"); ok {
+				if k, ok := pyIDKey(idv); ok && k == id {
+					c.tracker.TryResolve(msg, l.mono)
+					return msg, nil
+				}
 			}
 		}
 		if c.tracker.TryResolve(msg, l.mono) {
@@ -380,8 +415,12 @@ func (c *Collector) configure(r *lineReader, pending *[]pendingMsg) error {
 	return nil
 }
 
-// process is _process_notification.
+// process is _process_notification (observe-only: used by relay mode and tests).
 func (c *Collector) process(msg pyValue, l line) {
+	c.processMsg(msg, l, false)
+}
+
+func (c *Collector) processMsg(msg pyValue, l line, direct bool) {
 	m, _ := msg.get("method")
 	if m.kind != pyStr {
 		if m.truthy() {
@@ -400,6 +439,17 @@ func (c *Collector) process(msg pyValue, l line) {
 			return
 		}
 		c.recordTemplate(params, l.ts, l.app)
+	case "mining.ping":
+		if idv, ok := msg.get("id"); ok && isReplyableID(idv) {
+			c.log.Debug("mining.ping", "id", pyStrOf(idv), "reply", direct)
+			if direct {
+				if err := c.reply(idv, pyString("pong")); err != nil {
+					c.log.Debug("mining.ping pong send failed", "err", err)
+				}
+			}
+		} else {
+			c.log.Debug("mining.ping")
+		}
 	case "mining.set_difficulty":
 		p, _ := msg.get("params")
 		var v pyValue
@@ -415,6 +465,34 @@ func (c *Collector) process(msg pyValue, l line) {
 	}
 }
 
+// readDeadline returns the deadline for the next steady-state read: the earlier of ReadTimeout from now and
+// (when NotifyTimeout > 0) NotifyTimeout from the last recorded template. expired is true if the notify deadline
+// has already passed (so buffered non-notify traffic cannot keep the session alive past NotifyTimeout).
+func (c *Collector) readDeadline(now time.Time) (deadline time.Time, notifyBound bool, expired bool) {
+	deadline = now.Add(c.cfg.ReadTimeout)
+	if c.cfg.NotifyTimeout <= 0 {
+		return deadline, false, false
+	}
+	nd := c.lastNotify.Add(c.cfg.NotifyTimeout)
+	if !now.Before(nd) {
+		return time.Time{}, true, true
+	}
+	if !nd.After(deadline) {
+		return nd, true, false
+	}
+	return deadline, false, false
+}
+
+func (c *Collector) notifyTimeoutErr(what string, now time.Time) error {
+	d := now.Sub(c.lastNotify)
+	if d >= time.Second {
+		d = d.Round(time.Second)
+	} else {
+		d = d.Round(time.Millisecond)
+	}
+	return fmt.Errorf("no %s for %s", what, d)
+}
+
 // recordTemplate stores one template (a mining.notify, or an activated SV2 job in the same shape) received at tsNs.
 func (c *Collector) recordTemplate(params [9]pyValue, tsNs, appNs int64) {
 	d := newDocument(params, c.cfg.PoolName, c.extranonce1, c.extranonce2, tsNs, c.tracker.Estimate())
@@ -424,13 +502,14 @@ func (c *Collector) recordTemplate(params [9]pyValue, tsNs, appNs int64) {
 		c.log.Warn("could not parse BIP34 height from coinbase1 (stored as 0)",
 			"coinbase1", truncate(pyStrOf(params[pCoinbase1]), 80))
 	}
-	c.metrics.Notify(tsNs, appNs)
+	c.metrics.Notify(tsNs, appNs, d.Height)
 	for _, e := range c.Bursts.Observe(tsNs, pyStrOf(params[pJobID]), pyStrOf(params[pPrevHash]), params[pCleanJobs].truthy()) {
 		c.event(e)
 	}
 	c.log.Info("mining.notify", "job_id", truncate(pyStrOf(params[pJobID]), 64),
 		"prev_hash", truncate(pyStrOf(params[pPrevHash]), 16), "clean", pyStrOf(params[pCleanJobs]),
 		"height", d.Height, "app_minus_rx_us", (appNs-tsNs)/1000)
+	c.lastNotify = time.Now()
 	c.sessionTemplates++
 	c.emit(d)
 }
@@ -575,12 +654,20 @@ func (c *Collector) session(ctx context.Context) (err error) {
 		return err
 	}
 	subscribed = time.Now()
+	c.lastNotify = subscribed
 	for _, p := range pending {
-		c.process(p.msg, p.l)
+		c.processMsg(p.msg, p.l, true)
 	}
 	for {
-		l, err := r.next(time.Now().Add(c.cfg.ReadTimeout))
+		deadline, notifyBound, expired := c.readDeadline(time.Now())
+		if expired {
+			return c.notifyTimeoutErr("mining.notify", time.Now())
+		}
+		l, err := r.next(deadline)
 		if err != nil {
+			if notifyBound && isTimeout(err) {
+				return c.notifyTimeoutErr("mining.notify", time.Now())
+			}
 			c.rejectLineError(err)
 			return err
 		}
@@ -594,7 +681,7 @@ func (c *Collector) session(ctx context.Context) (err error) {
 			c.checkResubscribe(msg, l)
 			continue
 		}
-		c.process(msg, l)
+		c.processMsg(msg, l, true)
 	}
 }
 

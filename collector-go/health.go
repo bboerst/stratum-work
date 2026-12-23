@@ -24,6 +24,7 @@ type Metrics struct {
 	Templates        atomic.Int64
 	LastNotifyNs     atomic.Int64 // receipt time of the last mining.notify
 	LastNotifyMono   atomic.Int64
+	LastNotifyHeight atomic.Int64 // BIP34 height of the last mining.notify; 0 before the first one or if unparseable
 	Reconnects       atomic.Int64
 	NotifyMalformed  atomic.Int64
 	Rejected         atomic.Int64 // quarantined: undecodable, over a limit, or not storable (quarantine.go)
@@ -43,10 +44,11 @@ var processStart = time.Now()
 
 func (m *Metrics) SetSubscribed(v bool) { m.Subscribed.Store(v) }
 
-func (m *Metrics) Notify(tsNs, appNs int64) {
+func (m *Metrics) Notify(tsNs, appNs, height int64) {
 	m.Templates.Add(1)
 	m.LastNotifyNs.Store(tsNs)
 	m.LastNotifyMono.Store(monoNs())
+	m.LastNotifyHeight.Store(height)
 	if appNs != tsNs {
 		d := float64(appNs-tsNs) / 1e9
 		m.rxDeltaMu.Lock()
@@ -168,6 +170,8 @@ func (h *HealthServer) render() string {
 	p.sample(ns+"templates_received_total", nil, float64(m.Templates.Load()))
 	p.metric(ns+"last_notify_timestamp_seconds", "gauge", "Receipt time of the last mining.notify (unix seconds); 0 before the first one.")
 	p.sample(ns+"last_notify_timestamp_seconds", nil, float64(m.LastNotifyNs.Load())/1e9)
+	p.metric(ns+"last_notify_height", "gauge", "BIP34 height of the last mining.notify; 0 before the first one or if unparseable.")
+	p.sample(ns+"last_notify_height", nil, float64(m.LastNotifyHeight.Load()))
 	p.metric(ns+"start_time_seconds", "gauge", "Start time of the collector process (unix seconds).")
 	p.sample(ns+"start_time_seconds", nil, float64(processStart.UnixNano())/1e9)
 	p.metric(ns+"notify_malformed_total", "counter", "mining.notify messages without usable params (quarantined, not stored as templates).")

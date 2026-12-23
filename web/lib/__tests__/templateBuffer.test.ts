@@ -1045,4 +1045,28 @@ describe('cross-connection merging (#397)', () => {
     expect(b.size).toBe(3);
     expect(b.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 1020, 1100]);
   });
+
+  it('never cross-pairs entries inserted in the same add() when a below-floor row splits a batch into hN.0 / hN.1', () => {
+    const b = new TemplateBuffer();
+    b.setTip(100);
+    const contentC = tpl('PoolA', 100, 1000, { merkle_branches: [], ntime: '69d72a43', clean_jobs: false });
+    const c1a = copyOn(contentC, 'site1', 1000, {
+      timestamp: hexNsFromPostgres(1000), received_timestamp: hexNsFromPostgres(1000), job_id: 'c1-1000',
+    });
+    const c1b = copyOn(contentC, 'site1', 1200, {
+      timestamp: hexNsFromPostgres(1200), received_timestamp: hexNsFromPostgres(1200), job_id: 'c1-1200',
+    });
+    const belowFloor = tpl('PoolA', 97, 1250, { site: 'site1', replica: 'a', job_id: 'h97-1250' });
+    const c2a = copyOn(contentC, 'site2', 1143, {
+      timestamp: hexNsFromPostgres(1143), received_timestamp: hexNsFromPostgres(1143), job_id: 'c2-1143',
+    });
+    const c2b = copyOn(contentC, 'site2', 1343, {
+      timestamp: hexNsFromPostgres(1343), received_timestamp: hexNsFromPostgres(1343), job_id: 'c2-1343',
+    });
+
+    expect(b.add([c1a, c1b, belowFloor, c2a, c2b])).toBe(4);
+    expect(b.size).toBe(4);
+    expect(b.entries().map(e => Math.round(e.timeMs - BASE_MS))).toEqual([1000, 1143, 1200, 1343]);
+    expect(() => JSON.stringify(b.entries())).not.toThrow();
+  });
 });

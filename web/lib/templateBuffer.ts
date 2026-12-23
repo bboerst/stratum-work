@@ -166,19 +166,27 @@ interface CopyRecord {
   vpn: boolean;
 }
 
+const BK = Symbol('bk');
+const RECV_US = Symbol('recvUs');
+const SRC = Symbol('src');
+const CJ = Symbol('cj');
+const COPIES = Symbol('copies');
+const DEAD = Symbol('dead');
+
 /**
- * Internal entry stored in `TemplateBuffer`: keeps single-copy entries compact (zero WeakMap, zero EntryMeta,
- * zero CopyRecord/Map allocations until a 2nd distinct copy actually merges onto an entry).
+ * Internal entry stored in `TemplateBuffer`: Symbol-keyed metadata keeps single-copy entries compact (zero WeakMap,
+ * zero EntryMeta, zero CopyRecord/Map allocations until a 2nd distinct copy merges) and invisible to `JSON.stringify`
+ * and `Object.keys`.
  */
 interface InternalEntry extends BufferedTemplate {
-  _bk: string;
-  _recvUs: bigint;
-  _src: string | null;
-  _cj: boolean;
+  [BK]: string;
+  [RECV_US]: bigint;
+  [SRC]: string | null;
+  [CJ]: boolean;
   /** Lazily allocated only when a 2nd distinct copy (other connection or recvUs) merges onto this entry. */
-  _copies?: CopyRecord[];
+  [COPIES]?: CopyRecord[];
   /** Marked during trim/setTip before `dropRemovedFromPools()` compacts `byPool`. */
-  _dead?: true;
+  [DEAD]?: true;
 }
 
 interface PendingItem {
@@ -213,46 +221,49 @@ function preferCopyTiming(current: { timeMs: number; vpn: boolean }, incoming: {
   return incoming.timeMs < current.timeMs;
 }
 
-/** Materialises `entry._copies` lazily when a 2nd distinct copy merges or participates in re-pairing. */
+/** Materialises `entry[COPIES]` lazily when a 2nd distinct copy merges or participates in re-pairing. */
 function ensureCopies(entry: InternalEntry): CopyRecord[] {
-  if (!entry._copies) {
-    entry._copies = [{
+  if (!entry[COPIES]) {
+    entry[COPIES] = [{
       data: entry.data,
       segs: entry.segs.slice(),
       live: entry.live === true,
-      recvUs: entry._recvUs,
+      recvUs: entry[RECV_US],
       recvMs: entry.recvMs,
       timeMs: entry.timeMs,
-      source: entry._src,
+      source: entry[SRC],
       vpn: entry.data.vpn === true,
     }];
   }
-  return entry._copies;
+  return entry[COPIES];
 }
 
-/** Lookup the recorded `recvUs` for `source` on `entry` without allocating `_copies` on 1-copy entries. */
+/** Lookup the recorded `recvUs` for `source` on `entry` without allocating `[COPIES]` on 1-copy entries. */
 function entrySourceRecvUs(entry: InternalEntry, source: string): bigint | undefined {
-  if (!entry._copies) return entry._src === source ? entry._recvUs : undefined;
-  for (let i = 0; i < entry._copies.length; i++) {
-    if (entry._copies[i].source === source) return entry._copies[i].recvUs;
+  const copies = entry[COPIES];
+  if (!copies) return entry[SRC] === source ? entry[RECV_US] : undefined;
+  for (let i = 0; i < copies.length; i++) {
+    if (copies[i].source === source) return copies[i].recvUs;
   }
   return undefined;
 }
 
-/** Lookup the recorded `recvUs` for observation `seg` on `entry` without allocating `_copies` on 1-copy entries. */
+/** Lookup the recorded `recvUs` for observation `seg` on `entry` without allocating `[COPIES]` on 1-copy entries. */
 function entrySegRecvUs(entry: InternalEntry, seg: string): bigint | undefined {
-  if (!entry._copies) return entry.segs.includes(seg) ? entry._recvUs : undefined;
-  for (let i = 0; i < entry._copies.length; i++) {
-    if (entry._copies[i].segs.includes(seg)) return entry._copies[i].recvUs;
+  const copies = entry[COPIES];
+  if (!copies) return entry.segs.includes(seg) ? entry[RECV_US] : undefined;
+  for (let i = 0; i < copies.length; i++) {
+    if (copies[i].segs.includes(seg)) return copies[i].recvUs;
   }
   return undefined;
 }
 
 /** Whether `entry` has any recorded copy with own receive time `recvUs`. */
 function entryHasRecvUs(entry: InternalEntry, recvUs: bigint): boolean {
-  if (!entry._copies) return entry._recvUs === recvUs;
-  for (let i = 0; i < entry._copies.length; i++) {
-    if (entry._copies[i].recvUs === recvUs) return true;
+  const copies = entry[COPIES];
+  if (!copies) return entry[RECV_US] === recvUs;
+  for (let i = 0; i < copies.length; i++) {
+    if (copies[i].recvUs === recvUs) return true;
   }
   return false;
 }
@@ -452,10 +463,10 @@ export class TemplateBuffer {
         recvMs,
         data,
         segs: [seg],
-        _bk: bk,
-        _recvUs: recvUs,
-        _src: source,
-        _cj: cleanJobs,
+        [BK]: bk,
+        [RECV_US]: recvUs,
+        [SRC]: source,
+        [CJ]: cleanJobs,
       };
       if (live) entry.live = true;
       this.count++;
@@ -542,12 +553,14 @@ export class TemplateBuffer {
 
       // Fast path 2: single-entry, single-copy bucket with an exact `recvUs` + same-connection match (covers 99%+ of
       // prefill/backfill overlaps and idempotent intra-batch re-deliveries with zero allocations).
+      // Entries inserted earlier in THIS same `add()` call (`bucket.seq >= firstSeq`) only collapse exact same-seg
+      // idempotent duplicates — never cross-seg merges when a below-floor row splits a batch into `hN.0` / `hN.1`.
       if (
         !Array.isArray(bucket) &&
-        bucket._copies === undefined &&
-        bucket._cj === cleanJobs &&
-        recvUs === bucket._recvUs &&
-        source === bucket._src &&
+        bucket[COPIES] === undefined &&
+        bucket[CJ] === cleanJobs &&
+        recvUs === bucket[RECV_US] &&
+        source === bucket[SRC] &&
         sameContent(bucket.data, data)
       ) {
         if (bucket.segs.includes(seg)) {
@@ -556,7 +569,7 @@ export class TemplateBuffer {
           if (sameLower(data.coinbase1, bucket.data.coinbase1) && sameLower(data.coinbase2, bucket.data.coinbase2)) {
             continue;
           }
-        } else {
+        } else if (bucket.seq < firstSeq) {
           bucket.segs.push(seg);
           recompute.add(pool);
           if (live && !bucket.live) bucket.live = true;
@@ -566,7 +579,7 @@ export class TemplateBuffer {
             bucket.data = data;
             recompute.add(pool);
             merged = true;
-            if (bucket.seq < firstSeq) outOfOrder = true;
+            outOfOrder = true;
           }
           continue;
         }
@@ -595,7 +608,7 @@ export class TemplateBuffer {
     }
 
     if (deferred !== null && deferred.length > 0) {
-      const { matched, rePairedPools } = this.pairOccurrences(deferred, live);
+      const { matched, rePairedPools } = this.pairOccurrences(deferred, live, firstSeq);
       for (const pool of rePairedPools) {
         const list = this.byPool.get(pool);
         if (list) list.sort(compareReceived);
@@ -620,8 +633,8 @@ export class TemplateBuffer {
             existing.timeMs = timeMs;
             existing.recvMs = recvMs;
             existing.data = data;
-            existing._recvUs = recvUs;
-            existing._src = source;
+            existing[RECV_US] = recvUs;
+            existing[SRC] = source;
             if (recvMs !== prevRecvMs) {
               const list = this.byPool.get(pool);
               if (list) list.sort(compareReceived);
@@ -739,9 +752,9 @@ export class TemplateBuffer {
     return this.snapshot;
   }
 
-  /** Records a merged copy on `entry`, lazily allocating `_copies` only when a 2nd distinct copy arrives. */
+  /** Records a merged copy on `entry`, lazily allocating `[COPIES]` only when a 2nd distinct copy arrives. */
   private recordCopy(entry: InternalEntry, item: PendingItem, live: boolean): void {
-    if (!entry._copies && item.source === entry._src && item.recvUs === entry._recvUs) return;
+    if (!entry[COPIES] && item.source === entry[SRC] && item.recvUs === entry[RECV_US]) return;
     const copies = ensureCopies(entry);
     for (let i = 0; i < copies.length; i++) {
       const c = copies[i];
@@ -763,9 +776,9 @@ export class TemplateBuffer {
     });
   }
 
-  /** Re-derives an entry's timing, data, segs, live flag and primary source/recvUs from `_copies` after re-pairing. */
+  /** Re-derives an entry's timing, data, segs, live flag and primary source/recvUs from `[COPIES]` after re-pairing. */
   private recomputeEntry(entry: InternalEntry): void {
-    const copies = entry._copies;
+    const copies = entry[COPIES];
     if (!copies || copies.length === 0) return;
     let best = copies[0];
     for (let i = 1; i < copies.length; i++) {
@@ -774,8 +787,8 @@ export class TemplateBuffer {
     entry.data = best.data;
     entry.timeMs = best.timeMs;
     entry.recvMs = best.recvMs;
-    entry._recvUs = best.recvUs;
-    entry._src = best.source;
+    entry[RECV_US] = best.recvUs;
+    entry[SRC] = best.source;
     const segs: string[] = [];
     let anyLive = false;
     for (let i = 0; i < copies.length; i++) {
@@ -788,7 +801,7 @@ export class TemplateBuffer {
     entry.segs = segs;
     if (anyLive) entry.live = true;
     else delete entry.live;
-    if (copies.length === 1) delete entry._copies;
+    if (copies.length === 1) delete entry[COPIES];
   }
 
   /**
@@ -803,14 +816,14 @@ export class TemplateBuffer {
     hi: number,
     live: boolean,
   ): { exact: number; delta: number } | null {
-    if (entry._cj !== item.cleanJobs) return null;
+    if (entry[CJ] !== item.cleanJobs) return null;
 
     if (entry.segs.includes(item.seg)) {
       // Same observation segment: never collapse a distinct re-send (different timestamp or coinbase).
       // Only an exact idempotent re-delivery of the same notification merges into the existing entry.
-      const segCopy = entry._copies?.find(c => c.segs.includes(item.seg));
+      const segCopy = entry[COPIES]?.find(c => c.segs.includes(item.seg));
       const refData = segCopy ? segCopy.data : entry.data;
-      const refRecvUs = segCopy ? segCopy.recvUs : entry._recvUs;
+      const refRecvUs = segCopy ? segCopy.recvUs : entry[RECV_US];
       const sameSource = item.source === null || entrySourceRecvUs(entry, item.source) === item.recvUs;
       if (
         item.recvUs !== refRecvUs ||
@@ -919,6 +932,7 @@ export class TemplateBuffer {
   private pairOccurrences(
     items: PendingItem[],
     live: boolean,
+    firstSeq: number,
   ): { matched: Map<number, InternalEntry>; rePairedPools: Set<string> } {
     const matched = new Map<number, InternalEntry>();
     const rePairedPools = new Set<string>();
@@ -938,13 +952,16 @@ export class TemplateBuffer {
     for (const g of groups.values()) {
       const bucket = this.byContent.get(g.bk);
       if (bucket === undefined) continue;
+      // Only entries that existed BEFORE this `add()` call (`seq < firstSeq`) are pairing candidates:
+      // never cross-pair against an entry inserted earlier in the same `add()` (e.g. when a below-floor
+      // row splits one history batch into `hN.0` / `hN.1`).
       let candidates: InternalEntry[];
       if (Array.isArray(bucket)) {
-        candidates = bucket.filter(e => sameContent(e.data, g.sample));
+        candidates = bucket.filter(e => e.seq < firstSeq && sameContent(e.data, g.sample));
         if (candidates.length === 0) continue;
         if (candidates.length > 1) candidates.sort(compareReceived);
       } else {
-        if (!sameContent(bucket.data, g.sample)) continue;
+        if (bucket.seq >= firstSeq || !sameContent(bucket.data, g.sample)) continue;
         candidates = [bucket];
       }
 
@@ -970,7 +987,7 @@ export class TemplateBuffer {
         let hi = candidates.length;
         for (let b = 0; b < candidates.length; b++) {
           const entry = candidates[b];
-          if (entry._cj !== item.cleanJobs) continue;
+          if (entry[CJ] !== item.cleanJobs) continue;
           const refUs =
             entrySegRecvUs(entry, item.seg) ??
             (item.source !== null ? entrySourceRecvUs(entry, item.source) : undefined);
@@ -1020,7 +1037,7 @@ export class TemplateBuffer {
         }[] = [];
         const detachable: { entry: InternalEntry; copy: CopyRecord }[] = [];
         for (const entry of candidates) {
-          if (entry._cj !== cleanJobs) continue;
+          if (entry[CJ] !== cleanJobs) continue;
           const copies = ensureCopies(entry);
           const rawMine = copies.filter(belongsToGroup);
           const rawOthers = copies.filter(c => !belongsToGroup(c));
@@ -1040,7 +1057,7 @@ export class TemplateBuffer {
         }
         if (detachable.length === 0 || baseEntries.length <= detachable.length) {
           for (const entry of candidates) {
-            if (entry._copies && entry._copies.length === 1) delete entry._copies;
+            if (entry[COPIES] && entry[COPIES].length === 1) delete entry[COPIES];
           }
           continue;
         }
@@ -1094,13 +1111,13 @@ export class TemplateBuffer {
         const pairedOld = rep.pairs.filter(([nPos]) => nodes[nPos].kind === 'old').length;
         if (rep.score.count <= oldMatched || pairedOld < oldNodes.length) {
           for (const entry of candidates) {
-            if (entry._copies && entry._copies.length === 1) delete entry._copies;
+            if (entry[COPIES] && entry[COPIES].length === 1) delete entry[COPIES];
           }
           continue;
         }
 
         for (const d of detachable) {
-          const copies = d.entry._copies;
+          const copies = d.entry[COPIES];
           if (!copies) continue;
           const pos = copies.indexOf(d.copy);
           if (pos >= 0) copies.splice(pos, 1);
@@ -1135,17 +1152,17 @@ export class TemplateBuffer {
   }
 
   private removeEntry(entry: InternalEntry): void {
-    if (entry._dead) return;
-    entry._dead = true;
+    if (entry[DEAD]) return;
+    entry[DEAD] = true;
     this.count--;
-    const bucket = this.byContent.get(entry._bk);
+    const bucket = this.byContent.get(entry[BK]);
     if (bucket === entry) {
-      this.byContent.delete(entry._bk);
+      this.byContent.delete(entry[BK]);
     } else if (Array.isArray(bucket)) {
       const i = bucket.indexOf(entry);
       if (i >= 0) bucket.splice(i, 1);
-      if (bucket.length === 0) this.byContent.delete(entry._bk);
-      else if (bucket.length === 1) this.byContent.set(entry._bk, bucket[0]);
+      if (bucket.length === 0) this.byContent.delete(entry[BK]);
+      else if (bucket.length === 1) this.byContent.set(entry[BK], bucket[0]);
     }
   }
 
@@ -1173,7 +1190,7 @@ export class TemplateBuffer {
       const oldestFirst: InternalEntry[] = [];
       for (const list of this.byPool.values()) {
         for (let i = 0; i < list.length; i++) {
-          if (!list[i]._dead) oldestFirst.push(list[i]);
+          if (!list[i][DEAD]) oldestFirst.push(list[i]);
         }
       }
       oldestFirst.sort(compareEntries);
@@ -1200,7 +1217,7 @@ export class TemplateBuffer {
       let dropped = false;
       for (let i = 0; i < list.length; i++) {
         const e = list[i];
-        if (e._dead) {
+        if (e[DEAD]) {
           dropped = true;
           continue;
         }

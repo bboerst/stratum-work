@@ -12,6 +12,7 @@ import {
   useBlockCoinbase, useBlockCredits, useBlockTemplateMatches, useFeedShares, useHeightDigest, useHeightTemplateRows, useTemplateProviders,
 } from "@/visuals/framework/data";
 import { blockSetKey, compactSpan, epochOf, findingLines, hasFork, shortSpan, zeroFromRows } from "@/lib/blockPage";
+import { blockArrivalMs } from "@/lib/blockArrival";
 import { connectionDetailLine, matchesByPool, type BlockMatches, type CoinbaseFit } from "@/lib/blockTemplateMatches";
 import type { BlockCredit } from "@/lib/blockProviders";
 import { creditText } from "@/lib/creditWords";
@@ -216,7 +217,7 @@ export default function BlockPage({ height }: { height: number }) {
   const { blocks, error: matchError } = useBlockTemplateMatches(height);
   const coinbase = useBlockCoinbase(height);
   const onBlockClick = useCallback((x: number) => router.push(x > 0 ? `/height/${x}` : "/"), [router]);
-  const blockSeenMs = digest?.block?.seen_via === "zmq" ? digest.block.seen_ms : null;
+  const blockSeenMs = blockArrivalMs(digest?.block);
   // the timeline's zero as received; an API without it: from the height's templates
   const zeroMs = useMemo(() => (!digest ? null : digest.first_template_ms !== undefined ? digest.first_template_ms : zeroFromRows(digest, rows)),
     [digest, rows]);

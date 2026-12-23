@@ -11,6 +11,7 @@
  * an upper bound and it isn't placed (#104).
  */
 import type { HeightDigest } from "./heightDigest";
+import { blockArrivalMs } from "./blockArrival";
 import type { SortedRow } from "@/types/tableTypes";
 import { formatPrevBlockHash } from "@/utils/formatters";
 import { coinbaseTagText, parseCoinbase } from "@/utils/coinbaseParser";
@@ -56,7 +57,8 @@ export interface Timeline {
  */
 export function blockTimeline(d: Pick<HeightDigest, "feeds" | "block">, zeroMs: number | null): Timeline {
   const blk = d.block;
-  const blockMs = blk && blk.seen_via === "zmq" && blk.seen_ms !== null && zeroMs !== null ? blk.seen_ms - zeroMs : null;
+  const seenMs = blockArrivalMs(blk);
+  const blockMs = seenMs !== null && zeroMs !== null ? seenMs - zeroMs : null;
   const lead = new Map((blk?.match.state === "verified" ? blk.match.feeds : []).flatMap(f => (f.lead_ms === null ? [] : [[f.feed, f.lead_ms] as const])));
   const rows: TimelineRow[] = [];
   const midHeight: string[] = [];

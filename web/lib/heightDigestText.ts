@@ -16,6 +16,7 @@ import {
   FACTOR, FLOOR_MS, MIN_BASE, RATE_MIN_MS, USUAL_SHARE,
   type DigestFeed, type HeightDigest, type Stat,
 } from './heightDigest';
+import { blockArrivalMs } from './blockArrival';
 import { FIT, MATCH_WORD, dec, departure, int, list, plural, size, span, utc } from './heightDigestWords';
 
 export { departure, span };
@@ -106,7 +107,7 @@ export function heightDigestText(d: HeightDigest, { origin }: HeightDigestTextOp
     if (blk.template_creator) p(`- The block names ${blk.template_creator} as the miner who built its template (a miner-built template; observed in its coinbase).`);
     p(`- Hash \`${blk.hash}\`.`);
     const interval = d.duration_ms !== null ? `, ${span(d.duration_ms)} after the block before it` : '';
-    p(blk.seen_ms !== null && blk.seen_via !== 'reconcile' ? `- It reached our node at ${utc(blk.seen_ms)} (observed)${interval}.`
+    p(blockArrivalMs(blk) !== null ? `- It reached our node at ${utc(blk.seen_ms!)} (observed)${interval}.`
       : `- It has no arrival time: ${blk.seen_via === 'reconcile' ? 'our node did not announce it, and it was found later' : 'it was not seen live'}. Its header time, set by the miner and possibly minutes off, is ${utc(blk.time_ms)}.`);
     if (b.interval_s) p(`  The blocks of ${before} each arrived ${spread(b.interval_s, s => span(s * 1000))} after the one before. Block intervals vary widely by nature.`);
     if (blk.transactions !== null) {

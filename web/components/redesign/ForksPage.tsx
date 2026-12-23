@@ -46,16 +46,16 @@ function linkedParent(initial: string | null): string | null {
 }
 
 /** Bitcoin's forks, a page at a time, on one shared time axis (mounted once the summary is read, so the axis is measured). */
-function ForkList({ rows, shown, columns, byFeed, hit, now, onMore }: {
+function ForkList({ rows, shown, columns, byFeed, hit, now, emptyText, onMore }: {
   rows: readonly HeightRow<Episode>[]; shown: readonly HeightRow<Episode>[]; columns: readonly GroupColumn[] | null;
-  byFeed: ReadonlyMap<string, FeedShare> | null; hit: number | null; now: number; onMore: () => void;
+  byFeed: ReadonlyMap<string, FeedShare> | null; hit: number | null; now: number; emptyText: string; onMore: () => void;
 }) {
   const { views, max, failed } = useForkViews(shown, columns, byFeed);
   const { ref: axisRef, width } = useElementWidth<HTMLDivElement>(0);
   return (
     <section className={`${h.card} ${f.list}`} aria-label="Forks of Bitcoin's chain">
       <ForkAxis max={max} width={width} axisRef={axisRef} className={f.axisTop} />
-      {rows.length === 0 && <p className={f.empty}>No forks of the chosen kinds.</p>}
+      {rows.length === 0 && <p className={f.empty}>{emptyText}</p>}
       {rows.length > 0 && (
         <div className={f.rows}>
           {shown.map(r => {
@@ -94,7 +94,7 @@ export default function ForksPage({ initial = null }: { initial?: { range: "6e" 
   const all = useMemo(() => (summary?.episodes ?? []) as Episode[], [summary]);
   const bitcoin = useMemo(() => all.filter(e => e.kind !== "other_chain"), [all]);
   const others = useMemo(() => all.filter(e => e.kind === "other_chain").sort((a, b) => at(b) - at(a)), [all]);
-  const { rows, counts } = useMemo(() => listHeights(bitcoin, on), [bitcoin, on]);
+  const { rows, counts, episodeCounts, shownEpisodes } = useMemo(() => listHeights(bitcoin, on), [bitcoin, on]);
   const shownRows = useMemo(() => rows.slice(0, pages * PAGE), [rows, pages]);
 
   // A link's episode: its kind shown, and enough pages to reach it (set while rendering, once the summary is read).
@@ -125,13 +125,28 @@ export default function ForksPage({ initial = null }: { initial?: { range: "6e" 
   const toggleOther = (parent: string) => setExpandedOther(s => { const n = new Set(s); if (n.has(parent)) n.delete(parent); else n.add(parent); return n; });
   const otherOn = on.has("other_chain");
   const shownOthers = otherOn ? others.slice(0, otherPages * PAGE) : [];
-  const chipCounts: Partial<Record<ForkGroup, number>> = { ...counts, other_chain: others.length };
-  const listed = rows.length + (otherOn ? others.length : 0);
+  const bitcoinGroups = GROUPS.filter(g => g !== "other_chain" && counts[g]);
+  const plural = (n: number, unit: string) => `${fmt(n)} ${n === 1 ? unit : `${unit}s`}`;
+  const headCountTitle = shownEpisodes > rows.length
+    ? `${plural(rows.length, "Bitcoin height")} shown (${plural(shownEpisodes, "episode")}; one row per height)`
+    : `${plural(rows.length, "Bitcoin height")} shown (one row per height)`;
+  const chipTitle = (g: ForkGroup) => {
+    const hint = GROUP_HINT[g];
+    if (g === "other_chain") return `${plural(others.length, "episode")} on other chains${hint ? ` — ${hint}` : ""}`;
+    const hc = counts[g] ?? 0, ec = episodeCounts[g] ?? 0;
+    const unit = ec > hc ? `${plural(hc, "height")} (${plural(ec, "episode")})` : plural(hc, "height");
+    return `${unit} in this filter${hint ? ` — ${hint}` : ""}`;
+  };
 
   const header = (
     <header className={f.head}>
       <div>
-        <h1>Forks{summary?.episodes && <span className={f.count}>{fmt(listed)}</span>}</h1>
+        <h1>
+          Forks
+          {summary?.episodes && (
+            <span className={f.count} title={headCountTitle}>{plural(rows.length, "height")}</span>
+          )}
+        </h1>
         <div className={f.meta}>
           {summary?.tip_height != null && (
             <span>all history{summary.from_height != null ? ` · ${fmt(summary.from_height)}–${fmt(summary.tip_height)}` : ""}</span>
@@ -150,18 +165,27 @@ export default function ForksPage({ initial = null }: { initial?: { range: "6e" 
   else body = (
     <>
       <div className={f.chips} role="group" aria-label="Kinds shown">
-        {GROUPS.filter(g => chipCounts[g]).map(g => (
-          <button key={g} type="button" className={f.chip} aria-pressed={on.has(g)} onClick={() => toggle(g)} title={GROUP_HINT[g]}>
-            <i className={g === "other_chain" ? f.otherKey : undefined} style={g === "other_chain" ? undefined : { background: otherColour(GROUP_KIND[g]) }} />
-            {GROUP_LABEL[g]} <b>{fmt(chipCounts[g]!)}</b>
+        {bitcoinGroups.map(g => (
+          <button key={g} type="button" className={f.chip} aria-pressed={on.has(g)} onClick={() => toggle(g)} title={chipTitle(g)}>
+            <i style={{ background: otherColour(GROUP_KIND[g]) }} />
+            {GROUP_LABEL[g]} <b>{fmt(counts[g]!)}</b>
           </button>
         ))}
+        {bitcoinGroups.length > 0 && others.length > 0 && <span className={f.chipSep} aria-hidden="true" />}
+        {others.length > 0 && (
+          <button type="button" className={f.chip} aria-pressed={otherOn} onClick={() => toggle("other_chain")} title={chipTitle("other_chain")}>
+            <i className={f.otherKey} />
+            {GROUP_LABEL.other_chain} <b>{plural(others.length, "episode")}</b>
+          </button>
+        )}
       </div>
       {hit === null && <p className={f.fact}>That episode isn&apos;t in the list.</p>}
-      <ForkList rows={rows} shown={shownRows} columns={columns} byFeed={byFeed} hit={hit?.height ?? null} now={now} onMore={() => setPages(p => p + 1)} />
+      <ForkList rows={rows} shown={shownRows} columns={columns} byFeed={byFeed} hit={hit?.height ?? null} now={now}
+        emptyText={otherOn && others.length > 0 ? "No Bitcoin forks of the chosen kinds." : "No forks of the chosen kinds."}
+        onMore={() => setPages(p => p + 1)} />
       {otherOn && others.length > 0 && (
         <section className={`${h.card} ${f.others}`} aria-label="Other chain">
-          <h2>Other chain</h2>
+          <h2>Other chain <span className={f.count}>{plural(others.length, "episode")}</span></h2>
           {shownOthers.map(e => {
             const isOpen = expandedOther.has(e.parent);
             const desc = episodeDescription(e);

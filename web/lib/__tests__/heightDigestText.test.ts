@@ -161,7 +161,7 @@ describe('the text page of a height that departs', () => {
     }));
     const goneDeparts = sections(heightDigestText(manyGone, { origin: ORIGIN })).get('What departs from the 20 heights before (modelled)')!;
     expect(goneDeparts).toContain('- 15 pairs of feeds received no identical transaction set here though they usually did at the 20 heights before (observed):');
-    expect(goneDeparts).toContain('and 5 more.');
+    expect(goneDeparts).toContain('and 3 more.');
     expect(goneDeparts.match(/^- /gm)).toHaveLength(1);
   });
 
@@ -387,5 +387,71 @@ describe('production-scale and edge-case size guarantees (under 10 KB)', () => {
     expect(out.endsWith('\n')).toBe(true);
     expect(out).not.toMatch(/\|---\|---\n\n/);
     expect(out).not.toMatch(AVOIDED);
+  });
+
+  it('trims large fork parent and episode lists to stay strictly under 10,000 bytes with Routine and Method intact', () => {
+    const base = digestOf(scenario());
+    const staleParents = Array.from({ length: 12 }, (_, i) => ({
+      hash: hashOf(H - 1, `s${i}`), kind: 'stale' as const, pool: `Pool ${i + 1}`, feeds: 2, templates: 15 + i,
+      names: ['Alpha', 'Beta'],
+    }));
+    const episodes = Array.from({ length: 20 }, (_, i) => ({
+      parent: hashOf(H - 1, `e${i}`), kind: 'stale' as const, feeds: ['Alpha', 'Beta', 'Gamma'],
+      templates: 20 + i, duration_ms: 90_000 + i * 1000, link: `/forks/${H}/${i}`,
+    }));
+    const d: HeightDigest = {
+      ...base,
+      parents: [{ hash: hashOf(H - 1), kind: 'active', pool: null, feeds: 9, templates: 200, names: [] }, ...staleParents],
+      forks: { tip_height: H, episodes },
+    };
+
+    const out = heightDigestText(d, { origin: ORIGIN });
+    expect(Buffer.byteLength(out, 'utf8')).toBeLessThan(TEXT_MAX_BYTES);
+    const s = sections(out);
+    expect([...s.keys()].slice(1)).toEqual(requiredHeadings);
+    expect(s.get('Forks')).toMatch(/more fork episodes?: see `forks` in the JSON|20 fork episodes: see `forks` in the JSON/);
+    expect(s.get('Routine at almost every height: not findings')).toContain('Do not report one as something found at this height');
+    expect(s.get('How these numbers were made')).toContain('Quote this page with its URL');
+    expect(out).not.toMatch(AVOIDED);
+  });
+
+  it('trims huge block findings lists to stay strictly under 10,000 bytes with Routine and Method intact', () => {
+    const base = digestOf(scenario());
+    const findings = Array.from({ length: 200 }, (_, i) => ({ key: `custom_check_finding_${String(i + 1).padStart(3, '0')}` }));
+    const d: HeightDigest = {
+      ...base,
+      block: { ...base.block!, findings },
+      departures: findings.slice(0, 12).map(f => ({ kind: 'finding' as const, key: f.key, prev: 0 })),
+    };
+
+    const out = heightDigestText(d, { origin: ORIGIN });
+    expect(Buffer.byteLength(out, 'utf8')).toBeLessThan(TEXT_MAX_BYTES);
+    const s = sections(out);
+    expect([...s.keys()].slice(1)).toEqual(requiredHeadings);
+    expect(s.get('The block')).toContain('see `block.findings` in the JSON');
+    expect(s.get('Routine at almost every height: not findings')).toContain('Do not report one as something found at this height');
+    expect(s.get('How these numbers were made')).toContain('Quote this page with its URL');
+    expect(out).not.toMatch(AVOIDED);
+  });
+
+  it('clamps an adversarial multi-byte UTF-8 payload strictly under 10,000 bytes on a valid UTF-8 boundary, preserving Routine and Method', () => {
+    const base = digestOf(scenario());
+    // 4-byte UTF-8 astral characters + 3-byte CJK/punctuation far larger than 10 KB in a single field
+    const huge = '⛏️🧱—漢字'.repeat(1200);
+    const d: HeightDigest = {
+      ...base,
+      block: { ...base.block!, pool: huge, template_creator: huge },
+    };
+
+    const out = heightDigestText(d, { origin: ORIGIN });
+    const bytes = Buffer.from(out, 'utf8');
+    expect(bytes.length).toBeLessThan(TEXT_MAX_BYTES);
+    // valid UTF-8 with no split surrogate pairs
+    expect(new TextDecoder('utf-8', { fatal: true }).decode(bytes)).toBe(out);
+    expect(out).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    expect(out).toContain('truncated to stay under 10 KB; see the JSON for the full digest');
+    const s = sections(out);
+    expect(s.get('Routine at almost every height: not findings')).toContain('Do not report one as something found at this height');
+    expect(s.get('How these numbers were made')).toContain('Quote this page with its URL');
   });
 });

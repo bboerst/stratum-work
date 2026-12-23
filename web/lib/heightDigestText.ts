@@ -52,33 +52,40 @@ function feedRow(f: DigestFeed): string {
 /** "a median of 9 min 12 s (from 34 s to 41 min)" */
 const spread = (s: Stat, f: (x: number) => string) => `a median of ${f(s.median)} (from ${f(s.min)} to ${f(s.max)})`;
 
-/** Feeds with something notable at this height: kept first when the per-feed table must be trimmed to fit the budget. */
-function notableFeedNames(d: HeightDigest): Set<string> {
-  const out = new Set<string>();
+/**
+ * Feeds with something notable at this height, split into primary (findings, forks, block matches, per-feed
+ * departures) and secondary (pair departures only) so high-signal feeds stay in the table when trimmed.
+ */
+function notableFeedTiers(d: HeightDigest): { primary: Set<string>; secondary: Set<string> } {
+  const primary = new Set<string>();
+  const secondary = new Set<string>();
   for (const dp of d.departures) {
-    if ('feed' in dp) out.add(dp.feed);
-    if (dp.kind === 'pair_new' || dp.kind === 'pair_gone') { out.add(dp.feeds[0]); out.add(dp.feeds[1]); }
+    if ('feed' in dp) primary.add(dp.feed);
+    else if (dp.kind === 'pair_new' || dp.kind === 'pair_gone') { secondary.add(dp.feeds[0]); secondary.add(dp.feeds[1]); }
   }
   for (const f of d.block?.findings ?? []) {
-    for (const p of f.pools ?? []) out.add(p.pool);
+    for (const p of f.pools ?? []) primary.add(p.pool);
   }
-  for (const m of d.block?.match.feeds ?? []) out.add(m.feed);
+  for (const m of d.block?.match.feeds ?? []) primary.add(m.feed);
   for (const p of d.parents) {
-    if (p.kind !== 'active') for (const name of p.names) out.add(name);
+    if (p.kind !== 'active') for (const name of p.names) primary.add(name);
   }
   for (const e of d.forks?.episodes ?? []) {
-    for (const name of e.feeds) out.add(name);
+    for (const name of e.feeds) primary.add(name);
   }
-  return out;
+  return { primary, secondary };
 }
 
-/** Select up to `max` feeds (notable feeds first, then earliest), preserving original order. */
-function selectFeeds(feeds: readonly DigestFeed[], max: number, notable: ReadonlySet<string>): DigestFeed[] {
+/** Select up to `max` feeds (primary notable, then secondary notable, then earliest), preserving original order. */
+function selectFeeds(feeds: readonly DigestFeed[], max: number, notable: { primary: ReadonlySet<string>; secondary: ReadonlySet<string> }): DigestFeed[] {
   if (feeds.length <= max) return [...feeds];
   if (max <= 0) return [];
   const picked = new Set<number>();
   for (let i = 0; i < feeds.length && picked.size < max; i++) {
-    if (notable.has(feeds[i].feed)) picked.add(i);
+    if (notable.primary.has(feeds[i].feed)) picked.add(i);
+  }
+  for (let i = 0; i < feeds.length && picked.size < max; i++) {
+    if (notable.secondary.has(feeds[i].feed)) picked.add(i);
   }
   for (let i = 0; i < feeds.length && picked.size < max; i++) {
     picked.add(i);
@@ -91,6 +98,9 @@ interface TextLimits {
   maxPairs: number;
   maxDepartures: number;
   maxMatchFeeds: number;
+  maxFindings: number;
+  maxForkParents: number;
+  maxForkEpisodes: number;
   maxListItems: number;
 }
 
@@ -99,7 +109,7 @@ export interface HeightDigestTextOptions {
   origin: string;
 }
 
-function renderDigestText(d: HeightDigest, base: string, limits: TextLimits, notable: ReadonlySet<string>): string {
+function renderDigestText(d: HeightDigest, base: string, limits: TextLimits, notable: { primary: ReadonlySet<string>; secondary: ReadonlySet<string> }): string {
   const h = d.height, H = int(h);
   const b = d.baseline;
   const n = Math.max(0, b.to_height - b.from_height + 1);
@@ -179,8 +189,17 @@ function renderDigestText(d: HeightDigest, base: string, limits: TextLimits, not
       p(`- ${plural(blk.transactions, 'transaction')}${blk.size !== null ? `, ${size(blk.size)}` : ''} (observed).`
         + (b.transactions ? ` The blocks of ${before} had ${spread(b.transactions, int)} transactions${b.size ? `, and a median size of ${size(b.size.median)}` : ''}.` : ''));
     }
-    p(blk.findings.length === 0 ? `- No finding is stored for this block. Of the blocks of ${before}, ${int(b.findings)} ${b.findings === 1 ? 'has' : 'have'} one.`
-      : `- Stored findings: ${blk.findings.map(f => `\`${f.key}\``).join(', ')} (described above).`);
+    if (blk.findings.length === 0) {
+      p(`- No finding is stored for this block. Of the blocks of ${before}, ${int(b.findings)} ${b.findings === 1 ? 'has' : 'have'} one.`);
+    } else {
+      const shownFindings = blk.findings.slice(0, limits.maxFindings);
+      const restFindings = blk.findings.length - shownFindings.length;
+      if (shownFindings.length > 0) {
+        p(`- Stored findings: ${shownFindings.map(f => `\`${f.key}\``).join(', ')}${restFindings > 0 ? `, and ${plural(restFindings, 'more finding')} (see \`block.findings\` in the JSON)` : ' (described above)'}.`);
+      } else {
+        p(`- Stored findings: ${plural(blk.findings.length, 'finding')} (see \`block.findings\` in the JSON).`);
+      }
+    }
     const m = blk.match;
     if (m.state === 'verified') {
       const shownMatches = m.feeds.slice(0, limits.maxMatchFeeds);
@@ -252,6 +271,7 @@ function renderDigestText(d: HeightDigest, base: string, limits: TextLimits, not
       '| Feeds | Shared | Of | Before (shared/both) |', '|---|---|---|---|',
       ...shownPairs.map(x => `| ${x.feeds[0]}, ${x.feeds[1]} | ${int(x.shared)} | ${int(x.of)} | ${int(x.prev[0])} / ${int(x.prev[1])} |`), '');
     if (pairs > shownPairs.length) p(`${plural(pairs - shownPairs.length, 'more pair')} with fewer identical sets: see \`pairs\` in the JSON.`, '');
+    p('Shared: identical sets here; Of: sets of the feed with fewer; Before: heights with one in common / heights both sent sets.', '');
   }
   p(`Identical sets across feeds are what a template provider in common looks like, but that is judged per difficulty epoch (2,016 blocks), never from one height: ${base}/api/template-providers?range=6e. They say nothing about who runs a pool or a template provider.`, '');
 
@@ -260,14 +280,25 @@ function renderDigestText(d: HeightDigest, base: string, limits: TextLimits, not
   if (off.length === 0 && d.previous_block_seen_ms !== null && d.feeds.length > 0) {
     p(`- No feed built on a parent other than the active chain's block at height ${int(h - 1)} (observed). At ${int(b.forks)} of ${before} a feed did.`);
   }
-  for (const x of off) {
-    p(`- Parent \`${x.hash ?? 'not 32 bytes'}\`: ${x.kind === 'stale' ? `a stale block we recorded${x.pool ? `, mined by ${x.pool}` : ''}` : 'no block we know'}; ${plural(x.templates, 'template')} from ${list(x.names)} (observed).`);
+  const shownOff = off.slice(0, limits.maxForkParents);
+  const forkListMax = Math.min(8, limits.maxListItems);
+  for (const x of shownOff) {
+    p(`- Parent \`${x.hash ?? 'not 32 bytes'}\`: ${x.kind === 'stale' ? `a stale block we recorded${x.pool ? `, mined by ${x.pool}` : ''}` : 'no block we know'}; ${plural(x.templates, 'template')} from ${list(x.names, forkListMax)} (observed).`);
+  }
+  if (off.length > shownOff.length) {
+    const rest = off.length - shownOff.length;
+    p(`- ${plural(rest, shownOff.length > 0 ? 'more non-active parent' : 'non-active parent')}: see \`parents\` in the JSON.`);
   }
   if (d.forks === null) {
     p('- The Forks summary could not be read, so no episode is listed here.');
   } else {
-    for (const e of d.forks.episodes) {
-      p(`- Episode: **${KIND_TITLE[e.kind]}** (${e.kind === 'stale' ? 'the parent is a recorded stale block' : e.kind === 'invalid_coinbase' ? 'a stored finding' : 'kind inferred from the parent\'s proof of work and the templates on it'}), ${plural(e.templates, 'template')}${e.feeds.length ? ` from ${list(e.feeds)}` : ''}${e.kind === 'invalid_coinbase' ? '' : e.duration_ms === null ? ' (VPN connections only: no time)' : ` over ${span(e.duration_ms)}`}. Page: ${base}${e.link}`);
+    const shownEpisodes = d.forks.episodes.slice(0, limits.maxForkEpisodes);
+    for (const e of shownEpisodes) {
+      p(`- Episode: **${KIND_TITLE[e.kind]}** (${e.kind === 'stale' ? 'the parent is a recorded stale block' : e.kind === 'invalid_coinbase' ? 'a stored finding' : 'kind inferred from the parent\'s proof of work and the templates on it'}), ${plural(e.templates, 'template')}${e.feeds.length ? ` from ${list(e.feeds, forkListMax)}` : ''}${e.kind === 'invalid_coinbase' ? '' : e.duration_ms === null ? ' (VPN connections only: no time)' : ` over ${span(e.duration_ms)}`}. Page: ${base}${e.link}`);
+    }
+    if (d.forks.episodes.length > shownEpisodes.length) {
+      const rest = d.forks.episodes.length - shownEpisodes.length;
+      p(`- ${plural(rest, shownEpisodes.length > 0 ? 'more fork episode' : 'fork episode')}: see \`forks\` in the JSON.`);
     }
     if (d.forks.tip_height !== null && d.forks.tip_height < h) {
       p(`- The Forks summary was computed when the tip was height ${int(d.forks.tip_height)}, before this height: it cannot list an episode here yet. That is not "none found".`);
@@ -298,7 +329,11 @@ function renderDigestText(d: HeightDigest, base: string, limits: TextLimits, not
   return `${out.join('\n')}\n`;
 }
 
-/** Largest integer in [lo, hi] whose render stays strictly under TEXT_MAX_BYTES, or null if even lo does not. */
+/**
+ * Largest integer in [lo, hi] whose render stays strictly under TEXT_MAX_BYTES, or null if even lo does not.
+ * Callers must pass hi <= count - 1 (never count): dropping the first row adds an omission notice, so byte length
+ * is only guaranteed monotonic within [0, count - 1] where that notice is already present.
+ */
 function maxFitting(lo: number, hi: number, render: (k: number) => string): { k: number; text: string } | null {
   if (hi < lo) return null;
   let best: { k: number; text: string } | null = null;
@@ -316,9 +351,51 @@ function maxFitting(lo: number, hi: number, render: (k: number) => string): { k:
   return best;
 }
 
+/** Longest prefix of `s` fitting within `maxBytes` UTF-8 bytes without splitting a Unicode code point. */
+function sliceUtf8(s: string, maxBytes: number): string {
+  if (maxBytes <= 0) return '';
+  if (byteLen(s) <= maxBytes) return s;
+  let bytes = 0;
+  let end = 0;
+  for (const ch of s) {
+    const n = byteLen(ch);
+    if (bytes + n > maxBytes) break;
+    bytes += n;
+    end += ch.length;
+  }
+  return s.slice(0, end);
+}
+
+const ROUTINE_MARKER = '\n## Routine at almost every height: not findings';
+const TRUNCATION_NOTE = '\n\n... (truncated to stay under 10 KB; see the JSON for the full digest)\n';
+
+/**
+ * Last-resort UTF-8-safe byte clamp when even fully trimmed structural sections exceed TEXT_MAX_BYTES
+ * (for example, an adversarial single field). Preserves the Routine and Method tail whenever it fits.
+ */
+function clampToMaxBytes(text: string): string {
+  if (byteLen(text) < TEXT_MAX_BYTES) return text;
+  const maxAllowed = TEXT_MAX_BYTES - 1;
+  const tailIdx = text.indexOf(ROUTINE_MARKER);
+  if (tailIdx > 0) {
+    const head = text.slice(0, tailIdx);
+    const tail = text.slice(tailIdx);
+    const headBudget = maxAllowed - byteLen(TRUNCATION_NOTE) - byteLen(tail);
+    if (headBudget >= 0) {
+      const cut = sliceUtf8(head, headBudget);
+      const nl = cut.lastIndexOf('\n');
+      const cleanHead = nl > 0 ? cut.slice(0, nl) : cut;
+      return `${cleanHead}${TRUNCATION_NOTE}${tail}`;
+    }
+  }
+  const cut = sliceUtf8(text, maxAllowed - 1);
+  const nl = cut.lastIndexOf('\n');
+  return `${nl > 0 ? cut.slice(0, nl) : cut}\n`;
+}
+
 export function heightDigestText(d: HeightDigest, { origin }: HeightDigestTextOptions): string {
   const base = origin.replace(/\/+$/, '');
-  const notable = notableFeedNames(d);
+  const notable = notableFeedTiers(d);
   const absentCount = d.departures.filter(x => x.kind === 'feed_absent').length;
   const addedCount = d.departures.filter(x => x.kind === 'feed_new').length;
   const pairNewCount = d.departures.filter(x => x.kind === 'pair_new').length;
@@ -328,52 +405,53 @@ export function heightDigestText(d: HeightDigest, { origin }: HeightDigestTextOp
     && (x.kind !== 'feed_new' || addedCount === 1)
     && (x.kind !== 'pair_new' || pairNewCount === 1)
     && (x.kind !== 'pair_gone' || pairGoneCount === 1)).length;
+  const offCount = d.parents.filter(x => x.kind !== 'active').length;
 
   const limits: TextLimits = {
     maxFeeds: Math.min(d.feeds.length, TEXT_MAX_FEEDS),
     maxPairs: Math.min(d.pairs.length, TEXT_MAX_PAIRS),
     maxDepartures: Math.min(singleCount, TEXT_MAX_DEPARTURES),
     maxMatchFeeds: d.block?.match.feeds.length ?? 0,
-    maxListItems: 10,
+    maxFindings: d.block?.findings.length ?? 0,
+    maxForkParents: offCount,
+    maxForkEpisodes: d.forks?.episodes.length ?? 0,
+    maxListItems: 12,
   };
   const render = (l: TextLimits) => renderDigestText(d, base, l, notable);
 
   const initial = render(limits);
   if (byteLen(initial) < TEXT_MAX_BYTES) return initial;
 
-  // Deterministic budget trimming: preserve header, departures, block, forks, routine and method intact;
+  // Deterministic budget trimming: preserve header, critical departures, block, forks, routine and method intact;
   // trim lower-priority tables first and keep explicit omission counts.
-  if (limits.maxPairs > 3) {
-    const fit = maxFitting(3, limits.maxPairs - 1, k => render({ ...limits, maxPairs: k }));
+  const trim = (key: keyof TextLimits, floor: number): string | null => {
+    if (limits[key] <= floor) return null;
+    const fit = maxFitting(floor, limits[key] - 1, k => render({ ...limits, [key]: k }));
     if (fit) return fit.text;
-    limits.maxPairs = 3;
+    limits[key] = floor;
+    return null;
+  };
+
+  for (const [key, floor] of [
+    ['maxPairs', 3],
+    ['maxFeeds', 0],
+    ['maxPairs', 0],
+    ['maxMatchFeeds', 0],
+    ['maxListItems', 3],
+    // Trim oversized findings/fork lists down to a floor before dropping individual departures,
+    // so a 1-2 episode fork or small findings list survives ahead of noisy per-feed departures.
+    ['maxFindings', 3],
+    ['maxForkEpisodes', 2],
+    ['maxForkParents', 2],
+    ['maxDepartures', 0],
+    ['maxFindings', 0],
+    ['maxForkEpisodes', 0],
+    ['maxForkParents', 0],
+  ] as const) {
+    const out = trim(key, floor);
+    if (out !== null) return out;
   }
-  if (limits.maxFeeds > 0) {
-    const fit = maxFitting(0, limits.maxFeeds - 1, k => render({ ...limits, maxFeeds: k }));
-    if (fit) return fit.text;
-    limits.maxFeeds = 0;
-  }
-  if (limits.maxPairs > 0) {
-    const fit = maxFitting(0, limits.maxPairs - 1, k => render({ ...limits, maxPairs: k }));
-    if (fit) return fit.text;
-    limits.maxPairs = 0;
-  }
-  if (limits.maxMatchFeeds > 0) {
-    const fit = maxFitting(0, limits.maxMatchFeeds - 1, k => render({ ...limits, maxMatchFeeds: k }));
-    if (fit) return fit.text;
-    limits.maxMatchFeeds = 0;
-  }
-  if (limits.maxListItems > 3) {
-    const fit = maxFitting(3, limits.maxListItems - 1, k => render({ ...limits, maxListItems: k }));
-    if (fit) return fit.text;
-    limits.maxListItems = 3;
-  }
-  if (limits.maxDepartures > 0) {
-    const fit = maxFitting(0, limits.maxDepartures - 1, k => render({ ...limits, maxDepartures: k }));
-    if (fit) return fit.text;
-    limits.maxDepartures = 0;
-  }
-  return render(limits);
+  return clampToMaxBytes(render(limits));
 }
 
 /** The page for a height the digest can't be made for: historical data is off. */

@@ -91,16 +91,22 @@ describe("the Forks page's list", () => {
     ep({ height: 9, kind: "other_chain" }),
     ep({ height: 8, kind: "undetermined" }),
     ep({ height: 7 }), ep({ height: 7, kind: "invalid_coinbase", parent: W }),
+    ep({ height: 6, kind: "bitcoin_block", parent: "e".repeat(64) }),
+    ep({ height: 6, kind: "bitcoin_block", parent: "f".repeat(64) }),
     ep({ height: 5, kind: "never_appeared" }),
     ep({ height: 4, kind: "invalid_parent" }),
   ];
-  it("lists a height when any of its episodes is in a chosen group, with all of its episodes; counts heights per group", () => {
+  it("lists a height when any of its episodes is in a chosen group, with all of its episodes; counts heights and episodes separately", () => {
     const all = listHeights(eps, new Set(["stale", "bitcoin_block", "never_appeared", "invalid", "undetermined"] as const));
-    expect(all.rows.map(r => [r.height, r.episodes.length])).toEqual([[8, 1], [7, 2], [5, 1], [4, 1]]);
-    expect(all.counts).toEqual({ undetermined: 1, stale: 1, invalid: 2, never_appeared: 1 });
+    expect(all.rows.map(r => [r.height, r.episodes.length])).toEqual([[8, 1], [7, 2], [6, 2], [5, 1], [4, 1]]);
+    expect(all.counts).toEqual({ undetermined: 1, stale: 1, bitcoin_block: 1, invalid: 2, never_appeared: 1 });
+    expect(all.episodeCounts).toEqual({ undetermined: 1, stale: 1, bitcoin_block: 2, invalid: 2, never_appeared: 1 });
+    expect(all.shownEpisodes).toBe(7);
     const invalid = listHeights(eps, new Set(["invalid"] as const));
     expect(invalid.rows.map(r => [r.height, r.episodes.map(e => e.kind)])).toEqual([[7, ["stale", "invalid_coinbase"]], [4, ["invalid_parent"]]]);
     expect(invalid.counts).toEqual(all.counts);
+    expect(invalid.episodeCounts).toEqual(all.episodeCounts);
+    expect(invalid.shownEpisodes).toBe(3);
   });
 
   const feed = (f: string, pool: string | null, blocks: number | null): FeedShare => ({ feed: f, pool, blocks, paid_fraction: 1 });

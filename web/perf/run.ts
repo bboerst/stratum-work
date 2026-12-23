@@ -9,7 +9,7 @@ import http from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { chromium, type Browser, type Page } from "playwright";
-import { Fixture } from "./fixture";
+import { BASE_HEIGHT, Fixture } from "./fixture";
 import { addressFromScript } from "../utils/addressFromScript";
 import { aggregate, schedule, type Side } from "./interleave";
 import { markdown, type PageMetrics, type Results } from "./report";
@@ -39,7 +39,7 @@ interface Options {
 function parseArgs(argv: string[]): Options {
   const o: Options = {
     baseUrl: process.env.PERF_BASE_URL ?? "http://127.0.0.1:3000",
-    pages: ["/", "/timing", "/sankey", "/v/pool-clocks", "/forks", "/providers", "/v"],
+    pages: ["/", "/timing", "/sankey", "/v/pool-clocks", "/forks", "/providers", "/v", `/height/${BASE_HEIGHT}`],
     runs: 3,
     settleSeconds: 5,
     streamSeconds: 30,
@@ -235,8 +235,18 @@ async function measure(
         return json({ enabled: true, supported: true, txs: syntheticTxs(url.searchParams.get("txids") ?? "") });
       case "/api/realtime-prefill":
         return json(history(nowS, url.searchParams.get("connections") === "all"));
-      case "/api/blocks":
-        return json(fixture.blocks(nowS, Math.min(Number(url.searchParams.get("n") ?? 20), 50)));
+      case "/api/blocks": {
+        const around = url.searchParams.get("height");
+        return json(fixture.blocks(nowS, Math.min(Number(url.searchParams.get("n") ?? 20), 50), around ? Number(around) : null));
+      }
+      case "/api/height-digest":
+        return json(fixture.heightDigest(nowS, Number(url.searchParams.get("height") ?? BASE_HEIGHT)));
+      case "/api/block-template-matches":
+        return json(fixture.blockTemplateMatches(nowS, Number(url.searchParams.get("height") ?? BASE_HEIGHT)));
+      case "/api/block-coinbase":
+        return json(fixture.blockCoinbase(nowS, Number(url.searchParams.get("height") ?? BASE_HEIGHT)));
+      case "/api/mining-notify":
+        return json(fixture.miningNotify(nowS, Number(url.searchParams.get("height") ?? BASE_HEIGHT), url.searchParams.get("connections") === "all"));
       case "/api/feed-shares":
         return json(fixture.feedShares(nowS));
       case "/api/block-providers":

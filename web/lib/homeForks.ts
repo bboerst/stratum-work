@@ -65,16 +65,35 @@ export function tileHeights<E extends TileEpisode>(episodes: readonly E[], kinds
   return [...by].sort((a, b) => b[0] - a[0]).map(([height, eps]) => ({ height, episodes: eps }));
 }
 
+export interface ListedHeights<E extends TileEpisode = TileEpisode> {
+  rows: HeightRow<E>[];
+  /** Per group, the distinct Bitcoin heights with an episode of it (matches what toggling that filter shows). */
+  counts: Partial<Record<ForkGroup, number>>;
+  /** Per group, the Bitcoin episodes of it (exceeds `counts[g]` when one height has several episodes of the same group). */
+  episodeCounts: Partial<Record<ForkGroup, number>>;
+  /** Episodes inside the currently listed `rows`. */
+  shownEpisodes: number;
+}
+
 /**
  * The Forks page's list (components/redesign/ForksPage.tsx): the tile's rows over every kind of Bitcoin episode, a
  * height shown when any of its episodes is in a chosen filter group (lib/forksPage.ts groupOf; the row then draws all
- * of them, as the tile does). counts: per group, the heights with an episode of it.
+ * of them, as the tile does). counts: per group, the heights with an episode of it; episodeCounts: the episodes.
  */
-export function listHeights<E extends TileEpisode>(episodes: readonly E[], on: ReadonlySet<ForkGroup>): { rows: HeightRow<E>[]; counts: Partial<Record<ForkGroup, number>> } {
+export function listHeights<E extends TileEpisode>(episodes: readonly E[], on: ReadonlySet<ForkGroup>): ListedHeights<E> {
   const all = tileHeights(episodes, PAGE_KINDS);
   const counts: Partial<Record<ForkGroup, number>> = {};
-  for (const r of all) for (const g of new Set(r.episodes.map(groupOf))) counts[g] = (counts[g] ?? 0) + 1;
-  return { rows: all.filter(r => r.episodes.some(e => on.has(groupOf(e)))), counts };
+  const episodeCounts: Partial<Record<ForkGroup, number>> = {};
+  for (const r of all) {
+    for (const e of r.episodes) {
+      const g = groupOf(e);
+      episodeCounts[g] = (episodeCounts[g] ?? 0) + 1;
+    }
+    for (const g of new Set(r.episodes.map(groupOf))) counts[g] = (counts[g] ?? 0) + 1;
+  }
+  const rows = all.filter(r => r.episodes.some(e => on.has(groupOf(e))));
+  const shownEpisodes = rows.reduce((s, r) => s + r.episodes.length, 0);
+  return { rows, counts, episodeCounts, shownEpisodes };
 }
 
 /**

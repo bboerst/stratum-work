@@ -110,6 +110,10 @@ function BlockTimeline({ height, digest, error, zeroMs, byFeed, columns }: Props
   const X = tl ? logX(tl.endMs, W) : () => 0;
   const end = tl ? tl.blockMs ?? tl.endMs : 0;
   const endLabel = tl?.blockMs != null ? `${fmt(height)} · ${compactSpan(tl.blockMs)}` : tl ? "no block arrival" : "";
+  const savedSeen = digest?.block?.seen_via === null && tl?.blockMs != null;
+  const clockNote = savedSeen
+    ? `${CLOCKS} Before 18 Nov 2026, block arrival was stamped when processed and saved (~1 s after arrival).`
+    : CLOCKS;
   const cov = digest ? coverage(digest) : null;
   const notes: string[] = [];
   if (tl?.midHeight.length) notes.push(`not placed (connected mid-height): ${tl.midHeight.join(", ")}`);
@@ -120,7 +124,7 @@ function BlockTimeline({ height, digest, error, zeroMs, byFeed, columns }: Props
     <section className={`${h.card} ${b.timeline}`} aria-label={`Templates over ${fmt(height)}`}>
       <div className={h.cardHead}>
         <h2>Templates over {fmt(height)}</h2>
-        <span className={`${h.dim} ${b.small} ${b.wideOnly}`} title={CLOCKS}>from the first template to the block</span>
+        <span className={`${h.dim} ${b.small} ${b.wideOnly}`} title={clockNote}>from the first template to the block</span>
       </div>
       <div className={b.tl}>
         <div className={b.rows}>

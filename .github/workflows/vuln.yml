@@ -1,0 +1,204 @@
+# Dependency vulnerability checks on pull requests (#381):
+#   govulncheck  reachable (symbol-level) Go vulnerabilities in collector-go and mempool-recorder, in the same
+#                pinned Go image the Dockerfiles and test workflows use
+#   npm-audit    npm audit --package-lock-only --audit-level=high in web (covers dev dependencies that never enter
+#                the runtime image)
+# Same "new vs base" rule as the Trivy image scan in images.yml: only findings the PR adds fail the check; findings
+# already on the base branch are noted in the job summary without blocking unrelated PRs.
+name: vuln
+
+on:
+  pull_request:
+    paths:
+      - "collector-go/**"
+      - "mempool-recorder/**"
+      - "web/package.json"
+      - "web/package-lock.json"
+      - ".github/workflows/vuln.yml"
+      - ".github/scripts/new_dep_vulns.py"
+      - ".github/scripts/test_new_dep_vulns.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vuln-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      go_modules: ${{ steps.pick.outputs.go_modules }}
+      web: ${{ steps.pick.outputs.web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Comparator unit tests
+        run: python3 -m unittest discover -s .github/scripts -p 'test_new_dep_vulns.py' -v
+
+      - id: pick
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          files=$(git diff --name-only "$BASE_SHA" HEAD)
+          go_list=()
+          web=false
+          if grep -Eq '^\.github/(workflows/vuln\.yml|scripts/(test_)?new_dep_vulns\.py)$' <<< "$files"; then
+            go_list=(collector-go mempool-recorder)
+            web=true
+          else
+            for m in collector-go mempool-recorder; do
+              if grep -q "^$m/" <<< "$files"; then
+                go_list+=("$m")
+              fi
+            done
+            if grep -Eq '^web/package(-lock)?\.json$' <<< "$files"; then
+              web=true
+            fi
+          fi
+          go_json=$(
+            if [ "${#go_list[@]}" -gt 0 ]; then printf '%s\n' "${go_list[@]}"; fi \
+              | jq -Rnc '[inputs | select(length > 0)]'
+          )
+          {
+            echo "go_modules=$go_json"
+            echo "web=$web"
+          } >> "$GITHUB_OUTPUT"
+          echo "go_modules: $go_json  web: $web"
+
+  govulncheck:
+    needs: plan
+    if: needs.plan.outputs.go_modules != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        component: ${{ fromJSON(needs.plan.outputs.go_modules) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GO_IMAGE: golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5
+      GOVULNCHECK_VERSION: v1.11.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pr
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+
+      - name: govulncheck (PR vs base)
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          set -euo pipefail
+          mkdir -p scan
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -v "$PWD/pr:/work/pr:ro" \
+            -v "$PWD/base:/work/base:ro" \
+            -v "$PWD/scan:/scan" \
+            -e HOME=/tmp \
+            -e GOPATH=/tmp/go \
+            -e GOMODCACHE=/tmp/gomodcache \
+            -e GOCACHE=/tmp/gocache \
+            -e GOBIN=/tmp/bin \
+            -e COMPONENT="$COMPONENT" \
+            -e GOVULNCHECK_VERSION="$GOVULNCHECK_VERSION" \
+            "$GO_IMAGE" \
+            bash -euo pipefail -c '
+              retry() {
+                local attempt=1
+                until "$@"; do
+                  if [ "$attempt" -ge 3 ]; then return 1; fi
+                  echo "attempt $attempt failed; retrying in $((attempt * 5))s..." >&2
+                  sleep $((attempt * 5))
+                  attempt=$((attempt + 1))
+                done
+              }
+              run_govulncheck() {
+                local dir="$1" out="$2" attempt=1
+                while :; do
+                  if /tmp/bin/govulncheck -C "$dir" -format json ./... > "$out"; then
+                    return 0
+                  fi
+                  if [ "$attempt" -ge 3 ]; then return 1; fi
+                  echo "govulncheck attempt $attempt failed for $dir; retrying in $((attempt * 5))s..." >&2
+                  sleep $((attempt * 5))
+                  attempt=$((attempt + 1))
+                done
+              }
+              retry go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+              /tmp/bin/govulncheck -version
+              run_govulncheck "/work/pr/$COMPONENT" /scan/pr.json
+              if [ -f "/work/base/$COMPONENT/go.mod" ]; then
+                run_govulncheck "/work/base/$COMPONENT" /scan/base.json
+              fi
+            '
+          base=()
+          [ -f scan/base.json ] && base=(scan/base.json)
+          python3 pr/.github/scripts/new_dep_vulns.py govulncheck scan/pr.json "${base[@]}" \
+            --component "$COMPONENT" --summary "$GITHUB_STEP_SUMMARY"
+
+  npm-audit:
+    needs: plan
+    if: needs.plan.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      NODE_IMAGE: node:24.23.0-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pr
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+
+      - name: npm audit (PR vs base)
+        run: |
+          set -euo pipefail
+          mkdir -p scan
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -v "$PWD/pr/web:/work/pr:ro" \
+            -v "$PWD/base/web:/work/base:ro" \
+            -v "$PWD/scan:/scan" \
+            -e HOME=/tmp \
+            -e npm_config_cache=/tmp/npm-cache \
+            "$NODE_IMAGE" \
+            sh -eu -c '
+              run_audit() {
+                dir="$1"
+                out="$2"
+                attempt=1
+                while :; do
+                  (cd "$dir" && npm audit --package-lock-only --audit-level=high --json) > "$out" || true
+                  if node -e "const d = JSON.parse(require(\"fs\").readFileSync(process.argv[1], \"utf8\")); process.exit(d && d.auditReportVersion === 2 && !d.error ? 0 : 1)" "$out" 2>/dev/null; then
+                    return 0
+                  fi
+                  if [ "$attempt" -ge 3 ]; then
+                    echo "npm audit failed after $attempt attempts for $dir:" >&2
+                    cat "$out" >&2
+                    return 1
+                  fi
+                  echo "npm audit attempt $attempt failed for $dir; retrying in $((attempt * 5))s..." >&2
+                  sleep $((attempt * 5))
+                  attempt=$((attempt + 1))
+                done
+              }
+              run_audit /work/pr /scan/pr.json
+              if [ -f /work/base/package-lock.json ]; then
+                run_audit /work/base /scan/base.json
+              fi
+            '
+          base=()
+          [ -f scan/base.json ] && base=(scan/base.json)
+          python3 pr/.github/scripts/new_dep_vulns.py npm-audit scan/pr.json "${base[@]}" \
+            --component web --min-severity high --summary "$GITHUB_STEP_SUMMARY"

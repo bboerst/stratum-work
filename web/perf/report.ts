@@ -24,6 +24,8 @@ export type Results = {
     rate: number;
     /** Measured in one process alternating run by run with the build it's compared with (run.ts --compare-url). */
     interleaved?: boolean;
+    /** Measured with ENABLE_REDESIGN=true (verified on the served DOM). */
+    redesign?: boolean;
   } & Record<string, unknown>;
   pages: Record<string, PageMetrics>;
 };
@@ -57,7 +59,7 @@ export function compareMetric(c: (typeof COLUMNS)[number], value: number, base: 
 export function markdown(r: Results, base?: Results): string {
   const o = r.options;
   const lines = [
-    `**Client performance** (median of ${o.runs} runs; Chromium, CPU ×${o.cpu}; ${o.settleSeconds} s settle, then ${o.streamSeconds} s of stream at ${o.rate} templates/s with a new block halfway${base ? `; compared with ${base.label ?? "base"}${o.interleaved ? ", measured alternately in the same browser" : ""}` : ""})`,
+    `**Client performance** (median of ${o.runs} runs; Chromium, CPU ×${o.cpu}; ${o.settleSeconds} s settle, then ${o.streamSeconds} s of stream at ${o.rate} templates/s with a new block halfway${o.redesign ? "; redesign" : ""}${base ? `; compared with ${base.label ?? "base"}${o.interleaved ? ", measured alternately in the same browser" : ""}` : ""})`,
     "",
     `| Page | ${COLUMNS.map((c) => c.title).join(" | ")} |`,
     `|---|${COLUMNS.map(() => "---:").join("|")}|`,

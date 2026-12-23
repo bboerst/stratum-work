@@ -1,21 +1,25 @@
 /**
- * Which template provider built each block, from the block's own transaction set (#441, #319; docs/methodology.md,
- * "Template providers", "A block's template provider"). Pure, unit-tested in lib/__tests__/blockProviders.test.ts; the
- * reads are lib/db/block-providers.ts, the route app/api/block-providers.
+ * Which template provider built each block, from the block's own transaction set (#441, #319, #524;
+ * docs/methodology.md, "Template providers", "A block's template provider"). Pure, unit-tested in
+ * lib/__tests__/blockProviders.test.ts; the reads are lib/db/block-providers.ts, the route app/api/block-providers.
  *
- * A block's feeds are those whose stored templates carried exactly its transaction set (the same merkle branches: a
- * full match, as in /api/block-template-matches). Its template provider is the provider group those feeds belong to in
- * the block's difficulty epoch (lib/templateProviders.ts: feeds grouped by the transaction sets they share). The pool
- * the block pays is never used to pick a provider: a pool's blocks are often built by another provider than the one
- * its own feed is grouped with. Per block, one state:
- *   provider       the matched feeds belong to one provider group
+ * A block's matched templates are those stored templates carrying exactly its transaction set (the same merkle
+ * branches: a full match, as in /api/block-template-matches). Each matched template belongs to a (feed, pool paid)
+ * node — the exact node key lib/templateProviders.ts:groupEpoch groups in the block's difficulty epoch — and credits
+ * that node's provider group when the node has at least SETS_MIN sets in the epoch. Mapping through the matching
+ * template's own node rather than the feed's epoch-largest node prevents multi-node feeds and mid-epoch provider
+ * switches from pulling in another provider or mis-crediting blocks. The pool the block pays is never used to pick a
+ * provider: a pool's blocks are often built by another provider than the one its own feed is grouped with. Per block,
+ * one state:
+ *   provider       the matched nodes belong to one provider group
  *   several        they belong to more than one: no rule picks between them, so every one is listed
- *   matched        matched, but no matched feed has a provider in that epoch (too few sets, or the epoch isn't counted)
+ *   matched        matched, but no matched node has a provider in that epoch (too few sets, or the epoch isn't counted)
  *   not_matched    no stored template carried the set, and some feed's templates pay the block's pool
  *   not_collected  no stored template carried the set, and no feed's templates pay the block's pool (or it's unidentified)
  *   empty          the block has no transactions besides its coinbase: every empty template "matches", proving nothing
  *   pending        the block's merkle path isn't stored yet (the backend fills it while the node has the block)
  */
+import { SETS_MIN } from './templateProviders';
 
 export type CreditState = 'provider' | 'several' | 'matched' | 'not_matched' | 'not_collected' | 'empty' | 'pending';
 
@@ -28,8 +32,14 @@ export interface BlockCredit {
   pool: string | null;             // the block's own identification (what its coinbase pays or names)
   state: CreditState;
   feeds: string[];                 // feeds whose templates carried exactly the block's transaction set, by name
-  providers: CreditProvider[];     // those feeds' provider groups (provider: one; several: each)
+  providers: CreditProvider[];     // those nodes' provider groups (provider: one; several: each)
   epoch: number | null;            // the epoch whose groups were used (the block's own, else the last counted one)
+}
+
+/** One matched template's (feed, pool paid) node: pool is the pool's current name (pools.name), or null when unidentified. */
+export interface MatchedNode {
+  feed: string;
+  pool: string | null;
 }
 
 /** The block and its full matches, as read (lib/db/block-providers.ts). */
@@ -41,6 +51,16 @@ export interface CreditBlockRow {
   pool_now?: string | null;
   branches: number | null;         // merkle path length; null: not stored yet
   feeds: string[];                 // feeds with a full match
+  /** Matched templates' (feed, pool paid) nodes; when present alongside epoch `nodes`, maps each match via its own node. */
+  matches?: readonly MatchedNode[];
+}
+
+/** One (feed, pool paid) node in an epoch's provider evidence (lib/providersEvidence.ts). */
+export interface EpochNode {
+  feed: string;
+  pool: string | null;
+  sets: number;
+  provider: number;
 }
 
 /** What the credit needs from one epoch's provider evidence (lib/providersEvidence.ts). */
@@ -49,10 +69,17 @@ export interface EpochProviders {
   providers: { feeds: string[]; payers: string[]; block_pools: { pool: string; blocks: number }[] }[];
   /** Every pool some feed's templates pay or name in the epoch: such a pool's blocks are "collected". */
   paid: ReadonlySet<string>;
+  /** The epoch's (feed, pool paid) nodes, each pointing to its provider index in `providers`. */
+  nodes?: readonly EpochNode[];
+  /** Minimum distinct sets a node needs in the epoch to credit a provider (defaults to templateProviders.ts SETS_MIN). */
+  sets_min?: number;
 }
 
 export const EPOCH_BLOCKS = 2016;
 const UNKNOWN_POOL = 'unknown';
+
+/** Node key over (feed, pool name | null), mirroring templateProviders.ts:nodeKey. */
+export const creditNodeKey = (feed: string, pool: string | null): string => `${feed}\u0000${pool ?? ''}`;
 
 /**
  * A provider's name, as the Template providers page names a group: the pool with most of its blocks that epoch, then
@@ -80,9 +107,29 @@ export function creditBlocks(
     }
     return null;
   };
+  // Index each epoch's nodes once per creditBlocks call: (feed, pool) -> EpochNode, and provider -> node feeds fallback.
+  const indexCache = new Map<EpochProviders, { byNode: Map<string, EpochNode>; nodeFeeds: Map<number, string[]> }>();
+  const indexFor = (g: EpochProviders) => {
+    let idx = indexCache.get(g);
+    if (idx) return idx;
+    const byNode = new Map<string, EpochNode>();
+    const feedsByProv = new Map<number, Set<string>>();
+    for (const n of g.nodes ?? []) {
+      byNode.set(creditNodeKey(n.feed, n.pool), n);
+      let fs = feedsByProv.get(n.provider);
+      if (!fs) { fs = new Set(); feedsByProv.set(n.provider, fs); }
+      fs.add(n.feed);
+    }
+    const nodeFeeds = new Map<number, string[]>();
+    for (const [pi, fs] of feedsByProv) nodeFeeds.set(pi, [...fs].sort());
+    idx = { byNode, nodeFeeds };
+    indexCache.set(g, idx);
+    return idx;
+  };
+
   return rows.map(r => {
     const base = { height: r.height, hash: r.hash, pool: r.pool };
-    const feeds = [...new Set(r.feeds)].sort();
+    const feeds = [...new Set([...r.feeds, ...(r.matches?.map(m => m.feed) ?? [])])].sort();
     if (r.branches === null) return { ...base, state: 'pending' as const, feeds: [], providers: [], epoch: null };
     if (r.branches === 0) return { ...base, state: 'empty' as const, feeds: [], providers: [], epoch: null };
     const g = groupsFor(r.height);
@@ -93,8 +140,26 @@ export function creditBlocks(
     }
     if (!g) return { ...base, state: 'matched' as const, feeds, providers: [], epoch: null };
     const hit = new Set<number>();
-    g.providers.forEach((p, i) => { if (p.feeds.some(f => feeds.includes(f))) hit.add(i); });
-    const providers = [...hit].map(i => ({ name: providerName(g.providers[i]), feeds: [...g.providers[i].feeds] }));
+    let nodeFeeds: Map<number, string[]> | undefined;
+    if (r.matches && r.matches.length > 0 && g.nodes) {
+      const idx = indexFor(g);
+      nodeFeeds = idx.nodeFeeds;
+      const minSets = g.sets_min ?? SETS_MIN;
+      for (const m of r.matches) {
+        const node = idx.byNode.get(creditNodeKey(m.feed, m.pool));
+        if (node && node.sets >= minSets && node.provider >= 0 && node.provider < g.providers.length) {
+          hit.add(node.provider);
+        }
+      }
+    } else {
+      g.providers.forEach((p, i) => { if (p.feeds.some(f => feeds.includes(f))) hit.add(i); });
+    }
+    const providers = [...hit].sort((a, b) => a - b).map(i => {
+      const p = g.providers[i];
+      // A provider formed solely by a feed's secondary node has p.feeds === []: fall back to its nodes' feeds.
+      const pFeeds = p.feeds.length > 0 ? [...p.feeds] : [...(nodeFeeds?.get(i) ?? [])];
+      return { name: providerName({ ...p, feeds: pFeeds }), feeds: pFeeds };
+    });
     const state = providers.length === 0 ? 'matched' as const : providers.length === 1 ? 'provider' as const : 'several' as const;
     return { ...base, state, feeds, providers, epoch: g.epoch };
   });

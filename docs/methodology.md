@@ -962,31 +962,45 @@ draws those blocks hatched in the band of the provider whose templates pay each 
 The redesign's blocks strip (behind `ENABLE_REDESIGN`) shows, per block, the template provider that built it, from
 the block's own transaction set (`/api/block-providers`, `web/lib/blockProviders.ts`):
 
-- **Matched feeds** (**observed**). A feed matched a block when one of its stored templates for that height, received
-  in the height's window, has exactly the block's merkle branches: the same transactions, in the same order, as for the
-  height page's winning template ([Blocks](#blocks)). The coinbase isn't compared, so a feed that passed on another
-  pool's set matches too.
-- **The provider** (**modelled**). The matched feeds' providers in the block's epoch, as listed on the Template
-  providers page (a feed's provider is that of its node with the most sets; a new epoch's first blocks use the last
-  counted epoch's). One provider: the block is credited to it, named as on Template providers (the pool with most of
-  its blocks that epoch, "+N" for the other pools its templates pay; two providers with the same name add their feeds).
-  Several: no rule picks one (not the first to receive the set, not the block's pool), so the block names each. The block's pool is never used to choose: a pool's blocks are often built by another provider than the
-  one its own feed is grouped with.
+- **Matched templates** (**observed**). A stored template matched a block when it was received at that height inside
+  the height's window and has exactly the block's merkle branches: the same transactions, in the same order, as for the
+  height page's winning template ([Blocks](#blocks)). The block's coinbase isn't compared, so a feed that passed on
+  another pool's set matches too. Each matched template's own coinbase is identified by the same pool-list rule as
+  [Template providers](#template-providers) to place it on its `(feed, pool paid)` node.
+- **The provider** (**modelled**). The template providers of the matched templates' `(feed, pool paid)` nodes in the
+  block's epoch, as grouped on the Template providers page (requiring at least 5 distinct sets for the node in that
+  epoch; a new epoch's first blocks use the last counted epoch's). Mapping each matched template through its own
+  `(feed, pool paid)` node rather than through the feed's largest node keeps multi-node feeds and feeds that switch
+  template provider mid-epoch from pulling in another provider or mis-crediting a block. One provider: the block is
+  credited to it, named as on Template providers (the pool with most of its blocks that epoch, "+N" for the other pools
+  its templates pay; two providers with the same name add their feeds). Several: no rule picks one (not the first to
+  receive the set, not the block's pool), so the block names each. The block's pool is never used to choose: a pool's
+  blocks are often built by another provider than the one its own feed is grouped with.
 - **No provider.** A block nobody's feed matched says why, its top hatched: **not matched** when some feed's
   templates pay the block's pool in that epoch, **pool not collected** when none does or the block's pool is
-  unidentified. A matched block whose feeds have no provider that epoch (too few sets) says so. An empty block (coinbase
-  only) proves nothing: every empty template matches it. A block whose merkle path isn't stored yet is shown as still
-  being matched, and asked about again. When the block's coinbase identifies a pool (by payout address or tag), the
-  tile also shows that pool name in parentheses so it stays distinct from a matched template provider.
-- **Coverage** (**observed**, 1,008 blocks, heights 978,354 to 979,361, read 2026-12-09, not pre-registered): about
-  68% of blocks matched one provider, 7% several, 21% matched none while a feed paying their pool was collected, 4%
-  came from pools we don't collect, and one was empty. The strip's hover gives the same split for the blocks it shows.
+  unidentified. A matched block whose matched nodes have no provider that epoch (too few sets, or not yet counted) says
+  so. An empty block (coinbase only) proves nothing: every empty template matches it. A block whose merkle path isn't
+  stored yet is shown as still being matched, and asked about again. When the block's coinbase identifies a pool (by
+  payout address or tag), the tile also shows that pool name in parentheses so it stays distinct from a matched template
+  provider.
+- **Coverage** (**observed**, Epoch 486 check over 1,520 blocks, heights 979,776 to 981,295): under this `(feed, pool
+  paid)` node rule, 69.7% of blocks (1,060) matched one template provider, 10.1% (153, or 12.6% of 1,213
+  provider-matched blocks) matched several, 17.1% (260) matched none while a feed paying their pool was collected,
+  3.0% (45) came from pools we don't collect, and 2 (0.1%) were empty; 87.6% of "several" blocks (134 of 153) were
+  split operators or commercial middle-band set sharing rather than independent coincidence. Under the earlier
+  feed-largest-node rule evaluated in the same pre-registered check, 68.0% matched one provider and 11.8% several
+  (14.8% of provider-matched; about 75% split or shared): mapping through each matched template's own `(feed, pool
+  paid)` node changed 4.5% of matched blocks (55 of 1,213, moving 26 spurious "several" blocks to one provider and
+  removing extra providers on 29 others) and eliminated multi-node mis-credits seen in earlier epochs. The strip's
+  hover gives the same split for the blocks it shows.
 - **It can disagree with the Template providers page.** That page counts a block for the provider of its pool's
   largest node ("Which blocks count for a provider", above), not by the block's own set, so a block's provider in the
   strip and the provider it counts for on that page can differ.
 - **Limits.** Matching uses every connection's templates, so work only one connection received still counts. Our
   feeds are the only witnesses: a set built by a provider we don't collect and also sent to one of our feeds credits
-  the provider of that feed.
+  the provider of that feed, and a cross-pool match when a pool's own feed is offline credits whichever collected
+  feed's node carried the set. A newly started node (or a feed that just switched provider at the tip) stays matched
+  without a provider until it has at least 5 counted sets in the epoch.
 
 ## Template positions 1-15
 

@@ -16,8 +16,9 @@ export const dynamic = "force-dynamic";
  *       { from, to, blocks: BlockCredit[] (height descending), generated_at (ms) }
  *
  * Per block: its state (provider, several, matched, not_matched, not_collected, empty, pending), the feeds whose
- * templates carried exactly its transaction set, and those feeds' provider groups in its epoch, named as
- * on the Template providers page. The pool a block pays never picks its provider. No job ids, no template bytes.
+ * templates carried exactly its transaction set, and those templates' (feed, pool paid) nodes' provider groups in its
+ * epoch, named as on the Template providers page. The pool a block pays never picks its provider. No job ids, no
+ * template bytes.
  *
  * Blocks are at or below our tip: history, so POOL_BLACKLIST pools stay in (as in /api/block-template-matches and the
  * template providers). A bucket near the tip still changes (a new block; the backend fills a block's merkle path
@@ -40,7 +41,7 @@ async function epochProviders(epoch: number): Promise<EpochProviders | null> {
   if (!e) return null;
   const paid = new Set<string>();
   for (const n of e.nodes) if (n.pool) paid.add(n.pool);
-  return { epoch, providers: e.providers, paid };
+  return { epoch, providers: e.providers, paid, nodes: e.nodes, sets_min: e.sets_min };
 }
 
 async function read(from: number): Promise<Body> {

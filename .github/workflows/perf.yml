@@ -1,5 +1,6 @@
 # Client performance (web/perf, #157): every PR that touches web/ is measured against its base in the same job, the
-# two alternating run by run, so runner noise largely cancels out. Results go to the job summary, a sticky PR comment
+# two alternating run by run, so runner noise largely cancels out. Both servers run with ENABLE_REDESIGN=true (#455) so
+# CI measures the redesigned pages running in production. Results go to the job summary, a sticky PR comment
 # (same-repository PRs; forks get the summary only) and an artifact. Synthetic data only (web/perf/fixture.ts). See
 # web/perf/README.md.
 name: perf
@@ -50,6 +51,7 @@ jobs:
       - name: Measure
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          ENABLE_REDESIGN: "true"
         run: |
           (cd base/web && npx next start -p 3102 -H 127.0.0.1 > ../../base-server.log 2>&1 &)
           (cd pr/web && npx next start -p 3100 -H 127.0.0.1 > ../../pr-server.log 2>&1 &)

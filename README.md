@@ -444,6 +444,22 @@ histogram_quantile(0.95, sum by (le) (rate(stratum_backend_zmq_block_saved_secon
 increase(stratum_backend_reconcile_blocks_saved_total[1d]) > 0
 ```
 
+### Web (`WEB_METRICS_PORT`, off by default)
+Served on its own HTTP port (`WEB_METRICS_PORT`, bound to `WEB_METRICS_HOST`, default `0.0.0.0`) rather than the main
+web port (`3000`), so proxies and CDNs forwarding the site never expose `/metrics` publicly. Started from Next.js's
+`web/instrumentation.ts` hook when running in the Node.js runtime (`NEXT_RUNTIME=nodejs`).
+
+| Metric | Type | What |
+|---|---|---|
+| `stratum_web_stream_connections{mode}` | gauge | Open `/api/stream` live-stream connections by `connections` mode (`default`, `all`, `summary`) |
+| `stratum_web_stream_connections_opened_total{mode}` | counter | Live-stream connections opened on `/api/stream` by mode |
+| `stratum_web_stream_connections_closed_total{mode}` | counter | Live-stream connections closed on `/api/stream` by mode |
+
+```promql
+sum(stratum_web_stream_connections)
+sum by (mode) (stratum_web_stream_connections)
+```
+
 ## Testing and CI
 
 ### Tests per component

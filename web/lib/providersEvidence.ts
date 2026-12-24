@@ -22,7 +22,7 @@ import { getEpochEvidenceInputs, type EpochEvidenceInputs } from "./db/template-
 import { getBestTipHeight } from "./db/unknown-parents";
 import {
   EPOCH_BLOCKS, SETS_MIN, SHARE_MIN, blockPoolLabel, groupEpoch, nodeKey, ownCreatorPrefixes, placeBlock, poolNameOf,
-  NOT_ON_FEEDS, type NodeKey,
+  NOT_ON_FEEDS, SEVERAL_PROVIDERS, type NodeKey,
 } from "./templateProviders";
 
 export const SUMMARY_MS = 5 * 60_000;
@@ -64,7 +64,7 @@ export interface ProvidersEvidence {
   sets_min: number;                  // both having at least this many
   nodes: EvidenceNode[];
   providers: EvidenceProvider[];
-  other_blocks: { miner_built: number; not_on_our_feeds: number; unidentified: number };
+  other_blocks: { miner_built: number; not_on_our_feeds: number; unidentified: number; several_providers?: number };
   pair_fields: typeof PAIR_FIELDS;
   pairs: EvidencePair[];             // every pair that shares at least one set, the largest share first
 }
@@ -102,12 +102,18 @@ export function deriveEvidence(input: EvidenceInputs): ProvidersEvidence {
 
   // blocks per group, and the rest
   const counted = groups.groups.map(() => new Map<string, number>());
-  const other_blocks = { miner_built: 0, not_on_our_feeds: 0, unidentified: 0 };
+  const other_blocks: ProvidersEvidence["other_blocks"] = { miner_built: 0, not_on_our_feeds: 0, unidentified: 0 };
   for (const b of blocks) {
-    const p = placeBlock(b, groups, prefixes)!;
+    const p = placeBlock(b, groups, prefixes, input.blockMatches?.get(b.height))!;
     if (p.kind === "miner") other_blocks.miner_built++;
-    else if (p.kind === "other") other_blocks[p.name === NOT_ON_FEEDS ? "not_on_our_feeds" : "unidentified"]++;
-    else { const m = counted[p.group], label = blockPoolLabel(b, input.poolNames); m.set(label, (m.get(label) ?? 0) + 1); }
+    else if (p.kind === "other") {
+      if (p.name === NOT_ON_FEEDS) other_blocks.not_on_our_feeds++;
+      else if (p.name === SEVERAL_PROVIDERS) other_blocks.several_providers = (other_blocks.several_providers ?? 0) + 1;
+      else other_blocks.unidentified++;
+    } else {
+      const m = counted[p.group], label = blockPoolLabel(b, input.poolNames);
+      m.set(label, (m.get(label) ?? 0) + 1);
+    }
   }
 
   // providers: most blocks first, then most sets on one node, then by node key; nodes: most sets first

@@ -5,9 +5,13 @@
  * itself is checked against the same counting in pgHeightDigest.test.ts).
  */
 import { describe, expect, it } from 'vitest';
-import { buildDigest, countsByHeight, stat, MIN_BASE, type Departure, type HeightDigest } from '../heightDigest';
 import {
-  H, INTERVAL_MS, NOW, T0, blockRow, countTemplates, digestOf, hashOf, plan, scenario, seenAt, type SyntheticTemplate,
+  buildDigest, countsByHeight, stat, MIN_BASE, PAIR_GONE_USUAL_SHARE, USUAL_SHARE,
+  type Departure, type HeightDigest,
+} from '../heightDigest';
+import {
+  FEEDS, H, INTERVAL_MS, NOW, T0, baselineBlockSet, blockRow, countTemplates, digestOf, hashOf, ordinaryHeight, plan,
+  scenario, seenAt, type SyntheticTemplate,
 } from './heightDigestSynthetic';
 
 const kinds = (d: HeightDigest) => d.departures.map(x => x.kind).sort();
@@ -227,5 +231,75 @@ describe('a pool excluded from the live site', () => {
       { kind: 'mid_height_change', feed: 'Alpha', what: 'tag', values: ['', '/****/'], distinct: 2, connections: 1 },
     ]);
     expect(JSON.stringify(shut)).not.toMatch(/beta/i);
+  });
+});
+
+describe('pair_gone usual-sharing threshold (PAIR_GONE_USUAL_SHARE = 0.95)', () => {
+  function pairScenario(sharedHeights: number, bothHeights = 20) {
+    const templates: SyntheticTemplate[] = [];
+    const blocks = [blockRow(H - 22, seenAt(H - 22))];
+    const blockSets = new Map<number, string | null>([[H - 22, baselineBlockSet(H - 22)]]);
+    // H - 21 is warmup for reliability only; baseline heights are H - 20 .. H - 1 (20 heights)
+    templates.push(...ordinaryHeight(H - 21, seenAt(H - 22), seenAt(H - 21), FEEDS));
+    blocks.push(blockRow(H - 21, seenAt(H - 21)));
+    blockSets.set(H - 21, baselineBlockSet(H - 21));
+    for (let idx = 0; idx < 20; idx++) {
+      const h = H - 20 + idx;
+      const feeds = idx < sharedHeights
+        ? FEEDS                                        // Eta and Theta share 'y'
+        : idx < bothHeights
+          ? plan({ Theta: { sets: 'own' } })           // both send sets, no shared sets
+          : plan({ Theta: null });                     // Theta absent: excluded from `both`
+      templates.push(...ordinaryHeight(h, seenAt(h - 1), seenAt(h), feeds));
+      blocks.push(blockRow(h, seenAt(h)));
+      blockSets.set(h, baselineBlockSet(h));
+    }
+    // At H, Eta and Theta both send 20 sets (>= 5) but share none
+    templates.push(...ordinaryHeight(H, seenAt(H - 1), seenAt(H), plan({ Theta: { sets: 'own' } })));
+    blocks.push(blockRow(H, seenAt(H)));
+    blockSets.set(H, `x:${H}:5`);
+    return { templates, rows: countTemplates(templates, blockSets), blocks, blockSets };
+  }
+
+  it('keeps USUAL_SHARE at 0.80 for feeds and sets PAIR_GONE_USUAL_SHARE to 0.95', () => {
+    expect(USUAL_SHARE).toBe(0.8);
+    expect(PAIR_GONE_USUAL_SHARE).toBe(0.95);
+  });
+
+  it('does not fire pair_gone when baseline sharing is between 0.80 and 0.94', () => {
+    for (const [shared, both] of [[16, 20], [17, 20], [18, 20], [17, 18]] as const) {
+      const d = digestOf(pairScenario(shared, both));
+      expect(of(d, 'pair_gone'), `${shared}/${both}`).toEqual([]);
+    }
+  });
+
+  it('fires pair_gone at or above 0.95 baseline sharing', () => {
+    for (const [shared, both] of [[19, 20], [20, 20], [18, 18]] as const) {
+      const d = digestOf(pairScenario(shared, both));
+      expect(of(d, 'pair_gone'), `${shared}/${both}`).toEqual([{ kind: 'pair_gone', feeds: ['Eta', 'Theta'], prev: [shared, both] }]);
+    }
+  });
+
+  it('keeps feed_absent at USUAL_SHARE (0.80)', () => {
+    function absentScenario(presentHeights: number) {
+      const templates: SyntheticTemplate[] = [];
+      const blocks = [blockRow(H - 22, seenAt(H - 22))];
+      const blockSets = new Map<number, string | null>([[H - 22, baselineBlockSet(H - 22)]]);
+      templates.push(...ordinaryHeight(H - 21, seenAt(H - 22), seenAt(H - 21), FEEDS));
+      blocks.push(blockRow(H - 21, seenAt(H - 21)));
+      blockSets.set(H - 21, baselineBlockSet(H - 21));
+      for (let idx = 0; idx < 20; idx++) {
+        const h = H - 20 + idx;
+        templates.push(...ordinaryHeight(h, seenAt(h - 1), seenAt(h), idx < presentHeights ? FEEDS : plan({ Gamma: null })));
+        blocks.push(blockRow(h, seenAt(h)));
+        blockSets.set(h, baselineBlockSet(h));
+      }
+      templates.push(...ordinaryHeight(H, seenAt(H - 1), seenAt(H), plan({ Gamma: null })));
+      blocks.push(blockRow(H, seenAt(H)));
+      blockSets.set(H, `x:${H}:5`);
+      return { templates, rows: countTemplates(templates, blockSets), blocks, blockSets };
+    }
+    expect(of(digestOf(absentScenario(15)), 'feed_absent')).toEqual([]);
+    expect(of(digestOf(absentScenario(16)), 'feed_absent')).toEqual([{ kind: 'feed_absent', feed: 'Gamma', prev: 16 }]);
   });
 });

@@ -11,11 +11,11 @@
  *                   measured provider.
  *   bands kept      every band with more than 1% of all blocks over the whole history shown, in a fixed order (most
  *                   blocks first, at the bottom); everything else one "others" band. Bottom to top: those bands,
- *                   others, unidentified, miner-built.
+ *                   others, several providers, unidentified, miner-built.
  *   count           per column, the fewest providers above half (lib/cooperate.ts coalition, its k).
  */
 import { coalition } from "./cooperate";
-import { NOT_ON_FEEDS, UNIDENTIFIED, type GroupColumn } from "./templateProviders";
+import { NOT_ON_FEEDS, SEVERAL_PROVIDERS, UNIDENTIFIED, type GroupColumn } from "./templateProviders";
 
 /** A band's share of all blocks shown, above which it keeps its own band. */
 export const BAND_MIN_SHARE = 0.01;
@@ -27,7 +27,7 @@ export const baseName = (name: string) => name.replace(/ \+\d+$/, "");
 
 export interface Segment {
   band: string;
-  kind: "provider" | "others" | "unidentified" | "miner";
+  kind: "provider" | "others" | "several" | "unidentified" | "miner";
   n: number;
   /** Blocks whose template we didn't collect (credited to the pool they paid): drawn hatched. */
   notCollected: boolean;
@@ -55,7 +55,7 @@ function columnCounts(col: GroupColumn) {
   const add = (m: Map<string, number>, k: string, n: number) => { if (n > 0) m.set(k, (m.get(k) ?? 0) + n); };
   // which band a pool belongs to in this epoch: the provider group listing it among its pools or payers
   const bandOfPool = new Map<string, string>();
-  let unidentified = 0, miner = 0;
+  let unidentified = 0, several = 0, miner = 0;
   for (const g of col.groups) {
     if (g.kind !== "producer") continue;
     const b = baseName(g.name);
@@ -65,6 +65,7 @@ function columnCounts(col: GroupColumn) {
   for (const g of col.groups) {
     if (g.kind === "miner") miner += g.n;
     else if (g.kind === "other" && g.name === UNIDENTIFIED) unidentified += g.n;
+    else if (g.kind === "other" && g.name === SEVERAL_PROVIDERS) several += g.n;
     else if (g.kind === "other") {
       // not on our feeds: by the pool each block paid; any block the list doesn't name stays unidentified
       let listed = 0;
@@ -72,7 +73,7 @@ function columnCounts(col: GroupColumn) {
       if (g.name !== NOT_ON_FEEDS || g.n > listed) unidentified += Math.max(0, g.n - listed);
     }
   }
-  return { got, missed, unidentified, miner };
+  return { got, missed, several, unidentified, miner };
 }
 
 /** The chart from the API's epoch columns (any non-epoch column is left out), oldest first. */
@@ -86,13 +87,14 @@ export function providerChart(columns: readonly GroupColumn[]): ProviderChart {
     .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([b]) => b);
   const kept = new Set(bands);
   const out = epochs.map((col, i): ProviderColumn => {
-    const { got, missed, unidentified, miner } = counts[i];
+    const { got, missed, several, unidentified, miner } = counts[i];
     const segments: Segment[] = [];
     const push = (band: string, kind: Segment["kind"], n: number, notCollected: boolean) => { if (n > 0) segments.push({ band, kind, n, notCollected }); };
     for (const b of bands) { push(b, "provider", got.get(b) ?? 0, false); push(b, "provider", missed.get(b) ?? 0, true); }
     const rest = (m: Map<string, number>) => [...m].filter(([b]) => !kept.has(b)).reduce((s, [, n]) => s + n, 0);
     push(OTHERS, "others", rest(got), false);
     push(OTHERS, "others", rest(missed), true);
+    push(SEVERAL_PROVIDERS, "several", several, false);
     push(UNIDENTIFIED, "unidentified", unidentified, false);
     push(MINER_BUILT, "miner", miner, false);
     return { label: col.label, title: col.title, tot: col.tot, k: coalition(col).k, segments, src: col };
@@ -195,7 +197,9 @@ export function segmentInfo(chart: ProviderChart, i: number, j: number): Segment
         g.pools.forEach((p, x) => add(p, g.pool_n?.[x] ?? (g.pools.length === 1 ? g.n : 0)));
         g.feeds.forEach(f => feeds.add(f));
       }
-    } else if (g.kind === "other" && g.name !== UNIDENTIFIED && seg.notCollected) {
+    } else if (g.kind === "other" && g.name === SEVERAL_PROVIDERS && seg.kind === "several") {
+      for (const [p, n] of g.via) add(p, n);
+    } else if (g.kind === "other" && g.name !== UNIDENTIFIED && g.name !== SEVERAL_PROVIDERS && seg.notCollected) {
       for (const [p, n] of g.via) if (shown(bandOfPool.get(p) ?? p) === seg.band) add(p, n);
     } else if (g.kind === "miner" && seg.kind === "miner") {
       for (const [p, n] of g.via) add(p, n);
@@ -206,7 +210,7 @@ export function segmentInfo(chart: ProviderChart, i: number, j: number): Segment
   const prev = chart.columns[i - 1];
   const share = c.tot > 0 ? (seg.n / c.tot) * 100 : 0;
   return {
-    name: seg.kind === "miner" ? "Miner-built templates" : seg.kind === "unidentified" ? "Unidentified pool" : seg.kind === "others" ? "Other providers" : seg.band,
+    name: seg.kind === "miner" ? "Miner-built templates" : seg.kind === "unidentified" ? "Unidentified pool" : seg.kind === "several" ? "Several providers" : seg.kind === "others" ? "Other providers" : seg.band,
     kind: seg.kind,
     notCollected: seg.notCollected,
     n: seg.n,

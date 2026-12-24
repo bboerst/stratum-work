@@ -109,10 +109,10 @@ class CountTests(unittest.TestCase):
                 row(101, "F1", "w", "7", t[7]), row(101, "F1", "v", "8", t[8])]    # F1 pays two pools at 101
         templates, feeds, pairs = ts.count_heights(rows, self.ident)
         self.assertEqual(templates, {100: 7, 101: 2})
-        self.assertEqual(feeds, [(100, "F1", 7, 2, 3, t[0], t[2], None, None), (100, "F2", 7, 3, 3, t[3], t[5], None, None),
-                                 (100, "F3", None, 1, 1, t[6], t[6], None, None),
-                                 (101, "F1", 7, 1, 1, t[7], t[7], None, None),
-                                 (101, "F1", 8, 1, 1, t[8], t[8], None, None)])
+        self.assertEqual(feeds, [(100, "F1", 7, 2, 3, t[0], t[2], None, None, False), (100, "F2", 7, 3, 3, t[3], t[5], None, None, False),
+                                 (100, "F3", None, 1, 1, t[6], t[6], None, None, False),
+                                 (101, "F1", 7, 1, 1, t[7], t[7], None, None, False),
+                                 (101, "F1", 8, 1, 1, t[8], t[8], None, None, False)])
         self.assertEqual(pairs, [(100, "F1", 7, "F2", 7, 2), (100, "F1", 7, "F3", None, 1),
                                  (100, "F2", 7, "F3", None, 1)])
 
@@ -129,8 +129,20 @@ class CountTests(unittest.TestCase):
                                         row(100, "F1", "y", "7", t[3]), vpn(100, "F1", "z", "7", t[5]),
                                         vpn(100, "F2", "x", "7", t[1]), vpn(100, "F2", "y", "7", t[4])], self.ident)
         # F1: 3 sets and 4 templates, timed by its timeable rows; F2 has only kind 'vpn' rows: no time
-        self.assertEqual(feeds, [(100, "F1", 7, 3, 4, t[2], t[3], None, None),
-                                 (100, "F2", 7, 2, 2, None, None, None, None)])
+        self.assertEqual(feeds, [(100, "F1", 7, 3, 4, t[2], t[3], None, None, False),
+                                 (100, "F2", 7, 2, 2, None, None, None, None, False)])
+
+    def test_matched_block_is_recorded_per_node_including_vpn_rows(self):
+        r = lambda h, feed, s, payer, at, timing=True, matched=False: (   # noqa: E731
+            h, feed, hashlib.sha256(s.encode()).digest(), payer, "", 0, "", at, timing, None, matched)
+        _, feeds, _ = ts.count_heights([
+            r(100, "F1", "x", "7", T0, True, False),
+            r(100, "F1", "y", "7", T0, False, True),     # VPN copy matches the block: counts for (F1, 7)
+            r(100, "F1", "z", "8", T0, True, False),     # same feed, different payer node: not matched
+            r(100, "F2", "x", "7", T0, True, False),
+        ], self.ident)
+        self.assertEqual([(f[1], f[2], f[9]) for f in feeds],
+                         [("F1", 7, True), ("F1", 8, False), ("F2", 7, False)])
 
     def test_value_at_block_is_the_last_timeable_template_before_the_block(self):
         t = [T0 + timedelta(seconds=i) for i in range(10)]
@@ -224,7 +236,7 @@ class FillTests(unittest.TestCase):
         self.assertEqual((store.heights, store.feeds, store.pairs), snapshot)
         self.assertEqual(store.heights, {100: 2, 101: 0, 102: 1})
         self.assertEqual(store.pairs[100], [(100, "F1", 7, "F2", 7, 1)])
-        self.assertEqual(store.feeds[102], [(102, "F1", None, 1, 1, T0, T0, None, None)])
+        self.assertEqual(store.feeds[102], [(102, "F1", None, 1, 1, T0, T0, None, None, False)])
 
     def test_a_height_without_its_parent_block_stays_uncounted(self):
         store = FakeStore(self.ROWS, no_parent={101})
@@ -385,8 +397,10 @@ class PostgresTests(unittest.TestCase):
                     (f"{self.tag}-{name}", self.site, replica)).fetchone()[0]
             for i, (h, b) in enumerate(sorted(self.blk.items())):
                 at = self.T + timedelta(minutes=10 * i)
-                c.execute("INSERT INTO blocks (block_hash, height, block_time, seen_at, coinbase_script_sig) "
-                          "VALUES (%s, %s, %s, %s, '\\x00')", (b, h, at, at))
+                # block H carries ["s2", "t2"] (matched by F1/a and F2/a, not F3/a); block H + 1 is empty (0 branches: never matched)
+                mb = b"".join(hashlib.sha256(s.encode()).digest() for s in ("s2", "t2")) if h == self.H else (b"" if h == self.H + 1 else None)
+                c.execute("INSERT INTO blocks (block_hash, height, block_time, seen_at, coinbase_script_sig, merkle_branches) "
+                          "VALUES (%s, %s, %s, %s, '\\x00', %s)", (b, h, at, at, mb))
             pool = {"id": self.POOL, "name": f"{self.tag} pool", "addresses": [ts.script_address(p2wpkh(1))],
                     "tags": []}
             c.execute("INSERT INTO pools (id, name, addresses, definition) VALUES (%s, %s, %s, %s)",
@@ -462,9 +476,9 @@ class PostgresTests(unittest.TestCase):
         # the value of each node's last template before its height's block arrived (H at T + 10 min, H + 1 at T + 20)
         at = lambda m: self.T + timedelta(minutes=m)   # noqa: E731
         self.assertEqual(sorted(self.table("template_set_feeds", "height, feed, pool_id, value_at_block,"
-                                           " value_at_block_received"), key=key),
-                         sorted([(H, f1, P, 5000, at(4)), (H, f2, P, 7000, at(6)), (H, f3, None, 1, at(3)),
-                                 (H + 1, f1, P, 1, at(12)), (H + 1, f1, None, 1, at(13))], key=key))
+                                           " value_at_block_received, matched_block"), key=key),
+                         sorted([(H, f1, P, 5000, at(4), True), (H, f2, P, 7000, at(6), True), (H, f3, None, 1, at(3), False),
+                                 (H + 1, f1, P, 1, at(12), False), (H + 1, f1, None, 1, at(13), False)], key=key))
         # again (and through the backfill, in chunks of one height): the same rows
         ts.backfill(self.store, H, H + 1, ident, chunk=1, log=LOG)
         self.assertEqual(self.table("template_set_heights", "height, templates"), expect_heights)

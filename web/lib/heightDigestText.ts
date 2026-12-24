@@ -13,7 +13,7 @@ import { DOCS_RAW_URL } from './agentGuide';
 import { answerHeader } from './llmsAnswer';
 import { KIND_TITLE } from './forksPath';
 import {
-  FACTOR, FLOOR_MS, MIN_BASE, RATE_MIN_MS, USUAL_SHARE,
+  FACTOR, FLOOR_MS, MIN_BASE, PAIR_GONE_USUAL_SHARE, RATE_MIN_MS, USUAL_SHARE,
   type DigestFeed, type HeightDigest, type Stat,
 } from './heightDigest';
 import { blockArrivalMs } from './blockArrival';
@@ -320,7 +320,7 @@ function renderDigestParts(d: HeightDigest, base: string, limits: TextLimits, no
     '## How these numbers were made', '',
     `- Templates for height ${H} are work for the block after height ${int(h - 1)}: those received between the two blocks reaching our node (2 hours wider each side), on every connection of a feed.`,
     `- The baseline is heights ${int(b.from_height)} to ${int(b.to_height)}, counted the same way (${int(b.heights)} with templates, ${int(b.blocks)} with a block).`,
-    `- A departure (modelled) is a value more than ${FACTOR} times the highest of at least ${MIN_BASE} heights before, or under 1/${FACTOR} of the lowest. A late first template or a long empty start must also exceed the highest by ${span(FLOOR_MS)}; per-minute rates are compared only at a mined height of ${span(RATE_MIN_MS)} or more; a feed is "usually there" at ${Math.round(USUAL_SHARE * 100)}% of the heights. Always listed: a stored finding, an empty block, a feed on another parent, or a feed changing its coinbase tag, payout outputs, or block version mid-height on one connection.`,
+    `- A departure (modelled) is a value more than ${FACTOR} times the highest of at least ${MIN_BASE} heights before, or under 1/${FACTOR} of the lowest. A late first template or a long empty start must also exceed the highest by ${span(FLOOR_MS)}; per-minute rates are compared only at a mined height of ${span(RATE_MIN_MS)} or more; a feed is "usually there" at ${Math.round(USUAL_SHARE * 100)}% of the heights, and a pair's identical sets at ${Math.round(PAIR_GONE_USUAL_SHARE * 100)}% of the heights where both sent sets. Always listed: a stored finding, an empty block, a feed on another parent, or a feed changing its coinbase tag, payout outputs, or block version mid-height on one connection.`,
     '- A pool excluded from the live site has its feed left out of a height above the tip, and of the baseline it is compared with.',
     `- Words: ${DOCS_RAW_URL}/glossary.md. Methods: ${DOCS_RAW_URL}/methodology.md ("Which templates belong to a height", "Blocks", "Forks", "Height digest").`,
     `- Quote this page with its URL, the tip height and the time it was computed.`,

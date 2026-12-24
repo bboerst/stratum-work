@@ -81,7 +81,7 @@ function epochSection(e: ProvidersEvidence, role: "last" | "current"): string {
   const node = (n: EvidenceNode) => `${text(n.feed)} (${n.pool === null ? "unidentified payer" : `pays ${text(n.pool)}`})`;
 
   out.push("### Template providers", "");
-  out.push(`Each row is one template provider: **one template provider serves the feeds in a row** (modelled, from observed sets). Its blocks are those of the pools its templates pay.`, "");
+  out.push(`Each row is one template provider: **one template provider serves the feeds in a row** (modelled, from observed sets). Blocks follow the exact transaction-set match, or the pool's largest node when unmatched.`, "");
   out.push("| # | Feeds it serves | Pool its templates pay | Blocks counted for it |", "|---|---|---|---|");
   for (const { p, i, main, rest } of shown) {
     const one = new Set(p.nodes.map(k => nodes[k].pool)).size === 1;
@@ -95,7 +95,8 @@ function epochSection(e: ProvidersEvidence, role: "last" | "current"): string {
   }
   out.push("");
   const o = e.other_blocks;
-  out.push(`Blocks counted for no row: ${num(o.miner_built)} with miner-built templates, ${num(o.not_on_our_feeds)} by pools not on our feeds, ${num(o.unidentified)} unidentified. With the rows above that is all ${num(e.blocks)} blocks.`);
+  const sev = o.several_providers ? `, ${num(o.several_providers)} matching several providers` : "";
+  out.push(`Blocks counted for no row: ${num(o.miner_built)} with miner-built templates, ${num(o.not_on_our_feeds)} by pools not on our feeds, ${num(o.unidentified)} unidentified${sev}. With the rows above that is all ${num(e.blocks)} blocks.`);
   const alone = providers.length - shown.length;
   if (alone > 0) {
     out.push(`${num(alone)} more ${alone === 1 ? "node stands" : "nodes stand"} alone, with no blocks and no feed listed (a feed's smaller node, or under ${sets_min} sets): see the JSON.`);
@@ -217,7 +218,7 @@ ${sections.join("\n\n")}
 
 - Two nodes share a template provider when the sets both received are at least ${bar} of the smaller node's sets and each has at least ${setsMin}. The providers are the connected groups of such pairs, so two feeds in one row need not have sets in common directly: the evidence table has each row's weakest pairs.
 - A feed is listed under the provider of its node with the most sets. Its smaller nodes can sit elsewhere.
-- A pool's blocks are counted for one provider: that of the node paying that pool with the most sets. So blocks counted for a row are not proof that its provider built them.
+- A block counts for the provider whose nodes (≥ ${setsMin} sets) carried its exact transaction set (among several, the one paying its pool with the most sets; none paying it → no row), else its pool's largest node. Its coinbase pool never changes.
 - A feed is listed as paying another pool when the pool's name is not the feed's label (compared without case, spaces and punctuation; one may begin with the other) and another feed's templates pay that pool too. "May be one pool under two names" is said only of a feed's node with the most sets, and only when no other feed's node with the most sets pays that pool. A feed's label is ours.
 - Partial overlap has no cause in the data. Report it as observed, with its counts.
 - Empty templates are never counted, and timing is not part of the rule.

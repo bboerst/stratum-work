@@ -26,9 +26,9 @@ describe.skipIf(!enabled)('Postgres fork timeline (one height, runs per pool)', 
   const one = `lane1-${run}`, two = `lane2-${run}`, three = `lane3-${run}`, hidden = `lanex-${run}`;
   const H = 7_500_000 + run * 20;
   const T0 = Math.floor(Date.now() / 1000) - 40 * 86_400;
-  const BITS = 0x207fffff;
+  const BITS = 0x1d00ffff;
   const r3 = run.toString(16).padStart(6, '0');
-  const blk = (k: string) => '0000' + r3 + k.repeat(26) + '00';
+  const blk = (k: string) => '000000000000' + r3 + k.repeat(22) + '00';
   const [B2, B1, B0, S1, U] = [blk('c2'), blk('c1'), blk('c0'), blk('5c'), blk('e1')];
   const SITE = `zz-lanes-${run}`;
   // a coinbase with a 4-byte extranonce2 paying `sats` (or multiple signed 64-bit values) to OP_TRUE

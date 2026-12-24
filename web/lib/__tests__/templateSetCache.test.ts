@@ -12,19 +12,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const E = 480, EB = 2016;
 interface Db {
   heights: Map<number, string>;                      // height -> filled_at
-  feeds: { height: number; feed: string; pool_id: number | null; sets: number; templates: number }[];
+  feeds: { height: number; feed: string; pool_id: number | null; sets: number; templates: number; matched_block?: boolean }[];
   pairs: { height: number; feed_a: string; pool_a: number | null; feed_b: string; pool_b: number | null; shared: number }[];
   pools: { id: number; name: string }[];
   fail: boolean;
+  missingMatchedCol?: boolean;
   reads: [number, number][];                          // the [from, to) height ranges of the node reads
   fingerprints: number;
 }
 let db: Db;
 let clock = 0;
-const fill = (h: number, feed = 'f1', sets = 10) => {
+const fill = (h: number, feed = 'f1', sets = 10, matched_block = false) => {
   db.heights.set(h, `t${String(++clock).padStart(6, '0')}`);
   db.feeds = db.feeds.filter(r => r.height !== h);
-  db.feeds.push({ height: h, feed, pool_id: 1, sets, templates: sets });
+  db.feeds.push({ height: h, feed, pool_id: 1, sets, templates: sets, matched_block });
   db.pairs = db.pairs.filter(r => r.height !== h);
   db.pairs.push({ height: h, feed_a: feed, pool_a: 1, feed_b: 'f2', pool_b: 2, shared: 1 });
 };
@@ -61,6 +62,11 @@ function fakePool() {
       const [excluded, from, to] = params as [string[], number, number];
       const xp = db.pools.filter(p => excluded.includes(p.name)).map(p => p.id);
       const okPool = (p: number | null) => p === null || !xp.includes(p);
+      if (sql.includes('FROM template_set_feeds') && sql.includes('matched_block')) {
+        if (db.missingMatchedCol) throw Object.assign(new Error('column "matched_block" does not exist'), { code: '42703' });
+        const rows = db.feeds.filter(r => r.matched_block && r.height >= from && r.height < to && !excluded.includes(r.feed) && okPool(r.pool_id));
+        return { rows: rows.map(r => ({ height: r.height, feed: r.feed, pool_id: r.pool_id })) };
+      }
       if (sql.includes('FROM template_set_feeds')) {
         db.reads.push([from, to]);
         const rows = db.feeds.filter(r => r.height >= from && r.height < to && !excluded.includes(r.feed) && okPool(r.pool_id));
@@ -274,5 +280,23 @@ describe('readEpochRows', () => {
     await m.readEpochRows([]);
     db.fail = true;
     await expect(m.readEpochRows(['Hidden'])).rejects.toThrow('timeout');
+  });
+
+  it('caches exact block matches per epoch, drops excluded feeds, and tolerates pre-migration schema (42703)', async () => {
+    const m = await load();
+    fill(E * EB + 10, 'f1', 15, true);
+    fill(E * EB + 11, 'feed-hidden', 15, true);
+    const open = await m.getTemplateProviderInputs([]);
+    expect(open.blockMatches?.get(E * EB + 10)).toEqual(['f1\u00001']);
+    expect(open.blockMatches?.get(E * EB + 11)).toEqual(['feed-hidden\u00001']);
+    const shut = await m.getTemplateProviderInputs(['feed-hidden']);
+    expect(shut.blockMatches?.get(E * EB + 10)).toEqual(['f1\u00001']);
+    expect(shut.blockMatches?.has(E * EB + 11)).toBe(false);
+    // pre-migration schema without matched_block column: falls back cleanly to empty matches
+    delete (globalThis as { __templateSetEpochs?: unknown }).__templateSetEpochs;
+    db.missingMatchedCol = true;
+    const pre = await m.getTemplateProviderInputs([]);
+    expect(pre.blockMatches?.size).toBe(0);
+    expect(pre.counted).toHaveLength(3);
   });
 });

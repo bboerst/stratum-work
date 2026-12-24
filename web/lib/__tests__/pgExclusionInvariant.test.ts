@@ -299,7 +299,7 @@ function streamMessages(connections = false): unknown[] {
   const t = (pool: string, job: string, replica?: string) => ({
     id: `${pool}-${job}`, height: H + 1, pool_name: pool, job_id: job, coinbase1: '01', coinbase2: '02', merkle_branches: [],
     version: '20000000', prev_hash: '00'.repeat(32), timestamp: (BigInt(Date.now()) * BigInt(1_000_000)).toString(16),
-    nbits: '207fffff', ntime: replica === 'b' ? '66000001' : '66000000', clean_jobs: true, extranonce1: 'aabbccdd',
+    nbits: '1d00ffff', ntime: replica === 'b' ? '66000001' : '66000000', clean_jobs: true, extranonce1: 'aabbccdd',
     extranonce2_length: 4, ...(replica ? { site: SITE, replica } : {}),
   });
   const block = (pool: string, height: number) => ({ type: 'block', id: `b-${height}`, timestamp: new Date().toISOString(),
@@ -509,9 +509,9 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
   const ID = 970_000 + (run % 1000) * 10;
   const [PX, PY] = [ID + 1, ID + 2];
   const NOW = Math.floor(Date.now() / 1000);
-  const BITS = 0x207fffff;
+  const BITS = 0x1d00ffff;
   const r3 = run.toString(16).padStart(6, '0');
-  const hash = (k: string) => '00' + r3 + k.repeat(24) + 'ffffffff';   // display order; meets BITS read this way only
+  const hash = (k: string) => '000000000000' + r3 + k.repeat(19) + 'ffffffff';   // display order; meets BITS read this way only
   const [B2, B1, B0] = [hash('b2'), hash('b1'), hash('b0')];
   S = hash('5e'); U = hash('3a'); UX = hash('3b'); UA = hash('3c');
   TXID = 'ee'.repeat(32);

@@ -6,7 +6,7 @@
  * minutes, a complete epoch kept, a failure not kept).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { deriveTemplateProviders, EPOCH_BLOCKS, type TemplateGroup } from '../templateProviders';
+import { deriveTemplateProviders, EPOCH_BLOCKS, nodeKey, SEVERAL_PROVIDERS, type TemplateGroup } from '../templateProviders';
 import { deriveEvidence, parseEpoch, shareOf, type EvidenceInputs, type ProvidersEvidence } from '../providersEvidence';
 import { E, FIRST, largeEpoch, smallEpoch } from './providersEvidenceFixture';
 
@@ -121,6 +121,33 @@ describe('deriveEvidence', () => {
     expect(e.nodes.length).toBeGreaterThan(40);
     expect(e.pairs.length).toBeGreaterThan(1000);            // every pair shares something: the worst case
     expect(JSON.stringify(e).length).toBeLessThan(40_000);
+  });
+
+  it('credits blocks by exact transaction-set match and agrees with /api/template-providers (including several_providers)', () => {
+    const base = smallEpoch();
+    // Move two Pool D blocks from FrontD to PoolD by exact match, and make one Pool Z block match two unrelated providers
+    const poolDHeights = base.blocks.filter(b => b.pool_id === 4).slice(0, 2).map(b => b.height);
+    const poolZHeight = base.blocks.find(b => b.pool_id === 7)!.height;
+    const blockMatches = new Map([
+      [poolDHeights[0], [nodeKey('PoolD', 4)]],
+      [poolDHeights[1], [nodeKey('PoolD', 4)]],
+      [poolZHeight, [nodeKey('PoolA', 1), nodeKey('PoolB', 2)]],
+    ]);
+    const e = deriveEvidence({ ...base, blockMatches });
+    const summary = deriveTemplateProviders({
+      nodes: base.nodes, pairs: base.pairs, counted: [{ epoch: base.epoch, heights: base.heights }],
+      blocks: base.blocks, poolNames: base.poolNames, blockMatches,
+    })!;
+    const p = (feed: string, pool: string | null) => e.providers[e.nodes.find(n => n.feed === feed && n.pool === pool)!.provider];
+    expect(p('PoolD', 'Pool D').blocks).toBe(2);
+    expect(p('FrontD', 'Pool D').blocks).toBe(402);
+    expect(e.other_blocks.several_providers).toBe(1);
+    expect(e.other_blocks.not_on_our_feeds).toBe(99);
+    const col = summary.columns[0].groups;
+    expect(col.find(g => g.name === SEVERAL_PROVIDERS)?.n).toBe(1);
+    expect(e.providers.reduce((s, g) => s + g.blocks, 0)
+      + e.other_blocks.miner_built + e.other_blocks.not_on_our_feeds + e.other_blocks.unidentified + (e.other_blocks.several_providers ?? 0))
+      .toBe(e.blocks);
   });
 });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TemplateGroup } from "../templateProviders";
-import { NOT_ON_FEEDS, UNIDENTIFIED } from "../templateProviders";
+import { NOT_ON_FEEDS, SEVERAL_PROVIDERS, UNIDENTIFIED } from "../templateProviders";
 import { coalition, columnBands, columnFirst, countText, epochColumnsOf, fewestAboveHalf, isComplete } from "../cooperate";
 
 // synthetic groups only (public repository): providers P1…, pools X1…
@@ -58,6 +58,17 @@ describe("coalition count per epoch", () => {
     expect(c.hi).toBe(3);
     expect(c.lo).toBe(1);           // joined: 500 + 560 = 1,060 > 1,008
     expect(c.unidentified).toBe(560);
+  });
+
+  it("several-providers unplaced blocks are one unit each and widen the range like unidentified", () => {
+    const c = coalition(col([g("producer", 500), g("producer", 480, { name: "A" }), g("producer", 476, { name: "B" }),
+      g("other", 560, { name: SEVERAL_PROVIDERS, via: [["X1", 560]] })]));
+    expect(c.k).toBe(3);
+    expect(c.hi).toBe(3);
+    expect(c.lo).toBe(1);
+    expect(c.several).toBe(560);
+    expect(c.notCollected).toBe(0);
+    expect(c.unidentified).toBe(0);
   });
 
   it("lo <= k <= hi on uneven unplaced blocks", () => {

@@ -9,9 +9,13 @@ getchaintips knows). Our node can't give us its header, but the public dataset g
 Candidates: (height, prev_hash) pairs of templates whose prev_hash is no known block, read per height chunk through
 the templates height index and only inside each height's receive window (template_height_windows(): a re-sent old job
 or another chain's template at that height doesn't count). A parent is stored only if the dataset has it and it
-passes every check below, whether one pool or several (distinct sources.name) built on it: several pools building on a
-parent doesn't by itself prove it was a block. A multi-pool parent the dataset lacks is only reported
-(multi_pool_not_in_dataset). Every candidate's header is checked before anything is stored:
+passes every check below, whether one pool or several (distinct sources.name) built on it: raw pool count alone
+doesn't prove an unknown parent was an accepted Bitcoin block (feeds can share a template provider, send invalid
+parents, or build empty templates on a header that never appeared). A parent the dataset lacks is reported
+(unrecorded_not_in_dataset, with the >= 2-pool subset in multi_pool_not_in_dataset) only when its templates match
+Bitcoin's nbits, its parent hash meets the exact proof-of-work target (never a leading-zero prefix check), the
+episode doesn't match the never-appeared signature, and either >= 2 independent template providers or at least one
+non-empty template built on it. Every candidate's header is checked before anything is stored:
   - hash      dsha256(header), reversed, equals the dataset's hash and the templates' prev_hash
   - pow       the hash meets the header's bits target (and the target is within mainnet's proof-of-work limit)
   - bits      the header's bits equal the best chain block's at the same height (same difficulty period), when we
@@ -78,7 +82,7 @@ import pathlib
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from coinbase import _varint, coinbase_facts, dsha256, fold, merkle_branches, strip_witness
@@ -87,6 +91,10 @@ HEADER_SOURCE = "bitcoin-data/stale-blocks"
 STATUS = "not-in-node"
 CHUNK_HEIGHTS = 1000
 POW_LIMIT = 0xFFFF << 208          # mainnet: bits 0x1d00ffff
+RETARGET_INTERVAL = 2016
+PROVIDER_SHARE_MIN = 0.8
+PROVIDER_SETS_MIN = 5
+NEVER_APPEARED_HEAD_START_MS = 10_000
 DATASET_URL = "https://raw.githubusercontent.com/bitcoin-data/stale-blocks/master/"
 USER_AGENT = "stratum-work/1.0 (+https://stratum.work)"
 FETCH_TIMEOUT_S = 60
@@ -98,11 +106,192 @@ logger = logging.getLogger("backend.stale_import")
 
 # --- header ------------------------------------------------------------------------------------------------------------
 def bits_target(bits: int) -> Optional[int]:
-    """The target a compact nBits encodes; None for a negative or zero target (never valid)."""
+    """The target a compact nBits encodes; None for a negative, zero-mantissa, or out-of-range encoding."""
+    if not isinstance(bits, int) or isinstance(bits, bool) or bits < 0 or bits > 0xFFFFFFFF:
+        return None
     exp, mant = bits >> 24, bits & 0x007FFFFF
     if bits & 0x00800000 or mant == 0:
         return None
     return mant >> (8 * (3 - exp)) if exp <= 3 else mant << (8 * (exp - 3))
+
+
+def meets_pow(block_hash: str, bits: Optional[int]) -> bool:
+    """Whether a display-order block hash meets the exact compact target of `bits` within mainnet's POW_LIMIT."""
+    if not isinstance(block_hash, str) or len(block_hash) != 64 or bits is None:
+        return False
+    try:
+        hash_int = int(block_hash, 16)
+    except ValueError:
+        return False
+    target = bits_target(bits)
+    return target is not None and target <= POW_LIMIT and hash_int <= target
+
+
+def bitcoin_difficulty(height: int, nbits: Optional[int], bits_prev: Optional[int],
+                       bits_at: Optional[int]) -> Optional[bool]:
+    """Whether the templates' nbits equal Bitcoin's bits at `height` (bits_at on a retarget height, else bits_prev).
+    None when either side is unavailable."""
+    ref = bits_at if height % RETARGET_INTERVAL == 0 else bits_prev
+    if ref is None or nbits is None:
+        return None
+    return nbits == ref
+
+
+def group_epoch_providers(nodes: List[Dict[str, Any]], pairs: List[Dict[str, Any]]) -> Dict[str, int]:
+    """Group an epoch's (feed, pool_id) nodes into template providers using the site's exact threshold rule
+    (PROVIDER_SETS_MIN = 5, PROVIDER_SHARE_MIN = 0.80). Returns {feed: provider_group_id} for feeds whose largest
+    node has at least PROVIDER_SETS_MIN sets; unmapped feeds are omitted."""
+    info: Dict[str, Dict[str, Any]] = {}
+    for n in nodes:
+        pool_id = n.get("pool_id")
+        key = f"{n['feed']}\x00{'' if pool_id is None else pool_id}"
+        cur = info.get(key)
+        if cur is None:
+            info[key] = {"feed": n["feed"], "pool_id": pool_id, "sets": int(n["sets"]), "templates": int(n["templates"])}
+        else:
+            cur["sets"] += int(n["sets"])
+            cur["templates"] += int(n["templates"])
+    shared: Dict[Tuple[str, str], int] = {}
+    for p in pairs:
+        pa, pb = p.get("pool_a"), p.get("pool_b")
+        a = f"{p['feed_a']}\x00{'' if pa is None else pa}"
+        b = f"{p['feed_b']}\x00{'' if pb is None else pb}"
+        if a == b:
+            continue
+        edge = (a, b) if a < b else (b, a)
+        shared[edge] = shared.get(edge, 0) + int(p["shared"])
+    parent = {k: k for k in info}
+
+    def find(x: str) -> str:
+        r = x
+        while parent[r] != r:
+            r = parent[r]
+        while parent[x] != r:
+            nx = parent[x]
+            parent[x] = r
+            x = nx
+        return r
+
+    for (a, b), sh in shared.items():
+        sa = info[a]["sets"] if a in info else 0
+        sb = info[b]["sets"] if b in info else 0
+        small = min(sa, sb)
+        if small < PROVIDER_SETS_MIN or sh / small < PROVIDER_SHARE_MIN:
+            continue
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            if rb < ra:
+                parent[ra] = rb
+            else:
+                parent[rb] = ra
+
+    index: Dict[str, int] = {}
+    group_of: Dict[str, int] = {}
+    for k in sorted(info):
+        root = find(k)
+        if root not in index:
+            index[root] = len(index)
+        group_of[k] = index[root]
+
+    best_feed: Dict[str, Tuple[int, int, str]] = {}
+    for k, n in info.items():
+        cand = (n["sets"], n["templates"], k)
+        prev = best_feed.get(n["feed"])
+        if prev is None or cand > prev:
+            best_feed[n["feed"]] = cand
+
+    return {feed: group_of[key] for feed, (sets, _templates, key) in best_feed.items() if sets >= PROVIDER_SETS_MIN}
+
+
+def count_feed_providers(pool_names: List[str], feed_of: Optional[Dict[str, int]]) -> Optional[int]:
+    """Distinct template providers among `pool_names`, or None when the epoch is uncounted (unmapped feeds excluded)."""
+    if feed_of is None:
+        return None
+    return len({feed_of[name] for name in pool_names if name in feed_of})
+
+
+def _first_bits(rows: List[Dict[str, Any]]) -> Optional[int]:
+    return next((b["bits"] for b in rows if b.get("bits") is not None), None)
+
+
+def is_never_appeared(candidate: Dict[str, Any], best: Dict[int, List[Dict[str, Any]]],
+                      stale: Dict[int, List[Dict[str, Any]]], evidence: Dict[str, Any],
+                      tip_height: Optional[int] = None) -> bool:
+    """Whether an unknown parent that passed Bitcoin nbits + PoW matches the never_appeared signature:
+    (1) empty templates only (has_full is False), (2) earliest timeable work >= 10 s before any rival Bitcoin block
+    at the same height (active chain, recorded stale, or another Bitcoin-PoW parent), and (3) at least one timeable
+    feed went back to the block before (height - 2) at height - 1."""
+    if candidate.get("has_full"):
+        return False
+    first_seen = candidate.get("first_seen")
+    if first_seen is None or not evidence.get("went_back"):
+        return False
+    h = candidate["height"]
+    canonical_hashes = {b["block_hash"] for b in best.get(h - 1, ())}
+    stale_hashes = {b["block_hash"] for b in stale.get(h - 1, ())}
+    bits_prev = _first_bits(best.get(h - 1, ()))
+    bits_at = _first_bits(best.get(h, ()))
+    first_rival: Optional[datetime] = None
+    for other in evidence.get("other_parents", ()):
+        o_first = other.get("first_seen")
+        o_hash = other.get("block_hash")
+        if o_first is None or not o_hash:
+            continue
+        is_rival = o_hash in canonical_hashes or o_hash in stale_hashes
+        if not is_rival:
+            o_nbits = other.get("nbits")
+            o_diff = bitcoin_difficulty(h, o_nbits, bits_prev, bits_at)
+            retarget_at_tip = (
+                o_diff is None and h % RETARGET_INTERVAL == 0 and bits_at is None
+                and bits_prev is not None and o_nbits is not None
+                and tip_height is not None and abs((h - 1) - tip_height) <= 1
+                and bits_target(o_nbits) is not None and bits_target(o_nbits) <= POW_LIMIT
+            )
+            if (o_diff is True or retarget_at_tip) and meets_pow(o_hash, bits_prev if bits_prev is not None else o_nbits):
+                is_rival = True
+        if is_rival and (first_rival is None or o_first < first_rival):
+            first_rival = o_first
+    if first_rival is None:
+        return True
+    return (first_rival - first_seen) >= timedelta(milliseconds=NEVER_APPEARED_HEAD_START_MS)
+
+
+def classify_unlisted_candidate(candidate: Dict[str, Any], best: Dict[int, List[Dict[str, Any]]],
+                                *, tip_height: Optional[int] = None, providers: Optional[int] = None,
+                                never_appeared: bool = False) -> Tuple[bool, str]:
+    """Strictly ordered acceptance check for an unknown parent not in the stale-blocks dataset:
+      1. Exact Bitcoin nbits match (checked before PoW so other-chain high-leading-zero blocks are 'other_chain')
+      2. Exact PoW target check (hash <= target(bits) <= POW_LIMIT)
+      3. Exclude never_appeared episodes
+      4. Require >= 2 distinct template providers OR at least one non-empty template (has_full)
+    Returns (accepted, reason)."""
+    h = candidate["height"]
+    bits_prev = _first_bits(best.get(h - 1, ()))
+    bits_at = _first_bits(best.get(h, ()))
+    nbits = candidate.get("nbits")
+    diff = bitcoin_difficulty(h, nbits, bits_prev, bits_at)
+    if diff is False:
+        return False, "other_chain"
+    if diff is None:
+        retarget_at_tip = (
+            h % RETARGET_INTERVAL == 0 and bits_at is None and bits_prev is not None and nbits is not None
+            and tip_height is not None and abs((h - 1) - tip_height) <= 1
+            and bits_target(nbits) is not None and bits_target(nbits) <= POW_LIMIT
+        )
+        if not retarget_at_tip:
+            return False, "undetermined"
+    pow_bits = bits_prev if bits_prev is not None else nbits
+    if not meets_pow(candidate["block_hash"], pow_bits):
+        return False, "invalid_parent"
+    if never_appeared:
+        return False, "never_appeared"
+    if candidate.get("has_full"):
+        return True, "accepted"
+    if providers is not None and providers >= 2:
+        return True, "accepted"
+    if providers is None:
+        return False, "uncounted_epoch"
+    return False, "single_provider_only" if providers == 1 else "unmapped_provider_only"
 
 
 def parse_header(header: bytes) -> Dict[str, Any]:
@@ -154,8 +343,7 @@ def validate(candidate: Dict[str, Any], entry: Dict[str, Any], best: Dict[int, L
         return None, "bad_header"
     if hd["block_hash"] != entry["hash"] or hd["block_hash"] != candidate["block_hash"]:
         return None, "hash_mismatch"
-    target = bits_target(hd["bits"])
-    if target is None or target > POW_LIMIT or int(hd["block_hash"], 16) > target:
+    if not meets_pow(hd["block_hash"], hd["bits"]):
         return None, "pow"
     if entry["height"] != h:
         return None, "height_mismatch"
@@ -418,17 +606,20 @@ def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str
                          "candidates_single_pool": 0, "in_dataset_multi_pool": 0, "in_dataset_single_pool": 0,
                          "candidates_listed": 0, "listed_built_on": 0, "validated": 0, "difficulty_unchecked": 0, "stored": 0,
                          "already_stored": 0, "full_blocks": 0, "rejected": [], "full_block_rejected": [],
-                         "block_fetch_failed": [], "multi_pool_not_in_dataset": []}
+                         "block_fetch_failed": [], "multi_pool_not_in_dataset": [],
+                         "unrecorded_not_in_dataset": [], "not_in_dataset_filtered": {}}
     if read_block is None and blocks_dir:
         read_block = block_dir_reader(blocks_dir)
     lo, hi = store.block_height_range()
     if lo is None:
         return s
+    tip_height = hi
     # templates at h build on the block at h - 1: blocks bound the heights (other chains' template heights don't)
     lo = max(lo + 1, from_height if from_height is not None else lo + 1)
     hi = min(hi + 1, to_height if to_height is not None else hi + 1)
     s["heights"] = [lo, hi]
     candidates = []
+    unlisted = []
     if listed:
         # from the dataset: its blocks at the stale heights of this range (lo - 1 .. hi - 1) that we don't know, each
         # with the templates built on it (one height, one parent: an index read, not a scan of every template)
@@ -449,14 +640,63 @@ def run(store: Any, dataset: Dict[str, Dict[str, Any]], blocks_dir: Optional[str
             if c["block_hash"] in dataset:
                 s["in_dataset_multi_pool" if multi else "in_dataset_single_pool"] += 1
                 candidates.append(c)
-            elif multi:
-                s["multi_pool_not_in_dataset"].append({"height": c["height"] - 1, "block_hash": c["block_hash"],
-                                                       "pools": c["pools"]})
+            else:
+                unlisted.append(c)
     candidates.sort(key=lambda c: c["height"])
-    best = store.best_blocks_at(sorted({c["height"] - k for c in candidates for k in (1, 2)}))
+    best_heights = {c["height"] - k for c in candidates for k in (1, 2)}
+    best_heights |= {c["height"] - k for c in unlisted for k in (0, 1, 2)}
+    best = store.best_blocks_at(sorted(best_heights))
+    stale_heights = {c["height"] - 2 for c in candidates}
     stale: Dict[int, List[Dict[str, Any]]] = {
-        h: list(v) for h, v in store.stale_blocks_at(sorted({c["height"] - 2 for c in candidates})).items()
+        h: list(v) for h, v in store.stale_blocks_at(sorted(stale_heights)).items()
     }
+    if unlisted:
+        epoch_cache: Dict[int, Optional[Dict[str, int]]] = {}
+        get_epoch_inputs = getattr(store, "epoch_provider_inputs", None)
+        get_na_evidence = getattr(store, "never_appeared_evidence", None)
+        pow_unlisted: List[Dict[str, Any]] = []
+        unlisted_stale_heights = set()
+        for c in unlisted:
+            # First pass: exact Bitcoin nbits + PoW before touching any per-height or per-epoch tables.
+            ok_pow, reason = classify_unlisted_candidate(c, best, tip_height=tip_height, providers=2)
+            if not ok_pow:
+                s["not_in_dataset_filtered"][reason] = s["not_in_dataset_filtered"].get(reason, 0) + 1
+                continue
+            pow_unlisted.append(c)
+            if not c.get("has_full") and c.get("first_seen") is not None:
+                unlisted_stale_heights.add(c["height"] - 1)
+        if unlisted_stale_heights - stale_heights:
+            for h, v in store.stale_blocks_at(sorted(unlisted_stale_heights - stale_heights)).items():
+                stale[h] = list(v)
+        for c in pow_unlisted:
+            na = False
+            if not c.get("has_full") and c.get("first_seen") is not None and callable(get_na_evidence):
+                before_rows = best.get(c["height"] - 2, ())
+                before_hash = before_rows[0]["block_hash"] if before_rows else None
+                ev = get_na_evidence(c["height"], c["block_hash"], before_hash)
+                na = is_never_appeared(c, best, stale, ev, tip_height=tip_height)
+            providers: Optional[int] = None
+            if not na:
+                if callable(get_epoch_inputs) and "pool_names" in c:
+                    epoch = c["height"] // RETARGET_INTERVAL
+                    if epoch not in epoch_cache:
+                        ep_in = get_epoch_inputs(epoch)
+                        epoch_cache[epoch] = (
+                            None if ep_in is None else group_epoch_providers(ep_in["nodes"], ep_in["pairs"])
+                        )
+                    providers = count_feed_providers(c["pool_names"], epoch_cache[epoch])
+                elif "providers" in c:
+                    providers = c["providers"]
+            accepted, reason = classify_unlisted_candidate(
+                c, best, tip_height=tip_height, providers=providers, never_appeared=na)
+            if not accepted:
+                s["not_in_dataset_filtered"][reason] = s["not_in_dataset_filtered"].get(reason, 0) + 1
+                continue
+            item = {"height": c["height"] - 1, "block_hash": c["block_hash"], "pools": c["pools"],
+                    "providers": providers, "has_full": bool(c.get("has_full"))}
+            s["unrecorded_not_in_dataset"].append(item)
+            if c["pools"] >= 2:
+                s["multi_pool_not_in_dataset"].append(item)
     pending: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     for c in candidates:
         entry = dataset[c["block_hash"]]

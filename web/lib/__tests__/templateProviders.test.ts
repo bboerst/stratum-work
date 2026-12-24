@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  blockProviders, deriveTemplateProviders, DEFAULT_PIE_BLOCKS, feedProviders, groupEpoch, groupEpochs, nodeKey, EPOCH_BLOCKS, GREY, MINER_COLOUR, OTHER_COLOUR, PALETTE,
+  blockProviders, deriveTemplateProviders, DEFAULT_PIE_BLOCKS, feedProviders, groupEpoch, groupEpochs, nodeKey, placeBlock, EPOCH_BLOCKS, GREY, MINER_COLOUR, OTHER_COLOUR, PALETTE, SEVERAL_PROVIDERS, NOT_ON_FEEDS, UNIDENTIFIED,
   type BlockRow, type NodeRow, type PairRow, type ProviderInputs, type TemplateGroup,
 } from '../templateProviders';
 
@@ -207,6 +207,99 @@ describe('deriveTemplateProviders', () => {
     const r = JSON.parse(JSON.stringify(deriveTemplateProviders(inputs(blocks))));
     checkShape(r);
   });
+
+  it('credits a block to the provider whose (feed, pool paid) node carried its exact transaction set', () => {
+    // Pool A has two separate providers in E0: FrontA (900 sets, largest -> ownerOf) and OwnA (700 sets).
+    // MultiFeed has two nodes: (MultiFeed, Pool A) in FrontA (600 sets) and (MultiFeed, Pool C) in OwnC (200 sets).
+    const nodes = [
+      node('FrontA', 1, 900, 900, E0),
+      node('OwnA', 1, 700, 700, E0),
+      node('MultiFeed', 1, 600, 600, E0),
+      node('MultiFeed', 3, 200, 200, E0),
+      node('OwnC', 3, 500, 500, E0),
+      node('SmallFeed', 2, 3, 3, E0),   // below SETS_MIN (5): ignored for match credit
+    ];
+    const pairs = [
+      pair(['FrontA', 1], ['MultiFeed', 1], 580, E0),
+      pair(['OwnC', 3], ['MultiFeed', 3], 195, E0),
+    ];
+    const blocks = [
+      blk(h0 + 1, 1),                // matched OwnA -> credits OwnA (not FrontA!)
+      blk(h0 + 2, 1),                // unmatched -> falls back to ownerOf (FrontA)
+      blk(h0 + 3, 3),                // matched (MultiFeed, Pool C) -> credits OwnC (not MultiFeed's larger FrontA node!)
+      blk(h0 + 4, 1),                // matched both OwnA and OwnC -> restricts to matched group paying Pool A (OwnA)
+      blk(h0 + 5, 1),                // matched FrontA + OwnA -> picks matched group paying Pool A with most sets (FrontA)
+      blk(h0 + 6, 9),                // matched OwnC + FrontA (neither pays Pool Z) -> SEVERAL_PROVIDERS
+      blk(h0 + 7, null),             // unidentified block matched OwnC -> credits OwnC, never named "unidentified"
+      blk(h0 + 8, 1),                // matched only SmallFeed (< SETS_MIN) -> falls back to ownerOf (FrontA)
+      blk(h0 + 9, 3, 'miner-x'),     // miner-built stays miner-built even with a match
+      blk(h0 + 10, 9),               // cross-pool single match on OwnC -> credits OwnC, keeps coinbase pool Pool Z
+    ];
+    const blockMatches = new Map([
+      [h0 + 1, [nodeKey('OwnA', 1)]],
+      [h0 + 3, [nodeKey('MultiFeed', 3)]],
+      [h0 + 4, [nodeKey('OwnA', 1), nodeKey('OwnC', 3)]],
+      [h0 + 5, [nodeKey('FrontA', 1), nodeKey('OwnA', 1)]],
+      [h0 + 6, [nodeKey('FrontA', 1), nodeKey('OwnC', 3)]],
+      [h0 + 7, [nodeKey('OwnC', 3)]],
+      [h0 + 8, [nodeKey('SmallFeed', 2)]],
+      [h0 + 9, [nodeKey('OwnC', 3)]],
+      [h0 + 10, [nodeKey('OwnC', 3)]],
+    ]);
+    const g = groupEpoch(nodes, pairs);
+    const gFrontA = g.groupOf.get(nodeKey('FrontA', 1))!;
+    const gOwnA = g.groupOf.get(nodeKey('OwnA', 1))!;
+    const gOwnC = g.groupOf.get(nodeKey('OwnC', 3))!;
+    expect(gFrontA).not.toBe(gOwnA);
+
+    expect(placeBlock(blocks[0], g, [], blockMatches.get(h0 + 1))).toEqual({ kind: 'producer', group: gOwnA });
+    expect(placeBlock(blocks[1], g, [], blockMatches.get(h0 + 2))).toEqual({ kind: 'producer', group: gFrontA });
+    expect(placeBlock(blocks[2], g, [], blockMatches.get(h0 + 3))).toEqual({ kind: 'producer', group: gOwnC });
+    expect(placeBlock(blocks[3], g, [], blockMatches.get(h0 + 4))).toEqual({ kind: 'producer', group: gOwnA });
+    expect(placeBlock(blocks[4], g, [], blockMatches.get(h0 + 5))).toEqual({ kind: 'producer', group: gFrontA });
+    expect(placeBlock(blocks[5], g, [], blockMatches.get(h0 + 6))).toEqual({ kind: 'other', name: SEVERAL_PROVIDERS });
+    expect(placeBlock(blocks[6], g, [], blockMatches.get(h0 + 7))).toEqual({ kind: 'producer', group: gOwnC });
+    expect(placeBlock(blocks[7], g, [], blockMatches.get(h0 + 8))).toEqual({ kind: 'producer', group: gFrontA });
+    expect(placeBlock(blocks[8], g, [], blockMatches.get(h0 + 9))).toEqual({ kind: 'miner' });
+    expect(placeBlock(blocks[9], g, [], blockMatches.get(h0 + 10))).toEqual({ kind: 'producer', group: gOwnC });
+
+    const r = deriveTemplateProviders({
+      counted: [{ epoch: E0, heights: 2016 }],
+      nodes, pairs, blocks, poolNames: NAMES, blockMatches,
+    })!;
+    const col = r.columns[0];
+    expect(col.tot).toBe(10);
+    const frontGroup = col.groups.find(x => x.kind === 'producer' && x.feeds.includes('FrontA'))!;
+    const ownGroup = col.groups.find(x => x.kind === 'producer' && x.feeds.includes('OwnA'))!;
+    const cGroup = col.groups.find(x => x.kind === 'producer' && x.feeds.includes('OwnC'))!;
+    const sevGroup = col.groups.find(x => x.kind === 'other' && x.name === SEVERAL_PROVIDERS)!;
+    const minerGroup = col.groups.find(x => x.kind === 'miner')!;
+
+    expect(frontGroup).toMatchObject({ name: 'Pool A', n: 3, pools: ['Pool A'], pool_n: [3] });
+    expect(ownGroup).toMatchObject({ name: 'Pool A', n: 2, pools: ['Pool A'], pool_n: [2] });
+    // OwnC got 1 Pool C block, 1 Unknown block, and 1 cross-pool Pool Z block; named by its payer Pool C
+    expect(cGroup.name).toBe('Pool C');
+    expect(cGroup.n).toBe(3);
+    expect(cGroup.pools).toEqual(expect.arrayContaining(['Pool C', 'Pool Z', 'Unknown']));
+    expect(sevGroup).toMatchObject({ n: 1, via: [['Pool Z', 1]] });
+    expect(minerGroup).toMatchObject({ n: 1 });
+    expect(col.groups.reduce((s, x) => s + x.n, 0)).toBe(10);
+  });
+
+  it('never names a producer group "unidentified" or steals a cross-pool name when it only matched unidentified/other-pool blocks', () => {
+    const nodes = [node('feed-a', 1, 50, 50, E0)];
+    const blocks = [{ ...blk(h0 + 1, null), pool: null }, blk(h0 + 2, 9)];
+    const blockMatches = new Map([[h0 + 1, [nodeKey('feed-a', 1)]], [h0 + 2, [nodeKey('feed-a', 1)]]]);
+    const r = deriveTemplateProviders({
+      counted: [{ epoch: E0, heights: 2016 }], nodes, pairs: [], blocks, poolNames: NAMES, blockMatches,
+    })!;
+    expect(r.columns[0].groups).toHaveLength(1);
+    expect(r.columns[0].groups[0]).toMatchObject({
+      name: 'Pool A', n: 2, payers: ['Pool A'], feeds: ['feed-a'], kind: 'producer',
+    });
+    expect(r.columns[0].groups[0].pools).toEqual(expect.arrayContaining(['Pool Z', UNIDENTIFIED]));
+    expect(NOT_ON_FEEDS).toBe('not on our feeds');
+  });
 });
 
 /** The loader's checks (parseTemplateGroups on the home page branch: web/lib/templateGroups.ts), restated. */
@@ -295,6 +388,37 @@ describe('blockProviders (one rule with the "All" pie)', () => {
     }
     const allPie = derived.pies.find(p => p.label === 'All')!;
     expect(Object.fromEntries(counts)).toEqual(Object.fromEntries(allPie.groups.map(g => [g.name, g.n])));
+  });
+
+  it('credits exact-match blocks and several-providers blocks identically to the "All" pie', () => {
+    const nodes = [
+      node('FrontA', 1, 900, 900, E0),
+      node('OwnA', 1, 700, 700, E0),
+      node('OwnC', 3, 500, 500, E0),
+    ];
+    const blocks = [
+      blk(h0 + 1, 1),    // matched OwnA
+      blk(h0 + 2, 1),    // unmatched -> falls back to FrontA
+      blk(h0 + 3, 9),    // matched FrontA + OwnC -> SEVERAL_PROVIDERS
+      blk(h0 + 4, null), // unidentified matched OwnC -> Pool C
+    ];
+    const blockMatches = new Map([
+      [h0 + 1, [nodeKey('OwnA', 1)]],
+      [h0 + 3, [nodeKey('FrontA', 1), nodeKey('OwnC', 3)]],
+      [h0 + 4, [nodeKey('OwnC', 3)]],
+    ]);
+    const inp: ProviderInputs = { counted: [{ epoch: E0, heights: 2016 }], nodes, pairs: [], blocks, poolNames: NAMES, blockMatches };
+    const derived = deriveTemplateProviders(inp)!;
+    const bp = blockProviders(inp)!;
+    const counts = new Map<string, number>();
+    for (const k of bp.keyOf.values()) {
+      const name = bp.groups.get(k)!.name;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    const allPie = derived.pies.find(p => p.label === 'All')!;
+    expect(Object.fromEntries(counts)).toEqual(Object.fromEntries(allPie.groups.map(g => [g.name, g.n])));
+    expect(bp.groups.get(bp.keyOf.get(h0 + 3)!)?.name).toBe(SEVERAL_PROVIDERS);
+    expect(bp.groups.get(bp.keyOf.get(h0 + 4)!)?.name).toBe('Pool C');
   });
 
   it('returns null when nothing is counted', () => {

@@ -34,6 +34,8 @@ export const PARENT_KINDS: readonly ParentKind[] = ['bitcoin_block', 'never_appe
 /** The height window around our tip that still counts as "at the tip" (a block race, or a block just above it). */
 export const NEAR_TIP = 1;
 export const RETARGET_INTERVAL = 2016;
+/** Mainnet proof-of-work limit (bits 0x1d00ffff): no valid Bitcoin target is easier than this. */
+export const POW_LIMIT = BigInt(0xffff) << BigInt(208);
 
 /**
  * The target a compact "bits" value encodes (Bitcoin's SetCompact): mantissa * 256^(exponent - 3). A negative or
@@ -52,11 +54,11 @@ export function targetFromBits(bits: number | bigint | string): bigint | null {
   return target >> BigInt(256) === BigInt(0) ? target : null;   // overflow
 }
 
-/** Whether a block hash (display order: the big-endian hex Bitcoin shows) meets the target of `bits`. */
+/** Whether a block hash (display order: the big-endian hex Bitcoin shows) meets the mainnet target of `bits`. */
 export function meetsPow(blockHashHex: string, bits: number | bigint | string): boolean {
   if (!/^[0-9a-fA-F]{64}$/.test(blockHashHex)) return false;
   const target = targetFromBits(bits);
-  return target !== null && BigInt(`0x${blockHashHex}`) <= target;
+  return target !== null && target <= POW_LIMIT && BigInt(`0x${blockHashHex}`) <= target;
 }
 
 export interface ParentFacts {

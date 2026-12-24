@@ -61,8 +61,10 @@ export const RATE_MIN_MS = 120_000;
 export const BASE_RATE_MIN_MS = 60_000;
 /** A late first template or a long empty start must also exceed the highest before it by this much. */
 export const FLOOR_MS = 5_000;
-/** "Usually there": a feed, or a pair's identical sets, at this share of the baseline heights. */
+/** "Usually there": a feed at this share of the baseline heights. */
 export const USUAL_SHARE = 0.8;
+/** "Usually sharing": a pair's identical sets at this share of the baseline heights where both sent sets. */
+export const PAIR_GONE_USUAL_SHARE = 0.95;
 /** A pair's identical sets are new only with at least this many, and this share of the smaller feed's sets. */
 export const PAIR_MIN_SHARED = 3;
 export const PAIR_MIN_SHARE = 0.25;
@@ -569,7 +571,7 @@ export function buildDigest(i: DigestInputs): HeightDigest {
       for (const [key, shared] of pairPrev) {
         const [x, y] = key.split('\0');
         const both = bothPrev(x, y);
-        if (now_.has(key) || both < MIN_BASE || shared < USUAL_SHARE * both) continue;
+        if (now_.has(key) || both < MIN_BASE || shared < PAIR_GONE_USUAL_SHARE * both) continue;
         if ((setsOf.get(x) ?? 0) >= 5 && (setsOf.get(y) ?? 0) >= 5) departures.push({ kind: 'pair_gone', feeds: [x, y], prev: [shared, both] });
       }
     }

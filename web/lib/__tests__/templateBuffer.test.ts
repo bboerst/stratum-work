@@ -428,36 +428,73 @@ describe('gaps (change detection must not compare across missed templates)', () 
 describe('templates left out between two others', () => {
   const gaps = (b: TemplateBuffer) => b.entries().filter(e => e.gapBefore).map(e => e.data.job_id);
 
-  it('a trimmed template between two kept ones leaves the later one a gap, permanently', () => {
+  it('a trimmed template between two kept ones leaves the later one a gap, permanently, without requesting backfill', () => {
     const b = new TemplateBuffer();
     b.setTip(99);
     // X at 100, a stale Y at 98 (the oldest kept height), Z at 100: one live run.
     for (const t of [tpl('A', 100, 0), tpl('A', 98, 10), tpl('A', 100, 20)]) b.add([t], undefined, { live: true });
     expect(gaps(b)).toEqual([]);
     const epoch = b.epoch;
+    const gv = b.gapVersion;
     b.setTip(100); // 98 drops out of the kept heights
     expect(b.entries().map(e => e.data.job_id)).toEqual(['A-0', 'A-20']);
     expect(gaps(b)).toEqual(['A-20']);
     expect(b.epoch).toBeGreaterThan(epoch); // the flag changed on an entry already handed out
+    expect(b.gapVersion).toBe(gv); // permanent cut cannot be filled by a history read (#358)
+    expect(b.pendingGaps(Infinity)).toBe(0);
     b.add([tpl('A', 100, 0), tpl('A', 100, 20)]); // a read with both can't prove it: Y was between
     expect(gaps(b)).toEqual(['A-20']);
+    expect(b.pendingGaps(Infinity)).toBe(0);
   });
 
-  it('a live template below the kept heights starts a new run for its pool', () => {
+  it('a live template below the kept heights cuts the pool permanently without requesting backfill', () => {
     const b = new TemplateBuffer();
     b.setTip(100);
     b.add([tpl('A', 101, 0)], undefined, { live: true });
+    const gv = b.gapVersion;
     b.add([tpl('A', 97, 10)], undefined, { live: true }); // below the kept heights: not added
     b.add([tpl('A', 101, 20)], undefined, { live: true });
     expect(b.entries().map(e => e.data.job_id)).toEqual(['A-0', 'A-20']);
     expect(gaps(b)).toEqual(['A-20']);
+    expect(b.gapVersion).toBe(gv);
+    expect(b.pendingGaps(Infinity)).toBe(0);
+    // A history read (which only fetches kept heights tip-1..tip+1) must not falsely bridge across height 97.
+    b.add([tpl('A', 101, 0), tpl('A', 101, 20)]);
+    expect(gaps(b)).toEqual(['A-20']);
+    expect(b.pendingGaps(Infinity)).toBe(0);
   });
 
-  it('a history row below the kept heights splits the response for its pool', () => {
+  it('a history row below the kept heights splits the response permanently without requesting backfill', () => {
     const b = new TemplateBuffer();
     b.setTip(100);
     b.add([tpl('A', 101, 0), tpl('A', 97, 10), tpl('A', 101, 20), tpl('B', 101, 5), tpl('B', 101, 25)]);
     expect(gaps(b)).toEqual(['A-20']);
+    expect(b.gapVersion).toBe(0);
+    expect(b.pendingGaps(Infinity)).toBe(0);
+  });
+
+  it('a throttled burst gap (backfill: false) marks gapBefore for change detection without triggering backfill', () => {
+    const b = new TemplateBuffer();
+    b.setTip(100);
+    b.add([tpl('A', 101, 0), tpl('A', 101, 5)], undefined, { live: true });
+    const gv = b.gapVersion;
+    b.markGap('A', { backfill: false }); // server-throttled burst (#358)
+    b.add([tpl('A', 101, 15), tpl('A', 101, 20)], undefined, { live: true });
+    expect(gaps(b)).toEqual(['A-15']);
+    expect(b.gapVersion).toBe(gv);
+    expect(b.pendingGaps(Infinity)).toBe(0);
+    // A later history read (triggered for another reason) can still heal the burst gap.
+    b.add([tpl('A', 101, 0), tpl('A', 101, 5), tpl('A', 101, 10), tpl('A', 101, 15), tpl('A', 101, 20)]);
+    expect(gaps(b)).toEqual([]);
+    expect(b.pendingGaps(Infinity)).toBe(0);
+
+    // A real disconnect overrides a prior burst mark so real outages still backfill.
+    b.markGap('A', { backfill: false });
+    b.markGap(); // real disconnect
+    b.add([tpl('A', 101, 40)], undefined, { live: true });
+    expect(gaps(b)).toEqual(['A-40']);
+    expect(b.gapVersion).toBeGreaterThan(gv);
+    expect(b.pendingGaps(Infinity)).toBe(1);
   });
 });
 

@@ -41,9 +41,14 @@ export const LINGER_MS = 10 * 60_000;
  * The consumer only knows what it saw: the tail is cleared whenever it (re)starts or stops.
  */
 export const REPLAY_MS = 20_000;
-/** The newest template before REPLAY_MS is replayed only if it is at most this old. */
-export const REPLAY_ANCHOR_MS = 120_000;
-export const REPLAY_MAX_PER_POOL = 20;
+/**
+ * The newest template before REPLAY_MS is replayed only if it is at most this old. Covers ~3 blocks (matching the
+ * browser buffer's 3-height window) so quiet pools still anchor across page load, short reconnects, and Connections
+ * toggles without triggering gap backfills (#358). One anchor per pool is ~1 KB.
+ */
+export const REPLAY_ANCHOR_MS = 30 * 60_000;
+/** Covers 10 s at the 5/s pool throttle cap, past the 5 s pre-fill cache + DB lag. */
+export const REPLAY_MAX_PER_POOL = 50;
 
 /** A message as every viewer gets it: masked; `parsed` is its JSON (undefined if it isn't JSON: forwarded as is). */
 export interface HubMessage {

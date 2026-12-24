@@ -361,6 +361,12 @@ class CoinbaseFillTests(unittest.TestCase):
         again = BlockCoinbaseFiller(node.rpc, s, fetcher=f, peer_max_blocks=5).run()
         self.assertEqual((again["stale_synced"], again["stale_filled"], again["stale_unavailable"]), (0, 0, 1))
 
+    def test_pruned_recognizes_not_found_on_disk(self):
+        from coinbase_fill import _pruned
+        self.assertTrue(_pruned(RuntimeError("Block not found on disk")))
+        self.assertTrue(_pruned(RuntimeError("Block not available (pruned data)")))
+        self.assertFalse(_pruned(RuntimeError("Connection refused")))
+
 
 if __name__ == "__main__":
     unittest.main()

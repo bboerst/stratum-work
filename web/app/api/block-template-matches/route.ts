@@ -29,30 +29,44 @@ type Body = { height: number; blocks: BlockMatches[]; stale_blocks: StaleBlockMa
 const store = globalThis as { __blockTemplateMatches?: Map<number, { at: number; promise: Promise<Body> }> };
 const cache = (store.__blockTemplateMatches ??= new Map());
 
+const PRE_MIGRATION_PG_CODES = new Set(["42703", "42883", "42P01"]);
+const isPreMigrationPgError = (err: unknown): boolean =>
+  PRE_MIGRATION_PG_CODES.has((err as { code?: string } | null)?.code ?? "");
+
 async function read(height: number): Promise<Body> {
   const [blocks, rows, staleBlockSql, tip] = await Promise.all([
     getMatchBlocks(height),
     getMatchRows(height),
-    getStaleMatchBlocks(height),
+    getStaleMatchBlocks(height).catch(err => {
+      if (isPreMigrationPgError(err)) return [];
+      throw err;
+    }),
     getHighestBlock().then(b => b?.height ?? null),
   ]);
   const shown = filterBlacklistedAboveTip(rows, height, tip, r => r.pool);
   const hasStale = staleBlockSql.length > 0;
   const exclude = excludedAt(realtimeExclusion(tip), height);
-  const [staleRows, credits] = hasStale
-    ? await Promise.all([
-        getStaleMatchRows(height),
-        getHeightBlockCredits(height, exclude).catch(() => new Map()),
-      ])
-    : [[], new Map()];
-  const shownStale = hasStale ? filterBlacklistedAboveTip(staleRows, height, tip, r => r.pool) : [];
+  let staleRows: Awaited<ReturnType<typeof getStaleMatchRows>> = [];
+  let credits = new Map<string, StaleBlockMatches['credit']>();
+  let staleUnavailable = false;
+  if (hasStale) {
+    [staleRows, credits] = await Promise.all([
+      getStaleMatchRows(height).catch(err => {
+        if (isPreMigrationPgError(err)) { staleUnavailable = true; return []; }
+        throw err;
+      }),
+      getHeightBlockCredits(height, exclude).catch(() => new Map()),
+    ]);
+  }
+  const activeStaleBlocks = staleUnavailable ? [] : staleBlockSql;
+  const shownStale = activeStaleBlocks.length > 0 ? filterBlacklistedAboveTip(staleRows, height, tip, r => r.pool) : [];
   const firsts = [...shown, ...shownStale]
     .filter(r => r.full_match)
     .map(r => ({ source_id: r.source_id, first_us: r.first_us }));
   const latencies = await getFirstLatencies(height, firsts);
-  const staleMatched = hasStale ? blockMatches(staleBlockSql, shownStale, latencies) : [];
+  const staleMatched = activeStaleBlocks.length > 0 ? blockMatches(activeStaleBlocks, shownStale, latencies) : [];
   const stale_blocks: StaleBlockMatches[] = staleMatched.map((m, i) => {
-    const sql = staleBlockSql[i];
+    const sql = activeStaleBlocks[i];
     const fallbackState = !sql.full_block && sql.branches === null
       ? 'header_only' as const
       : sql.branches === null ? 'pending' as const

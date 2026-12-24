@@ -46,10 +46,10 @@ class Pruned(Exception):
 
 
 def _pruned(e: Exception) -> bool:
-    """ "Block not available (pruned data)" (getblock) or "Block not available" (getrawtransaction with a block
-    hash)."""
+    """ "Block not available (pruned data)" (getblock), "Block not found on disk", or "Block not available"
+    (getrawtransaction with a block hash)."""
     msg = str(e).lower()
-    return "pruned data" in msg or "block not available" in msg
+    return "pruned data" in msg or "block not available" in msg or "not found on disk" in msg
 
 
 class BlockCoinbaseFiller:

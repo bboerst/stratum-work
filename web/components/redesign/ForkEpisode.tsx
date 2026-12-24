@@ -140,6 +140,11 @@ interface EpisodeProps {
   showBuilders?: boolean;
 }
 
+const builderHover = (c: ForkView["winner"]["credit"], ct: { text: string } | null): string => {
+  if (!c || !ct) return "";
+  return c.state === "provider" || c.state === "several" ? ` · built by ${ct.text}` : ` · ${ct.text}`;
+};
+
 function ForkEpisodeRow({ v, w, max, now, hit = false, showBuilders = false }: EpisodeProps) {
   const [open, setOpen] = useState(false);
   const lc = otherColour(v.other.kind);
@@ -161,13 +166,13 @@ function ForkEpisodeRow({ v, w, max, now, hit = false, showBuilders = false }: E
           onClick={() => setOpen(o => !o)}
           title="Tap or click for competing block details, template builders and full hashes"
         >
-          <span className={`${s.fnLine} ${s.fnWin}`} title={`the block that stayed in the chain${winCredit ? ` · built by ${winCredit.text}` : ""}`}>
+          <span className={`${s.fnLine} ${s.fnWin}`} title={`the block that stayed in the chain${builderHover(v.winner.credit, winCredit)}`}>
             <i style={{ background: BTC }} />
             <span className={s.fnText}>{v.winner.name ?? "?"}</span>
             <span className={s.fnCaret} aria-hidden="true">{open ? "▾" : "▸"}</span>
           </span>
           <span className={`${s.fnLine} ${s.fnOther}`} style={red ? { color: "var(--sw-bad)" } : undefined}
-            title={v.other.hash ? `the other parent: ${v.other.hash}${otherCredit ? ` · built by ${otherCredit.text}` : ""}` : "no other block: the invalid work built on the winner"}>
+            title={v.other.hash ? `the other parent: ${v.other.hash}${builderHover(v.other.credit, otherCredit)}` : "no other block: the invalid work built on the winner"}>
             <i style={{ background: lc }} />
             <span className={s.fnText}>{otherName}</span>
           </span>

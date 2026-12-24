@@ -116,7 +116,7 @@ export async function getHeightCreditRows(
   }));
   const identify = createPoolIdentifier(rules);
 
-  const { rows } = await pool.query<{
+  type HeightBlockRow = {
     height: number;
     hash: string;
     pool: string | null;
@@ -125,25 +125,9 @@ export async function getHeightCreditRows(
     full_block: boolean;
     stale: boolean;
     matches: RawMatch[] | null;
-  }>(
-    `WITH all_blocks AS (
-       SELECT b.height, b.block_hash, b.mining_pool->>'name' AS pool, p.name AS pool_now,
-              b.merkle_branches, true AS full_block, false AS stale
-         FROM blocks_best b LEFT JOIN pools p ON p.id = b.pool_id
-        WHERE b.height = $1
-       UNION ALL
-       SELECT s.height, s.block_hash,
-              COALESCE(s.mining_pool->>'name', b.mining_pool->>'name') AS pool,
-              COALESCE(ps.name, pb.name) AS pool_now,
-              COALESCE(s.merkle_branches, b.merkle_branches) AS merkle_branches,
-              (s.full_block OR COALESCE(s.merkle_branches, b.merkle_branches) IS NOT NULL) AS full_block,
-              true AS stale
-         FROM stale_blocks s
-         LEFT JOIN blocks b ON b.block_hash = s.block_hash
-         LEFT JOIN pools ps ON ps.id = s.pool_id
-         LEFT JOIN pools pb ON pb.id = b.pool_id
-        WHERE s.height = $1 AND s.reorged_in_at IS NULL
-     )
+  };
+  const params = [height, w?.t_from ?? '-infinity', w?.t_to ?? 'infinity', excludePools];
+  const selectMatches = `
      SELECT ab.height, encode(ab.block_hash, 'hex') AS hash, ab.pool, ab.pool_now,
             (length(ab.merkle_branches) / 32)::int AS branches, ab.full_block, ab.stale,
             (SELECT jsonb_agg(jsonb_build_array(m.feed, m.cb1, m.en1, m.en2len, m.cb2))
@@ -157,8 +141,43 @@ export async function getHeightCreditRows(
                         AND src.name <> ALL ($4::text[])
                         AND length(ab.merkle_branches) > 0 AND t.merkle_branches = ab.merkle_branches) m) AS matches
        FROM all_blocks ab
-      ORDER BY ab.stale, ab.block_hash`,
-    [height, w?.t_from ?? '-infinity', w?.t_to ?? 'infinity', excludePools]);
+      ORDER BY ab.stale, ab.block_hash`;
+
+  let rows: HeightBlockRow[];
+  try {
+    rows = (await pool.query<HeightBlockRow>(
+      `WITH all_blocks AS (
+         SELECT b.height, b.block_hash, b.mining_pool->>'name' AS pool, p.name AS pool_now,
+                b.merkle_branches, true AS full_block, false AS stale
+           FROM blocks_best b LEFT JOIN pools p ON p.id = b.pool_id
+          WHERE b.height = $1
+         UNION ALL
+         SELECT s.height, s.block_hash,
+                COALESCE(s.mining_pool->>'name', b.mining_pool->>'name') AS pool,
+                COALESCE(ps.name, pb.name) AS pool_now,
+                COALESCE(s.merkle_branches, b.merkle_branches) AS merkle_branches,
+                (s.full_block OR COALESCE(s.merkle_branches, b.merkle_branches) IS NOT NULL) AS full_block,
+                true AS stale
+           FROM stale_blocks s
+           LEFT JOIN blocks b ON b.block_hash = s.block_hash
+           LEFT JOIN pools ps ON ps.id = s.pool_id
+           LEFT JOIN pools pb ON pb.id = b.pool_id
+          WHERE s.height = $1 AND s.reorged_in_at IS NULL
+       )${selectMatches}`,
+      params)).rows;
+  } catch (err: unknown) {
+    // Web deployed ahead of migration 20261224000001 (stale_blocks.merkle_branches not added yet): still serve
+    // active-chain block credit from blocks_best without failing.
+    if (!['42703', '42883', '42P01'].includes((err as { code?: string } | null)?.code ?? '')) throw err;
+    rows = (await pool.query<HeightBlockRow>(
+      `WITH all_blocks AS (
+         SELECT b.height, b.block_hash, b.mining_pool->>'name' AS pool, p.name AS pool_now,
+                b.merkle_branches, true AS full_block, false AS stale
+           FROM blocks_best b LEFT JOIN pools p ON p.id = b.pool_id
+          WHERE b.height = $1
+       )${selectMatches}`,
+      params)).rows;
+  }
 
   return rows.map(r => {
     const rawMatches = r.matches ?? [];

@@ -156,21 +156,26 @@ func TestEventRowShape(t *testing.T) {
 
 func TestEventsAreWrittenAndNeverBlockTemplates(t *testing.T) {
 	db := &fakeDB{failEvents: true}
-	s := newTestSink(func(context.Context, PGConfig) (pgConn, error) { return db, nil }).Start()
+	s := newTestSink(func(context.Context, PGConfig) (pgConn, error) { return db, nil })
+	s.retryBase = 20 * time.Millisecond
 	s.SubmitEvent(IngestEvent{Kind: "burst", Start: t0, End: t0, Templates: 1})
 	s.Submit(testDoc(nil))
-	if !waitFor(func() bool { return db.count("templates") == 1 }, 3*time.Second) {
-		t.Fatal("templates blocked")
+	s.Start()
+	if !waitFor(func() bool { return db.count("templates") == 1 && s.Stats()["events_db_errors"] >= 1 }, 3*time.Second) {
+		t.Fatal("templates blocked or event failure not recorded")
 	}
 	db.mu.Lock()
 	db.failEvents = false
 	db.mu.Unlock()
 	s.SubmitEvent(IngestEvent{Kind: "burst", Start: t0, End: t0, Templates: 2})
-	if !waitFor(func() bool { return db.count("ingest_events") == 1 }, 3*time.Second) {
-		t.Fatal("event not written")
+	if !waitFor(func() bool { return db.count("ingest_events") == 2 }, 3*time.Second) {
+		t.Fatalf("events not written after recovery: count=%d stats=%v", db.count("ingest_events"), s.Stats())
 	}
 	s.Close(time.Second)
-	if st := s.Stats(); st["events_db_errors"] != 1 || st["events_written"] != 1 || st["db_errors"] != 0 {
+	if db.count("templates") != 1 {
+		t.Errorf("templates = %d, want 1 (no duplicates on event retry)", db.count("templates"))
+	}
+	if st := s.Stats(); st["events_db_errors"] < 1 || st["events_written"] != 2 || st["events_dropped"] != 0 || st["db_errors"] != 0 {
 		t.Errorf("stats %v", st)
 	}
 }

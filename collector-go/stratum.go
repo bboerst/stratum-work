@@ -101,23 +101,24 @@ func (r *lineReader) next(deadline time.Time) (line, error) {
 }
 
 type StratumConfig struct {
-	URL              string
-	UserPass         string
-	UserAgent        *string // nil = omit the identifier
-	PoolName         string
-	Site, Replica    string // this collector's identity, added to the live (RabbitMQ) message; "" = omitted
-	UseProxy         bool
-	ProxyHost        string
-	ProxyPort        int
-	HandshakeTimeout time.Duration // TCP/SOCKS connect and each handshake round trip (#146)
-	ReadTimeout      time.Duration // steady-state read timeout (Python: 600 s)
-	NotifyTimeout    time.Duration // steady-state max time without a template even when non-notify traffic arrives; 0 disables
-	RetryDelay       time.Duration // between connection attempts (Python: 5 s)
-	StartDelay       time.Duration // before the first connection (replica stagger; 0 = none)
-	ProbeInterval    time.Duration // latency probes; 0 disables
-	KeepAlive        bool          // re-subscribe every KeepAliveEvery
-	KeepAliveEvery   time.Duration
-	TCPInfoEvery     time.Duration // TCP connection facts in ingest_events (conninfo.go); 0 disables
+	URL               string
+	UserPass          string
+	UserAgent         *string // nil = omit the identifier
+	PoolName          string
+	Site, Replica     string // this collector's identity, added to the live (RabbitMQ) message; "" = omitted
+	UseProxy          bool
+	ProxyHost         string
+	ProxyPort         int
+	HandshakeTimeout  time.Duration // TCP/SOCKS connect and each handshake round trip (#146)
+	ReadTimeout       time.Duration // steady-state read timeout (Python: 600 s)
+	NotifyTimeout     time.Duration // steady-state max time without a template even when non-notify traffic arrives; 0 disables
+	RelayMinerTimeout time.Duration // relay mode: max time without data from the miner before ending the session; 0 disables
+	RetryDelay        time.Duration // between connection attempts (Python: 5 s)
+	StartDelay        time.Duration // before the first connection (replica stagger; 0 = none)
+	ProbeInterval     time.Duration // latency probes; 0 disables
+	KeepAlive         bool          // re-subscribe every KeepAliveEvery
+	KeepAliveEvery    time.Duration
+	TCPInfoEvery      time.Duration // TCP connection facts in ingest_events (conninfo.go); 0 disables
 	// Configure, when set, is sent as mining.configure's params before mining.subscribe on every connection
 	// (e.g. version rolling), and recorded with the pool's reply in ingest_events (kind "configure"). nil = not sent.
 	Configure *pyValue
@@ -730,6 +731,35 @@ func (c *Collector) background(ctx context.Context) {
 
 // ── miner-relay mode (--enable-stratum-client; Python run_proxy) ────────────────────────────────────────────────
 
+const (
+	relayKeepAliveIdle     = 30 * time.Second
+	relayKeepAliveInterval = 15 * time.Second
+	relayKeepAliveCount    = 4
+)
+
+func enableRelayKeepAlive(conn net.Conn) {
+	tc, ok := conn.(*net.TCPConn)
+	if !ok {
+		return
+	}
+	if err := tc.SetKeepAliveConfig(net.KeepAliveConfig{
+		Enable:   true,
+		Idle:     relayKeepAliveIdle,
+		Interval: relayKeepAliveInterval,
+		Count:    relayKeepAliveCount,
+	}); err != nil {
+		_ = tc.SetKeepAlive(true)
+		_ = tc.SetKeepAlivePeriod(relayKeepAliveIdle)
+	}
+}
+
+func deadlineAfter(d time.Duration) time.Time {
+	if d <= 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(d)
+}
+
 // RunRelay accepts one miner at a time on listenAddr and relays between it and the pool, collecting the pool's
 // mining.notify like the direct mode. The miner does the handshake.
 func (c *Collector) RunRelay(ctx context.Context, listenAddr string) error {
@@ -779,6 +809,7 @@ func (c *Collector) connectWithRetries(ctx context.Context) (net.Conn, error) {
 
 func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err error) {
 	defer client.Close()
+	enableRelayKeepAlive(client)
 	// A new Watcher per miner in Python: fresh tracker and extranonce.
 	c.tracker.Reset()
 	c.resetExtranonce()
@@ -816,7 +847,7 @@ func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err erro
 		r := newLineReader(pool)
 		c.metrics.KernelTimestamps.Store(r.rx != nil)
 		for {
-			l, err := r.next(time.Now().Add(c.cfg.ReadTimeout))
+			l, err := r.next(deadlineAfter(c.cfg.ReadTimeout))
 			if err != nil {
 				c.rejectLineError(err)
 				errs <- &relayErr{"pool", fmt.Errorf("pool: %w", err)}
@@ -843,7 +874,7 @@ func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err erro
 	go func() { // queue -> miner
 		defer wg.Done()
 		for b := range toClient {
-			_ = client.SetWriteDeadline(time.Now().Add(c.cfg.HandshakeTimeout))
+			_ = client.SetWriteDeadline(deadlineAfter(c.cfg.HandshakeTimeout))
 			if _, err := client.Write(b); err != nil {
 				errs <- &relayErr{"miner", fmt.Errorf("sending to client: %w", err)}
 				cancel()
@@ -856,14 +887,14 @@ func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err erro
 	// miner -> pool
 	cr := newLineReader(client)
 	for {
-		l, err := cr.next(time.Time{})
+		l, err := cr.next(deadlineAfter(c.cfg.RelayMinerTimeout))
 		if err != nil {
 			errs <- &relayErr{"miner", fmt.Errorf("client: %w", err)}
 			break
 		}
 		rec.fromMiner(l)
 		c.sendMu.Lock()
-		_ = pool.SetWriteDeadline(time.Now().Add(c.cfg.HandshakeTimeout))
+		_ = pool.SetWriteDeadline(deadlineAfter(c.cfg.HandshakeTimeout))
 		_, werr := pool.Write(append(l.b, '\n'))
 		c.sendMu.Unlock()
 		if werr != nil {

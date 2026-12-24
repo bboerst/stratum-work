@@ -115,13 +115,14 @@ func TestRowsPostgresWouldRefuseAreInvalid(t *testing.T) {
 // ── sink with a fake database ────────────────────────────────────────────────────────────────────────────────────
 
 type fakeDB struct {
-	mu          sync.Mutex
-	failWrites  bool
-	failRejects bool
-	failEvents  bool
-	upserts     [][5]string
-	rows        map[string][][]any
-	closed      int
+	mu             sync.Mutex
+	failWrites     bool
+	failRejects    bool
+	failEvents     bool
+	failEventsLeft int // if > 0, fail the next N WriteEvents calls
+	upserts        [][5]string
+	rows           map[string][][]any
+	closed         int
 }
 
 func (f *fakeDB) UpsertSource(_ context.Context, name, site, replica, kind, url string) (int16, error) {
@@ -160,6 +161,10 @@ func (f *fakeDB) WriteRejects(_ context.Context, rows [][]any) error {
 func (f *fakeDB) WriteEvents(_ context.Context, rows [][]any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failEventsLeft > 0 {
+		f.failEventsLeft--
+		return errors.New("ingest_events transient error")
+	}
 	if f.failWrites || f.failEvents {
 		return errors.New("ingest_events unavailable")
 	}
@@ -325,6 +330,237 @@ func TestCloseFlushesWhatIsQueued(t *testing.T) {
 	s.Close(5 * time.Second)
 	if s.Stats()["written"] != 1200 || db.closed != 1 {
 		t.Error(s.Stats(), db.closed)
+	}
+}
+
+// #350: when template writes succeed and WriteEvents subsequently fails in the same tick, the sink must NOT requeue
+// the already-committed templates; it disconnects, retries only the failed events, and stores them on reconnect.
+func TestEventWriteFailureRetriesWithoutDuplicatingTemplates(t *testing.T) {
+	db := &fakeDB{failEventsLeft: 1}
+	var connects int
+	var mu sync.Mutex
+	s := newTestSink(func(context.Context, PGConfig) (pgConn, error) {
+		mu.Lock()
+		connects++
+		mu.Unlock()
+		return db, nil
+	})
+	s.retryBase = 20 * time.Millisecond
+	evAt := time.Unix(0, testNS).UTC()
+	s.Submit(testDoc(map[string]string{"job_id": `"t1"`}))
+	s.Submit(testDoc(map[string]string{"job_id": `"t2"`}))
+	s.SubmitEvent(IngestEvent{Kind: "session", Start: evAt, End: evAt, Templates: 2, Detail: map[string]any{"end": "EOF"}})
+	s.SubmitEvent(IngestEvent{Kind: "burst", Start: evAt, End: evAt, Templates: 25, Peak: 25})
+	s.Start()
+	if !waitFor(func() bool { return db.count("ingest_events") == 2 }, 5*time.Second) {
+		t.Fatalf("events not retried: db=%d stats=%v", db.count("ingest_events"), s.Stats())
+	}
+	s.Close(2 * time.Second)
+	mu.Lock()
+	gotConnects := connects
+	mu.Unlock()
+	if gotConnects != 2 {
+		t.Errorf("connects = %d, want 2 (initial + reconnect after WriteEvents error)", gotConnects)
+	}
+	if db.count("templates") != 2 {
+		t.Errorf("templates = %d, want 2 (committed templates must not be written twice)", db.count("templates"))
+	}
+	db.mu.Lock()
+	evKinds := []string{db.rows["ingest_events"][0][1].(string), db.rows["ingest_events"][1][1].(string)}
+	closed := db.closed
+	db.mu.Unlock()
+	if strings.Join(evKinds, ",") != "session,burst" {
+		t.Errorf("event order = %v, want [session burst]", evKinds)
+	}
+	if closed != 2 {
+		t.Errorf("closed = %d, want 2 (disconnect on error + close on shutdown)", closed)
+	}
+	st := s.Stats()
+	if st["written"] != 2 || st["events_written"] != 2 || st["events_db_errors"] != 1 || st["events_dropped"] != 0 || st["db_errors"] != 0 {
+		t.Errorf("stats = %v", st)
+	}
+}
+
+// #350: repeated WriteEvents failures keep the event queue bounded and count overflow drops in events_dropped
+// (both on enqueue and when requeuing overflows the bound).
+func TestEventWriteRepeatedFailureBoundsQueueAndCountsDropped(t *testing.T) {
+	// Direct requeue overflow check: oldest events are dropped first and chronological order is kept.
+	q := newTestSink(nil)
+	q.maxEvQueue = 5
+	evAt := time.Unix(0, testNS).UTC()
+	for i := 1; i <= 3; i++ {
+		q.SubmitEvent(IngestEvent{Kind: "burst", Start: evAt, End: evAt, Templates: i})
+	}
+	_, _, taken, ok := q.takeWork(time.Time{})
+	if !ok || len(taken) != 3 {
+		t.Fatalf("taken %d ok=%v", len(taken), ok)
+	}
+	for i := 4; i <= 7; i++ {
+		q.SubmitEvent(IngestEvent{Kind: "burst", Start: evAt, End: evAt, Templates: i})
+	}
+	q.requeueEvents(taken)
+	if q.QueuedEvents() != 5 || q.Stats()["events_dropped"] != 2 {
+		t.Fatalf("queued=%d stats=%v", q.QueuedEvents(), q.Stats())
+	}
+	for i, want := range []int{3, 4, 5, 6, 7} {
+		if q.evQ[i].Templates != want {
+			t.Errorf("evQ[%d].Templates = %d, want %d", i, q.evQ[i].Templates, want)
+		}
+	}
+
+	// End-to-end repeated DB failure: queue stays bounded, drops are counted, newest survive once DB recovers.
+	db := &fakeDB{failEvents: true}
+	s := newTestSink(func(context.Context, PGConfig) (pgConn, error) { return db, nil })
+	s.maxEvQueue = 5
+	s.batchSize = 2
+	s.retryBase = 10 * time.Millisecond
+	s.Start()
+	for i := 0; i < 20; i++ {
+		s.SubmitEvent(IngestEvent{Kind: "burst", Start: evAt, End: evAt, Templates: i})
+	}
+	if !waitFor(func() bool { return s.Stats()["events_db_errors"] >= 3 }, 5*time.Second) {
+		t.Fatalf("expected repeated event errors, stats=%v", s.Stats())
+	}
+	if qe := s.QueuedEvents(); qe > s.maxEvQueue {
+		t.Errorf("QueuedEvents = %d > maxEvQueue %d", qe, s.maxEvQueue)
+	}
+	if st := s.Stats(); st["events_dropped"] == 0 {
+		t.Errorf("expected events_dropped > 0 while queue is full, stats=%v", st)
+	}
+	db.mu.Lock()
+	db.failEvents = false
+	db.mu.Unlock()
+	if !waitFor(func() bool {
+		st := s.Stats()
+		return st["events_written"]+st["events_dropped"] == 20 && s.QueuedEvents() == 0
+	}, 5*time.Second) {
+		t.Fatalf("did not drain after recovery: queued=%d stats=%v", s.QueuedEvents(), s.Stats())
+	}
+	s.Close(2 * time.Second)
+	st := s.Stats()
+	if st["events"] != 20 || st["events_written"] == 0 || st["events_written"] > 5 || st["events_dropped"] < 15 {
+		t.Errorf("unexpected bounded retry stats: %v", st)
+	}
+	db.mu.Lock()
+	rows := db.rows["ingest_events"]
+	db.mu.Unlock()
+	if len(rows) != int(st["events_written"]) {
+		t.Fatalf("db rows %d != events_written %d", len(rows), st["events_written"])
+	}
+	// Newest event (19) must be preserved at the tail in strictly increasing order.
+	for i := 1; i < len(rows); i++ {
+		if rows[i][4].(int32) <= rows[i-1][4].(int32) {
+			t.Errorf("events out of order: %v", rows)
+			break
+		}
+	}
+	if last := rows[len(rows)-1][4].(int32); last != 19 {
+		t.Errorf("newest event lost: last=%d, want 19", last)
+	}
+}
+
+// #350: an event-only batch (no templates) that fails once disconnects, reconnects, and stores its events.
+func TestEventOnlyBatchRetriesAfterFailure(t *testing.T) {
+	db := &fakeDB{failEventsLeft: 1}
+	var connects int
+	var mu sync.Mutex
+	s := newTestSink(func(context.Context, PGConfig) (pgConn, error) {
+		mu.Lock()
+		connects++
+		mu.Unlock()
+		return db, nil
+	})
+	s.retryBase = 20 * time.Millisecond
+	evAt := time.Unix(0, testNS).UTC()
+	s.SubmitEvent(IngestEvent{Kind: "start", Start: evAt, End: evAt, Detail: map[string]any{"version": "test"}})
+	s.SubmitEvent(IngestEvent{Kind: "session", Start: evAt, End: evAt, Detail: map[string]any{"end": "EOF"}})
+	s.Start()
+	if !waitFor(func() bool { return db.count("ingest_events") == 2 }, 5*time.Second) {
+		t.Fatalf("event-only batch not stored after retry: db=%d stats=%v", db.count("ingest_events"), s.Stats())
+	}
+	s.Close(2 * time.Second)
+	mu.Lock()
+	gotConnects := connects
+	mu.Unlock()
+	if gotConnects != 2 || db.count("templates") != 0 {
+		t.Errorf("connects=%d templates=%d", gotConnects, db.count("templates"))
+	}
+	st := s.Stats()
+	if st["events_written"] != 2 || st["events_db_errors"] != 1 || st["events_dropped"] != 0 || st["db_errors"] != 0 {
+		t.Errorf("stats = %v", st)
+	}
+}
+
+// Close must interrupt backoff sleep after a failed event write without hanging until the timeout expires.
+func TestCloseInterruptsEventRetryBackoff(t *testing.T) {
+	db := &fakeDB{failEvents: true}
+	s := newTestSink(func(context.Context, PGConfig) (pgConn, error) { return db, nil })
+	s.retryBase = 30 * time.Second
+	evAt := time.Unix(0, testNS).UTC()
+	s.SubmitEvent(IngestEvent{Kind: "start", Start: evAt, End: evAt})
+	s.Start()
+	if !waitFor(func() bool { return s.Stats()["events_db_errors"] == 1 }, 3*time.Second) {
+		t.Fatalf("expected initial failure: %v", s.Stats())
+	}
+	start := time.Now()
+	s.Close(5 * time.Second)
+	if el := time.Since(start); el > time.Second {
+		t.Errorf("Close blocked in retry backoff for %v", el)
+	}
+}
+
+// #350: persistent WriteEvents failures must back off events independently without stalling later waves of templates
+// (even with the default 1s+ event backoff), while the event queue stays bounded and counts overflow drops.
+func TestPersistentEventFailureNeverStallsTemplateWaves(t *testing.T) {
+	db := &fakeDB{failEvents: true}
+	s := newTestSink(func(context.Context, PGConfig) (pgConn, error) { return db, nil })
+	// Keep the real default retryBase (1s) to prove later template waves do not wait on event backoff.
+	s.maxEvQueue = 5
+	s.batchSize = 2
+	evAt := time.Unix(0, testNS).UTC()
+	s.Start()
+
+	// Wave 0: initial template commits while WriteEvents fails and enters 1s event backoff.
+	s.Submit(testDoc(map[string]string{"job_id": `"w0"`}))
+	for i := 0; i < 10; i++ {
+		s.SubmitEvent(IngestEvent{Kind: "burst", Start: evAt, End: evAt, Templates: i})
+	}
+	if !waitFor(func() bool { return db.count("templates") == 1 && s.Stats()["events_db_errors"] >= 1 }, 3*time.Second) {
+		t.Fatalf("wave 0 did not finish: templates=%d stats=%v", db.count("templates"), s.Stats())
+	}
+
+	// Waves 1..5: submit multiple sequential waves of templates + more events while failEvents stays true.
+	// All 5 waves must flush well within milliseconds (nowhere near the 1s+ event backoff).
+	wavesStart := time.Now()
+	wantTemplates := 1
+	for wave := 1; wave <= 5; wave++ {
+		for j := 0; j < 2; j++ {
+			s.Submit(testDoc(map[string]string{"job_id": strconv.Quote(fmt.Sprintf("w%d-%d", wave, j))}))
+			wantTemplates++
+		}
+		for j := 0; j < 3; j++ {
+			s.SubmitEvent(IngestEvent{Kind: "burst", Start: evAt, End: evAt, Templates: 100*wave + j})
+		}
+		if !waitFor(func() bool { return db.count("templates") == wantTemplates }, 500*time.Millisecond) {
+			t.Fatalf("wave %d stalled by event backoff: got %d templates, want %d (elapsed=%v stats=%v)",
+				wave, db.count("templates"), wantTemplates, time.Since(wavesStart), s.Stats())
+		}
+	}
+	if el := time.Since(wavesStart); el >= 500*time.Millisecond {
+		t.Errorf("5 template waves took %v (expected immediate flushing during event backoff)", el)
+	}
+	if qe := s.QueuedEvents(); qe > s.maxEvQueue {
+		t.Errorf("QueuedEvents = %d > maxEvQueue %d", qe, s.maxEvQueue)
+	}
+	st := s.Stats()
+	if st["written"] != int64(wantTemplates) || st["db_errors"] != 0 || st["events_db_errors"] != 1 || st["events_dropped"] < 20 {
+		t.Errorf("unexpected stats during persistent event failure: %v", st)
+	}
+
+	closeStart := time.Now()
+	s.Close(2 * time.Second)
+	if el := time.Since(closeStart); el > 500*time.Millisecond {
+		t.Errorf("Close blocked on pending event backoff for %v", el)
 	}
 }
 

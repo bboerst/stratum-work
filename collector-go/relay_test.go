@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -90,6 +91,7 @@ func TestRelayEndCause(t *testing.T) {
 		{live, &relayErr{"miner", fmt.Errorf("sending to client: %w", &net.OpError{Err: os.NewSyscallError("write", syscall.EPIPE)})}, "miner_closed"},
 		{live, &relayErr{"pool", fmt.Errorf("pool: %w", syscall.ECONNRESET)}, "pool_closed"},
 		{live, &relayErr{"pool", fmt.Errorf("pool: %w", os.ErrDeadlineExceeded)}, "error"},
+		{live, &relayErr{"miner", fmt.Errorf("client: %w", os.ErrDeadlineExceeded)}, "error"},
 		{live, &relayErr{"miner", errors.New("miner is not reading (relay queue full)")}, "error"},
 		{live, errors.New("other"), "error"},
 		{done, &relayErr{"pool", io.EOF}, "shutdown"},
@@ -199,5 +201,230 @@ func TestDirectModeWithoutConfigureSubscribesFirst(t *testing.T) {
 	f := pool.accept(t)
 	if req, _ := f.readReq(t); func() string { m, _ := req.get("method"); return m.s }() != "mining.subscribe" {
 		t.Error("first request is not mining.subscribe")
+	}
+}
+
+func dialRelay(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	var conn net.Conn
+	var err error
+	for i := 0; i < 50; i++ {
+		if conn, err = net.Dial("tcp", addr); err == nil {
+			t.Cleanup(func() { conn.Close() })
+			return conn
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("dial relay %s: %v", addr, err)
+	return nil
+}
+
+// #360: a fake miner that completes handshake and then stops reading and writing without closing must be timed out
+// within RelayMinerTimeout even while the pool keeps sending mining.notify, so the next miner is accepted and served.
+func TestRelayDeadMinerTimesOutAndServesNextMiner(t *testing.T) {
+	pool := newFakePool(t)
+	c, docs, _, _ := testCollector(t, poolURL(pool), func(cfg *StratumConfig) {
+		cfg.ReadTimeout = 5 * time.Second
+		cfg.RelayMinerTimeout = 250 * time.Millisecond
+	})
+	events := make(chan IngestEvent, 32)
+	c.Event = func(e IngestEvent) { events <- e }
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = c.RunRelay(ctx, addr) }()
+
+	// Miner 1 connects, sends mining.subscribe, receives initial notify, then goes completely silent without closing.
+	miner1 := dialRelay(t, addr)
+	m1r := bufio.NewReader(miner1)
+	f1 := pool.accept(t)
+	sub1 := `{"id": 1, "method": "mining.subscribe", "params": ["dead-miner/1.0"]}` + "\n"
+	if _, err := io.WriteString(miner1, sub1); err != nil {
+		t.Fatal(err)
+	}
+	if _, raw := f1.readReq(t); raw != sub1 {
+		t.Fatalf("pool got %q, want %q", raw, sub1)
+	}
+	f1.send(t, subResult("1")+notifyLine("m1-initial"))
+	_ = miner1.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := m1r.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m1r.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if d := nextDoc(t, docs); d.Params[pJobID].s != "m1-initial" {
+		t.Fatalf("got %s", d.Params[pJobID].s)
+	}
+
+	// Keep the pool side active (just like a live pool sending jobs to a dead miner).
+	poolDone := make(chan struct{})
+	go func() {
+		defer close(poolDone)
+		for i := 0; i < 20; i++ {
+			if _, err := io.WriteString(f1, notifyLine(fmt.Sprintf("m1-tick-%d", i))); err != nil {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+
+	// Miner 2 connects while miner 1 is still wedged; it should be served once miner 1 hits RelayMinerTimeout.
+	silentSince := time.Now()
+	time.Sleep(40 * time.Millisecond)
+	miner2 := dialRelay(t, addr)
+	sub2 := `{"id": 2, "method": "mining.subscribe", "params": ["fresh-miner/1.0"]}` + "\n"
+	if _, err := io.WriteString(miner2, sub2); err != nil {
+		t.Fatal(err)
+	}
+
+	f2 := pool.accept(t)
+	if el := time.Since(silentSince); el > 2*time.Second {
+		t.Errorf("dead miner blocked next miner for %v (want ~250ms)", el)
+	}
+	if _, raw := f2.readReq(t); raw != sub2 {
+		t.Fatalf("pool 2 got %q, want %q", raw, sub2)
+	}
+	f2.send(t, subResult("2")+notifyLine("m2-job"))
+	m2r := bufio.NewReader(miner2)
+	_ = miner2.SetReadDeadline(time.Now().Add(2 * time.Second))
+	l, err := m2r.ReadString('\n')
+	if err != nil || !strings.Contains(l, `"abcd1234"`) {
+		t.Fatalf("miner 2 subscribe reply %q (%v)", l, err)
+	}
+	l, err = m2r.ReadString('\n')
+	if err != nil || !strings.Contains(l, `"m2-job"`) {
+		t.Fatalf("miner 2 notify %q (%v)", l, err)
+	}
+	// Drain any notifications emitted during miner 1's silent period until we see m2-job.
+	foundM2 := false
+	deadline := time.After(3 * time.Second)
+	for !foundM2 {
+		select {
+		case d := <-docs:
+			if d.Params[pJobID].s == "m2-job" {
+				foundM2 = true
+			}
+		case <-deadline:
+			t.Fatal("never collected m2-job from second miner session")
+		}
+	}
+
+	// Session 1 should have ended with end_cause=error and a client timeout.
+	e := nextEvent(t, events)
+	if e.Kind != "session" || e.Detail["end_cause"] != "error" || !strings.Contains(fmt.Sprint(e.Detail["end"]), "client:") {
+		t.Errorf("session 1 event = %+v", e)
+	}
+	// Wait for the pool 1 writer goroutine to observe closure.
+	<-poolDone
+}
+
+// #360: an active miner that keeps sending periodic shares stays connected across multiple RelayMinerTimeout intervals,
+// and pool->miner traffic stays transparent.
+func TestRelayActiveMinerStaysConnectedAcrossMultipleTimeouts(t *testing.T) {
+	pool := newFakePool(t)
+	c, docs, _, _ := testCollector(t, poolURL(pool), func(cfg *StratumConfig) {
+		cfg.ReadTimeout = 5 * time.Second
+		cfg.RelayMinerTimeout = 180 * time.Millisecond
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = c.RunRelay(ctx, addr) }()
+
+	miner := dialRelay(t, addr)
+	mr := bufio.NewReader(miner)
+	f := pool.accept(t)
+	sub := `{"id": 1, "method": "mining.subscribe", "params": ["active/1.0"]}` + "\n"
+	_, _ = io.WriteString(miner, sub)
+	if _, raw := f.readReq(t); raw != sub {
+		t.Fatalf("subscribe got %q", raw)
+	}
+	f.send(t, subResult("1"))
+	_ = miner.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := mr.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+
+	// 8 shares spaced 60ms apart = 480ms (> 2.5x RelayMinerTimeout): must stay on the single pool connection.
+	for i := 0; i < 8; i++ {
+		time.Sleep(60 * time.Millisecond)
+		job := fmt.Sprintf("active-%d", i)
+		share := fmt.Sprintf(`{"id": %d, "method": "mining.submit", "params": ["w", "%s", "00", "00", "00"]}`+"\n", 10+i, job)
+		if _, err := io.WriteString(miner, share); err != nil {
+			t.Fatalf("share %d write: %v", i, err)
+		}
+		if _, raw := f.readReq(t); raw != share {
+			t.Fatalf("share %d pool got %q, want %q", i, raw, share)
+		}
+		ack := fmt.Sprintf(`{"id": %d, "result": true, "error": null}`+"\n", 10+i)
+		notify := notifyLine(job)
+		f.send(t, ack+notify)
+		_ = miner.SetReadDeadline(time.Now().Add(2 * time.Second))
+		gotAck, err := mr.ReadString('\n')
+		if err != nil || gotAck != ack {
+			t.Fatalf("share %d miner ack %q (%v), want %q", i, gotAck, err, ack)
+		}
+		gotNotify, err := mr.ReadString('\n')
+		if err != nil || gotNotify != notify {
+			t.Fatalf("share %d miner notify %q (%v), want %q", i, gotNotify, err, notify)
+		}
+		if d := nextDoc(t, docs); d.Params[pJobID].s != job {
+			t.Fatalf("doc %d: got %s, want %s", i, d.Params[pJobID].s, job)
+		}
+	}
+	if n := pool.count(); n != 1 {
+		t.Errorf("pool connections = %d, want 1 (active miner should not time out)", n)
+	}
+}
+
+// #360: RelayMinerTimeout == 0 disables the miner read deadline.
+func TestRelayMinerTimeoutZeroDisablesReadDeadline(t *testing.T) {
+	pool := newFakePool(t)
+	c, docs, _, _ := testCollector(t, poolURL(pool), func(cfg *StratumConfig) {
+		cfg.ReadTimeout = 5 * time.Second
+		cfg.RelayMinerTimeout = 0
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = c.RunRelay(ctx, addr) }()
+
+	miner := dialRelay(t, addr)
+	mr := bufio.NewReader(miner)
+	f := pool.accept(t)
+	f.send(t, notifyLine("quiet-1"))
+	_ = miner.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := mr.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	if d := nextDoc(t, docs); d.Params[pJobID].s != "quiet-1" {
+		t.Fatal(d.Params[pJobID].s)
+	}
+	time.Sleep(250 * time.Millisecond)
+	share := `{"id": 5, "method": "mining.submit", "params": ["w", "quiet-1", "00", "00", "00"]}` + "\n"
+	if _, err := io.WriteString(miner, share); err != nil {
+		t.Fatal(err)
+	}
+	if _, raw := f.readReq(t); raw != share {
+		t.Fatalf("pool got %q, want %q", raw, share)
+	}
+	if n := pool.count(); n != 1 {
+		t.Errorf("pool connections = %d, want 1", n)
 	}
 }

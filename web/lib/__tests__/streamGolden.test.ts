@@ -121,12 +121,13 @@ describe('/api/stream default output (golden)', () => {
     expect(text).toBe(readFileSync(GOLDEN, 'utf8'));
   });
 
-  it('?connections=all: the default messages unchanged, plus other connections\' distinct work and notices', async () => {
+  it('?connections=all: the default messages unchanged, plus other connections\' distinct work, notices, and shown letters', async () => {
     const text = goldenText(await playFixture('?connections=all'));
     if (process.env.UPDATE_GOLDEN === '1') writeFileSync(GOLDEN_ALL, text);
-    const added = /^data: \{"type":"connection_(template|copy|burst)".*\n\n/gm;
+    const added = /^data: \{"type":"connection_(template|copy|burst|letters)".*\n\n/gm;
     // Without the added messages, exactly the default stream.
     expect(text.replace(added, '')).toBe(readFileSync(GOLDEN, 'utf8'));
+    expect(text).toContain('"type":"connection_letters"');
     expect(text).not.toContain('Pool Hidden');
     // Masked and without job ids, like the default stream.
     expect(text).not.toContain('job_id');
@@ -137,5 +138,23 @@ describe('/api/stream default output (golden)', () => {
     }));
     expect([...raw].filter(v => text.includes(`"extranonce1":"${v}"`))).toEqual([]);
     expect(text).toBe(readFileSync(GOLDEN_ALL, 'utf8'));
+  });
+
+  it('?connections=summary: default messages unchanged, plus tiny change-only divergence summaries and no full extra templates', async () => {
+    const text = goldenText(await playFixture('?connections=summary'));
+    const added = /^data: \{"type":"connection_divergence".*\n\n/gm;
+    // Without the added divergence summaries, exactly the default stream.
+    expect(text.replace(added, '')).toBe(readFileSync(GOLDEN, 'utf8'));
+    expect(text).toContain('"type":"connection_divergence"');
+    expect(text).not.toContain('"type":"connection_template"');
+    expect(text).not.toContain('"type":"connection_copy"');
+    expect(text).not.toContain('Pool Hidden');
+    expect(text).not.toContain('job_id');
+    // Bandwidth check: summary adds far fewer events than ?connections=all
+    const allText = readFileSync(GOLDEN_ALL, 'utf8');
+    const allAddedCount = (allText.match(/^data: \{"type":"connection_(template|copy)".*/gm) ?? []).length;
+    const summaryAddedCount = (text.match(/^data: \{"type":"connection_divergence".*/gm) ?? []).length;
+    expect(summaryAddedCount).toBeGreaterThan(0);
+    expect(summaryAddedCount).toBeLessThan(allAddedCount);
   });
 });

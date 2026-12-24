@@ -13,6 +13,7 @@ import { fetchWithRetry } from "./fetchRetry";
 import { configureTxApi } from "./txFeeRates";
 import type { TxApiConfig } from "./txApiConfig";
 import { ConnectionRow, ConnectionRows } from "./connectionRows";
+import { ClientDivergenceStore, type DivergenceConnection } from "./streamDivergence";
 
 interface DataStreamContextType {
   data: StreamData[];
@@ -71,6 +72,8 @@ export interface ConnectionRowsSnapshot {
   version: number;
   byPool: Map<string, ConnectionRow[]>;
   letterOf: (pool: string, site?: string, replica?: string) => string | undefined;
+  /** Lightweight per-pool divergence summaries in "Connections: One" mode (#356). */
+  divergenceByPool: Map<string, DivergenceConnection[]>;
 }
 
 const ConnectionRowsContext = createContext<ConnectionRowsSnapshot | undefined>(undefined);
@@ -143,38 +146,63 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
       return false;   // storage unavailable: off
     }
   });
+  const [connectionRows] = useState(() => new ConnectionRows());
+  const [divergenceStore] = useState(() => new ClientDivergenceStore());
+  const letterOf = useCallback(
+    (pool: string, site?: string, replica?: string) => connectionRows.letterOf(pool, site, replica), [connectionRows]);
+  const [connectionsSnapshot, setConnectionsSnapshot] = useState<ConnectionRowsSnapshot>(
+    () => ({ version: -1, byPool: new Map(), letterOf, divergenceByPool: new Map() }));
+  const publishConnections = useCallback(() => {
+    const version = connectionRows.version + divergenceStore.version;
+    setConnectionsSnapshot(prev => (prev.version === version ? prev : {
+      version,
+      byPool: connectionRows.byPool(),
+      letterOf,
+      divergenceByPool: divergenceStore.byPool(),
+    }));
+  }, [connectionRows, divergenceStore, letterOf]);
   const allConnectionsRef = useRef(false);
   const setAllConnections = useCallback((on: boolean) => {
     setAllConnectionsState(on);
+    if (on) divergenceStore.clear();
+    else connectionRows.clear();
+    publishConnections();
     try {
       localStorage.setItem(ALL_CONNECTIONS_KEY, on ? "true" : "false");
     } catch {
       // storage unavailable: this page only
     }
-  }, []);
-  const [connectionRows] = useState(() => new ConnectionRows());
-  const letterOf = useCallback(
-    (pool: string, site?: string, replica?: string) => connectionRows.letterOf(pool, site, replica), [connectionRows]);
-  const [connectionsSnapshot, setConnectionsSnapshot] = useState<ConnectionRowsSnapshot>(
-    () => ({ version: -1, byPool: new Map(), letterOf }));
+  }, [connectionRows, divergenceStore, publishConnections]);
   useEffect(() => {
+    if (paused) return;
+    const immediate = setTimeout(publishConnections, 0);
     const id = setInterval(() => {
       connectionRows.prune(Date.now());
-      setConnectionsSnapshot(prev => (prev.version === connectionRows.version ? prev
-        : { version: connectionRows.version, byPool: connectionRows.byPool(), letterOf }));
+      publishConnections();
     }, CONNECTION_ROWS_MS);
-    return () => clearInterval(id);
-  }, [connectionRows, letterOf]);
-  const handleConnectionMessage = useCallback(
-    (m: Record<string, unknown>) => connectionRows.applyStream(m, Date.now()), [connectionRows]);
+    return () => {
+      clearTimeout(immediate);
+      clearInterval(id);
+    };
+  }, [paused, connectionRows, publishConnections]);
+  const handleConnectionMessage = useCallback((m: Record<string, unknown>) => {
+    if (m.type === 'connection_divergence') {
+      divergenceStore.applyStream(m);
+      return;
+    }
+    connectionRows.applyStream(m, Date.now());
+  }, [connectionRows, divergenceStore]);
   const onPrefillConnections = useCallback(
     (body: Parameters<ConnectionRows["applyPrefill"]>[0]) => connectionRows.applyPrefill(body, Date.now()), [connectionRows]);
 
-  const handleStreamGap = useCallback((poolName?: string) => {
+  const handleStreamGap = useCallback((poolName?: string, reason?: 'disconnect' | 'pause' | 'burst') => {
     buffer.markGap(poolName);
     // A pool's own gap (a throttled burst) doesn't touch other connections' messages; any other gap may have.
-    if (poolName === undefined) connectionRows.gap();
-  }, [buffer, connectionRows]);
+    if (poolName === undefined) {
+      connectionRows.gap();
+      divergenceStore.handleGap(poolName, reason);
+    }
+  }, [buffer, connectionRows, divergenceStore]);
 
   // Re-read history after gaps (lib/gapBackfill.ts). Refs, so the stream callbacks stay stable.
   const historicalRef = useRef(false);
@@ -261,24 +289,30 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
   }, [historicalDataEnabled, buffer, publishBuffer, scheduleBackfill]);
 
   // The setting turned on: read the connections' state once (the stream reconnects with ?connections=all, below);
-  // turned off: drop the rows.
+  // turned off: drop the rows (the stream reconnects with ?connections=summary for lightweight divergence markers).
   useEffect(() => {
     allConnectionsRef.current = allConnections;
     if (!allConnections) {
       connectionRows.clear();
       return;
     }
+    divergenceStore.clear();
     if (!historicalDataEnabled) return;
     let cancelled = false;
     prefillTemplateBuffer(buffer, {
       historicalDataEnabled, onConnections: body => { if (!cancelled) onPrefillConnections(body); },
     })
-      .then(() => { if (!cancelled) publishBuffer(); })
+      .then(() => {
+        if (!cancelled) {
+          publishBuffer();
+          publishConnections();
+        }
+      })
       .catch(error => console.error("Error pre-filling the connections' state", error));
     return () => {
       cancelled = true;
     };
-  }, [allConnections, historicalDataEnabled, buffer, connectionRows, onPrefillConnections, publishBuffer]);
+  }, [allConnections, historicalDataEnabled, buffer, connectionRows, divergenceStore, onPrefillConnections, publishBuffer, publishConnections]);
 
   // Auto-resume (unpause) on page navigation: reset while rendering the new route (React's "adjust state when a
   // prop changes" pattern), so no frame of the new page renders paused
@@ -304,7 +338,8 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
     coalesceMs: BUFFER_NOTIFY_MS,
     onFlush: handleStreamFlush,
     onGap: handleStreamGap,
-    onConnectionMessage: allConnections ? handleConnectionMessage : undefined,
+    connectionsMode: allConnections ? 'all' : 'summary',
+    onConnectionMessage: handleConnectionMessage,
   });
   const { data, isConnected, clearData, filterByType, latestMessagesByPool, burstsByPool } = dataStream;
 

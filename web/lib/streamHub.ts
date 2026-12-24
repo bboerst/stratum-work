@@ -26,6 +26,7 @@ import { isPoolBlacklisted } from './poolBlacklist';
 import { StreamTemplateDedup } from './streamDedup';
 import { judgeArrival, StreamConnections } from './streamConnections';
 import { ConnectionRanks } from './connectionRanks';
+import { StreamDivergence, type PoolDivergenceMessage } from './streamDivergence';
 import { createRabbitmqChannel, RABBITMQ_EXCHANGES, type RabbitMQConnection } from './rabbitmq';
 
 export const LINGER_MS = 10 * 60_000;
@@ -59,6 +60,14 @@ export interface ConnectionMessage {
   data: string;
 }
 
+/** A `(pool_name, site, replica) -> connection` mapping emitted on `?connections=all` (#357). */
+export interface ConnectionLetterEntry {
+  pool_name: string;
+  site: string;
+  replica: string;
+  connection: string;
+}
+
 /** How often the hub judges held templates (lib/streamConnections.ts). */
 export const CONNECTIONS_TICK_MS = 250;
 
@@ -66,6 +75,12 @@ export interface Viewer {
   onMessage(m: HubMessage): void;
   /** `?connections=all` messages; viewers without it never see them. */
   onConnection?(m: ConnectionMessage): void;
+  /** `?connections=all` (#357): newly resolved letters for shown connections after a ranking refresh. */
+  onLetters?(letters: ConnectionLetterEntry[]): void;
+  /** `?connections=summary` (#356): lightweight per-pool divergence updates; viewers without it never see them. */
+  onDivergence?(m: PoolDivergenceMessage): void;
+  /** `?connections=summary` (#356): current non-empty divergence summaries on subscribe, right after onReplay. */
+  onDivergenceSnapshot?(ms: PoolDivergenceMessage[]): void;
   /** The recent templates (Replay above), oldest first: called once, before any onMessage. */
   onReplay?(ms: HubMessage[]): void;
   /** The shared connection is gone; the viewer's stream should end. */
@@ -104,10 +119,15 @@ export class StreamHub {
   private readonly dedup = new StreamTemplateDedup();
   /** Other connections' distinct work (?connections=all); cleared with the tail, its judging needs a full window. */
   private readonly connections = new StreamConnections();
+  /** Lightweight per-pool divergence summaries (?connections=summary, #356); cleared with the tail. */
+  private readonly divergence = new StreamDivergence();
+  /** Latest forwarded (shown) source per pool, for pushing shown connection letters (#357). */
+  private readonly shownSourceByPool = new Map<string, { site: string; replica: string }>();
   private readonly ranks: ConnectionRanks;
-  /** Judges on a timer only while a viewer wants connection messages; otherwise as messages arrive (onRaw). */
+  /** Judges on a timer only while a viewer wants connection or divergence messages; otherwise as messages arrive. */
   private connectionsTimer: ReturnType<typeof setInterval> | null = null;
   private connectionViewers = 0;
+  private divergenceViewers = 0;
   private judgedAt = -Infinity;
   /** Connection events dropped because the connection's letter wasn't known (tests, logs). */
   unlabelled = 0;
@@ -121,6 +141,19 @@ export class StreamHub {
 
   constructor(private readonly lingerMs = LINGER_MS, ranks?: ConnectionRanks) {
     this.ranks = ranks ?? new ConnectionRanks();
+    this.ranks.onRefresh(() => this.notifyShownLetters());
+  }
+
+  /** Known ranked letter for a non-excluded source, or null while unknown (#357). */
+  connectionLetter(pool: string, site: string, replica: string, now: number = Date.now()): string | null {
+    if (isPoolBlacklisted(pool)) return null;
+    return this.ranks.letter(pool, site, replica, now);
+  }
+
+  /** Latest forwarded `(site, replica)` for a non-excluded pool, if any (#357). */
+  shownSource(pool: string): { site: string; replica: string } | null {
+    if (isPoolBlacklisted(pool)) return null;
+    return this.shownSourceByPool.get(pool) ?? null;
   }
 
   get viewerCount(): number {
@@ -134,9 +167,16 @@ export class StreamHub {
     this.cancelLinger();
     await this.ensureLive();
     // The snapshot and the add happen together, so the viewer gets every message exactly once: replayed or live.
-    const replay = this.replay(Date.now());
+    const now = Date.now();
+    const replay = this.replay(now);
+    const divergenceSnapshot = viewer.onDivergenceSnapshot
+      ? this.divergence.snapshot(now).filter(m => !isPoolBlacklisted(m.pool_name))
+      : [];
+    const hadTimerViewers = this.connectionViewers + this.divergenceViewers > 0;
     this.viewers.add(viewer);
-    if (viewer.onConnection && ++this.connectionViewers === 1) this.armConnectionsTimer();
+    if (viewer.onConnection) this.connectionViewers += 1;
+    if (viewer.onDivergence) this.divergenceViewers += 1;
+    if (!hadTimerViewers && this.connectionViewers + this.divergenceViewers > 0) this.armConnectionsTimer();
     if (viewer.onReplay) {
       try {
         viewer.onReplay(replay);
@@ -144,11 +184,22 @@ export class StreamHub {
         console.error('Live stream: viewer replay error:', err);
       }
     }
+    if (viewer.onDivergenceSnapshot && divergenceSnapshot.length > 0) {
+      try {
+        viewer.onDivergenceSnapshot(divergenceSnapshot);
+      } catch (err) {
+        console.error('Live stream: viewer divergence snapshot error:', err);
+      }
+    }
     let done = false;
     return () => {
       if (done) return;
       done = true;
-      if (this.viewers.delete(viewer) && viewer.onConnection && --this.connectionViewers === 0) this.disarmConnectionsTimer();
+      if (this.viewers.delete(viewer)) {
+        if (viewer.onConnection) this.connectionViewers -= 1;
+        if (viewer.onDivergence) this.divergenceViewers -= 1;
+        if (this.connectionViewers + this.divergenceViewers === 0) this.disarmConnectionsTimer();
+      }
       if (this.viewers.size === 0) this.scheduleLinger();
     };
   }
@@ -242,7 +293,21 @@ export class StreamHub {
         return;
       }
       if (judgeArrival(this.dedup, this.connections, m.parsed, m.data, now)) m.skip = true;
-      if (!m.skip) this.remember(m.parsed.pool_name, m);
+      if (!m.skip) {
+        const poolName = m.parsed.pool_name;
+        this.remember(poolName, m);
+        if (typeof site === 'string' && typeof replica === 'string') {
+          this.rememberShownSource(poolName, site, replica);
+        }
+        const height = m.parsed.height;
+        const prevHash = m.parsed.prev_hash;
+        const branches = m.parsed.merkle_branches;
+        if (typeof height === 'number' && Number.isFinite(height) && typeof prevHash === 'string'
+          && Array.isArray(branches) && branches.every((b): b is string => typeof b === 'string')) {
+          const divMsg = this.divergence.recordShown(poolName, { height, prev_hash: prevHash, merkle_branches: branches });
+          if (divMsg) this.emitDivergence(divMsg);
+        }
+      }
       if (now - this.judgedAt >= CONNECTIONS_TICK_MS) this.judgeConnections(now);
     }
     for (const v of this.viewers) {
@@ -261,6 +326,49 @@ export class StreamHub {
 
   private stopConnections(): void {
     this.connections.reset(Date.now());
+    this.divergence.reset();
+    this.shownSourceByPool.clear();
+  }
+
+  private rememberShownSource(pool: string, site: string, replica: string): void {
+    this.shownSourceByPool.delete(pool);
+    if (this.shownSourceByPool.size >= 256) {
+      const oldest = this.shownSourceByPool.keys().next().value;
+      if (oldest !== undefined) this.shownSourceByPool.delete(oldest);
+    }
+    this.shownSourceByPool.set(pool, { site, replica });
+  }
+
+  private notifyShownLetters(): void {
+    if (this.connectionViewers === 0 || this.shownSourceByPool.size === 0) return;
+    const now = Date.now();
+    const entries: ConnectionLetterEntry[] = [];
+    for (const [pool, { site, replica }] of this.shownSourceByPool) {
+      if (isPoolBlacklisted(pool)) continue;
+      const connection = this.ranks.letter(pool, site, replica, now);
+      if (connection !== null) entries.push({ pool_name: pool, site, replica, connection });
+    }
+    if (entries.length === 0) return;
+    for (const v of this.viewers) {
+      if (!v.onLetters) continue;
+      try {
+        v.onLetters(entries);
+      } catch (err) {
+        console.error('Live stream: viewer letters error:', err);
+      }
+    }
+  }
+
+  private emitDivergence(m: PoolDivergenceMessage): void {
+    if (this.divergenceViewers === 0 || isPoolBlacklisted(m.pool_name)) return;
+    for (const v of this.viewers) {
+      if (!v.onDivergence) continue;
+      try {
+        v.onDivergence(m);
+      } catch (err) {
+        console.error('Live stream: viewer divergence error:', err);
+      }
+    }
   }
 
   private armConnectionsTimer(): void {
@@ -274,18 +382,27 @@ export class StreamHub {
     this.connectionsTimer = null;
   }
 
-  /** Sends the judged connection events to the viewers that asked for them. */
+  /** Sends the judged connection events and lightweight divergence updates to viewers that asked for them. */
   private judgeConnections(now: number): void {
     this.judgedAt = now;
     const events = this.connections.tick(now);
-    if (events.length === 0) return;
     for (const e of events) {
-      if (this.connectionViewers === 0) continue; // judged for the state only
+      if (isPoolBlacklisted(e.pool)) continue;
       const connection = this.ranks.letter(e.pool, e.site, e.replica, now);
       if (connection === null) {
-        this.unlabelled += 1;
+        if (this.connectionViewers > 0 || this.divergenceViewers > 0) this.unlabelled += 1;
         continue;
       }
+      const divMsg = e.kind === 'template'
+        ? this.divergence.applyEvent(e.pool, connection, {
+            kind: 'template',
+            height: e.height,
+            prev_hash: e.prevHash ?? '',
+            merkle_branches: e.merkleBranches ?? [],
+          }, now)
+        : this.divergence.applyEvent(e.pool, connection, { kind: 'copy', height: e.height }, now);
+      if (divMsg) this.emitDivergence(divMsg);
+      if (this.connectionViewers === 0) continue;
       const data = e.kind === 'template'
         ? `{"type":"connection_template","connection":${JSON.stringify(connection)},"data":${e.data}}`
         : JSON.stringify({ type: 'connection_copy', pool_name: e.pool, connection, height: e.height });
@@ -299,6 +416,8 @@ export class StreamHub {
         }
       }
     }
+    const pruned = this.divergence.prune(now);
+    for (const m of pruned) this.emitDivergence(m);
   }
 
   /** The connection is gone unexpectedly: end every viewer so their browsers reconnect. */
@@ -312,6 +431,7 @@ export class StreamHub {
     const ended = [...this.viewers];
     this.viewers.clear();
     this.connectionViewers = 0;
+    this.divergenceViewers = 0;
     this.disarmConnectionsTimer();
     this.cancelLinger();
     for (const v of ended) {

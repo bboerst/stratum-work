@@ -1,13 +1,21 @@
 === first viewer ===
 data: {"type":"connection","status":"connected"}
 
+data: {"type":"connection_letters","letters":[{"pool_name":"Pool Outage","site":"site1","replica":"a","connection":"a"}]}
+
 data: {"_id":"id-37","timestamp":"18ec33b43593e524","pool_name":"Pool Outage","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["5555555555555555555555555555555555555555555555555555555555555555"],"version":"20000000","nbits":"1702c4e4","ntime":"6a000200","clean_jobs":false,"extranonce1":"471553b8","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp","site":"site1","replica":"a"}
 
+data: {"type":"connection_letters","letters":[{"pool_name":"Pool Copies","site":"site1","replica":"a","connection":"a"}]}
+
 data: {"_id":"id-2","timestamp":"18ec33b453614a01","pool_name":"Pool Copies","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["1111111111111111111111111111111111111111111111111111111111111111"],"version":"20000000","nbits":"1702c4e4","ntime":"6a000000","clean_jobs":false,"extranonce1":"097d8cca","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp","site":"site1","replica":"a"}
+
+data: {"type":"connection_letters","letters":[{"pool_name":"Pool Jobs","site":"site1","replica":"a","connection":"a"}]}
 
 data: {"_id":"id-19","timestamp":"18ec33b48efc1412","pool_name":"Pool Jobs","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["2222222222222222222222222222222222222222222222222222222222222222","3333333333333333333333333333333333333333333333333333333333333333"],"version":"20000000","nbits":"1702c4e4","ntime":"6a000100","clean_jobs":false,"extranonce1":"6d47fc00","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp","site":"site1","replica":"a"}
 
 data: {"_id":"id-76","timestamp":"18ec33b4ca96de4b","pool_name":"Pool Legacy","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["1111111111111111111111111111111111111111111111111111111111111111"],"version":"20000000","nbits":"1702c4e4","ntime":"6a000300","clean_jobs":false,"extranonce1":"c3831d3f","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp"}
+
+data: {"type":"connection_letters","letters":[{"pool_name":"Pool Single","site":"site1","replica":"a","connection":"a"}]}
 
 data: {"_id":"id-80","timestamp":"18ec33b50631a84f","pool_name":"Pool Single","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["1111111111111111111111111111111111111111111111111111111111111111"],"version":"20000000","nbits":"1702c4e4","ntime":"6a000400","clean_jobs":false,"extranonce1":"58e18694","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp","site":"site1","replica":"a"}
 
@@ -64,6 +72,8 @@ data: {"type":"connection_template","connection":"b","data":{"_id":"id-29","time
 data: {"type":"connection_template","connection":"b","data":{"_id":"id-30","timestamp":"18ec33bf21091a1d","pool_name":"Pool Jobs","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["2222222222222222222222222222222222222222222222222222222222222222","3333333333333333333333333333333333333333333333333333333333333333"],"version":"20000000","nbits":"1702c4e4","ntime":"6a000104","clean_jobs":false,"extranonce1":"8cb630f0","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp","site":"site1","replica":"b"}}
 
 : keepalive
+
+data: {"type":"connection_letters","letters":[{"pool_name":"Pool Flood","site":"site1","replica":"a","connection":"a"}]}
 
 data: {"_id":"id-92","timestamp":"18ec33c2100dd85b","pool_name":"Pool Flood","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["1111111111111111111111111111111111111111111111111111111111111111"],"version":"20000000","nbits":"1702c4e4","ntime":"6a000500","clean_jobs":false,"extranonce1":"9cef779d","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp","site":"site1","replica":"a"}
 
@@ -191,6 +201,8 @@ data: {"type":"connection_template","connection":"b","data":{"_id":"id-49","time
 
 : keepalive
 
+data: {"type":"connection_letters","letters":[{"pool_name":"Pool Outage","site":"site1","replica":"b","connection":"b"}]}
+
 data: {"_id":"id-51","timestamp":"18ec33cdfbcfd832","pool_name":"Pool Outage","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["6666666666666666666666666666666666666666666666666666666666666666"],"version":"20000000","nbits":"1702c4e4","ntime":"6a00020b","clean_jobs":false,"extranonce1":"02aefd1c","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp","site":"site1","replica":"b"}
 
 data: {"type":"connection_template","connection":"b","data":{"_id":"id-50","timestamp":"18ec33cba7c3f431","pool_name":"Pool Outage","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["5555555555555555555555555555555555555555555555555555555555555555"],"version":"20000000","nbits":"1702c4e4","ntime":"6a00020a","clean_jobs":false,"extranonce1":"02aefd1c","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp","site":"site1","replica":"b"}}
@@ -280,11 +292,15 @@ data: {"type":"replay","data":{"_id":"id-74","timestamp":"18ec33d26256f549","poo
 
 data: {"type":"replay","data":{"_id":"id-53","timestamp":"18ec33d2a3e7a034","pool_name":"Pool Outage","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["6666666666666666666666666666666666666666666666666666666666666666"],"version":"20000000","nbits":"1702c4e4","ntime":"6a00020d","clean_jobs":false,"extranonce1":"02aefd1c","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp","site":"site1","replica":"b"}}
 
+data: {"type":"connection_letters","letters":[{"pool_name":"Pool Flood","site":"site1","replica":"a","connection":"a"},{"pool_name":"Pool Jobs","site":"site1","replica":"a","connection":"a"},{"pool_name":"Pool Single","site":"site1","replica":"a","connection":"a"},{"pool_name":"Pool Copies","site":"site1","replica":"a","connection":"a"},{"pool_name":"Pool Outage","site":"site1","replica":"b","connection":"b"}]}
+
 data: {"type":"connection","status":"connected"}
 
 data: {"_id":"id-54","timestamp":"18ec33d4f7f38435","pool_name":"Pool Outage","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["5555555555555555555555555555555555555555555555555555555555555555"],"version":"20000000","nbits":"1702c4e4","ntime":"6a00020e","clean_jobs":false,"extranonce1":"02aefd1c","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp","site":"site1","replica":"b"}
 
 : keepalive
+
+data: {"type":"connection_letters","letters":[{"pool_name":"Pool Outage","site":"site1","replica":"a","connection":"a"}]}
 
 data: {"_id":"id-55","timestamp":"18ec33d722464136","pool_name":"Pool Outage","height":900001,"prev_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","coinbase1":"01000000cccccccc","coinbase2":"dddddddd00000000","merkle_branches":["5555555555555555555555555555555555555555555555555555555555555555"],"version":"20000000","nbits":"1702c4e4","ntime":"6a00020f","clean_jobs":false,"extranonce1":"471553b8","extranonce2_length":8,"lat_ms":12.5,"lat_m":"tcp","site":"site1","replica":"a"}
 

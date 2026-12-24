@@ -44,6 +44,17 @@ export class ConnectionRows {
 
   /** A `?connections=all` stream message (parsed). */
   applyStream(m: Record<string, unknown>, now: number): void {
+    if (m.type === 'connection_letters' && Array.isArray(m.letters)) {
+      for (const raw of m.letters) {
+        if (!raw || typeof raw !== 'object') continue;
+        const l = raw as { pool_name?: unknown; site?: unknown; replica?: unknown; connection?: unknown };
+        if (typeof l.pool_name === 'string' && typeof l.site === 'string' && typeof l.replica === 'string'
+          && typeof l.connection === 'string') {
+          this.learn(l.pool_name, l.site, l.replica, l.connection);
+        }
+      }
+      return;
+    }
     const connection = m.connection;
     if (typeof connection !== 'string') return;
     if (m.type === 'connection_template') {

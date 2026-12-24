@@ -9,6 +9,7 @@ import { Zap } from 'lucide-react';
 import type { PoolBurst } from '@/lib/useDataStream';
 import { childTitle, feeRateChildOf } from '@/lib/txFeeRates';
 import { outputsLabel, poolForAddress, poolLine, type PoolAddressMap } from '@/lib/poolAddresses';
+import { describeDivergenceEntry, type DivergenceConnection } from '@/lib/streamDivergence';
 
 interface RealtimeTableRowProps {
   row: SortedRow;
@@ -19,6 +20,13 @@ interface RealtimeTableRowProps {
    * one is below it.
    */
   connectionLetter?: string;
+  /**
+   * Other connections currently on distinct work in "Connections: One" mode (#356): drives the calm `+N` marker next
+   * to the pool name, with differing merkle steps on hover and click to switch to "Connections: All".
+   */
+  divergence?: DivergenceConnection[];
+  /** Called when the user clicks the `+N` divergence marker to inspect other connections' rows. */
+  onExpandConnections?: () => void;
   /**
    * On another connection's extra row: its pool's row. Cells equal to the pool row's are left blank, so the row shows
    * only what this connection's work changes.
@@ -35,6 +43,8 @@ function RealtimeTableRowComponent({
   row,
   burst,
   connectionLetter,
+  divergence,
+  onExpandConnections,
   base,
   poolAddresses = null,
   columnsVisible,
@@ -63,13 +73,48 @@ function RealtimeTableRowComponent({
             ? `${row.pool_name}, connection ${row.connection}: its latest work matches no other connection's`
             : connectionLetter ? `${row.pool_name}, connection ${connectionLetter}` : row.pool_name}
         >
-          <div className="flex items-center justify-between">
-            <span className={`truncate ${extra ? "pl-3 text-muted-foreground" : ""}`}>
-              {row.pool_name}
+          <div className="flex items-center justify-between gap-1">
+            <span className={`inline-flex min-w-0 items-center ${extra ? "pl-3 text-muted-foreground" : ""}`}>
+              <span className="truncate">{row.pool_name}</span>
               {connectionLetter && (
-                <span className="ml-1 rounded-sm bg-foreground/10 px-1 align-[1px] text-[10px] leading-[14px] text-foreground/75">
+                <span className="ml-1 shrink-0 rounded-sm bg-foreground/10 px-1 align-[1px] text-[10px] leading-[14px] text-foreground/75">
                   {connectionLetter}
                 </span>
+              )}
+              {!extra && divergence && divergence.length > 0 && (
+                <TooltipProvider delayDuration={150}>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onExpandConnections?.();
+                        }}
+                        className="ml-1 shrink-0 border border-sw-line-2 bg-sw-raise px-1 text-[10px] leading-[14px] font-medium text-sw-text-2 hover:border-sw-info hover:bg-sw-info-bg hover:text-sw-info transition-colors cursor-pointer"
+                        aria-label={`${divergence.length} other connection${divergence.length > 1 ? "s" : ""} on different work; click to show all connections`}
+                        data-connection-divergence={divergence.length}
+                      >
+                        +{divergence.length}
+                      </button>
+                    </TooltipTrigger>
+                    <TooltipContent className="bg-sw-card text-sw-text border border-sw-line-2 shadow-[var(--sw-shadow)] p-2 max-w-xs font-ui">
+                      <div className="text-sw-label font-medium text-sw-text mb-1">
+                        {divergence.length === 1
+                          ? "1 other connection on different work"
+                          : `${divergence.length} other connections on different work`}
+                      </div>
+                      {divergence.map((entry) => (
+                        <div key={entry.connection} className="text-sw-label text-sw-text-2">
+                          {describeDivergenceEntry(entry)}
+                        </div>
+                      ))}
+                      <div className="mt-1 pt-1 border-t border-sw-line text-[10px] text-sw-muted">
+                        Click to switch to Connections: All
+                      </div>
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
               )}
             </span>
             {burst && (

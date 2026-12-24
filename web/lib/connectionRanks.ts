@@ -31,12 +31,19 @@ export class ConnectionRanks {
   private loadedAt = -Infinity;
   private triedAt = -Infinity;
   private loading: Promise<void> | null = null;
+  private readonly listeners = new Set<() => void>();
 
   constructor(
     private readonly loader: RankLoader = defaultLoader,
     private readonly refreshMs = 5 * 60_000,
     private readonly retryMs = 30_000,
   ) {}
+
+  /** Subscribe to successful ranking refreshes (used by StreamHub to push newly resolved letters, #357). */
+  onRefresh(cb: () => void): () => void {
+    this.listeners.add(cb);
+    return () => { this.listeners.delete(cb); };
+  }
 
   /** The connection's letter ('a', 'b', …), or null while it isn't known. */
   letter(pool: string, site: string, replica: string, now: number = Date.now()): string | null {
@@ -68,6 +75,9 @@ export class ConnectionRanks {
         this.letters = next;
         this.vpn = vpn;
         this.loadedAt = now;
+        for (const cb of this.listeners) {
+          try { cb(); } catch { /* ignore */ }
+        }
       } catch (err) {
         console.error('Live stream: could not read the connection ranking:', err instanceof Error ? err.message : err);
       } finally {

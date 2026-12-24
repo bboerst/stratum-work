@@ -10,8 +10,10 @@ block at h - 1 we know (bitcoin_parents):
             repair of analytics/invalid_coinbase_no_merkle.py; one that doesn't parse is unidentified (pool NULL).
   set     = the template's merkle branches, exact bytes (compared as their sha256, computed in the read so only 32
             bytes per template travel; a collision would need a sha256 collision).
-  stored  = per node: distinct sets, templates, first / last receive time; per pair of nodes: the sets both received.
-            Nothing else: which nodes share a template provider is judged when the web reads these counts.
+  stored  = per node: distinct sets, templates, first / last receive time, matched_block (whether any counted template
+            of that node carried exactly the active chain block's non-empty merkle_branches); per pair of nodes: the
+            sets both received. Nothing else: which nodes share a template provider or which provider gets a block's
+            credit is judged when the web reads these counts.
   value   = per node: the coinbase output total (subsidy + fees, sats) of its last template from a timeable source
             received before the active chain's block at h arrived (blocks.seen_at), with that template's receive time
             (docs/methodology.md "Fee revenue"; compared across operators by the web). None without an arrival time,
@@ -207,23 +209,28 @@ def count_heights(rows: Iterable[Tuple[Any, ...]], identify: Callable[..., Optio
                   value: Callable[..., Optional[int]] = coinbase_value
                   ) -> Tuple[Dict[int, int], List[Tuple[Any, ...]], List[Tuple[Any, ...]]]:
     """From template rows (height, feed, set_hash, coinbase1 hex, extranonce1 hex, extranonce2_length, coinbase2 hex,
-    received_at[, timing[, block_seen_at]]), all non-empty: ({height: templates}, feed rows, pair rows) in the tables'
-    column order. `timing` (default True) is False for a kind 'vpn' source (timing_source(): its receive times include
-    a tunnel): its rows count, but a node's first / last received are over its timeable rows only (None when it has
-    none). `block_seen_at` (default None) is when the active chain's block at the height arrived: a node's value at
-    the block is value() of its last timeable template received before it (ties: the higher value), with that
-    template's receive time; None, None without one. Only that template's coinbase is parsed for its value."""
+    received_at[, timing[, block_seen_at[, matched_block]]]), all non-empty: ({height: templates}, feed rows, pair
+    rows) in the tables' column order. `timing` (default True) is False for a kind 'vpn' source (timing_source(): its
+    receive times include a tunnel): its rows count, but a node's first / last received are over its timeable rows only
+    (None when it has none). `block_seen_at` (default None) is when the active chain's block at the height arrived: a
+    node's value at the block is value() of its last timeable template received before it (ties: the higher value),
+    with that template's receive time; None, None without one. Only that template's coinbase is parsed for its value.
+    `matched_block` (default False) is True when the template's merkle_branches equal the active chain block's non-empty
+    merkle_branches."""
     per: Dict[int, Dict[Node, Dict[str, Any]]] = {}
     templates: Dict[int, int] = {}
     for height, feed, set_hash, cb1, en1, en2len, cb2, received_at, *rest in rows:
         timing = rest[0] if rest else True
         seen_at = rest[1] if len(rest) > 1 else None
+        matched = bool(rest[2]) if len(rest) > 2 else False
         node = (feed, identify(cb1, en1, en2len, cb2))
         templates[height] = templates.get(height, 0) + 1
         n = per.setdefault(height, {}).setdefault(node, {"sets": set(), "templates": 0, "first": None, "last": None,
-                                                         "at_block": []})
+                                                         "at_block": [], "matched_block": False})
         n["sets"].add(bytes(set_hash))
         n["templates"] += 1
+        if matched:
+            n["matched_block"] = True
         if timing:
             n["first"] = received_at if n["first"] is None else min(n["first"], received_at)
             n["last"] = received_at if n["last"] is None else max(n["last"], received_at)
@@ -243,7 +250,7 @@ def count_heights(rows: Iterable[Tuple[Any, ...]], identify: Callable[..., Optio
             at_value = max(vals) if vals else None
             at_received = d["at_block"][0][0] if at_value is not None else None
             feeds.append((height, node[0], node[1], len(d["sets"]), d["templates"], d["first"], d["last"],
-                          at_value, at_received))
+                          at_value, at_received, d["matched_block"]))
             for s in d["sets"]:
                 by_set.setdefault(s, []).append(node)
         shared: Dict[Tuple[Node, Node], int] = {}

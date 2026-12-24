@@ -8,17 +8,17 @@
  * (exact match on pools.name; an unidentified payer is kept), and every pair touching one. All SQL is parameterized.
  */
 import { getPgPool } from './pg';
-import { EPOCH_BLOCKS, UNNAMED_CREATOR, type BlockRow, type NodeRow, type PairRow, type ProviderInputs } from '../templateProviders';
+import { EPOCH_BLOCKS, UNNAMED_CREATOR, nodeKey, type BlockRow, type NodeKey, type NodeRow, type PairRow, type ProviderInputs } from '../templateProviders';
 
 const toNum = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
 export async function getTemplateProviderInputs(excluded: string[]): Promise<Omit<ProviderInputs, 'ownCreatorPrefixes'>> {
   const epochs = await readEpochRows(excluded);
-  const { nodes, pairs, counted } = assemble(epochs, [...epochs.keys()]);
-  if (counted.length === 0) return { nodes: [], pairs: [], counted: [], blocks: [], poolNames: new Map() };
+  const { nodes, pairs, counted, blockMatches } = assemble(epochs, [...epochs.keys()]);
+  if (counted.length === 0) return { nodes: [], pairs: [], counted: [], blocks: [], poolNames: new Map(), blockMatches };
   const from = counted[0].epoch * EPOCH_BLOCKS;
   const [blocks, poolNames] = await Promise.all([readBlocks(from, null), readPoolNames()]);
-  return { counted, nodes, pairs, blocks, poolNames };
+  return { counted, nodes, pairs, blocks, poolNames, blockMatches };
 }
 
 /** Our best-chain blocks at heights [from, to) (to null: up to the tip), height ascending, as the grouping reads them. */
@@ -42,6 +42,8 @@ export interface EpochEvidenceInputs {
   pairs: PairRow[];
   blocks: BlockRow[];                                // the epoch's best-chain blocks, height ascending
   poolNames: Map<number, string>;
+  /** Per height in the epoch, the (feed, pool_id) nodes whose templates matched the active chain block's transaction set. */
+  blockMatches?: ReadonlyMap<number, readonly NodeKey[]>;
 }
 
 /**
@@ -54,19 +56,21 @@ export async function getEpochEvidenceInputs(epoch: number, excluded: string[]):
   const rows = (await readEpochRows(excluded, [epoch])).get(epoch);
   if (!rows || rows.heights === 0) return null;
   const [blocks, poolNames] = await Promise.all([readBlocks(epoch * EPOCH_BLOCKS, (epoch + 1) * EPOCH_BLOCKS), readPoolNames()]);
-  return { heights: rows.heights, nodes: rows.nodes, pairs: rows.pairs, blocks, poolNames };
+  return { heights: rows.heights, nodes: rows.nodes, pairs: rows.pairs, blocks, poolNames, blockMatches: rows.blockMatches };
 }
 
+interface MatchRow { epoch: number; height: number; key: NodeKey }
+
 /**
- * The node and pair rows summed per epoch, over heights [from, to) (the tables' keys lead with height), without the
+ * The node, pair, and exact-block-match rows over heights [from, to) (the tables' keys lead with height), without the
  * excluded names: a node whose feed is excluded, or whose paid pool is (pools.name, so another feed's templates paying
- * an excluded pool add no node named after it either), and every pair touching one.
+ * an excluded pool add no node named after it either), and every pair or match touching one.
  */
-async function nodesAndPairs(excluded: string[], from: number, to: number): Promise<{ nodes: NodeRow[]; pairs: PairRow[] }> {
+async function nodesAndPairs(excluded: string[], from: number, to: number): Promise<{ nodes: NodeRow[]; pairs: PairRow[]; matches: MatchRow[] }> {
   const pool = getPgPool();
   // the excluded pools' ids (none for an empty list): a node paying one is dropped like an excluded feed's
   const xp = `(SELECT id FROM pools WHERE name = ANY ($1::text[]))`;
-  const [nodes, pairs] = await Promise.all([
+  const [nodes, pairs, matchesRes] = await Promise.all([
     pool.query(
       `SELECT height / ${EPOCH_BLOCKS} AS epoch, feed, pool_id, sum(sets) AS sets, sum(templates) AS templates
          FROM template_set_feeds
@@ -80,10 +84,25 @@ async function nodesAndPairs(excluded: string[], from: number, to: number): Prom
           AND (pool_a IS NULL OR pool_a NOT IN ${xp}) AND (pool_b IS NULL OR pool_b NOT IN ${xp})
         GROUP BY 1, 2, 3, 4, 5`,
       [excluded, from, to]),
+    pool.query(
+      `SELECT height, feed, pool_id
+         FROM template_set_feeds
+        WHERE matched_block AND height >= $2 AND height < $3
+          AND feed <> ALL ($1::text[]) AND (pool_id IS NULL OR pool_id NOT IN ${xp})`,
+      [excluded, from, to]).catch((err: unknown) => {
+      // Web deployed ahead of migration 20261224000002 (template_set_feeds.matched_block not added yet): fall back to
+      // empty matches so pool-largest-node attribution continues uninterrupted.
+      if ((err as { code?: string } | null)?.code === '42703') return { rows: [] };
+      throw err;
+    }),
   ]);
   return {
     nodes: nodes.rows.map((r): NodeRow => ({ epoch: Number(r.epoch), feed: r.feed, pool_id: toNum(r.pool_id), sets: Number(r.sets), templates: Number(r.templates) })),
     pairs: pairs.rows.map((r): PairRow => ({ epoch: Number(r.epoch), feed_a: r.feed_a, pool_a: toNum(r.pool_a), feed_b: r.feed_b, pool_b: toNum(r.pool_b), shared: Number(r.shared) })),
+    matches: matchesRes.rows.map((r): MatchRow => {
+      const h = Number(r.height);
+      return { epoch: Math.floor(h / EPOCH_BLOCKS), height: h, key: nodeKey(String(r.feed), toNum(r.pool_id)) };
+    }),
   };
 }
 
@@ -95,7 +114,8 @@ export interface EpochGroupInputs { nodes: NodeRow[]; pairs: PairRow[]; counted:
  */
 export async function getEpochGroupInputs(epochs: number[], excluded: string[]): Promise<EpochGroupInputs> {
   if (epochs.length === 0) return { nodes: [], pairs: [], counted: [] };
-  return assemble(await readEpochRows(excluded), epochs);
+  const { nodes, pairs, counted } = assemble(await readEpochRows(excluded), epochs);
+  return { nodes, pairs, counted };
 }
 
 // --- the shared per-epoch read --------------------------------------------------------------------------------------
@@ -112,7 +132,13 @@ export async function getEpochGroupInputs(epochs: number[], excluded: string[]):
 // and the ids of the pools they name: if the ids differ (a pool renamed to or from an excluded name), every epoch is
 // read again, so the filtering is exactly that of a fresh read.
 
-export interface EpochRows { fingerprint: string; heights: number; nodes: NodeRow[]; pairs: PairRow[] }
+export interface EpochRows {
+  fingerprint: string;
+  heights: number;
+  nodes: NodeRow[];
+  pairs: PairRow[];
+  blockMatches: Map<number, NodeKey[]>;
+}
 interface EpochCache {
   scope: string | null;                              // the exclusion the rows were read with (names and pool ids)
   names: string | null;                              // its names alone: a failed refresh may serve the rows for them
@@ -174,18 +200,24 @@ async function refreshEpochRows(c: EpochCache, excluded: string[], only?: readon
     const prev = c.scope === scope ? c.epochs : new Map<number, EpochRows>();
     const counted = fp.rows.map(r => ({ epoch: Number(r.epoch), heights: Number(r.heights), fingerprint: `${r.heights}@${r.filled}` }));
     const changed = counted.filter(e => (!only || only.includes(e.epoch)) && prev.get(e.epoch)?.fingerprint !== e.fingerprint).map(e => e.epoch);
-    const fresh = new Map<number, { nodes: NodeRow[]; pairs: PairRow[] }>();
+    const fresh = new Map<number, { nodes: NodeRow[]; pairs: PairRow[]; blockMatches: Map<number, NodeKey[]> }>();
     for (const [lo, hi] of runsOf(changed)) {
-      const { nodes, pairs } = await nodesAndPairs(excluded, lo * EPOCH_BLOCKS, (hi + 1) * EPOCH_BLOCKS);
-      for (let e = lo; e <= hi; e++) fresh.set(e, { nodes: [], pairs: [] });
+      const { nodes, pairs, matches } = await nodesAndPairs(excluded, lo * EPOCH_BLOCKS, (hi + 1) * EPOCH_BLOCKS);
+      for (let e = lo; e <= hi; e++) fresh.set(e, { nodes: [], pairs: [], blockMatches: new Map() });
       for (const n of nodes) fresh.get(n.epoch)!.nodes.push(n);
       for (const p of pairs) fresh.get(p.epoch)!.pairs.push(p);
+      for (const m of matches) {
+        const bm = fresh.get(m.epoch)!.blockMatches;
+        let list = bm.get(m.height);
+        if (!list) { list = []; bm.set(m.height, list); }
+        list.push(m.key);
+      }
     }
     const epochs = new Map<number, EpochRows>();
     for (const e of counted) {
       if (only && !only.includes(e.epoch)) continue;
       const rows = fresh.get(e.epoch) ?? prev.get(e.epoch)!;
-      epochs.set(e.epoch, { fingerprint: e.fingerprint, heights: e.heights, nodes: rows.nodes, pairs: rows.pairs });
+      epochs.set(e.epoch, { fingerprint: e.fingerprint, heights: e.heights, nodes: rows.nodes, pairs: rows.pairs, blockMatches: rows.blockMatches });
     }
     if (only) {
       // merged into the cache (a new map: callers may hold the old one); another exclusion starts it afresh
@@ -223,15 +255,16 @@ function runsOf(epochs: number[]): [number, number][] {
   return out;
 }
 
-/** The wanted epochs' counted heights and rows, oldest first; epochs not counted are left out. */
-function assemble(epochs: Map<number, EpochRows>, want: number[]): EpochGroupInputs {
-  const out: EpochGroupInputs = { nodes: [], pairs: [], counted: [] };
+/** The wanted epochs' counted heights, rows, and exact block matches, oldest first; epochs not counted are left out. */
+function assemble(epochs: Map<number, EpochRows>, want: number[]): EpochGroupInputs & { blockMatches: Map<number, NodeKey[]> } {
+  const out: EpochGroupInputs & { blockMatches: Map<number, NodeKey[]> } = { nodes: [], pairs: [], counted: [], blockMatches: new Map() };
   for (const e of [...new Set(want)].sort((a, b) => a - b)) {
     const r = epochs.get(e);
     if (!r) continue;
     out.counted.push({ epoch: e, heights: r.heights });
     for (const n of r.nodes) out.nodes.push(n);
     for (const p of r.pairs) out.pairs.push(p);
+    for (const [h, ks] of r.blockMatches) out.blockMatches.set(h, ks);
   }
   return out;
 }

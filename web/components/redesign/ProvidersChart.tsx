@@ -81,7 +81,7 @@ export function useBox<T extends HTMLElement>() {
 export function bandFill(kind: Segment["kind"], band: string): string {
   if (kind === "provider") return poolFill(poolColour(band));
   if (kind === "miner") return `var(--home-miner, ${MINER_BUILT_COLOUR})`;
-  if (kind === "unidentified") return "var(--home-unid)";
+  if (kind === "unidentified" || kind === "several") return "var(--home-unid)";
   return "var(--home-others)";
 }
 
@@ -320,14 +320,15 @@ function ChartTip({ tipRef, info, fill, x, y, w, h, pick, pinned, onOpenEpoch }:
         {info.delta !== null && info.kind === "provider" && info.epoch !== null && <><br />{sign(info.delta)}{Math.abs(info.delta).toFixed(1)} pts from epoch {info.epoch - 1}</>}
       </div>
       {info.notCollected && <div className={s.tipNote}>Template not collected: credited to the pool these blocks paid</div>}
+      {info.kind === "several" && <div className={s.tipNote}>Transaction set matched several providers, none paying these pools</div>}
       {info.kind === "provider" && !info.notCollected && (
         <dl className={s.tipList}>
           <dt>{grouped ? "one provider for" : "pays"}</dt><dd>{list(info.pools, 4)}</dd>
           {info.feeds.length > 0 && <><dt>feeds</dt><dd>{info.feeds.join(", ")}</dd></>}
         </dl>
       )}
-      {(info.notCollected || info.kind === "others") && info.pools.length > 0 && (
-        <dl className={s.tipList}><dt>{info.notCollected ? "paid" : "providers"}</dt><dd>{list(info.pools, 5)}</dd></dl>
+      {(info.notCollected || info.kind === "others" || info.kind === "several") && info.pools.length > 0 && (
+        <dl className={s.tipList}><dt>{info.notCollected || info.kind === "several" ? "paid" : "providers"}</dt><dd>{list(info.pools, 5)}</dd></dl>
       )}
       {info.kind === "miner" && (
         <dl className={s.tipList}>

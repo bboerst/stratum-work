@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useTemplateProviders } from "@/visuals/framework/data";
 import { coalition, countText, type Coalition } from "@/lib/cooperate";
 import { baseName, providerChart } from "@/lib/homeProviders";
-import { NOT_ON_FEEDS } from "@/lib/templateProviders";
+import { NOT_ON_FEEDS, SEVERAL_PROVIDERS } from "@/lib/templateProviders";
 import {
   defaultEpoch, epochColumns, epochDates, epochDetail, epochHeights, epochPath, pct, plural,
   type EpochColumn, type ProviderRow,
@@ -49,6 +49,7 @@ const PROVIDER_HINT = "Modelled from identical transaction sets. The name is a l
 const NO_FEED_HINT = "No feed is listed here: a feed is listed under the provider of its largest part in the epoch.";
 const OTHER_TEXT: Record<string, string> = {
   [NOT_ON_FEEDS]: "Pools we didn't collect templates from: the chart draws their blocks hatched, in the band of the provider whose templates pay that pool, where there is one",
+  [SEVERAL_PROVIDERS]: "Blocks whose exact transaction set matched several providers, none of which pays the block's pool",
   unidentified: "No pool identified in the coinbase",
 };
 
@@ -110,10 +111,10 @@ function EpochCard({ col, prev, next, bands, onPick }: {
         <span className={p.steps}>{step(prev, "The epoch before", "‹")}{step(next, "The next epoch", "›")}</span>
       </div>
       <p className={p.summary}>
-        <InfoTip text={`${rangeNote(c)} Inferred: blocks count for the provider whose feeds' templates pay the block's pool.`}>{needText(c)}</InfoTip>
+        <InfoTip text={`${rangeNote(c)} Inferred: blocks count for the provider whose feeds carried their transaction set (falling back to the pool's largest node when unmatched).`}>{needText(c)}</InfoTip>
         {" "}for 50%{c.k !== null ? ` (${pct(c.top, c.tot)})` : ""} ·{" "}
-        <InfoTip text="Blocks whose template provider we can't see: pools none of our feeds pay, and unidentified pools.">
-          can&apos;t place {pct(c.notCollected + c.unidentified, c.tot)}
+        <InfoTip text="Blocks whose template provider we can't place: pools none of our feeds pay, unidentified pools, and multi-provider matches where none pays the block's pool.">
+          can&apos;t place {pct(c.notCollected + c.unidentified + c.several, c.tot)}
         </InfoTip>
       </p>
       <table className={`${h.tbl} ${p.tbl}`}>

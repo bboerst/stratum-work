@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GroupColumn, TemplateGroup } from "../templateProviders";
-import { NOT_ON_FEEDS, UNIDENTIFIED } from "../templateProviders";
+import { NOT_ON_FEEDS, SEVERAL_PROVIDERS, UNIDENTIFIED } from "../templateProviders";
 import { baseName, placeTip, poolShareAt, providerChart, segmentInfo, shortDates } from "../homeProviders";
 import { POOL_COLOURS, SPARE_COLOURS, poolColour, poolFill } from "../poolPalette";
 
@@ -62,6 +62,20 @@ describe("provider bands", () => {
 
   it("leaves non-epoch columns out", () => {
     expect(providerChart([col("0", [g("producer", "PA", 1)]), col("now", [g("producer", "PA", 1)])]).columns).toHaveLength(1);
+  });
+
+  it("keeps several-providers blocks separate from template-not-collected hatching and preserves poolShareAt", () => {
+    const cols = [col("2,016", [
+      g("producer", "PA", 900),
+      g("other", SEVERAL_PROVIDERS, 100, { pools: [SEVERAL_PROVIDERS], payers: [], via: [["XZ", 100]] }),
+    ])];
+    const chart = providerChart(cols);
+    expect(chart.columns[0].segments).toEqual([
+      { band: "PA", kind: "provider", n: 900, notCollected: false },
+      { band: SEVERAL_PROVIDERS, kind: "several", n: 100, notCollected: false },
+    ]);
+    expect(segmentInfo(chart, 0, 1)).toMatchObject({ name: "Several providers", kind: "several", notCollected: false, n: 100, pools: [["XZ", 100]] });
+    expect(poolShareAt(cols, 2500, "XZ")).toBe(10);
   });
 });
 

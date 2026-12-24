@@ -5,7 +5,7 @@
  * preview, and the card. Synthetic data (providersFixture.ts), run through the real derivation.
  */
 import { describe, expect, it } from 'vitest';
-import { GREY, MINER_COLOUR, OTHER_COLOUR, PALETTE, type TemplateGroup } from '../templateProviders';
+import { GREY, MINER_COLOUR, OTHER_COLOUR, PALETTE, SEVERAL_PROVIDERS, type TemplateGroup } from '../templateProviders';
 import {
   CARD_FEED_CHARS, CARD_NAME_CHARS, CARD_ROWS, PROVIDERS_DESCRIPTION, chartLegend, columnSegments, creatorList, epochColumns,
   epochDates, epochDescription, epochDetail, epochFirst, epochHeights, epochPath, epochTitle, lastFullEpoch, looksLikeAddress,
@@ -118,6 +118,17 @@ describe('the chart', () => {
     // the middle epoch alone: no miner-built block, nothing unplaced, so neither is in the legend
     expect(chartLegend([next], data.legend).map(l => l.name)).toEqual(['Pool A', 'Pool C', 'Pool B']);
     expect(chartLegend([column([group({ name: 'Pool Q', n: 1 })])], data.legend).map(l => l.name)).toEqual(['other providers']);
+    // unplaced legend names only the unplaced kinds present (including "several providers" when present)
+    const sevOnly = column([group({ name: 'Pool A', n: 90, colour: PALETTE[0] }), group({ name: SEVERAL_PROVIDERS, n: 10, kind: 'other', colour: OTHER_COLOUR })]);
+    expect(chartLegend([sevOnly], data.legend).map(l => l.name)).toEqual(['Pool A', SEVERAL_PROVIDERS]);
+    const allUnplaced = column([
+      group({ name: 'Pool A', n: 80, colour: PALETTE[0] }),
+      group({ name: 'not on our feeds', n: 10, kind: 'other', colour: OTHER_COLOUR }),
+      group({ name: SEVERAL_PROVIDERS, n: 5, kind: 'other', colour: OTHER_COLOUR }),
+      group({ name: 'unidentified', n: 5, kind: 'other', colour: OTHER_COLOUR }),
+    ]);
+    expect(chartLegend([allUnplaced], data.legend).map(l => l.name)).toEqual(['Pool A', 'not on our feeds, several providers, unidentified']);
+    expect(providersCard(allUnplaced, true).rest).toBe('not on our feeds 10.0% · several providers 5.0% · unidentified 5.0%');
   });
 });
 

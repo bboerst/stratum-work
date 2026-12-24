@@ -11,7 +11,7 @@
  *                   measured provider.
  *   bands kept      every band with more than 1% of all blocks over the whole history shown, in a fixed order (most
  *                   blocks first, at the bottom); everything else one "others" band. Bottom to top: those bands,
- *                   others, unidentified, miner-built.
+ *                   others, several providers, unidentified, miner-built.
  *   count           per column, the fewest providers above half (lib/cooperate.ts coalition, its k).
  */
 import { coalition } from "./cooperate";

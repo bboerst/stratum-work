@@ -45,7 +45,7 @@ function rangeNote(c: Coalition): string {
     : `The blocks we can't place could make it ${c.lo} (all with the largest) to ${c.hi} (each its own provider).`;
 }
 
-const PROVIDER_HINT = "Modelled from identical transaction sets. The name is a label (the pool with the most blocks), not who runs it.";
+const PROVIDER_HINT = "Modelled from identical transaction sets. The name is a label (the paid pool with the most blocks in the group, else its paid pool or feed), not who runs it.";
 const NO_FEED_HINT = "No feed is listed here: a feed is listed under the provider of its largest part in the epoch.";
 const OTHER_TEXT: Record<string, string> = {
   [NOT_ON_FEEDS]: "Pools we didn't collect templates from: the chart draws their blocks hatched, in the band of the provider whose templates pay that pool, where there is one",
@@ -58,6 +58,7 @@ function rowFill(r: ProviderRow, bands: ReadonlySet<string>): string {
   if (r.kind === "producer") return bands.has(baseName(r.name)) ? bandFill("provider", baseName(r.name)) : bandFill("others", "");
   if (r.kind === "miner") return bandFill("miner", "");
   if (r.name === NOT_ON_FEEDS) return bandFill("others", "");
+  if (r.name === SEVERAL_PROVIDERS) return bandFill("several", "");
   return bandFill("unidentified", "");
 }
 

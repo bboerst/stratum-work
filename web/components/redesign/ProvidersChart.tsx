@@ -81,7 +81,8 @@ export function useBox<T extends HTMLElement>() {
 export function bandFill(kind: Segment["kind"], band: string): string {
   if (kind === "provider") return poolFill(poolColour(band));
   if (kind === "miner") return `var(--home-miner, ${MINER_BUILT_COLOUR})`;
-  if (kind === "unidentified" || kind === "several") return "var(--home-unid)";
+  if (kind === "several") return "var(--home-several)";
+  if (kind === "unidentified") return "var(--home-unid)";
   return "var(--home-others)";
 }
 

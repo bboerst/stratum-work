@@ -5,6 +5,7 @@
   --home-pool-mix: 85%;
   --home-pool-blend: var(--sw-card);
   --home-others: #4a4a4a;
+  --home-several: #6b6356;
   --home-unid: #2e2e2e;
   --home-miner: #e5e5e5;
   --home-row-line: color-mix(in srgb, var(--sw-text) 7%, transparent);
@@ -18,6 +19,7 @@
   --home-pool-mix: 82%;
   --home-pool-blend: var(--sw-text);
   --home-others: #a3a3a3;
+  --home-several: #8c8273;
   --home-unid: #cccccc;
   --home-miner: #525252;
   --home-row-line: color-mix(in srgb, var(--sw-text) 14%, transparent);

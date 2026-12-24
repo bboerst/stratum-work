@@ -9,6 +9,8 @@
 -- empty blocks (length(merkle_branches) = 0) and blocks without stored branches are always false.
 --
 -- Partial index on matched_block = true keeps per-epoch reads of matched nodes fast (~1-4 rows per matched height).
+-- Runs inside dbmate's migration transaction (acquires a brief SHARE lock on template_set_feeds, ~3.9M rows, building
+-- an empty partial index because all existing rows default to false).
 ALTER TABLE template_set_feeds ADD COLUMN matched_block boolean NOT NULL DEFAULT false;
 
 CREATE INDEX template_set_feeds_matched_block

@@ -343,7 +343,7 @@ The last epoch is the current one, still growing (\`complete: false\` in the ind
 1. GET ${base}/llms/providers: per template provider, the blocks counted for it in the last full epoch (2,016 blocks, final) and the current one so far (provisional). Those are the shares; quote the epoch, \`tip_height\` and \`generated_at\`.
 2. For a picture, use the site's: ${base}/providers/opengraph-image (PNG: an epoch's providers with their block share and feeds) and link ${base}/providers. Draw your own only from values you read as written, never from a tool's summary of JSON.
 3. Trailing windows (the last 144, 2,016 or 12,096 blocks) are only in ${base}/api/template-providers?range=6e (\`pies\`, each with \`from_height\` and \`to_height\`). If your tool can't give you that JSON as written, use the epochs from step 1 and say so.
-4. "Blocks counted for" a provider is a rule's attribution, not who built them. Call a group "one template provider serving these feeds"; a feed alone in its row has a provider of its own *on our feeds*, which doesn't make the pool independent. Name "not on our feeds", "unidentified" and miner-built blocks as their own slices.
+4. "Blocks counted for" a provider is a rule's attribution, not who built them. Call a group "one template provider serving these feeds"; a feed alone in its row has a provider of its own *on our feeds*, which doesn't make the pool independent. Name "not on our feeds", "several providers", "unidentified" and miner-built blocks as their own slices.
 
 ### "Does Pool B build its own templates?"
 

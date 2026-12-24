@@ -34,8 +34,7 @@ export interface EpochColumn {
 }
 
 /**
- * The epoch columns, oldest first, without "now" (the last 144 blocks). A column's label is its epoch's first height
- * ("977,760"); anything else is skipped.
+ * The epoch columns, oldest first. A column's label is its epoch's first height ("977,760"); anything else is skipped.
  */
 export function epochColumns(data: ProvidersData): EpochColumn[] {
   const tip = data.tip_height;

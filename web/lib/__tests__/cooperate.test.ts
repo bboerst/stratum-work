@@ -82,7 +82,7 @@ describe("coalition count per epoch", () => {
 });
 
 describe("columns", () => {
-  it("epoch columns leave out the last-144-blocks column", () => {
+  it("epoch columns keep only height-labelled epoch columns", () => {
     const cols = [{ label: "975,744", title: "", tot: 2016, groups: [] }, { label: "now", title: "", tot: 144, groups: [] }];
     expect(epochColumnsOf(cols).map(c => c.label)).toEqual(["975,744"]);
   });

@@ -60,7 +60,7 @@ describe("provider bands", () => {
     expect(chart.columns.map(c => c.k)).toEqual([1, 2]);
   });
 
-  it("leaves the 'now' column out", () => {
+  it("leaves non-epoch columns out", () => {
     expect(providerChart([col("0", [g("producer", "PA", 1)]), col("now", [g("producer", "PA", 1)])]).columns).toHaveLength(1);
   });
 });

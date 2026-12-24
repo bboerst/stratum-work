@@ -25,8 +25,8 @@ const column = (groups: TemplateGroup[], o: Partial<EpochColumn> = {}): EpochCol
 });
 
 describe('epochColumns', () => {
-  it('one per epoch with its heights, without "now"; the current epoch ends at our tip', () => {
-    expect(data.columns.map(c => c.label)).toEqual(['907,200', '909,216', '911,232', 'now']);
+  it('one per epoch with its heights; the current epoch ends at our tip', () => {
+    expect(data.columns.map(c => c.label)).toEqual(['907,200', '909,216', '911,232']);
     expect(cols.map(c => [c.first, c.last, c.complete, c.blocks])).toEqual([
       [FIRST, FIRST + 2015, true, 2016], [FIRST + 2016, FIRST + 4031, true, 2016], [FIRST + 4032, TIP, false, 300],
     ]);

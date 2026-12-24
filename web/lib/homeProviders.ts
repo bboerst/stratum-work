@@ -75,9 +75,9 @@ function columnCounts(col: GroupColumn) {
   return { got, missed, unidentified, miner };
 }
 
-/** The chart from the API's epoch columns (any "now" column is left out), oldest first. */
+/** The chart from the API's epoch columns (any non-epoch column is left out), oldest first. */
 export function providerChart(columns: readonly GroupColumn[]): ProviderChart {
-  const epochs = columns.filter(c => c.label !== "now");
+  const epochs = columns.filter(c => columnStart(c.label) !== null);
   const counts = epochs.map(columnCounts);
   const total = epochs.reduce((s, c) => s + c.tot, 0);
   const byBand = new Map<string, number>();
@@ -114,7 +114,7 @@ export function columnStart(label: string): number | null {
  */
 export function poolShareAt(columns: readonly GroupColumn[], height: number, pool: string): number | null {
   const col = columns.find(c => {
-    const s = c.label === "now" ? null : columnStart(c.label);
+    const s = columnStart(c.label);
     return s !== null && height >= s && height < s + 2016;
   });
   if (!col || col.tot <= 0) return null;

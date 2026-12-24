@@ -51,10 +51,19 @@ describe('meetsPow', () => {
     expect(meetsPow(hex64(BigInt(0)), 0x1d000000)).toBe(true);
     expect(meetsPow(hex64(BigInt(1)), 0x1d000000)).toBe(false);
   });
-  it('rejects malformed hashes and invalid bits', () => {
+  it('rejects targets above mainnet POW_LIMIT and malformed hashes / invalid bits', () => {
+    expect(meetsPow('00'.repeat(32), 0x207fffff)).toBe(false);            // regtest target above POW_LIMIT
+    expect(meetsPow('00'.repeat(32), 0x1e00ffff)).toBe(false);            // easier than 0x1d00ffff
     expect(meetsPow('00', GENESIS.bits)).toBe(false);
     expect(meetsPow('g'.repeat(64), GENESIS.bits)).toBe(false);
     expect(meetsPow(hex64(BigInt(0)), 0x04923456)).toBe(false);
+  });
+  it('checks the exact compact target rather than a leading-zero count', () => {
+    const bits = 0x17023a04;
+    // 19 leading hex zeros, but top non-zero nibble 0xf exceeds target 0x0000...00023a04...
+    expect(meetsPow('0'.repeat(19) + 'f'.repeat(45), bits)).toBe(false);
+    expect(meetsPow('0'.repeat(19) + '23a04' + '0'.repeat(40), bits)).toBe(true);
+    expect(meetsPow('0'.repeat(19) + '23a04' + '0'.repeat(39) + '1', bits)).toBe(false);
   });
 });
 
@@ -89,6 +98,8 @@ describe('parentKind', () => {
     expect(parentKind({ ...base, nbits: 0x1d00ffff })).toBe('other_chain');
     // a lower-difficulty chain's block at a Bitcoin height fails Bitcoin's target: still another chain, not invalid
     expect(parentKind({ ...base, nbits: 0x1d00ffff, powOk: false })).toBe('other_chain');
+    // an other-chain high-leading-zero block that meets Bitcoin's target by chance is still other_chain
+    expect(parentKind({ ...base, nbits: 0x180fffff, powOk: true })).toBe('other_chain');
   });
   it('other_chain: far above our tip (nothing stored there), whatever the PoW', () => {
     expect(parentKind({ ...base, height: 6_976_415, bitcoinBitsPrev: null, bitcoinBitsAt: null })).toBe('other_chain');

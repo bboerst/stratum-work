@@ -683,9 +683,17 @@ Stale blocks (blocks that lost a race, `stale_blocks`) are known two ways, and e
 - **From the public stale-blocks dataset** (`bitcoin-data/stale-blocks`, **verified**): blocks our node never had,
   because they lost before reaching it or are older than stale-block tracking, can still be found through the templates:
   pools built on them. A previous block we don't know is stored only when the public dataset has it and it passes the
-  checks below. Several pools building on it doesn't by itself prove it was a block (work has been seen on parents
-  that are not blocks): a parent that templates from at least two pools build on but the dataset doesn't have is only
-  reported, not stored. The [stale-blocks dataset](https://github.com/bitcoin-data/stale-blocks)
+  checks below. Raw pool count alone doesn't prove an unknown parent was an accepted Bitcoin block: feeds can share a
+  template provider, send invalid parents, or build empty templates on a header that never appeared, and other chains'
+  blocks can carry many leading zero hex digits while using non-Bitcoin `nbits`. A parent the dataset doesn't have is
+  only reported as an unrecorded-block candidate (`unrecorded_not_in_dataset`, with the `>= 2`-pool subset in
+  `multi_pool_not_in_dataset`) when every check passes in order: the templates' dominant `nbits` equal the active
+  chain's `bits` (at height − 1, or at the height itself on a 2,016-block retarget), the parent hash meets the exact
+  compact proof-of-work target (`hash <= target(bits) <= 0x1d00ffff`, never a leading-zero prefix check), the episode
+  does not match the [never-appeared](#forks) signature (only empty templates, a 10-second head start on any rival
+  block, and at least one feed returning to height − 1 on the block before), and either at least two independent
+  template providers (by the epoch's transaction-set grouping) built on it or at least one template carried
+  transactions (non-empty); it is never stored without a validated header from the dataset. The [stale-blocks dataset](https://github.com/bitcoin-data/stale-blocks)
   (public domain, CC0; [doi:10.5281/zenodo.22667157](https://doi.org/10.5281/zenodo.22667157)) collects stale
   headers and blocks observed on the Bitcoin network. Its headers are proven here by commitment: the templates name
   the block's hash, and the header must hash to it. A header from it is stored only if every check passes: it
@@ -770,8 +778,9 @@ What each unknown parent is gets **inferred** when the page is read, never store
   (at a difficulty retarget height, the block at the height itself, since the template's target is the new
   period's). Unknown when we store no Bitcoin block there.
 - **Distance from our tip**: height − 1 minus the highest active-chain block that had reached us by the first template.
-- **Proof of work**: the parent hash, read as a 256-bit number, is at or below the target encoded by Bitcoin's `bits`
-  at height − 1 (or by the templates' own `nbits` when no Bitcoin block is stored there).
+- **Proof of work**: the parent hash, read as a 256-bit number, is at or below the exact compact target encoded by
+  Bitcoin's `bits` at height − 1 (or by the templates' own `nbits` when no Bitcoin block is stored there), within
+  mainnet's proof-of-work limit (`0x1d00ffff`), rather than a leading-zero prefix check.
 
 The rules, in order:
 

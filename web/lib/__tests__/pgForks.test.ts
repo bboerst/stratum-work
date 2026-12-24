@@ -57,18 +57,18 @@ describe.skipIf(!enabled)('Postgres forks (stale and unknown parents, kinds, fin
   const HF = HD + 10;                      // F's
   const DAY = 86_400;
   const T0 = Math.floor(Date.now() / 1000) - 80 * DAY;   // the best block at H - 1 arrives (inside the 90-day window)
-  const BITS = 0x207fffff;                 // target 0x7fffff << 232: a hash starting 00 meets it, one starting ff doesn't
+  const BITS = 0x1c00ffff;                 // target 0x00ffff << 200 (within POW_LIMIT): 12 leading zeros meet it, ff doesn't
   const OTHER_NBITS = 0x1d00ffff;
   const r3 = run.toString(16).padStart(6, '0');
   // display-order hashes; the last word is ff, so the stratum (word-reversed) order would start with ff and fail
-  const X_A = '00' + r3 + '5a'.repeat(24) + 'ffffffff';
+  const X_A = '000000000000' + r3 + '5a'.repeat(19) + 'ffffffff';
   const X_B = 'ff'.repeat(29) + r3;                          // all ff but this run's bytes (episodes are per parent)
   const X_C = '00000000' + r3 + '3c'.repeat(21) + 'ffffffff';
-  const X_H = '00' + r3 + '77'.repeat(24) + 'ffffffff';       // only the blacklisted pool builds on it
+  const X_H = '000000000000' + r3 + '77'.repeat(19) + 'ffffffff';       // only the blacklisted pool builds on it
   const X_D = '00000000' + r3 + '4d'.repeat(21) + 'ffffffff';
-  const X_E = '00' + r3 + '8e'.repeat(24) + 'ffffffff';
+  const X_E = '000000000000' + r3 + '8e'.repeat(19) + 'ffffffff';
   const X_F = '00000000' + r3 + '6f'.repeat(21) + 'ffffffff';
-  const blk = (k: string) => '0000' + r3 + k.repeat(26) + '00';   // our blocks (display order)
+  const blk = (k: string) => '000000000000' + r3 + k.repeat(22) + '00';   // our blocks (display order)
   const [B2, B1, B0, S1] = [blk('b2'), blk('b1'), blk('b0'), blk('51')];  // H - 2, H - 1, H; S1: stale at H - 1
   const S2 = blk('52');                                                    // stale at H - 100
   const S3 = blk('53');                                                    // stale at H - 20,000

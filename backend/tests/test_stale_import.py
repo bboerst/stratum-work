@@ -47,8 +47,13 @@ def bin_path(h, bh):
     return FIX / "blocks" / f"{h}-{bh}.bin"
 
 
-def candidate(bh, height, pools=2):
-    return {"height": height, "block_hash": bh, "pools": pools, "first_seen": T0}
+def candidate(bh, height, pools=2, *, nbits=None, has_full=False, pool_names=None, first_seen=T0):
+    c = {"height": height, "block_hash": bh, "pools": pools, "first_seen": first_seen, "has_full": has_full}
+    if nbits is not None:
+        c["nbits"] = nbits
+    if pool_names is not None:
+        c["pool_names"] = list(pool_names)
+    return c
 
 
 def best_for(bh):
@@ -221,10 +226,13 @@ class AddressTests(unittest.TestCase):
 class FakeStore:
     """The importer's store calls, in memory."""
 
-    def __init__(self, candidates, best, lo=100_000, hi=980_000, stale=None):
+    def __init__(self, candidates, best, lo=100_000, hi=980_000, stale=None, epoch_inputs=None, na_evidence=None):
         self.candidates, self.best, self.range = candidates, best, (lo, hi)
         self.rows, self.queries, self.parent_reads = {}, [], []
         self.stale = dict(stale or {})
+        self.epoch_inputs = dict(epoch_inputs or {})
+        self.na_evidence = dict(na_evidence or {})
+        self.epoch_reads, self.na_reads = [], []
 
     def block_height_range(self):
         return self.range
@@ -244,6 +252,14 @@ class FakeStore:
             if r["height"] in hs and r.get("reorged_in_at") is None:
                 out.setdefault(r["height"], []).append({"block_hash": bh, "fork_height": r["fork_height"]})
         return out
+
+    def epoch_provider_inputs(self, epoch, epoch_blocks=2016):
+        self.epoch_reads.append(epoch)
+        return self.epoch_inputs.get(epoch)
+
+    def never_appeared_evidence(self, height, block_hash, before_hash):
+        self.na_reads.append((height, block_hash, before_hash))
+        return self.na_evidence.get((height, block_hash), {"other_parents": [], "went_back": False})
 
     def blocks_or_stale_hashes(self, hashes):
         return {h for h in hashes if h in self.rows or h in self.stale or h in getattr(self, "known", ())}
@@ -265,15 +281,32 @@ class RunTests(unittest.TestCase):
         best = {}
         for bh in (H813, H188, H974):
             best.update(best_for(bh))
+        self.btc_bits = 0x17023A04
+        self.valid_unlisted = "0" * 19 + "1" * 45   # meets exact target 0x17023a04
+        best[899_999] = [{"block_hash": "0" * 19 + "a" * 45, "bits": self.btc_bits}]
+        best[900_000] = [{"block_hash": OTHER, "bits": self.btc_bits}]
+        best[900_001] = [{"block_hash": OTHER, "bits": self.btc_bits}]
+        epoch_900k = 900_001 // si.RETARGET_INTERVAL
+        epoch_inputs = {
+            epoch_900k: {
+                "nodes": [
+                    {"feed": "feed-a", "pool_id": 1, "sets": 10, "templates": 20},
+                    {"feed": "feed-b", "pool_id": 2, "sets": 10, "templates": 20},
+                ],
+                "pairs": [],
+            },
+        }
         self.candidates = [
             candidate(H813, 813211, pools=3),
             candidate(H188, 188176, pools=1),                    # single pool, in the dataset: accepted
             candidate(H974, 974402, pools=2),                    # one height off: rejected
             candidate(NOHEADER, 527472, pools=2),                # in the dataset without a header: rejected
-            candidate("ab" * 32, 900_001, pools=2),              # not in the dataset: reported
-            candidate("cd" * 32, 900_002, pools=1),              # single pool, not in the dataset: counted only
+            candidate(self.valid_unlisted, 900_001, pools=2, nbits=self.btc_bits,
+                      pool_names=["feed-a", "feed-b"]),          # valid PoW, 2 providers, not in dataset: reported
+            candidate("cd" * 32, 900_002, pools=1, nbits=self.btc_bits,
+                      pool_names=["feed-a"]),                    # invalid parent, not in dataset: filtered out
         ]
-        self.store = FakeStore(self.candidates, best)
+        self.store = FakeStore(self.candidates, best, epoch_inputs=epoch_inputs)
 
     def run_import(self, **kw):
         return si.run(self.store, DATASET, str(FIX / "blocks"), chunk=50_000, **kw)
@@ -285,7 +318,11 @@ class RunTests(unittest.TestCase):
         self.assertEqual((s["validated"], s["stored"], s["full_blocks"], s["difficulty_unchecked"]), (2, 2, 2, 0))
         self.assertEqual(sorted((r["block_hash"], r["reason"]) for r in s["rejected"]),
                          sorted([(H974, "height_mismatch"), (NOHEADER, "no_header")]))
-        self.assertEqual(s["multi_pool_not_in_dataset"], [{"height": 900_000, "block_hash": "ab" * 32, "pools": 2}])
+        expected_unlisted = [{"height": 900_000, "block_hash": self.valid_unlisted, "pools": 2,
+                              "providers": 2, "has_full": False}]
+        self.assertEqual(s["multi_pool_not_in_dataset"], expected_unlisted)
+        self.assertEqual(s["unrecorded_not_in_dataset"], expected_unlisted)
+        self.assertEqual(s["not_in_dataset_filtered"], {"invalid_parent": 1})
         row = self.store.rows[H813]
         self.assertEqual((row["height"], row["fork_height"], row["tip_hash"], row["prev_hash"]),
                          (813210, 813209, H813, PREV813))
@@ -749,6 +786,172 @@ class CoinbaseFillTests(unittest.TestCase):
         return d
 
 
+class UnlistedCandidateTests(unittest.TestCase):
+    """#547: exact Bitcoin nbits, exact PoW target, never_appeared exclusion, and provider/full-template rules."""
+
+    BTC_BITS = 0x17023A04                                  # target = 0x000000000000000000023a04...
+    OTHER_BITS = 0x180FFFFF                                # easier other-chain nbits
+    VALID_HASH = "0" * 19 + "1" * 45                       # <= target(BTC_BITS)
+    VALID_HASH_2 = "0" * 19 + "20" + "0" * 43              # <= target(BTC_BITS)
+    HIGH_ZERO_FAIL = "0" * 19 + "f" * 45                   # 19 leading hex zeros, but > target(BTC_BITS)!
+    PHANTOM_HASH = "ff" * 32                               # non-block phantom parent
+    CANON_PREV = "0" * 19 + "0a" + "0" * 43
+    CANON_BEFORE = "0" * 19 + "0b" + "0" * 43
+
+    def _epoch_inputs(self):
+        # feed-a and feed-b share one template provider (shared/min = 8/10 = 0.80 >= 0.80);
+        # feed-c is a separate provider (shared/min = 7/10 = 0.70 < 0.80);
+        # feed-tiny has < 5 sets so its provider is unmapped.
+        return {
+            "nodes": [
+                {"feed": "feed-a", "pool_id": 1, "sets": 10, "templates": 20},
+                {"feed": "feed-b", "pool_id": 2, "sets": 10, "templates": 20},
+                {"feed": "feed-c", "pool_id": 3, "sets": 10, "templates": 20},
+                {"feed": "feed-tiny", "pool_id": 4, "sets": 4, "templates": 8},
+            ],
+            "pairs": [
+                {"feed_a": "feed-a", "pool_a": 1, "feed_b": "feed-b", "pool_b": 2, "shared": 8},
+                {"feed_a": "feed-a", "pool_a": 1, "feed_b": "feed-c", "pool_b": 3, "shared": 7},
+            ],
+        }
+
+    def test_meets_pow_uses_exact_target_never_leading_zeros(self):
+        self.assertTrue(si.meets_pow(self.VALID_HASH, self.BTC_BITS))
+        # 19 leading zeros, yet top non-zero nibble exceeds target(0x17023a04)
+        self.assertFalse(si.meets_pow(self.HIGH_ZERO_FAIL, self.BTC_BITS))
+        # Exact target boundary: target passes, target + 1 fails
+        t = si.bits_target(self.BTC_BITS)
+        self.assertTrue(si.meets_pow(f"{t:064x}", self.BTC_BITS))
+        self.assertFalse(si.meets_pow(f"{t + 1:064x}", self.BTC_BITS))
+        # Targets easier than mainnet POW_LIMIT are rejected
+        self.assertFalse(si.meets_pow("00" * 32, 0x207FFFFF))
+        self.assertFalse(si.meets_pow("00" * 32, 0x1E00FFFF))
+        self.assertFalse(si.meets_pow(self.PHANTOM_HASH, self.BTC_BITS))
+
+    def test_group_epoch_providers_thresholds_and_unmapped(self):
+        feed_of = si.group_epoch_providers(self._epoch_inputs()["nodes"], self._epoch_inputs()["pairs"])
+        self.assertEqual(feed_of["feed-a"], feed_of["feed-b"])           # 8/10 = 0.80 -> same provider
+        self.assertNotEqual(feed_of["feed-a"], feed_of["feed-c"])        # 7/10 = 0.70 -> distinct providers
+        self.assertNotIn("feed-tiny", feed_of)                           # 4 < 5 sets -> unmapped
+        self.assertEqual(si.count_feed_providers(["feed-a", "feed-b"], feed_of), 1)
+        self.assertEqual(si.count_feed_providers(["feed-a", "feed-c"], feed_of), 2)
+        self.assertEqual(si.count_feed_providers(["feed-a", "feed-tiny"], feed_of), 1)
+        self.assertIsNone(si.count_feed_providers(["feed-a", "feed-c"], None))
+        # Exact 0.79 boundary stays separate (79 / 100 < 0.80)
+        sep = si.group_epoch_providers(
+            [{"feed": "x", "pool_id": 1, "sets": 100, "templates": 100},
+             {"feed": "y", "pool_id": 2, "sets": 100, "templates": 100}],
+            [{"feed_a": "x", "pool_a": 1, "feed_b": "y", "pool_b": 2, "shared": 79}],
+        )
+        self.assertNotEqual(sep["x"], sep["y"])
+
+    def test_retarget_height_compares_nbits_at_h_and_pow_at_h_minus_1(self):
+        h = 2016 * 450                                     # retarget height
+        old_bits = 0x17049CA9                              # easier old epoch
+        new_bits = 0x17023A04                              # harder new epoch
+        # Hash meets old_bits (h - 1), does NOT meet new_bits (h)
+        h_hash = "0" * 19 + "3" * 45
+        self.assertTrue(si.meets_pow(h_hash, old_bits))
+        self.assertFalse(si.meets_pow(h_hash, new_bits))
+        best = {
+            h - 1: [{"block_hash": self.CANON_PREV, "bits": old_bits}],
+            h: [{"block_hash": OTHER, "bits": new_bits}],
+        }
+        c_ok = candidate(h_hash, h, pools=2, nbits=new_bits, has_full=True)
+        self.assertEqual(si.classify_unlisted_candidate(c_ok, best, providers=2), (True, "accepted"))
+        # Templates sending old_bits at a retarget height fail bitcoin_difficulty -> other_chain
+        c_wrong = candidate(h_hash, h, pools=2, nbits=old_bits, has_full=True)
+        self.assertEqual(si.classify_unlisted_candidate(c_wrong, best, providers=2), (False, "other_chain"))
+
+    def test_run_filters_invalid_other_chain_never_appeared_single_provider_and_keeps_valid(self):
+        h = 900_001
+        epoch = h // si.RETARGET_INTERVAL
+        best = {
+            h - 2: [{"block_hash": self.CANON_BEFORE, "bits": self.BTC_BITS}],
+            h - 1: [{"block_hash": self.CANON_PREV, "bits": self.BTC_BITS}],
+            h: [{"block_hash": OTHER, "bits": self.BTC_BITS}],
+        }
+        other_chain_lucky = "0" * 19 + "01" + "0" * 43     # meets BTC target by chance, but non-BTC nbits!
+        na_hash = "0" * 19 + "02" + "0" * 43               # valid PoW, 2 providers, empty-only, never_appeared
+        sp_empty_hash = "0" * 19 + "03" + "0" * 43         # valid PoW, 2 pools / 1 provider, empty-only
+        sp_full_hash = "0" * 19 + "04" + "0" * 43          # valid PoW, 2 pools / 1 provider, full template
+        solo_full_hash = "0" * 19 + "05" + "0" * 43        # valid PoW, 1 pool, full template
+        mp_valid_hash = "0" * 19 + "06" + "0" * 43         # valid PoW, 2 providers, empty-only, rival < 10 s
+
+        cands = [
+            # 1. Invalid phantom parent (2 providers, Bitcoin nbits) -> invalid_parent
+            candidate(self.PHANTOM_HASH, h, pools=2, nbits=self.BTC_BITS, pool_names=["feed-a", "feed-c"]),
+            # 2. High leading-zero hash failing exact target (2 providers) -> invalid_parent
+            candidate(self.HIGH_ZERO_FAIL, h, pools=2, nbits=self.BTC_BITS, pool_names=["feed-a", "feed-c"]),
+            # 3. Other-chain high-leading-zero block meeting BTC target by chance -> other_chain (nbits checked first)
+            candidate(other_chain_lucky, h, pools=2, nbits=self.OTHER_BITS, has_full=True,
+                      pool_names=["feed-a", "feed-c"]),
+            # 4. never_appeared episode (2 providers, empty-only, head start >= 10 s, went back) -> never_appeared
+            candidate(na_hash, h, pools=2, nbits=self.BTC_BITS, has_full=False, pool_names=["feed-a", "feed-c"]),
+            # 5. Single-provider multi-pool cluster (empty-only, rival < 10 s) -> single_provider_only
+            candidate(sp_empty_hash, h, pools=2, nbits=self.BTC_BITS, has_full=False, pool_names=["feed-a", "feed-b"]),
+            # 6. Single-provider multi-pool cluster WITH full non-empty template -> accepted (both lists)
+            candidate(sp_full_hash, h, pools=2, nbits=self.BTC_BITS, has_full=True, pool_names=["feed-a", "feed-b"]),
+            # 7. Single-pool WITH full non-empty template -> accepted in unrecorded_not_in_dataset only
+            candidate(solo_full_hash, h, pools=1, nbits=self.BTC_BITS, has_full=True, pool_names=["feed-a"]),
+            # 8. Multi-provider valid-PoW empty-only candidate (rival at 9,999 ms -> not never_appeared) -> accepted
+            candidate(mp_valid_hash, h, pools=2, nbits=self.BTC_BITS, has_full=False, pool_names=["feed-a", "feed-c"]),
+        ]
+        na_ev = {
+            (h, na_hash): {
+                # other-chain parent at +1 s must be ignored as a rival; real canonical rival at exactly +10 s
+                "other_parents": [
+                    {"block_hash": other_chain_lucky, "first_seen": T0 + timedelta(seconds=1), "nbits": self.OTHER_BITS},
+                    {"block_hash": self.CANON_PREV, "first_seen": T0 + timedelta(milliseconds=10_000), "nbits": self.BTC_BITS},
+                ],
+                "went_back": True,
+            },
+            (h, sp_empty_hash): {
+                "other_parents": [{"block_hash": self.CANON_PREV, "first_seen": T0 + timedelta(seconds=2), "nbits": self.BTC_BITS}],
+                "went_back": True,
+            },
+            (h, mp_valid_hash): {
+                # 9,999 ms < 10,000 ms boundary -> NOT never_appeared
+                "other_parents": [{"block_hash": self.CANON_PREV, "first_seen": T0 + timedelta(milliseconds=9_999), "nbits": self.BTC_BITS}],
+                "went_back": True,
+            },
+        }
+        store = FakeStore(cands, best, lo=h - 10, hi=h + 10, epoch_inputs={epoch: self._epoch_inputs()}, na_evidence=na_ev)
+        s = si.run(store, {}, from_height=h, to_height=h)
+
+        self.assertEqual(s["not_in_dataset_filtered"], {
+            "invalid_parent": 2,
+            "other_chain": 1,
+            "never_appeared": 1,
+            "single_provider_only": 1,
+        })
+        self.assertEqual(s["multi_pool_not_in_dataset"], [
+            {"height": h - 1, "block_hash": sp_full_hash, "pools": 2, "providers": 1, "has_full": True},
+            {"height": h - 1, "block_hash": mp_valid_hash, "pools": 2, "providers": 2, "has_full": False},
+        ])
+        self.assertEqual(s["unrecorded_not_in_dataset"], [
+            {"height": h - 1, "block_hash": sp_full_hash, "pools": 2, "providers": 1, "has_full": True},
+            {"height": h - 1, "block_hash": solo_full_hash, "pools": 1, "providers": 1, "has_full": True},
+            {"height": h - 1, "block_hash": mp_valid_hash, "pools": 2, "providers": 2, "has_full": False},
+        ])
+        # Never-appeared query ran only for empty-only PoW candidates (not phantom, high-zero-fail, other-chain, or full)
+        self.assertEqual([bh for _, bh, _ in store.na_reads], [na_hash, sp_empty_hash, mp_valid_hash])
+        # Epoch provider inputs were cached (read once across all candidates in the epoch)
+        self.assertEqual(store.epoch_reads, [epoch])
+
+    def test_never_appeared_requires_went_back_and_no_full_templates(self):
+        h = 900_001
+        best = {h - 1: [{"block_hash": self.CANON_PREV, "bits": self.BTC_BITS}]}
+        c_empty = candidate(self.VALID_HASH, h, pools=2, nbits=self.BTC_BITS, has_full=False)
+        ev_no_back = {"other_parents": [{"block_hash": self.CANON_PREV, "first_seen": T0 + timedelta(seconds=30), "nbits": self.BTC_BITS}],
+                      "went_back": False}
+        self.assertFalse(si.is_never_appeared(c_empty, best, {}, ev_no_back))
+        ev_no_rival = {"other_parents": [], "went_back": True}
+        self.assertTrue(si.is_never_appeared(c_empty, best, {}, ev_no_rival))
+        c_full = candidate(self.VALID_HASH, h, pools=2, nbits=self.BTC_BITS, has_full=True)
+        self.assertFalse(si.is_never_appeared(c_full, best, {}, ev_no_rival))
+
+
 @unittest.skipUnless(os.getenv("PG_TEST_HOST"), "set PG_TEST_HOST etc. to run against a migrated Postgres")
 class PostgresImportTests(unittest.TestCase):
     """Against a real, migrated database: seeded as the owner, imported as a user in the stratum_backend role."""
@@ -790,8 +993,12 @@ class PostgresImportTests(unittest.TestCase):
     def _cleanup(self, c):
         c.execute("DELETE FROM stale_blocks WHERE block_hash = ANY(%s)",
                   ([bytes.fromhex(h) for h in (H813, H961632, H961633, H961634)],))
-        c.execute("DELETE FROM blocks WHERE height BETWEEN 813209 AND 813210 OR height BETWEEN 961631 AND 961634")
-        c.execute("DELETE FROM templates WHERE height = 813211")
+        c.execute("DELETE FROM blocks WHERE height BETWEEN 813209 AND 813210"
+                  " OR height BETWEEN 961631 AND 961634 OR height BETWEEN 907198 AND 907205")
+        c.execute("DELETE FROM templates WHERE height = 813211 OR height BETWEEN 907199 AND 907206")
+        c.execute("DELETE FROM template_set_pairs WHERE height BETWEEN 907200 AND 907205")
+        c.execute("DELETE FROM template_set_feeds WHERE height BETWEEN 907200 AND 907205")
+        c.execute("DELETE FROM template_set_heights WHERE height BETWEEN 907200 AND 907205")
         c.execute("DELETE FROM sources WHERE site = 'si'")
 
     def _cleanup_now(self):
@@ -951,6 +1158,94 @@ class PostgresImportTests(unittest.TestCase):
         ])
         again = si.run(self.store, BRANCH_961, from_height=961633, to_height=961635, listed=True)
         self.assertEqual((again["candidates_listed"], again["stored"]), (0, 0))
+
+    def test_unlisted_candidate_filtering_in_postgres(self):
+        """#547: end-to-end Postgres test of unknown_parent_candidates, epoch_provider_inputs, and never_appeared_evidence."""
+        btc_bits = 0x17023A04
+        other_bits = 0x180FFFFF
+        t0 = datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc)
+        # Epoch 450 starts at height 907200; use template heights 907201..907205 inside it.
+        h_before = 907199
+        h_base = 907200
+        canon = {h: f"{0:019x}{h:045x}" for h in range(h_before, h_base + 6)}
+        with self.psycopg.connect(self.admin) as c:
+            for i, h in enumerate(range(h_before, h_base + 6)):
+                bt = t0 + timedelta(minutes=10 * i)
+                c.execute("INSERT INTO blocks (block_hash, height, block_time, seen_at, coinbase_script_sig, bits) "
+                          "VALUES (%s, %s, %s, %s, '\\x00', %s)",
+                          (bytes.fromhex(canon[h]), h, bt, bt, btc_bits))
+            feeds = {}
+            for name in ("sp1", "sp2", "ind"):
+                fname = f"{self.tag}-{name}"
+                sid = c.execute("INSERT INTO sources (name, site) VALUES (%s, 'si') RETURNING id",
+                                (fname,)).fetchone()[0]
+                feeds[name] = (fname, sid)
+            # Epoch 450 provider grouping: sp1 + sp2 share one provider (9/10 >= 0.80); ind is distinct.
+            c.execute("INSERT INTO template_set_heights (height, templates) VALUES (%s, 30)", (h_base + 1,))
+            for name in ("sp1", "sp2", "ind"):
+                c.execute("INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates) "
+                          "VALUES (%s, %s, NULL, 10, 20)", (h_base + 1, feeds[name][0]))
+            fa, fb = sorted([feeds["sp1"][0], feeds["sp2"][0]])
+            c.execute("INSERT INTO template_set_pairs (height, feed_a, pool_a, feed_b, pool_b, shared) "
+                      "VALUES (%s, %s, NULL, %s, NULL, 9)", (h_base + 1, fa, fb))
+
+            def ins_tpl(h, feed_key, prev_hex, at, nbits=btc_bits, full=False, job="j"):
+                prev = c.execute("SELECT stratum_prev_hash_to_block_hash(%s)", (bytes.fromhex(prev_hex),)).fetchone()[0]
+                branches = (b"\x11" * 32) if full else b""
+                c.execute("INSERT INTO templates (received_at, source_id, height, job_id, prev_hash, coinbase1, "
+                          "coinbase2, merkle_branches, version, nbits, ntime, clean_jobs, extranonce1, extranonce2_length) "
+                          "VALUES (%s, %s, %s, %s, %s, '\\x01', '\\x02', %s, 536870912, %s, 1, true, '\\x03', 8)",
+                          (at, feeds[feed_key][1], h, job, prev, branches, nbits))
+
+            # Height 907201: phantom invalid parent (2 providers) + other-chain high-zero block (2 providers, full)
+            t1 = t0 + timedelta(minutes=10, seconds=5)
+            h_phantom = "ff" * 32
+            h_other = "0" * 19 + "01" + "0" * 43
+            for fk in ("sp1", "ind"):
+                ins_tpl(907201, fk, h_phantom, t1, nbits=btc_bits, job=f"ph-{fk}")
+                ins_tpl(907201, fk, h_other, t1 + timedelta(seconds=1), nbits=other_bits, full=True, job=f"oc-{fk}")
+
+            # Height 907202: never_appeared episode (2 providers, empty-only, return to 907200 at +5 s, rival at +20 s)
+            t2 = t0 + timedelta(minutes=20, seconds=5)
+            h_na = "0" * 19 + "02" + "0" * 43
+            for fk in ("sp1", "ind"):
+                ins_tpl(907202, fk, h_na, t2, job=f"na-{fk}")
+                ins_tpl(907202, fk, canon[907201], t2 + timedelta(seconds=20), full=True, job=f"can-{fk}")
+            ins_tpl(907201, "sp1", canon[907200], t2 + timedelta(seconds=5), job="ret-sp1")
+
+            # Height 907203: single-provider multi-pool cluster (sp1 + sp2, empty-only, rival at +2 s)
+            t3 = t0 + timedelta(minutes=30, seconds=5)
+            h_sp = "0" * 19 + "03" + "0" * 43
+            for fk in ("sp1", "sp2"):
+                ins_tpl(907203, fk, h_sp, t3, job=f"sp-{fk}")
+                ins_tpl(907203, fk, canon[907202], t3 + timedelta(seconds=2), full=True, job=f"spc-{fk}")
+
+            # Height 907204: multi-provider valid-PoW candidate (sp1 + ind, empty-only, rival at +2 s) -> REPORTED
+            t4 = t0 + timedelta(minutes=40, seconds=5)
+            h_mp = "0" * 19 + "04" + "0" * 43
+            for fk in ("sp1", "ind"):
+                ins_tpl(907204, fk, h_mp, t4, job=f"mp-{fk}")
+                ins_tpl(907204, fk, canon[907203], t4 + timedelta(seconds=2), full=True, job=f"mpc-{fk}")
+
+            # Height 907205: single-pool full-template valid-PoW candidate (ind, full) -> REPORTED in unrecorded only
+            t5 = t0 + timedelta(minutes=50, seconds=5)
+            h_solo = "0" * 19 + "05" + "0" * 43
+            ins_tpl(907205, "ind", h_solo, t5, full=True, job="solo")
+
+        s = si.run(self.store, {}, from_height=907201, to_height=907205)
+        self.assertEqual(s["not_in_dataset_filtered"], {
+            "invalid_parent": 1,
+            "other_chain": 1,
+            "never_appeared": 1,
+            "single_provider_only": 1,
+        })
+        self.assertEqual(s["multi_pool_not_in_dataset"], [
+            {"height": 907203, "block_hash": h_mp, "pools": 2, "providers": 2, "has_full": False},
+        ])
+        self.assertEqual(s["unrecorded_not_in_dataset"], [
+            {"height": 907203, "block_hash": h_mp, "pools": 2, "providers": 2, "has_full": False},
+            {"height": 907204, "block_hash": h_solo, "pools": 1, "providers": 1, "has_full": True},
+        ])
 
 
 if __name__ == "__main__":

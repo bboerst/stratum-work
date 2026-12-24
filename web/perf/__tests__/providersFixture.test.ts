@@ -6,7 +6,7 @@ import type { TemplateProviders } from "../../lib/templateProviders";
 // The harness answers /api/template-providers from the fixture: it must read as the page reads the real route.
 describe("the template providers fixture", () => {
   const now = 1_800_000_000;
-  const answer = (range: string) => new Fixture(DEFAULT_FIXTURE).templateProviders(now, range) as unknown as TemplateProviders;
+  const answer = (range: string) => new Fixture(DEFAULT_FIXTURE, now).templateProviders(now, range) as unknown as TemplateProviders;
 
   it("gives the page its epoch columns per range, the current epoch last and so far", () => {
     expect(answer("6e").columns).toHaveLength(6);

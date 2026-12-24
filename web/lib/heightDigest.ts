@@ -24,21 +24,24 @@
  *
  * Pools excluded from the live site (POOL_BLACKLIST): at a height at or below our tip the digest includes their feeds,
  * like the other analysis routes; above the tip (or with no tip) their feeds are left out of everything, the baseline
- * included, so the comparison stays like for like. No output identifies our connections: no extranonce, job id,
- * coinbase bytes or coinbase text is read.
+ * included, so the comparison stays like for like. No output identifies our connections: no extranonce, job id or
+ * raw coinbase bytes are returned, and COINBASE_REDACT is applied before checking mid-height coinbase tag changes.
  */
 import { LRUCache } from 'lru-cache';
 import { getHighestBlock } from './db/blocks';
 import { getMatchBlocks } from './db/block-template-matches';
 import {
-  getDigestBlocks, getDigestMatchRows, getHeightWindows, getStaleBlocksAt, getTemplateCounts,
+  getDigestBlocks, getDigestMatchRows, getHeightWindows, getMidHeightRows, getStaleBlocksAt, getTemplateCounts,
   type DigestBlockSql, type TemplateCountSql,
 } from './db/height-digest';
 import { blockMatches, matchesByPool, type BlockMatches, type CoinbaseFit, type MatchState } from './blockTemplateMatches';
 import { blockArrivalMs } from './blockArrival';
+import { detectMidHeightChanges, type MidHeightChange, type MidHeightChangeWhat } from './midHeightChanges';
 import { blacklistedPoolNames } from './poolBlacklist';
 import { getSummary } from './forksSummary';
 import { pagePath, rankAtHeight, type ShareKind } from './forksPath';
+
+export type { MidHeightChange, MidHeightChangeWhat };
 
 /** Heights before the one asked for that make the baseline. */
 export const BASELINE_HEIGHTS = 20;
@@ -223,7 +226,8 @@ export type Departure =
   | { kind: 'only_empty'; feed: string; templates: number }
   | { kind: 'rate'; feed: string; what: 'templates' | 'sets'; value: number; median: number; min: number; max: number }
   | { kind: 'pair_new'; feeds: [string, string]; shared: number; of: number; both: number }
-  | { kind: 'pair_gone'; feeds: [string, string]; prev: [number, number] };
+  | { kind: 'pair_gone'; feeds: [string, string]; prev: [number, number] }
+  | { kind: 'mid_height_change'; feed: string; what: MidHeightChangeWhat; values: string[]; distinct: number; connections: number };
 
 export interface DigestBaseline {
   from_height: number;
@@ -368,6 +372,8 @@ export interface DigestInputs {
   /** The block's matches as /api/block-template-matches works them out; null above the tip. */
   match: BlockMatches | null;
   forks: HeightDigest['forks'];
+  /** Rare mid-height template changes (tag, payout outputs, block version) detected at `height`. */
+  midHeightChanges?: readonly MidHeightChange[];
   /** Feeds left out everywhere: an excluded pool's, when the height is above the tip. */
   drop: ReadonlySet<string>;
 }
@@ -495,6 +501,21 @@ export function buildDigest(i: DigestInputs): HeightDigest {
       if (p.kind !== 'active') departures.push({ kind: 'fork', parent: p.hash, parent_kind: p.kind, feeds: p.feeds, templates: p.templates, prev: b.forks });
     }
   }
+  const scrubExcluded = (value: string): string => {
+    if (i.drop.size === 0 || !value) return value;
+    let out = value;
+    const names = [...i.drop].filter(Boolean).sort((a, b) => b.length - a.length);
+    for (const name of names) {
+      const rx = new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      out = out.replace(rx, '*'.repeat(name.length));
+    }
+    return out;
+  };
+  for (const ch of i.midHeightChanges ?? []) {
+    if (i.drop.has(ch.feed)) continue;
+    const values = ch.what === 'tag' && i.drop.size > 0 ? ch.values.map(scrubExcluded) : ch.values;
+    departures.push({ kind: 'mid_height_change', feed: ch.feed, what: ch.what, values, distinct: ch.distinct, connections: ch.connections });
+  }
 
   const feeds: DigestFeed[] = numbers.map(f => {
     const p = perFeed.get(f.feed);
@@ -585,6 +606,7 @@ export function buildDigest(i: DigestInputs): HeightDigest {
 interface Store {
   counts: LRUCache<number, HeightCounts>;
   matches: LRUCache<number, BlockMatches>;
+  midHeight: LRUCache<number, { final: boolean; at: number; changes: MidHeightChange[] }>;
   digests: Map<number, { at: number; ttl: number; promise: Promise<HeightDigest> }>;
 }
 const COUNTS_ENTRIES = 600;       // a height's counts are some KB (its pairs most of it)
@@ -594,6 +616,7 @@ function store(): Store {
   return (holder.__heightDigest ??= {
     counts: new LRUCache<number, HeightCounts>({ max: COUNTS_ENTRIES }),
     matches: new LRUCache<number, BlockMatches>({ max: COUNTS_ENTRIES }),
+    midHeight: new LRUCache<number, { final: boolean; at: number; changes: MidHeightChange[] }>({ max: COUNTS_ENTRIES }),
     digests: new Map(),
   });
 }
@@ -644,6 +667,17 @@ async function readMatch(height: number, hash: string, final: boolean): Promise<
   return m;
 }
 
+/** Rare mid-height template changes at `height` (#460), kept for good once the height's receive window has closed. */
+async function readMidHeightChanges(height: number, final: boolean, now: number): Promise<MidHeightChange[]> {
+  const { midHeight } = store();
+  const kept = midHeight.get(height);
+  if (kept && (kept.final || now - kept.at <= UNFINISHED_TTL_MS)) return kept.changes;
+  const rows = await getMidHeightRows(height);
+  const changes = detectMidHeightChanges(rows);
+  midHeight.set(height, { final, at: now, changes });
+  return changes;
+}
+
 async function readForks(height: number, drop: ReadonlySet<string>): Promise<HeightDigest['forks']> {
   try {
     const s = await getSummary('all-lite');
@@ -674,8 +708,12 @@ async function compute(height: number, now: number): Promise<HeightDigest> {
     readForks(height, drop),
   ]);
   const block = blocks.find(b => Number(b.height) === height);
-  const match = block ? await readMatch(height, block.hash, counts.get(height)?.final === true) : null;
-  return buildDigest({ height, tip, now, counts, blocks, stale, match, forks, drop });
+  const isFinal = counts.get(height)?.final === true;
+  const [match, midHeightChanges] = await Promise.all([
+    block ? readMatch(height, block.hash, isFinal) : Promise.resolve(null),
+    readMidHeightChanges(height, isFinal, now),
+  ]);
+  return buildDigest({ height, tip, now, counts, blocks, stale, match, forks, midHeightChanges, drop });
 }
 
 /**

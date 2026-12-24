@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Episode } from '../unknownParents';
+import type { MidHeightTemplateRow } from '../midHeightChanges';
 import {
   FEEDS, H, NOW, hashOf, scenario, seenAt, targetMatch, type Scenario,
 } from './heightDigestSynthetic';
@@ -15,10 +16,11 @@ interface Options {
   blacklist?: string;
   historical?: boolean;
   episodes?: Partial<Episode>[];
+  midHeightRows?: MidHeightTemplateRow[];
   fail?: boolean;
 }
 
-async function load({ scenario: s = scenario(), tip = H, blacklist = '', historical = true, episodes = [], fail = false }: Options = {}) {
+async function load({ scenario: s = scenario(), tip = H, blacklist = '', historical = true, episodes = [], midHeightRows = [], fail = false }: Options = {}) {
   vi.resetModules();
   delete (globalThis as { __heightDigest?: unknown }).__heightDigest;
   vi.stubEnv('POOL_BLACKLIST', blacklist);
@@ -36,11 +38,12 @@ async function load({ scenario: s = scenario(), tip = H, blacklist = '', histori
   const getDigestMatchRows = vi.fn(async () => m.matches.map((x, i) => ({
     block_hash: m.hash, pool: x.pool, conn: x.connection === 'a' ? 1 : 2, source_id: i + 1, first_us: x.first_us, n_rows: '1', branches: 12,
     match_depth: 12, full_match: true, coinbase_prefix: x.coinbase === 'coinbase', coinbase_suffix: x.coinbase === 'coinbase', coinbase_layout: true })));
+  const getMidHeightRows = vi.fn(async () => midHeightRows);
   const getMatchBlocks = vi.fn(async (height: number) => (s.blocks.some(b => b.height === height)
     ? [{ block_hash: hashOf(height), pool: 'Pool One', seen_ms: String(seenAt(height)), branches: 12, coinbase_known: true }] : []));
   const getHighestBlock = vi.fn(async () => (state.tip === null ? null : { height: state.tip }));
   const getSummary = vi.fn(async () => ({ enabled: true, supported: true, tip_height: state.tip, episodes }));
-  vi.doMock('../db/height-digest', () => ({ getHeightWindows, getTemplateCounts, getDigestBlocks, getStaleBlocksAt, getDigestMatchRows }));
+  vi.doMock('../db/height-digest', () => ({ getHeightWindows, getTemplateCounts, getDigestBlocks, getStaleBlocksAt, getDigestMatchRows, getMidHeightRows }));
   vi.doMock('../db/block-template-matches', () => ({ getMatchBlocks }));
   vi.doMock('../db/blocks', () => ({ enableHistoricalData: historical, getHighestBlock }));
   vi.doMock('../forksSummary', () => ({ getSummary }));
@@ -52,7 +55,7 @@ async function load({ scenario: s = scenario(), tip = H, blacklist = '', histori
   const json = (height: number | string, ip?: string) => api.GET(request(`/api/height-digest?height=${height}`, ip));
   const text = (height: number | string, ip?: string) =>
     page.GET(request(`/llms/height/${height}`, ip), { params: Promise.resolve({ height: String(height) }) });
-  return { json, text, state, db: { getHeightWindows, getTemplateCounts, getDigestBlocks, getDigestMatchRows, getMatchBlocks, getHighestBlock, getSummary } };
+  return { json, text, state, db: { getHeightWindows, getTemplateCounts, getDigestBlocks, getDigestMatchRows, getMidHeightRows, getMatchBlocks, getHighestBlock, getSummary } };
 }
 
 beforeEach(() => {
@@ -143,6 +146,23 @@ describe('GET /api/height-digest and /llms/height/<h>', () => {
     for (const body of [await (await json(H)).text(), await (await text(H)).text()]) {
       expect(body).not.toMatch(/extranonce|job_?id|coinbase1|coinbase2|coinbase_tx|merkle_branches/i);
     }
+  });
+
+  it('surfaces rare mid-height changes in both JSON and text and hides excluded feeds above the tip', async () => {
+    const midHeightRows: MidHeightTemplateRow[] = [
+      { feed: 'Alpha', source_id: 1, version: 0x20000000, coinbase1: '', coinbase2: '', extranonce1_len: 4, extranonce2_length: 8 },
+      { feed: 'Alpha', source_id: 1, version: 0x20000010, coinbase1: '', coinbase2: '', extranonce1_len: 4, extranonce2_length: 8 },
+      { feed: 'Beta', source_id: 2, version: 0x20000000, coinbase1: '', coinbase2: '', extranonce1_len: 4, extranonce2_length: 8 },
+      { feed: 'Beta', source_id: 2, version: 0x20000004, coinbase1: '', coinbase2: '', extranonce1_len: 4, extranonce2_length: 8 },
+    ];
+    const { json, text } = await load({ scenario: scenario(FEEDS, null, 300_000), tip: H - 1, blacklist: 'Beta', midHeightRows });
+    const body = await (await json(H)).json();
+    expect(body.departures).toEqual([
+      { kind: 'mid_height_change', feed: 'Alpha', what: 'version', values: ['0x20000000', '0x20000010'], distinct: 2, connections: 1 },
+    ]);
+    const md = await (await text(H)).text();
+    expect(md).toContain('The Alpha feed changed block version mid-height (observed): `0x20000000` -> `0x20000010`');
+    expect(md).not.toMatch(/beta/i);
   });
 });
 

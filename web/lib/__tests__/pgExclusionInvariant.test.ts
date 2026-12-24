@@ -224,6 +224,7 @@ function cases(): Record<string, Case[]> {
         { path: '$.block.match.feeds[*].feed',
           why: 'which stored templates a mined block was built from is analysis at a height at or below our tip, as in /api/block-template-matches' },
         { path: '$.forks.episodes[*].feeds[*]', why: FORKS_HISTORY },
+        { path: '$.departures[*].values[*]', why: `${LIVE_ONLY}; ${COINBASE_TEXT}` },
       ] },
       { qs: `height=${H + 1}`, aboveTip: (b: { feeds: { feed: string }[]; parents: { names: string[] }[]; forks: { episodes: { feeds: string[] }[] } | null }) => [
         ...b.feeds.filter(f => f.feed === EXCLUDED), ...b.parents.filter(p => p.names.includes(EXCLUDED)),

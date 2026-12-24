@@ -33,6 +33,11 @@ export const list = (names: readonly string[], max = 8) =>
   names.length <= max ? names.join(', ') : `${names.slice(0, max).join(', ')} and ${int(names.length - max)} more`;
 export const MATCH_WORD = { verified: 'with a matching template', no_match: 'without one', empty_block: 'empty', unknown: 'not compared yet' } as const;
 
+const changeTransition = (values: readonly string[], distinct: number) => {
+  const shown = values.map(v => (v === '' ? '(none)' : `\`${v}\``)).join(' -> ');
+  return distinct > values.length ? `${shown} (${int(distinct)} distinct)` : shown;
+};
+
 /** One departure as a sentence (the text page lists them; the Block page too, #459). `base` prefixes page paths. */
 export function departure(dp: Departure, d: HeightDigest, base: string, n: number): string {
   const before = `the ${n} heights before`;
@@ -71,5 +76,16 @@ export function departure(dp: Departure, d: HeightDigest, base: string, n: numbe
       return `The ${dp.feeds[0]} and ${dp.feeds[1]} feeds received ${plural(dp.shared, 'identical transaction set')} (observed; the feed with fewer had ${int(dp.of)} sets). They had none in common at any of the ${int(dp.both)} heights before at which both sent sets. One height is not evidence of a template provider in common: that is judged per difficulty epoch.`;
     case 'pair_gone':
       return `The ${dp.feeds[0]} and ${dp.feeds[1]} feeds received no identical transaction set here (observed); they did at ${int(dp.prev[0])} of the ${int(dp.prev[1])} heights before at which both sent sets.`;
+    case 'mid_height_change': {
+      const obs = dp.connections > 1 ? `observed on ${plural(dp.connections, 'connection')}` : 'observed';
+      const vals = changeTransition(dp.values, dp.distinct);
+      if (dp.what === 'version') {
+        return `The ${dp.feed} feed changed block version mid-height (${obs}): ${vals} (excluding BIP320 rolling bits).`;
+      }
+      if (dp.what === 'payout') {
+        return `The ${dp.feed} feed changed coinbase payout outputs mid-height (${obs}): ${vals}.`;
+      }
+      return `The ${dp.feed} feed changed coinbase tag mid-height (${obs}): ${vals}.`;
+    }
   }
 }

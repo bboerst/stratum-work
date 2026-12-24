@@ -378,6 +378,19 @@ export function findingLines(d: Pick<HeightDigest, "height" | "block" | "parents
       case "pair_gone":
         out.push({ text: `${dp.feeds[0]} and ${dp.feeds[1]} received no identical transaction set`, detail: `they did at ${n0(dp.prev[0])} of the ${n0(dp.prev[1])} heights before at which both sent sets` });
         break;
+      case "mid_height_change": {
+        const shown = dp.values.map(v => (v === "" ? "(none)" : v)).join(" → ");
+        const vals = dp.distinct > dp.values.length ? `${shown} (${n0(dp.distinct)} distinct)` : shown;
+        const conn = dp.connections > 1 ? `; on ${many(dp.connections, "connection")}` : "";
+        if (dp.what === "version") {
+          out.push({ text: `${dp.feed} changed block version mid-height`, detail: `${vals} (observed, excluding BIP320 rolling bits${conn})` });
+        } else if (dp.what === "payout") {
+          out.push({ text: `${dp.feed} changed coinbase payout outputs mid-height`, detail: `${vals} (observed${conn})` });
+        } else {
+          out.push({ text: `${dp.feed} changed coinbase tag mid-height`, detail: `${vals} (observed${conn})` });
+        }
+        break;
+      }
     }
   }
   // without the block at height - 1 the digest claims no fork, but templates on several parents are still a finding

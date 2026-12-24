@@ -240,6 +240,14 @@ function cases(): Record<string, Case[]> {
     ] }],
     // the height page's template table: full templates, so the excluded pool is left out at every height (#301)
     'mining-notify': [{ qs: `height=${H}` }, { qs: `height=${H + 1}` }, { qs: `height=${H}&connections=all` }],
+    // off-mempool share per active-chain block (#328): mined blocks and their template providers are history
+    'off-mempool': [
+      { qs: 'range=all', allow: [
+        { path: '$.rows[*][*]', why: BLOCK_MINER.why },
+        { path: '$.providers[*].pools[*]', why: PROVIDERS_HISTORY },
+      ] },
+      { qs: `height=${H}`, noPoolData: 'transaction positions inside one block: no pool fields' },
+    ],
     // the coinbase output labels' address map (#344): an excluded pool's name never labels live work
     'pool-addresses': [{}],
     'pools': [{ allow: [
@@ -361,7 +369,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',
@@ -452,7 +460,7 @@ function elementText(node: unknown): string {
 async function callNonApi(route: string, c: NonApiCase, blacklist: string): Promise<{ status: number; text: string }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',
@@ -539,6 +547,7 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
     await admin.query(`DELETE FROM ingest_events WHERE source_id IN (SELECT id FROM sources WHERE site = $1)`, [SITE]);
     await admin.query(`DELETE FROM sources WHERE site = $1`, [SITE]);
     await admin.query(`DELETE FROM stale_blocks WHERE block_hash = decode($1, 'hex')`, [S]);
+    await admin.query(`DELETE FROM mempool_blocks WHERE height BETWEEN $1 AND $2`, [H - 2, H + 1]);
     await admin.query(`DELETE FROM blocks WHERE height BETWEEN $1 AND $2`, [H - 2, H + 1]);
     await admin.query(`DELETE FROM pools WHERE id IN ($1, $2)`, [PX, PY]);
   }
@@ -574,6 +583,12 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
       { analysis: { flags: [{ key: 'invalid_coinbase_no_merkle', icon: 'error', details: { offenders } }] } });
     // its coinbase merkle path: the one branch both feeds' templates at H carry (block_template_matches)
     await admin.query(`UPDATE blocks SET merkle_branches = decode($2, 'hex') WHERE block_hash = decode($1, 'hex')`, [B0, '11'.repeat(32)]);
+    // recorder row for B2 (mined by EXCLUDED): /api/off-mempool starts at recordFrom and includes B2..B0
+    await admin.query(
+      `INSERT INTO mempool_blocks (seen_at, block_hash, height, event, tx_count, from_mempool, off_mempool, off_mempool_checked)
+       VALUES (to_timestamp($1), hash_from_display($2), $3, 'connect', 101, 99, 1, true)`,
+      [NOW - 1800, B2, H - 2],
+    );
     // S: a stale block at H - 1 mined by the excluded pool
     await admin.query(
       `INSERT INTO stale_blocks (block_hash, height, prev_hash, version, block_time, bits, nonce, merkle_root,

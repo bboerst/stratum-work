@@ -668,4 +668,47 @@ export class Fixture {
       links: { page: `/height/${height}`, text: `/llms/height/${height}`, forks: `/forks/${height}` },
     };
   }
+
+  /** /api/off-mempool: 2,016 synthetic blocks with a few gaps and per-provider groupings, for /v/off-mempool perf. */
+  offMempool(nowS: number, range = "1e") {
+    const r = rng(this.opts.seed + 29);
+    const tip = this.tipAt(nowS);
+    const count = range === "1e" ? 2016 : 4032;
+    const recordFrom = tip - count + 1;
+    const providers = this.pools.slice(0, 10).map((p) => ({ name: p.name, kind: "producer" as const, pools: [p.name] }));
+    const rows: [number, string, number | null, number | null, number, number][] = [];
+    const row_provider: (number | null)[] = [];
+    for (let i = 0; i < count; i++) {
+      const h = recordFrom + i;
+      const pi = i % providers.length;
+      const t = this.blockTime(h);
+      if (i < 6) {
+        rows.push([h, providers[pi].name, 2000, null, 3, t]);
+      } else if (i === 500) {
+        rows.push([h, providers[pi].name, null, null, 1, t]);
+      } else if (i > 500 && i <= 506) {
+        rows.push([h, providers[pi].name, 2000, null, 3, t]);
+      } else {
+        const txs = 1500 + Math.floor(r() * 2000);
+        const off = pi === 0 ? Math.floor(txs * (0.05 + r() * 0.2)) : Math.floor(r() * 12);
+        rows.push([h, providers[pi].name, txs, off, 0, t]);
+      }
+      row_provider.push(pi);
+    }
+    return {
+      enabled: true,
+      supported: true,
+      range,
+      tip_height: tip,
+      from_height: recordFrom,
+      record_from: recordFrom,
+      after_gap_blocks: 6,
+      policy_split: false,
+      resync_checked: true,
+      generated_at: Math.round(nowS * 1000),
+      rows,
+      providers,
+      row_provider,
+    };
+  }
 }

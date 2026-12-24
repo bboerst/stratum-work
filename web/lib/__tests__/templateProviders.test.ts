@@ -8,9 +8,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  deriveTemplateProviders, DEFAULT_PIE_BLOCKS, feedProviders, groupEpoch, groupEpochs, nodeKey, operatorOfGroups,
-  placeBlock, wilsonLower95, EPOCH_BLOCKS, GREY, MINER_COLOUR, OTHER_COLOUR, PALETTE, SEVERAL_PROVIDERS,
-  NOT_ON_FEEDS, UNIDENTIFIED,
+  blockProviders, deriveTemplateProviders, DEFAULT_PIE_BLOCKS, feedProviders, groupEpoch, groupEpochs, nodeKey,
+  operatorOfGroups, placeBlock, wilsonLower95, EPOCH_BLOCKS, GREY, MINER_COLOUR, OTHER_COLOUR, PALETTE,
+  SEVERAL_PROVIDERS, NOT_ON_FEEDS, UNIDENTIFIED,
   type BlockRow, type NodeRow, type PairRow, type ProviderInputs, type TemplateGroup,
 } from '../templateProviders';
 import { NEVER_FOREIGN_POOLS } from '../foreignCoinbase';
@@ -435,5 +435,62 @@ describe('feedProviders (Forks: template providers per episode)', () => {
       [{ epoch: 0, heights: 2016 }, { epoch: 1, heights: 2016 }]);
     expect(feedProviders(['feed-a', 'feed-b'], by.get(0)).providers).toBe(1);
     expect(feedProviders(['feed-a', 'feed-b'], by.get(1)).providers).toBe(2);
+  });
+});
+
+describe('blockProviders (one rule with the "All" pie)', () => {
+  it('places every block into the exact group counts of the "All" pie', () => {
+    const blocks = [
+      blk(h0 - 1, 1),                      // before first counted epoch: unplaced
+      blk(h0 + 1, 1), blk(h0 + 2, 2), blk(h0 + 3, 3), blk(h0 + 4, 9), blk(h0 + 5, null),
+      blk(h0 + 6, 1, 'MinerX'),            // miner-built
+      blk(h1 + 1, 1), blk(h1 + 2, 2),
+    ];
+    const inp = inputs(blocks);
+    const derived = deriveTemplateProviders(inp)!;
+    const bp = blockProviders(inp)!;
+    expect(bp.keyOf.has(h0 - 1)).toBe(false);
+    const counts = new Map<string, number>();
+    for (const k of bp.keyOf.values()) {
+      const name = bp.groups.get(k)!.name;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    const allPie = derived.pies.find(p => p.label === 'All')!;
+    expect(Object.fromEntries(counts)).toEqual(Object.fromEntries(allPie.groups.map(g => [g.name, g.n])));
+  });
+
+  it('credits exact-match blocks and several-providers blocks identically to the "All" pie', () => {
+    const nodes = [
+      node('FrontA', 1, 900, 900, E0),
+      node('OwnA', 1, 700, 700, E0),
+      node('OwnC', 3, 500, 500, E0),
+    ];
+    const blocks = [
+      blk(h0 + 1, 1),    // matched OwnA
+      blk(h0 + 2, 1),    // unmatched -> falls back to FrontA
+      blk(h0 + 3, 9),    // matched FrontA + OwnC -> SEVERAL_PROVIDERS
+      blk(h0 + 4, null), // unidentified matched OwnC -> Pool C
+    ];
+    const blockMatches = new Map([
+      [h0 + 1, [nodeKey('OwnA', 1)]],
+      [h0 + 3, [nodeKey('FrontA', 1), nodeKey('OwnC', 3)]],
+      [h0 + 4, [nodeKey('OwnC', 3)]],
+    ]);
+    const inp: ProviderInputs = { counted: [{ epoch: E0, heights: 2016 }], nodes, pairs: [], blocks, poolNames: NAMES, blockMatches };
+    const derived = deriveTemplateProviders(inp)!;
+    const bp = blockProviders(inp)!;
+    const counts = new Map<string, number>();
+    for (const k of bp.keyOf.values()) {
+      const name = bp.groups.get(k)!.name;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    const allPie = derived.pies.find(p => p.label === 'All')!;
+    expect(Object.fromEntries(counts)).toEqual(Object.fromEntries(allPie.groups.map(g => [g.name, g.n])));
+    expect(bp.groups.get(bp.keyOf.get(h0 + 3)!)?.name).toBe(SEVERAL_PROVIDERS);
+    expect(bp.groups.get(bp.keyOf.get(h0 + 4)!)?.name).toBe('Pool C');
+  });
+
+  it('returns null when nothing is counted', () => {
+    expect(blockProviders({ ...inputs([]), counted: [] })).toBeNull();
   });
 });

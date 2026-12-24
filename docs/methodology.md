@@ -29,6 +29,7 @@ details are in the other files in [`docs/`](./).
 - [Template providers](#template-providers)
 - [Template positions 1-15](#template-positions-1-15)
 - [First transaction fee rate](#first-transaction-fee-rate)
+- [Off-mempool transactions](#off-mempool-transactions)
 - [Fee revenue](#fee-revenue)
 - [Reported hashrate](#reported-hashrate)
 - [Height digest](#height-digest)
@@ -1183,6 +1184,51 @@ does and saw the same mempool our node saw, so it's shown beside the own rate ra
 
 Only the first transaction can be identified from a template: the merkle path reveals its id and commits to the rest
 without revealing them. See [first_transaction](first_transaction.md).
+
+## Off-mempool transactions
+
+[/v/off-mempool](https://stratum.work/v/off-mempool). For each active-chain block, the share of its non-coinbase
+transactions that our Bitcoin node never had in its mempool before the block connected (**observed**). The
+[mempool recorder](../mempool-recorder/README.md) writes this when the block connects: a block transaction counts as
+never seen when no `mempool_txs` row for it starts within the recorder's lookback (15 days by default). The
+transaction's position in the block is kept too (`mempool_offmempool`).
+
+- **By template provider** (default view): one row per [template provider](#template-providers), a dot per measured
+  block, grouped by the same rule as the Template providers "All" pie (`web/lib/templateProviders.ts` `blockProviders`:
+  each block with its own epoch's providers, merged across epochs). The share reflects whoever chose the block's
+  transactions rather than the brand on the coinbase. Each row's pooled share is its unseen transactions over all
+  non-coinbase transactions of its measured blocks; blocks with no data count in its block total but never as 0%.
+  Blocks whose epoch's transaction sets aren't counted yet sit in a row of their own ("provider not counted"). Switching
+  to **By height** plots every block along a block-height axis with difficulty epochs and a strip showing record gaps.
+- **Relay policy vs. remainder (current boundary):** this view currently shows the **combined** share of transactions
+  never in our node's mempool (`policy_split: false`), because per-transaction relay-policy classification is not yet
+  stored in the database (`mempool_blocks` / `mempool_offmempool`). The combined total mixes two different things:
+  1. **Below Bitcoin Core's default relay policy:** transactions that fail default standardness or relay-fee policy
+     (computable from a block and its spent outputs alone). Where a template provider's share is large, almost all of
+     those transactions fail default relay policy — mostly zero-fee transactions with a dust output and their
+     descendants — rather than being transactions our node missed. Once computed and stored, this count is a **lower
+     bound**, because a check built from the block alone under-counts some refusals (for example cluster limits that
+     depend on unconfirmed relatives outside the block).
+  2. **The rest (never in our node's mempool):** transactions that passed checked relay-policy rules or whose path is
+     not established. Even where neither our node nor a more permissive relay saw them, the data does not establish
+     that they were private submissions, so the view never calls them private.
+- **Coverage and gaps (`web/lib/offMempool.ts`):** a count is only a measurement when the recorder was following our
+  node for long enough before the block. Otherwise the block shows as **no data**, never as 0%:
+  - **Before the record:** blocks below the first height the recorder wrote.
+  - **Missed:** an active-chain block with no recorder row (the recorder or our node was down when it connected).
+  - **Unchecked:** a recorder row written while the recorder wasn't synced (`off_mempool_checked` false).
+  - **After a gap:** the first 6 recorded blocks after any of the above, after a resync, and after the start of the
+    record. Transactions broadcast while our node or the recorder wasn't following are missing from `mempool_txs`, so
+    the next blocks would otherwise count them as never seen (the first ~3 blocks after a gap show inflated shares; 6
+    is about twice that). Resync times are read from rows closed with `removed_src = 'resync'`.
+  - **Coinbase only:** a block with no transactions besides the coinbase has no share (0 of 0).
+- **Limits:** a resync that closed no rows leaves no trace in `mempool_txs`, so the 6 blocks after it show as measured
+  (recording each sync explicitly is tracked in #331). Resync scans run in bounded 5-day chunks (caching immutable
+  history older than 15 days and refreshing the active 15-day tail every 10 minutes), so a block just after a new
+  resync can show as measured for up to 10 minutes; if a cold scan is still completing or times out, the API returns
+  `resync_checked: false` and the visual re-checks shortly. A low-fee transaction broadcast during a gap
+  and mined much later still counts as never seen in that later block. Only active-chain blocks are shown; excluded
+  pools count here because mined blocks and template providers are history, not live work.
 
 ## Fee revenue
 

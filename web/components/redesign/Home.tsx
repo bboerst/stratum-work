@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import CompactBlocksStrip from "./BlocksStrip";
 import ChangeFeed from "./home/ChangeFeed";
@@ -18,9 +18,7 @@ import s from "./home/Home.module.css";
 
 export default function RedesignHome() {
   const router = useRouter();
-  const [pausedAt, setPausedAt] = useState<number | null>(null);
-  const paused = pausedAt !== null;
-  const { rows, height, loading, settled, latestAt } = useLiveTemplateRows({ paused });
+  const { rows, height, loading, settled, latestAt } = useLiveTemplateRows();
   const { shares, byFeed, error: sharesError } = useFeedShares();
   const { settled: addressesSettled } = usePoolAddressesState();
   const providers = useTemplateProviders();
@@ -30,10 +28,6 @@ export default function RedesignHome() {
   usePerfGate("home", settled && providersSettled && sharesSettled && addressesSettled, { page: true });
   const left = useRef<HTMLDivElement>(null);
   const onBlockClick = useCallback((h: number) => { if (h > 0) router.push(`/height/${h}`); }, [router]);
-  const onPause = useCallback(() => {
-    const now = Date.now();
-    setPausedAt(cur => (cur === null ? now : null));
-  }, []);
   const columns = providers.data?.columns ?? null;
   const slot = <ChangeFeed height={height} events={changes} latestAt={latestAt} />;
 
@@ -47,7 +41,7 @@ export default function RedesignHome() {
       <div className={s.main}>
         <div className={s.left} ref={left}>
           <ProvidersTile columns={columns} error={providers.missing ? "No template providers counted here" : providers.error} />
-          <PoolTable rows={rows} height={height} loading={loading} shares={shares} byFeed={byFeed} pausedAt={pausedAt} onPause={onPause} changes={changes} />
+          <PoolTable rows={rows} height={height} loading={loading} shares={shares} byFeed={byFeed} changes={changes} />
         </div>
         <ForksTile columns={columns} byFeed={byFeed} matchRef={left} />
       </div>

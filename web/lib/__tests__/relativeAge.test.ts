@@ -14,6 +14,16 @@ import { createSharedClock } from "../useNow";
 import PoolTable from "@/components/redesign/home/PoolTable";
 import type { SortedRow } from "@/types/tableTypes";
 
+const mockLiveNow = vi.hoisted(() => ({ value: null as number | null }));
+vi.mock("@/lib/useNow", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../useNow")>();
+  return {
+    ...actual,
+    useNow: (intervalMs?: number, enabled = true) =>
+      mockLiveNow.value !== null && enabled ? mockLiveNow.value : actual.useNow(intervalMs, enabled),
+  };
+});
+
 // Synthetic feeds and pools only (public repository).
 const tsHex = (ms: number) => (BigInt(ms) * BigInt(1_000_000)).toString(16);
 const mkRow = (pool_name: string, ms: number, overrides: Partial<SortedRow> = {}): SortedRow =>
@@ -194,9 +204,14 @@ describe("createSharedClock", () => {
 });
 
 describe("PoolTable updated column rendering", () => {
-  const pausedAt = 1_800_000_000_000;
+  const now = 1_800_000_000_000;
 
-  it("renders frozen relative ages, paused badge, quiet rows, and partial-quiet indicators", () => {
+  afterEach(() => {
+    mockLiveNow.value = null;
+  });
+
+  it("renders live relative ages, quiet rows, and partial-quiet indicators without a pause button", () => {
+    mockLiveNow.value = now;
     const byFeed = new Map([
       ["FeedFresh", { feed: "FeedFresh", pool: "PoolFresh", blocks: 200, paid_fraction: 1 }],
       ["FeedQuiet", { feed: "FeedQuiet", pool: "PoolQuiet", blocks: 150, paid_fraction: 1 }],
@@ -205,10 +220,10 @@ describe("PoolTable updated column rendering", () => {
     ]);
     const rows: SortedRow[] = [
       // Latency-adjusted `timestamp` is 2s earlier, but unadjusted `raw_timestamp` drives the updated age.
-      mkRow("FeedFresh", pausedAt - 17_000, { raw_timestamp: tsHex(pausedAt - 15_000) }),
-      mkRow("FeedQuiet", pausedAt - 180_000),
-      mkRow("FeedMixA", pausedAt - 5_000),
-      mkRow("FeedMixB", pausedAt - 240_000),
+      mkRow("FeedFresh", now - 17_000, { raw_timestamp: tsHex(now - 15_000) }),
+      mkRow("FeedQuiet", now - 180_000),
+      mkRow("FeedMixA", now - 5_000),
+      mkRow("FeedMixB", now - 240_000),
     ];
 
     const html = renderToStaticMarkup(
@@ -218,19 +233,20 @@ describe("PoolTable updated column rendering", () => {
         loading: false,
         shares: { blocks: 2016, from_height: 897_985, to_height: 900_000, not_collected: 0, unidentified: 0, feeds: [] },
         byFeed,
-        pausedAt,
-        onPause: () => {},
         changes: [],
       }),
     );
 
     expect(html).toContain(">updated<");
-    expect(html).toContain(">paused<");
-    expect(html).toContain('aria-label="Paused · updated 15s ago"');
+    expect(html).not.toContain(">paused<");
+    expect(html).not.toContain("Freeze table updates");
+    expect(html).not.toContain("Resume table updates");
+    expect(html).not.toContain("aria-pressed");
+    expect(html).toContain('aria-label="Updated 15s ago"');
     expect(html).toContain(">15s<");
-    expect(html).toContain('aria-label="Paused · updated 3m ago (quiet)"');
+    expect(html).toContain('aria-label="Updated 3m ago (quiet)"');
     expect(html).toContain(">3m<");
-    expect(html).toContain('aria-label="Paused · updated 5s ago · oldest feed 4m ago (quiet)"');
+    expect(html).toContain('aria-label="Updated 5s ago · oldest feed 4m ago (quiet)"');
     expect(html).toContain(">5s<");
   });
 });

@@ -108,18 +108,18 @@ const FeeCell = memo(function FeeCell({ fees, ev }: { fees: number | null; ev: C
   );
 });
 
-/** Time since this row's newest template arrived (#324). Subscribes to the shared 1s clock only while live, so the
- * rest of the table never re-renders on the tick, and freezes when paused. */
-const AgeCell = memo(function AgeCell({ latest, oldest, feedCount, pausedAt }: {
-  latest: number; oldest: number; feedCount: number; pausedAt: number | null;
+/** Time since this row's newest template arrived (#324). Subscribes to the shared 1s clock so the rest of the table
+ * never re-renders on the tick. */
+const AgeCell = memo(function AgeCell({ latest, oldest, feedCount }: {
+  latest: number; oldest: number; feedCount: number;
 }) {
-  const liveNow = useNow(1000, pausedAt === null && latest > 0);
-  const { text, title, ariaLabel, quiet, partialQuiet, paused } = ageCellState({
-    latest, oldest, feedCount, liveNow, pausedAt,
+  const liveNow = useNow(1000, latest > 0);
+  const { text, title, ariaLabel, quiet, partialQuiet } = ageCellState({
+    latest, oldest, feedCount, liveNow, pausedAt: null,
   });
   return (
     <td
-      className={`${s.num} ${s.ageCol} ${quiet ? s.ageQuiet : ""} ${paused ? s.agePaused : ""}`}
+      className={`${s.num} ${s.ageCol}${quiet ? ` ${s.ageQuiet}` : ""}`}
       {...tipAttrs(title)}
       aria-label={ariaLabel}
     >
@@ -165,16 +165,6 @@ const DotsIcon = () => (
     <circle cx="2.5" cy="7" r="1.25" /><circle cx="7" cy="7" r="1.25" /><circle cx="11.5" cy="7" r="1.25" />
   </svg>
 );
-const PauseIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-    <rect x="2" y="1.5" width="2.8" height="9" /><rect x="7.2" y="1.5" width="2.8" height="9" />
-  </svg>
-);
-const PlayIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
-    <polygon points="2.5,1.5 10.5,6 2.5,10.5" />
-  </svg>
-);
 
 /** The table's options. Its own memo: React re-sets a radio's name and type on every render, and the table renders
  * for every template. */
@@ -205,15 +195,11 @@ interface Props {
   loading: boolean;
   shares: FeedShares | null;
   byFeed: ReadonlyMap<string, FeedShare> | null;
-  /** Wall-clock ms when pause was engaged (non-null means paused), so relative ages freeze cleanly while paused. */
-  pausedAt: number | null;
-  onPause: () => void;
   /** "Latest changes" events, newest first: each row's newest one flashes as tiles. */
   changes: readonly ChangeEvent[];
 }
 
-function PoolTable({ rows, height, loading, shares, byFeed, pausedAt, onPause, changes }: Props) {
-  const paused = pausedAt !== null;
+function PoolTable({ rows, height, loading, shares, byFeed, changes }: Props) {
   const [sort, setSort] = useState<PoolSort>("share");
   const [showHr, setShowHr] = useState(false);
   const [expandedHr, setExpandedHr] = useState<string | null>(null);
@@ -235,12 +221,12 @@ function PoolTable({ rows, height, loading, shares, byFeed, pausedAt, onPause, c
     [rows, byFeed, poolAddresses],
   );
   const pools = useMemo(() => sortPoolRows(poolRows(cleanRows, f => byFeed?.get(f), shares?.blocks ?? null), sort), [cleanRows, byFeed, shares, sort]);
-  // each feed's newest change; none while the table is frozen
+  // each feed's newest change
   const latest = useMemo(() => {
     const m = new Map<string, ChangeEvent>();
-    if (!paused) for (const e of changes) if (!m.has(e.feed)) m.set(e.feed, e);
+    for (const e of changes) if (!m.has(e.feed)) m.set(e.feed, e);
     return m;
-  }, [changes, paused]);
+  }, [changes]);
   const newestFor = (p: PoolRow) => {
     let best: ChangeEvent | undefined;
     for (const f of p.feeds) { const e = latest.get(f.pool_name); if (e && (!best || e.at > best.at)) best = e; }
@@ -315,13 +301,7 @@ function PoolTable({ rows, height, loading, shares, byFeed, pausedAt, onPause, c
           <span className={s.more} aria-hidden="true">›</span>
         </Link>
         <span className={s.hd}>
-          {paused && <span className={s.pausedBadge} role="status">paused</span>}
           <TableMenu sort={sort} showHr={showHr} onSort={chooseSort} onToggleHr={toggleHr} />
-          <button type="button" className={s.freeze} aria-pressed={paused} onClick={onPause}
-            aria-label={paused ? "Resume table updates" : "Freeze table updates"}
-            title={paused ? "Show new templates again" : "Freeze the table; templates keep arriving in the background"}>
-            {paused ? <PlayIcon /> : <PauseIcon />}
-          </button>
         </span>
       </div>
       <table className={`${s.tbl} ${showHr ? s.withHr : ""}`}>
@@ -360,7 +340,7 @@ function PoolTable({ rows, height, loading, shares, byFeed, pausedAt, onPause, c
                     })}
                   </td>
                   <FeeCell fees={p.fees} ev={newestFor(p)} />
-                  <AgeCell latest={p.latest} oldest={p.oldest} feedCount={p.feeds.length} pausedAt={pausedAt} />
+                  <AgeCell latest={p.latest} oldest={p.oldest} feedCount={p.feeds.length} />
                 </tr>
                 {hrDetail && (
                   <tr className={s.hrDetailRow}>

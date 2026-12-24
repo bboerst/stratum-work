@@ -326,6 +326,41 @@ class CoinbaseFillTests(unittest.TestCase):
         self.assertEqual([d["block_hash"] for d in s.filled], [hashes[0]])
         self.assertEqual(f.asked, [])
 
+    def test_stale_blocks_backfill_syncs_and_reads_local_node_idempotently(self):
+        """#463: pass 3 syncs from blocks and fills remaining local node stale blocks without asking peers."""
+        hashes = [f"{i:064x}" for i in range(3)]
+        node = FakeNode(3, pruned={hashes[1]})
+
+        class StaleFakeStore(FakeStore):
+            def __init__(self):
+                super().__init__()
+                self.synced = 0
+                self.stale_missing = [(hashes[0], 100), (hashes[1], 99), (hashes[2], 98)]
+                self.stale_filled = []
+
+            def sync_stale_coinbase_from_blocks(self):
+                self.synced += 1
+                return 2 if self.synced == 1 else 0
+
+            def stale_blocks_missing_branches(self, limit):
+                done = {d["block_hash"] for d in self.stale_filled}
+                return [x for x in self.stale_missing if x[0] not in done][:limit]
+
+            def fill_stale_coinbase(self, docs):
+                self.stale_filled += [dict(d) for d in docs]
+                return len(docs)
+
+        f = FakeFetcher(node, deliverable=hashes)
+        s = StaleFakeStore()
+        stats = BlockCoinbaseFiller(node.rpc, s, fetcher=f, peer_max_blocks=5).run()
+        self.assertEqual((stats["stale_synced"], stats["stale_filled"], stats["stale_unavailable"], stats["stale_failed"]),
+                         (2, 2, 1, 0))
+        self.assertEqual([d["block_hash"] for d in s.stale_filled], [hashes[0], hashes[2]])
+        self.assertEqual(f.asked, [])                                 # peers are never asked for stale blocks
+        # re-run is idempotent: already-filled rows are not re-fetched, pruned row still skipped cleanly
+        again = BlockCoinbaseFiller(node.rpc, s, fetcher=f, peer_max_blocks=5).run()
+        self.assertEqual((again["stale_synced"], again["stale_filled"], again["stale_unavailable"]), (0, 0, 1))
+
 
 if __name__ == "__main__":
     unittest.main()

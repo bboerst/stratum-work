@@ -516,7 +516,8 @@ template.
   them received the set (as received, like the timeline), with each feed's connections and how the block's coinbase
   fits its template, and the block's template provider as in [A block's template
   provider](#a-blocks-template-provider). Without a match: why (not checked yet, an empty block, no stored template)
-  and the closest sets.
+  and the closest sets. When a stale block is also recorded at H, its match and template provider appear below it in
+  the same card (or "header only" when only the stale header is stored and its transactions are unavailable).
 - **Findings** (shown only when there is one): the block's stored findings, templates on more than one parent, and the
   digest's departures from the 20 heights before (**modelled** thresholds, as in the [height digest](#height-digest)),
   each in one line.
@@ -626,6 +627,18 @@ coinbase fits: *coinbase* (both brackets), *layout* (only the length between the
 block's own identification, since a match doesn't say who mined it. Without a match, the page says so, and gives how
 many leading transactions the closest stored set shared. An empty block, or one without a stored path, is shown as
 such, never as a match.
+
+**Stale-block template matching.** Whenever the full stale block is available — downloaded by our node (`getblock`) or
+carried as a `.bin` file in the public stale-blocks dataset — the backend also stores the stale block's `merkle_branches`,
+`coinbase_txid` and `coinbase_tx` on `stale_blocks`, verified by the exact same two self-checks (branches fold to the
+stored merkle root; witness-stripped coinbase hashes to its txid). `stale_block_template_matches(h_from, h_to)` matches
+currently-stale blocks (`reorged_in_at IS NULL`) against stored templates by the exact same match rule as
+`block_template_matches()` — kept in a separate function so active-chain block counts and pool shares never
+double-count stale blocks. Each competing block's template provider is credited from its matched templates' `(feed,
+pool paid)` nodes ([A block's template provider](#a-blocks-template-provider)). Stale blocks stored as headers only
+(`full_block` false, no stored merkle path) have no transaction list to check and are shown as **header only**, never
+as unmatched or credited to a provider. Both the Forks page and the Block page show the builder of both the winning
+block and any recorded stale block in a race.
 
 Stale blocks (blocks that lost a race, `stale_blocks`) are known two ways, and each row records which
 (`header_source`):

@@ -24,6 +24,7 @@
  * only through kind 'vpn' connections has no time (t_ms null).
  */
 import type { FirstLatencySql, MatchBlockSql, MatchRowSql } from './db/block-template-matches';
+import type { BlockBuilderCredit } from './blockProviders';
 import { connectionLabel } from './parentKind';
 
 export type MatchState = 'verified' | 'empty_block' | 'no_match' | 'unknown';
@@ -49,6 +50,13 @@ export interface BlockMatches {
   state: MatchState;
   matches: TemplateMatch[];      // verified matches, by first receive time (timeable connections first)
   closest: { depth: number; transactions: number; pools: string[] } | null;   // no_match: the nearest sets
+}
+
+/** A stale block at a height with its template match and template-provider credit (#463). */
+export interface StaleBlockMatches extends BlockMatches {
+  full_block: boolean;           // false: header-only (full block unavailable)
+  header_source: string;         // 'node' | 'bitcoin-data/stale-blocks'
+  credit: BlockBuilderCredit;    // template provider credit via (feed, pool paid) node rule (#524)
 }
 
 /** A match's first receive time in ms, minus its own connection's latency estimate when adjusted (and known). */

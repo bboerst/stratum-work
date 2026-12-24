@@ -266,7 +266,9 @@ describe('routes', () => {
     vi.doMock('../db/mining-notify', () => ({ getMiningNotifyByHeight: vi.fn(async () => []) }));
     vi.doMock('../db/blocks', () => ({ enableHistoricalData: true, getHighestBlock: vi.fn(async () => ({ height: TIP })) }));
     vi.doMock('../db/block-template-matches', () => ({
-      getMatchBlocks: vi.fn(async () => []), getMatchRows: vi.fn(async () => []), getFirstLatencies: vi.fn(async () => []),
+      getMatchBlocks: vi.fn(async () => []), getMatchRows: vi.fn(async () => []),
+      getStaleMatchBlocks: vi.fn(async () => []), getStaleMatchRows: vi.fn(async () => []),
+      getFirstLatencies: vi.fn(async () => []),
     }));
     const notify = (await import('../../app/api/mining-notify/route')).GET;
     const matches = (await import('../../app/api/block-template-matches/route')).GET;

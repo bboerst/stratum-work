@@ -72,6 +72,7 @@ class BlockCoinbaseFiller:
         stats.update(self._fill_coinbase_tx(stats))
         caught_up = stats["tx_missing"] < self.max_blocks or bool(stats["tx_pruned_at"])
         stats.update(self._fill_branches(stats, peers_allowed=caught_up))
+        stats.update(self._fill_stale_blocks())
         return stats
 
     def _peers_on(self) -> bool:
@@ -215,6 +216,55 @@ class BlockCoinbaseFiller:
             logger.info("coinbase fill: %(from_peer)d pruned blocks fetched from peers, %(peer_failed)d not delivered, "
                         "%(stale_skipped)d stale blocks skipped (peers don't serve them)", peer_stats)
         return stats
+
+    # pass 3: stale blocks whose full data is still on our node (or already in blocks) (#463) ------------------------
+    def _fill_stale_blocks(self) -> Dict[str, int]:
+        stats = {"stale_synced": 0, "stale_missing": 0, "stale_filled": 0, "stale_unavailable": 0, "stale_failed": 0}
+        if hasattr(self.store, "sync_stale_coinbase_from_blocks"):
+            try:
+                stats["stale_synced"] = int(self.store.sync_stale_coinbase_from_blocks() or 0)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("coinbase fill: syncing stale_blocks from blocks failed: %s", e)
+        if not hasattr(self.store, "stale_blocks_missing_branches") or not hasattr(self.store, "fill_stale_coinbase"):
+            return stats
+        todo: List[Tuple[str, int]] = self.store.stale_blocks_missing_branches(self.max_blocks)
+        stats["stale_missing"] = len(todo)
+        docs: List[Dict[str, Any]] = []
+        for block_hash, _height in todo:
+            try:
+                doc = self._block_doc(block_hash)
+            except Pruned:
+                stats["stale_unavailable"] += 1
+                continue
+            except (ValueError, KeyError, IndexError, TypeError) as e:
+                stats["stale_failed"] += 1
+                logger.warning("coinbase fill: stale block %s fails the self-check, not stored: %s", block_hash, e)
+                continue
+            except Exception as e:  # noqa: BLE001
+                stats["stale_failed"] += 1
+                logger.warning("coinbase fill: reading stale block %s failed (retried next run): %s", block_hash, e)
+                continue
+            if doc:
+                doc.pop("header", None)
+                docs.append(doc)
+            if len(docs) >= self.batch:
+                stats["stale_filled"] += self._flush_stale(docs, stats)
+                docs = []
+        if docs:
+            stats["stale_filled"] += self._flush_stale(docs, stats)
+        if stats["stale_synced"] or stats["stale_filled"] or stats["stale_failed"]:
+            logger.info("coinbase fill (stale): %(stale_synced)d synced from blocks, %(stale_missing)d node rows missing, "
+                        "%(stale_filled)d filled, %(stale_unavailable)d unavailable, %(stale_failed)d failed", stats)
+        return stats
+
+    def _flush_stale(self, docs: List[Dict[str, Any]], stats: Dict[str, int]) -> int:
+        try:
+            self.store.fill_stale_coinbase(docs)
+            return len(docs)
+        except Exception as e:  # noqa: BLE001
+            stats["stale_failed"] += len(docs)
+            logger.warning("coinbase fill: storing %d stale blocks failed (retried next run): %s", len(docs), e)
+            return 0
 
     def _peer_stop(self, stats: Dict[str, int], peers: Optional[List[int]], deadline: float, in_a_row: int) -> str:
         if not peers:

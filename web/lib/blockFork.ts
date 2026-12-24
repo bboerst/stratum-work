@@ -5,6 +5,7 @@
  * Nothing here is inferred: the parents' roles are the timeline's (lib/forksPage.ts roleOf), the arrivals
  * markerBlocks'. docs/methodology.md, "The Block page".
  */
+import type { BlockBuilderCredit } from "./blockProviders";
 import { laneRuns, type ParentRole } from "./forksPage";
 import { markerBlocks } from "./forkTimelineAxis";
 import type { ForkLanes } from "./forkLanes";
@@ -48,6 +49,8 @@ export interface ForkMark {
   /** No arrival recorded: placed at the first template on it. */
   firstWork: boolean;
   label: string;
+  /** Template-provider credit for competing blocks at height - 1 (#463). */
+  credit?: BlockBuilderCredit | null;
 }
 
 export interface BlockForkView {
@@ -91,7 +94,10 @@ export function blockForkView(lanes: Lanes, zeroMs: number | null, endMs: number
     const t = b.seen_ms - zero;
     const next = b.height === lanes.height;
     const label = `${fmt(b.height)} ${b.miner ?? "unidentified"} ${b.firstWork ? "first built on" : "seen"}`;
-    return [{ t: clamp(t), before: t < 0, height: b.height, miner: b.miner ?? null, next, best: b.best, firstWork: !!b.firstWork, label }];
+    return [{
+      t: clamp(t), before: t < 0, height: b.height, miner: b.miner ?? null, next, best: b.best, firstWork: !!b.firstWork, label,
+      ...(b.credit !== undefined ? { credit: b.credit } : {}),
+    }];
   }).sort((a, b) => a.t - b.t || Number(a.next) - Number(b.next));
   return { rows, marks, colours: FORK_COLOURS.filter(c => seen.has(c)), anyEmpty };
 }

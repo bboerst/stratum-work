@@ -23,6 +23,8 @@ const TIP_LOCK = 72_010_261;
 describe.skipIf(!enabled)('Postgres block template matches (synthetic block)', () => {
   const run = Math.floor(Date.now() / 1000) % 40_000;
   const H1 = 3_000_000 + run * 4, H2 = H1 + 1;
+  const S_FULL = '00'.repeat(28) + (H1 % 0xffffff).toString(16).padStart(6, '0') + 'e1';
+  const S_HDR = '00'.repeat(28) + (H1 % 0xffffff).toString(16).padStart(6, '0') + 'e2';
   const sfx = `-m${run}`;
   const names = ['Winner', 'Sharer', 'Partial', 'Other'].map(n => n + sfx);
   let admin: Client;
@@ -50,10 +52,26 @@ describe.skipIf(!enabled)('Postgres block template matches (synthetic block)', (
       `UPDATE templates t SET latency_ms = CASE WHEN t.job_id = 'w1' AND t.received_at = (SELECT min(received_at) FROM templates x
          WHERE x.source_id = t.source_id AND x.height = $1) THEN 12.5 ELSE 99 END, latency_method = 'tcp'
         FROM sources s WHERE s.id = t.source_id AND s.name = $2 AND s.replica = '0' AND t.height = $1`, [H1, names[0]]);
+    // #463: a full stale block at H1 matching Partial's exact branches, plus a header-only stale block at H1
+    await admin.query(
+      `INSERT INTO stale_blocks (block_hash, height, prev_hash, version, block_time, bits, nonce, merkle_root,
+         chaintip_status, last_status, tip_hash, fork_height, first_seen, header_source, full_block, mining_pool,
+         merkle_branches)
+       VALUES
+         (decode($1, 'hex'), $3, decode(repeat('00', 32), 'hex'), 1, now() - interval '1 hour', 1, 1,
+          decode(repeat('01', 32), 'hex'), 'not-in-node', 'not-in-node', decode($1, 'hex'), $3 - 1,
+          now() - interval '1 hour', 'bitcoin-data/stale-blocks', true, $4::jsonb,
+          (SELECT merkle_branches FROM templates t JOIN sources s ON s.id = t.source_id
+            WHERE t.height = $3 AND s.name = $5 LIMIT 1)),
+         (decode($2, 'hex'), $3, decode(repeat('00', 32), 'hex'), 1, now() - interval '1 hour', 1, 2,
+          decode(repeat('02', 32), 'hex'), 'not-in-node', 'not-in-node', decode($2, 'hex'), $3 - 1,
+          now() - interval '1 hour', 'bitcoin-data/stale-blocks', false, NULL, NULL)`,
+      [S_FULL, S_HDR, H1, JSON.stringify({ name: names[2] }), names[2]]);
     route = await import('../../app/api/block-template-matches/route');
   });
 
   afterAll(async () => {
+    await admin?.query(`DELETE FROM stale_blocks WHERE block_hash IN (decode($1, 'hex'), decode($2, 'hex'))`, [S_FULL, S_HDR]);
     await admin?.query(`DELETE FROM templates WHERE height IN ($1, $2)`, [H1, H2]);
     await admin?.query(`DELETE FROM blocks WHERE height IN ($1, $2)`, [H1, H2]);
     await admin?.query(`DELETE FROM sources WHERE name = ANY ($1::text[])`, [names]);
@@ -79,6 +97,25 @@ describe.skipIf(!enabled)('Postgres block template matches (synthetic block)', (
 
   it('an empty block proves nothing; no block, no blocks', async () => {
     expect((await get(H2)).blocks[0]).toMatchObject({ state: 'empty_block', matches: [] });
+    expect((await get(H2)).stale_blocks).toEqual([]);
     expect((await get(H2 + 1)).blocks).toEqual([]);
+    expect((await get(H2 + 1)).stale_blocks).toEqual([]);
+  });
+
+  it('matches full stale blocks separately from active blocks and marks header-only stale blocks explicitly (#463)', async () => {
+    const body = await get(H1);
+    expect(body.blocks).toHaveLength(1);
+    expect(body.stale_blocks).toHaveLength(2);
+    const full = body.stale_blocks.find((s: { hash: string }) => s.hash === S_FULL);
+    const hdr = body.stale_blocks.find((s: { hash: string }) => s.hash === S_HDR);
+    expect(full).toMatchObject({
+      hash: S_FULL, pool: names[2], full_block: true, state: 'verified', transactions_known: true,
+    });
+    expect(full.matches.map((m: { pool: string }) => m.pool)).toEqual([names[2]]);
+    expect(full.credit.feeds).toEqual([names[2]]);
+    expect(hdr).toMatchObject({
+      hash: S_HDR, pool: null, full_block: false, state: 'unknown', transactions_known: false, matches: [],
+      credit: { state: 'header_only', feeds: [], providers: [], epoch: null },
+    });
   });
 });

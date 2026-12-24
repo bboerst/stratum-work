@@ -283,6 +283,40 @@
   margin-top: 8px;
   line-height: 1.6;
 }
+/* stale block(s) at this height, shown below the winning block only on race heights (#463) */
+.staleSection {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--sw-line-2);
+}
+.staleTitle {
+  padding: 0 18px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--sw-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.staleEntry + .staleEntry {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dotted var(--sw-line);
+}
+.staleHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 0 18px 4px;
+  font-size: 12px;
+  color: var(--sw-text-2);
+}
+.staleHead i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+}
 
 /* --- findings, and the fork's timeline ----------------------------------------------------------------------------- */
 .findings {
@@ -321,6 +355,26 @@
   display: inline-block;
   width: 9px;
   height: 9px;
+}
+.forkBuilders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 0 18px 8px;
+  font-size: 11px;
+  color: var(--sw-text-2);
+}
+.forkBuilderItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.forkBuilderItem i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
 }
 .forkMark {
   stroke: var(--sw-muted);

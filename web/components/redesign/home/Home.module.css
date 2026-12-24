@@ -367,6 +367,28 @@
   overflow-wrap: anywhere;
   word-break: break-all;
 }
+/* compact one-line template-builder summary under a fork row on /forks (#463) */
+.fkBuilders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+  font-size: 10.5px;
+  color: var(--sw-muted);
+}
+.fkBuilderItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--sw-text-2);
+}
+.fkBuilderItem i {
+  width: 7px;
+  height: 7px;
+  display: inline-block;
+  flex: none;
+}
 /* static tap-to-show details for a fork row (hashes, arrival times, end share) */
 .fkDetail {
   margin: 8px 0 0;

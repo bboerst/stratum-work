@@ -633,9 +633,9 @@ class FetchTests(unittest.TestCase):
 
 
 class CoinbaseFillStore:
-    """stale_blocks_missing_coinbase + the coinbase fill's two store methods."""
+    """stale_blocks_missing_coinbase + the coinbase fill's store methods."""
     def __init__(self, rows):
-        self.rows, self.filled, self.headers = rows, [], []
+        self.rows, self.filled, self.headers, self.stale_filled = rows, [], [], []
 
     def stale_blocks_missing_coinbase(self):
         return [dict(r) for r in self.rows]
@@ -645,6 +645,9 @@ class CoinbaseFillStore:
 
     def fill_block_headers(self, docs):
         self.headers += docs
+
+    def fill_stale_coinbase(self, docs):
+        self.stale_filled += docs
 
 
 def missing_row(bh, txid=None):
@@ -671,6 +674,32 @@ class CoinbaseFillTests(unittest.TestCase):
                          missing_row(H188)["merkle_root"])
         self.assertEqual(store.headers[1], {"block_hash": H188, "size": 2237, "weight": 8948, "transactions": 9})
         self.assertEqual(store.headers[0], {"block_hash": H813, "size": 456, "weight": 1824, "transactions": 1})
+        self.assertEqual(store.stale_filled, store.filled)
+
+    def test_full_block_fields_includes_verified_branches_and_coinbase(self):
+        """#463: full_block_fields stores merkle_branches, coinbase_txid, coinbase_tx on import."""
+        for bh, expected_levels in ((H813, 0), (H188, 4)):
+            e = DATASET[bh]
+            hd = si.parse_header(e["header"])
+            raw = bin_path(e["height"], bh).read_bytes()
+            blk = si.parse_block(raw)
+            f = si.full_block_fields(raw, e["header"], hd["merkle_root"], None)
+            self.assertEqual(len(bytes.fromhex(f["merkle_branches"])), expected_levels * 32)
+            self.assertEqual(f["coinbase_txid"], blk["txids"][0][::-1].hex())
+            self.assertEqual(f["coinbase_tx"], blk["coinbase"].hex())
+
+    def test_fill_coinbase_with_fetch_reader_and_transient_error(self):
+        """#463: fill_coinbase accepts a custom read_block (used by --coinbase-fill --fetch) and reports fetch errors."""
+        def reader(height, bh):
+            if bh == H188:
+                raise si.BlockFetchFailed("503 temporary")
+            return bin_path(height, bh).read_bytes() if bh == H813 else None
+
+        store = CoinbaseFillStore([missing_row(H813), missing_row(H188)])
+        s = si.fill_coinbase(store, read_block=reader)
+        self.assertEqual([r["block_hash"] for r in s["filled"]], [H813])
+        self.assertEqual([r["block_hash"] for r in s["block_fetch_failed"]], [H188])
+        self.assertEqual(len(store.stale_filled), 1)
 
     def test_dry_run_stores_nothing(self):
         store = CoinbaseFillStore([missing_row(H813)])

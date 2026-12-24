@@ -18,7 +18,7 @@ import { templateTimeMs } from "@/lib/txFeeRates";
 import type { FeedShare, FeedShares } from "@/lib/feedShares";
 import type { GroupColumn, TemplateProviders } from "@/lib/templateProviders";
 import type { HeightDigest } from "@/lib/heightDigest";
-import type { BlockMatches } from "@/lib/blockTemplateMatches";
+import type { BlockMatches, StaleBlockMatches } from "@/lib/blockTemplateMatches";
 import { rateLimitedMessage } from "@/lib/rateLimited";
 import { tableLatencySettingKey } from "@/utils/latencySettingKey";
 import type { ForkEpisode } from "@/lib/forksPage";
@@ -472,14 +472,16 @@ export function useHeightDigest(height: number): HeightDigestView {
 }
 
 export interface BlockMatchesView {
-  /** The blocks stored at the height (the active chain's, and any stale one), each with its verified matches. */
+  /** The active-chain blocks stored at the height, each with its verified matches. */
   blocks: BlockMatches[] | null;
+  /** Currently-stale blocks at the height, each with its verified matches and template-provider credit (#463). */
+  staleBlocks: StaleBlockMatches[] | null;
   error: string | null;
 }
 
-/** Which stored templates carried exactly the block's transaction set (/api/block-template-matches; #235). */
+/** Which stored templates carried exactly the block's transaction set (/api/block-template-matches; #235, #463). */
 export function useBlockTemplateMatches(height: number): BlockMatchesView {
-  const [got, setGot] = useState<{ height: number; blocks: BlockMatches[] | null; error: string | null } | null>(null);
+  const [got, setGot] = useState<{ height: number; blocks: BlockMatches[] | null; staleBlocks: StaleBlockMatches[] | null; error: string | null } | null>(null);
   useEffect(() => {
     const ctl = new AbortController();
     fetchWithRetry(`/api/block-template-matches?height=${height}`, { signal: ctl.signal })
@@ -487,13 +489,20 @@ export function useBlockTemplateMatches(height: number): BlockMatchesView {
         const limited = rateLimitedMessage(r);
         if (limited) throw new Error(limited);
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const b = (await r.json()) as { blocks?: BlockMatches[] };
-        setGot({ height, blocks: Array.isArray(b.blocks) ? b.blocks : [], error: null });
+        const b = (await r.json()) as { blocks?: BlockMatches[]; stale_blocks?: StaleBlockMatches[] };
+        setGot({
+          height,
+          blocks: Array.isArray(b.blocks) ? b.blocks : [],
+          staleBlocks: Array.isArray(b.stale_blocks) ? b.stale_blocks : [],
+          error: null,
+        });
       })
-      .catch(e => { if (!ctl.signal.aborted) setGot({ height, blocks: null, error: e instanceof Error ? e.message : String(e) }); });
+      .catch(e => { if (!ctl.signal.aborted) setGot({ height, blocks: null, staleBlocks: null, error: e instanceof Error ? e.message : String(e) }); });
     return () => ctl.abort();
   }, [height]);
-  return got?.height === height ? { blocks: got.blocks, error: got.error } : { blocks: null, error: null };
+  return got?.height === height
+    ? { blocks: got.blocks, staleBlocks: got.staleBlocks, error: got.error }
+    : { blocks: null, staleBlocks: null, error: null };
 }
 
 /** A block's coinbase as stored: its txid and bytes (hex, witness stripped); null where not stored yet. */

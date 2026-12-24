@@ -35,6 +35,7 @@ from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional
 
 from bitcoin_utils import extract_coinbase_data
+from coinbase import coinbase_facts
 
 STALE_POLL_INTERVAL_S = 60        # timer between polls (a new block triggers one immediately)
 STALE_MAX_DEPTH = 288             # ignore branches whose tip is more than this many blocks below the active tip
@@ -263,6 +264,14 @@ class StaleBlockTracker:
                    size=int(block["size"]) if "size" in block else None,
                    weight=int(block["weight"]) if "weight" in block else None,
                    mining_pool=mining_pool or {"name": "Unknown", "id": "unknown"})
+        try:
+            facts = coinbase_facts(block)
+        except (ValueError, KeyError, IndexError) as e:
+            self.log.warning("Stale block %s: coinbase/merkle facts not stored (self-check failed): %s",
+                             row["block_hash"], e)
+            facts = None
+        if facts:
+            row.update(facts)
 
     # --- loop -----------------------------------------------------------------------------------------------------
     def request_poll(self) -> None:

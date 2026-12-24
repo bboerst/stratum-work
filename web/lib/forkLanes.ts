@@ -13,6 +13,7 @@
  */
 import { getFirstWork, getLaneEnds, getLaneFacts, getLaneReturns, getLaneTemplates, type LaneTemplateSql } from './db/fork-lanes';
 import { getDrillBlocks } from './db/unknown-parents';
+import { getHeightBlockCredits } from './blockCreditRead';
 import { excludedAt, type RealtimeExclusion } from './poolBlacklist';
 import { knownBlockHashes } from './db/postgres';
 import { classifyPrevHashes, neverAppeared, unknownParentKinds, type LaneStatus } from './forkStatus';
@@ -179,11 +180,16 @@ export async function getForkLanes(
   const { hashes, lastUs, ...runs } = buildRuns(rows, subsidies, returns, facts.before);
   const blocks = await blocksRead;
   const unseen = (b: (typeof blocks)[number]) => !(b.seen && !b.stale_only);
-  const [endRows, known, workRows] = await Promise.all([
+  const excludePrev = excludedAt(ex, height - 1);
+  const [endRows, known, workRows, credits] = await Promise.all([
     getLaneEnds(height, ...unzip([...lastUs].filter(([pool]) => !excludeNext.includes(pool))), span.toMs),
     facts.active ? knownBlockHashes(hashes) : Promise.resolve(null),
     // the next height's work on this height's blocks (the block that ended the race), where no arrival was recorded
     getFirstWork(height + 1, blocks.filter(b => b.height === height && unseen(b)).map(b => b.block_hash), runs.from_ms, span.toMs, excludeNext),
+    // template-provider credit for the competing blocks at height - 1 (both active-chain winner and stale loser, #463)
+    blocks.some(b => b.height === height - 1)
+      ? getHeightBlockCredits(height - 1, excludePrev).catch(() => new Map())
+      : Promise.resolve(new Map()),
   ]);
   // first work on a block at height - 1: the earliest run on it
   const work = new Map(workRows.map(r => [r.hash, Number(r.at_us) / 1000]));
@@ -215,6 +221,7 @@ export async function getForkLanes(
       hash: b.block_hash, height: b.height, best: b.best, miner: b.miner ?? null,
       seen_ms: b.seen && !b.stale_only ? Number(b.arrival_ms) : null, stale_only: b.stale_only,
       work_ms: unseen(b) ? work.get(b.block_hash) ?? null : null,
+      ...(b.height === height - 1 && credits.has(b.block_hash) ? { credit: credits.get(b.block_hash)! } : {}),
     })),
   };
 }

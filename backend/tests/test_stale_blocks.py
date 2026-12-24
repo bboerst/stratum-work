@@ -329,6 +329,58 @@ class ReorgTests(unittest.TestCase):
         tracker(node, store).poll()
         self.assertEqual(store.stale[s]["chaintip_status"], "invalid")
 
+    def test_full_stale_block_captures_verified_merkle_branches_and_coinbase_tx(self):
+        """#463: a full stale block with valid merkleroot + tx hex stores merkle_branches, coinbase_txid, coinbase_tx."""
+        from coinbase import dsha256, fold, merkle_branches
+        # minimal non-segwit coinbase + 3 synthetic transactions
+        cb = bytes.fromhex(
+            "0100000001" + "00" * 32 + "ffffffff" + "0503a0e40e00" + "ffffffff"
+            "0100f2052a01000000026a0000000000"
+        )
+        txids = [dsha256(cb)] + [dsha256(bytes([i])) for i in range(1, 4)]
+        root = fold(txids[0], merkle_branches(txids))[::-1].hex()
+
+        class FullNode(FakeNode):
+            def rpc_getblock(self, h, verbosity):
+                b = self.blocks[h]
+                if b["headers_only"]:
+                    raise Exception("Block not available (not fully downloaded)")
+                txs = [{"txid": txids[0][::-1].hex(), "hex": cb.hex(),
+                        "vin": [{"coinbase": "03a0e40e00"}],
+                        "vout": [{"value": 0.5, "scriptPubKey": {"hex": "6a00"}}]}]
+                txs += [{"txid": t[::-1].hex()} for t in txids[1:]]
+                return {"hash": h, "height": b["height"], "size": 500, "weight": 2000, "nTx": len(txs),
+                        "merkleroot": root, "tx": txs}
+
+        node, store = FullNode(), FakeStore()
+        s_full = node.add("full_stale", node.active[3], headers_only=False)
+        s_hdr = node.add("hdr_stale", node.active[2], headers_only=True)
+        tracker(node, store).poll()
+        self.assertTrue(store.stale[s_full]["full_block"])
+        self.assertEqual(bytes.fromhex(store.stale[s_full]["merkle_branches"]), b"".join(merkle_branches(txids)))
+        self.assertEqual(store.stale[s_full]["coinbase_txid"], txids[0][::-1].hex())
+        self.assertEqual(store.stale[s_full]["coinbase_tx"], cb.hex())
+        # header-only fallback: stored cleanly without merkle_branches or coinbase_tx
+        self.assertFalse(store.stale[s_hdr]["full_block"])
+        self.assertNotIn("merkle_branches", store.stale[s_hdr])
+        self.assertNotIn("coinbase_tx", store.stale[s_hdr])
+
+    def test_full_stale_block_rejects_bad_merkle_root_without_failing_ingest(self):
+        """#463: if coinbase_facts self-check fails, the stale block still stores without unverified branches."""
+        class BadRootNode(FakeNode):
+            def rpc_getblock(self, h, verbosity):
+                b = super().rpc_getblock(h, verbosity)
+                b["merkleroot"] = "ff" * 32
+                b["tx"][0]["txid"] = "11" * 32
+                return b
+
+        node, store = BadRootNode(), FakeStore()
+        s = node.add("bad_root", node.active[3])
+        tracker(node, store).poll()
+        self.assertTrue(store.stale[s]["full_block"])
+        self.assertNotIn("merkle_branches", store.stale[s])
+        self.assertNotIn("coinbase_tx", store.stale[s])
+
 
 if __name__ == "__main__":
     unittest.main()

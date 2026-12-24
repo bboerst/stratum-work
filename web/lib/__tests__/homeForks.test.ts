@@ -68,6 +68,21 @@ describe("fork tile rows", () => {
     expect(v.other).toMatchObject({ hash: null, kind: "invalid_coinbase" });
   });
 
+  it("propagates template-provider credit for both competing blocks (#463)", () => {
+    const winCredit = { state: "provider" as const, feeds: ["F1"], providers: [{ name: "PA", feeds: ["F1"] }], epoch: 500 };
+    const staleCredit = { state: "header_only" as const, feeds: [], providers: [], epoch: null };
+    const l = lanes({
+      blocks: [
+        { hash: W, height: 100, best: true, miner: "MW", seen_ms: 999_000, credit: winCredit },
+        { hash: L, height: 100, best: false, miner: "ML", seen_ms: null, stale_only: true, work_ms: 1_000_050, credit: staleCredit },
+        { hash: N, height: 101, best: true, miner: "MN", seen_ms: 1_004_000 },
+      ],
+    });
+    const v = forkView([ep()], l, new Map([["F1", 20], ["F2", 10]]));
+    expect(v.winner.credit).toEqual(winCredit);
+    expect(v.other.credit).toEqual(staleCredit);
+  });
+
   it("log time axis and ages", () => {
     const x = logX(600_000, 300);
     expect(x(0)).toBe(0);

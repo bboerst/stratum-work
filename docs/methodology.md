@@ -445,7 +445,7 @@ The **updated** column shows the time since the row's newest template arrived at
 time, without latency adjustment, matching [latest changes](#latest-changes)). When a row has received no template for
 3 minutes (chosen above slower pools' normal refresh cadence), its age turns amber; on a multi-feed row whose newest
 feed is fresh while another feed has been quiet for 3 minutes, an amber dot marks the cell and the hover names the
-oldest feed's age. Pause freezes the rows and their displayed ages while the stream keeps buffering.
+oldest feed's age.
 
 ### Transactions in a template
 

@@ -295,9 +295,9 @@ export interface LiveTemplateRowsView {
 /**
  * The live table's rows: the latest template per pool (and per extra connection), with the derived fields today's
  * table shows (coinbase outputs and value, ASCII tag, first transaction and its fee rate, merge mining, latency
- * adjustment). `paused` freezes the rows; the stream keeps buffering underneath (Home's own pause, as today).
+ * adjustment). Optional `paused` freezes the rows while the stream keeps buffering underneath.
  */
-export function useLiveTemplateRows({ paused }: { paused: boolean }): LiveTemplateRowsView {
+export function useLiveTemplateRows({ paused = false }: { paused?: boolean } = {}): LiveTemplateRowsView {
   const { entries, currentHeight, prefill } = useTemplateBuffer();
   const { isPoolVisible } = usePoolFilter();
   const connectionRows = useConnectionRows();

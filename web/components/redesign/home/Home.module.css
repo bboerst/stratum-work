@@ -551,32 +551,6 @@
   accent-color: var(--sw-text-2);
   margin: 0;
 }
-.freeze {
-  background: none;
-  border: 0;
-  padding: 0;
-  min-width: 28px;
-  min-height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font: inherit;
-  font-size: 12px;
-  color: var(--sw-muted);
-  cursor: pointer;
-}
-.freeze:hover {
-  color: var(--sw-text);
-  background: var(--sw-raise);
-}
-.freeze[aria-pressed="true"] {
-  color: var(--sw-warn);
-}
-.pausedBadge {
-  font-size: 11px;
-  color: var(--sw-warn);
-  padding: 0 4px;
-}
 .tblLegend {
   display: flex;
   flex-wrap: wrap;
@@ -789,13 +763,6 @@
 .ageQuiet {
   color: var(--sw-warn);
 }
-.agePaused {
-  color: var(--sw-dim);
-}
-.ageQuiet.agePaused {
-  color: var(--sw-warn);
-  opacity: 0.75;
-}
 .quietDot {
   display: inline-block;
   width: 5px;
@@ -858,8 +825,7 @@
   .tableHeadLink {
     min-height: 36px;
   }
-  .menu summary,
-  .freeze {
+  .menu summary {
     min-width: 36px;
     min-height: 36px;
   }
@@ -881,7 +847,7 @@
     flex: none;
     height: 220px;
   }
-  /* the headings stay, laid out like the rows below them (pool | share over feeds | fees), so the bars are labelled */
+  /* the headings stay, laid out like the rows below them (pool | share over feeds | fees | updated), so the bars are labelled */
   .tbl,
   .tbl thead,
   .tbl tbody {
@@ -889,26 +855,27 @@
   }
   .tbl thead tr {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto minmax(58px, auto);
     column-gap: 10px;
     padding: 2px 0 5px;
     border-bottom: 1px solid var(--sw-line);
   }
   .tbl th {
+    width: auto;
     border-bottom: none;
     padding: 0 12px !important;
     font-size: 10.5px;
     line-height: 1.35;
   }
-  .tbl th:nth-child(1) { grid-column: 1; grid-row: 1; }
-  .tbl th:nth-child(2) { grid-column: 2 / 4; grid-row: 1; justify-self: end; }
+  .tbl th:nth-child(1) { grid-column: 1; grid-row: 1; overflow: hidden; text-overflow: ellipsis; padding-right: 0 !important; }
+  .tbl th:nth-child(2) { grid-column: 2 / 4; grid-row: 1; justify-self: end; padding-left: 0 !important; }
   .tbl th:nth-child(3) { display: none; }
-  .tbl th:nth-child(4) { grid-column: 1; grid-row: 2; }
-  .tbl th:nth-child(5) { grid-column: 2; grid-row: 2; justify-self: end; padding-right: 0 !important; }
+  .tbl th:nth-child(4) { grid-column: 1; grid-row: 2; overflow: hidden; text-overflow: ellipsis; padding-right: 0 !important; }
+  .tbl th:nth-child(5) { grid-column: 2; grid-row: 2; justify-self: end; padding-left: 0 !important; padding-right: 0 !important; }
   .tbl th:nth-child(6) { grid-column: 3; grid-row: 2; justify-self: end; min-width: 0; padding-left: 0 !important; }
   .tbl tbody tr {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto minmax(58px, auto);
     column-gap: 10px;
     padding: 7px 0;
     box-shadow: inset 0 -1px 0 var(--home-row-line);
@@ -923,12 +890,14 @@
     grid-row: 1;
     width: auto;
     max-width: none;
+    padding-right: 0 !important;
   }
   .tbl td.sh {
     grid-column: 2 / 4;
     grid-row: 1;
     width: auto;
     justify-self: end;
+    padding-left: 0 !important;
   }
   .tbl td.feeds {
     grid-column: 1;
@@ -936,6 +905,7 @@
     white-space: normal;
     width: auto;
     font-size: 12px;
+    padding-right: 0 !important;
   }
   .tbl td.fee {
     grid-column: 2;
@@ -943,13 +913,14 @@
     width: auto;
     justify-self: end;
     align-self: start;
+    padding-left: 0 !important;
     padding-right: 0 !important;
   }
   .tbl td.ageCol {
     grid-column: 3;
     grid-row: 2;
     width: auto;
-    min-width: 34px;
+    min-width: 0;
     justify-self: end;
     align-self: start;
     padding-left: 0 !important;

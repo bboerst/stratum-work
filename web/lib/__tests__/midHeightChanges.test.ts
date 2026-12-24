@@ -124,14 +124,13 @@ describe('detectMidHeightChanges: true positives', () => {
     ]);
   });
 
-  it('detects single-connection region, server-letter, word-prefix, and domain tag switches (with and without trailing binary nonces)', () => {
+  it('detects single-connection region, server-letter, word-prefix, and domain tag switches (bare and with same-length trailing binary nonces)', () => {
     const cases: [string, string][] = [
       ['PoolA/east', 'PoolA/west'],
       ['/PoolX/g', '/PoolX/s'],
       ['Mined by PoolA', 'Mined by PoolAB'],
       ['slush', 'slushpool'],
       ['PoolZ', 'PoolZ.com'],
-      ['Mined by PoolA', 'Mined by PoolB'],
     ];
     for (const [first, second] of cases) {
       const bare = detectMidHeightChanges([
@@ -152,9 +151,18 @@ describe('detectMidHeightChanges: true positives', () => {
         { feed: 'Alpha', what: 'tag', values: [first, second], distinct: 2, connections: 1 },
       ]);
     }
+
+    // Bare single-letter word-end switch ("Mined by PoolA" -> "Mined by PoolB") is detected when not glued directly
+    // to a varying non-printable binary trailer.
+    expect(detectMidHeightChanges([
+      makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by PoolA' }),
+      makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by PoolB' }),
+    ])).toEqual([
+      { feed: 'Alpha', what: 'tag', values: ['Mined by PoolA', 'Mined by PoolB'], distinct: 2, connections: 1 },
+    ]);
   });
 
-  it('detects tag switches with 0x00-leading trailers and equal-length tag/trailer trade-offs (raw and pushed)', () => {
+  it('detects different-length prefix switches with 0x00-leading trailers and push-only two-push equal-length switches, while conservatively masking raw-concatenated equal-length binary overlap', () => {
     const pushPayload = (tag: string, trailerHex: string) => {
       const payload = `${hexAscii(tag)}${trailerHex}`;
       return `${le(payload.length / 2, 1)}${payload}`;
@@ -177,53 +185,34 @@ describe('detectMidHeightChanges: true positives', () => {
       ]);
     }
 
-    // 2. Equal-length trade-offs where shorter tag + longer trailer has the same total chunk length as longer tag + shorter trailer
-    //    (multi-character textual suffixes >= 4 printable bytes with >= 3 ASCII letters are detected)
-    for (const [label, first, second, sigA, sigB] of [
-      ['slush+12B vs slushpool+8B raw', 'slush', 'slushpool', rawPayload('slush', 'a2b3c4d5e6f708090a0b0c0d'), rawPayload('slushpool', '918293a4b5c6d7e8')],
-      ['slush+12B vs slushpool+8B pushed', 'slush', 'slushpool', pushPayload('slush', 'a2b3c4d5e6f708090a0b0c0d'), pushPayload('slushpool', '918293a4b5c6d7e8')],
-      ['PoolZ+8B vs PoolZ.com+4B raw', 'PoolZ', 'PoolZ.com', rawPayload('PoolZ', 'a2b3c4d5e6f70809'), rawPayload('PoolZ.com', '918293a4')],
-      ['PoolZ+8B vs PoolZ.com+4B pushed', 'PoolZ', 'PoolZ.com', pushPayload('PoolZ', 'a2b3c4d5e6f70809'), pushPayload('PoolZ.com', '918293a4')],
-    ] as const) {
-      const res = detectMidHeightChanges([
-        makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: sigA }),
-        makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: sigB }),
-      ]);
-      expect(res, label).toEqual([
-        { feed: 'Alpha', what: 'tag', values: [first, second], distinct: 2, connections: 1 },
-      ]);
-    }
-
-    // 3. Multi-template equal-length trade-offs: several random-trailer templates of the shorter tag still do not mask
-    //    a multi-character textual suffix ("slushpool", "PoolZ.com")
-    const multiSlush = detectMidHeightChanges([
-      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushPayload('slush', 'a2b3c4d5e6f708090a0b0c0d') }),
-      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushPayload('slush', 'b2c3d4e5f60718191a1b1c1d') }),
-      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushPayload('slush', 'c2d3e4f5061728292a2b2c2d') }),
-      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushPayload('slushpool', '918293a4b5c6d7e8') }),
-    ]);
-    expect(multiSlush).toEqual([
+    // 2. Push-only scriptSig with separate tag push + binary nonce push: even when total scriptSig length stays
+    //    identical, push-only splitting isolates the tag push so every switch is detected.
+    const pushTwo = (tag: string, nonceHex: string) =>
+      `${le(tag.length, 1)}${hexAscii(tag)}${le(nonceHex.length / 2, 1)}${nonceHex}`;
+    expect(detectMidHeightChanges([
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushTwo('slush', 'a2b3c4d5e6f708090a0b0c0d') }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushTwo('slushpool', '918293a4b5c6d7e8') }),
+    ])).toEqual([
       { feed: 'Alpha', what: 'tag', values: ['slush', 'slushpool'], distinct: 2, connections: 1 },
     ]);
-
-    const multiDomain = detectMidHeightChanges([
-      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('PoolZ', 'a2b3c4d5e6f70809') }),
-      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('PoolZ', 'b2c3d4e5f6071819') }),
-      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('PoolZ', 'c2d3e4f506172829') }),
-      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('PoolZ.com', '918293a4') }),
-    ]);
-    expect(multiDomain).toEqual([
-      { feed: 'Alpha', what: 'tag', values: ['PoolZ', 'PoolZ.com'], distinct: 2, connections: 1 },
+    expect(detectMidHeightChanges([
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushTwo('Mined by PoolA', 'a20073070de575c8') }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushTwo('Mined by PoolB', 'b40013020de5c9d3') }),
+    ])).toEqual([
+      { feed: 'Alpha', what: 'tag', values: ['Mined by PoolA', 'Mined by PoolB'], distinct: 2, connections: 1 },
     ]);
 
-    // 4. Documented conservative boundary: changing a tag by 1 byte while shrinking an adjacent raw binary trailer by
-    //    the exact same 1 byte (identical chunk length) overlaps a non-printable peer offset and is conservatively masked
-    //    to avoid false positives on random binary nonces; changing tag length with an equal-length trailer IS detected.
-    const sameLenOneChar = detectMidHeightChanges([
+    // 3. Documented conservative boundary: raw-concatenated equal-length trade-offs where the longer tag's extra
+    //    bytes land on offsets carrying non-printable bytes in same-length peer templates are conservatively masked
+    //    to avoid false positives from random printable binary nonces.
+    expect(detectMidHeightChanges([
       makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('Mined by PoolA', 'a20073070de575c801') }),
       makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('Mined by PoolAB', '000013020de5c9d3') }),
-    ]);
-    expect(sameLenOneChar).toEqual([]);
+    ])).toEqual([]);
+    expect(detectMidHeightChanges([
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('slush', 'a2b3c4d5e6f708090a0b0c0d') }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('slushpool', '918293a4b5c6d7e8') }),
+    ])).toEqual([]);
   });
 
   it('detects a coinbase tag being dropped or added mid-height', () => {
@@ -394,7 +383,7 @@ describe('detectMidHeightChanges: normal non-change controls (zero false positiv
     expect(changes).toEqual([]);
   });
 
-  it('keeps zero false positives on 2-row binary nonces and 2-byte accidental printable nonce prefixes', () => {
+  it('keeps zero false positives on 2-row binary nonces, 2-row all-printable leading nonce bytes, and 2–5 byte printable nonces', () => {
     const tag = hexAscii('Mined by AlphaPool');
     // 2-row uint16 nonce (0xa200 vs 0x7600='v')
     expect(detectMidHeightChanges([
@@ -402,10 +391,20 @@ describe('detectMidHeightChanges: normal non-change controls (zero false positiv
       makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `18${tag}760013020de5c9d3` }),
     ])).toEqual([]);
 
-    // 2-row 4-byte random nonce (0x48='H' vs 0xf3)
+    // 2-row all-printable uint16 nonce (0x4200='B' vs 0x7600='v')
+    expect(detectMidHeightChanges([
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `18${tag}420073070de575c8` }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `18${tag}760013020de5c9d3` }),
+    ])).toEqual([]);
+
+    // 2-row 4-byte random nonce (0x48='H' vs 0xf3, and all-printable 0x48='H' vs 0x42='B')
     expect(detectMidHeightChanges([
       makeRow({ feed: 'Beta', source_id: 2, sigBeforeHex: `16${tag}48d67006` }),
       makeRow({ feed: 'Beta', source_id: 2, sigBeforeHex: `16${tag}f3b92c6c` }),
+    ])).toEqual([]);
+    expect(detectMidHeightChanges([
+      makeRow({ feed: 'Beta', source_id: 2, sigBeforeHex: `16${tag}48d67006` }),
+      makeRow({ feed: 'Beta', source_id: 2, sigBeforeHex: `16${tag}42b92c6c` }),
     ])).toEqual([]);
 
     // 3-row 2-byte accidental printable nonce prefix (0x76 0x41 = "vA") vs non-printable peers
@@ -414,6 +413,18 @@ describe('detectMidHeightChanges: normal non-change controls (zero false positiv
       makeRow({ feed: 'Gamma', source_id: 3, sigBeforeHex: `18${tag}c4d513020de5c9d3` }),
       makeRow({ feed: 'Gamma', source_id: 3, sigBeforeHex: `18${tag}7641a3070de5f1a4` }),
     ])).toEqual([]);
+
+    // 4-byte and 5-byte letter-heavy accidental printable nonces ("abcd", "pool", "abcde") vs non-printable peers
+    for (const nonce of ['abcd', 'pool']) {
+      expect(detectMidHeightChanges([
+        makeRow({ feed: 'Delta', source_id: 4, sigBeforeHex: `16${tag}f3b92c6c` }),
+        makeRow({ feed: 'Delta', source_id: 4, sigBeforeHex: `16${tag}${hexAscii(nonce)}` }),
+      ]), `4-byte printable nonce ${nonce}`).toEqual([]);
+    }
+    expect(detectMidHeightChanges([
+      makeRow({ feed: 'Delta', source_id: 4, sigBeforeHex: `17${tag}f3b92c6ca1` }),
+      makeRow({ feed: 'Delta', source_id: 4, sigBeforeHex: `17${tag}${hexAscii('abcde')}` }),
+    ]), '5-byte printable nonce abcde').toEqual([]);
   });
 
   it('ignores accidental push-opcode bytes (0x05/0x06) before a tag in non-push-only scriptSigs', () => {

@@ -271,20 +271,21 @@ function subchunkEnd(ch: PoolChunk, start: number): number {
 
 /**
  * Extract tags across all templates on one connection, masking byte offsets proven to be binary fields by peer
- * templates on the same connection that share the same anchored tag layout and carry a non-printable byte at that
- * exact relative offset.
+ * templates on the same connection that share the same anchored tag layout (anchor and remaining chunk length outside
+ * AuxPoW, plus a targeted +1 merge when a trailing 0x01 empty-block flag sits after a layout that already has mixed
+ * printable/non-printable evidence).
  *
- * This suppresses random binary nonce bytes (e.g. 4-byte trailing nonces) and 2-byte binary server IDs that
- * occasionally fall in printable ASCII (0x20..0x7e) right next to a pool's tag, without collapsing real
- * single-connection text switches (e.g. "PoolA/east" vs "PoolA/west", "/PoolX/g" vs "/PoolX/s", "Mined by PoolA" vs
- * "Mined by PoolAB", "slush" vs "slushpool", "PoolZ" vs "PoolZ.com").
+ * Within each layout bucket of size >= 2, an offset `d` is masked when:
+ * - Rule A: peer templates carry both non-printable and printable bytes at `d`, OR
+ * - Rule B: `d > 0` varies across printable bytes, sits glued directly after an ASCII letter in every peer, is
+ *   followed immediately by a non-printable byte in every peer, and at least one later offset in the same subchunk
+ *   varies (catching 2-row heights where both templates roll printable bytes at the start of a varying binary trailer,
+ *   without masking delimiter-separated tags such as "/PoolX/g" vs "/PoolX/s").
  *
- * Known conservative boundary: when a pool appends raw binary nonce/counter bytes directly after its tag without a
- * script-push separator and changes the tag by 1–3 characters while shrinking the binary trailer by the exact same
- * byte count so total chunk length stays identical, those 1–3 bytes at offsets where peer templates carry
- * non-printable bytes are conservatively masked to avoid false positives from accidental printable nonce bytes. Any
- * tag change that alters chunk length, sits in its own script push, does not overlap a non-printable peer offset, or
- * adds a textual suffix of >= 4 printable bytes (>= 3 ASCII letters) is detected.
+ * Consequently, any tag change that alters chunk length, sits in its own push inside a push-only scriptSig, or does
+ * not overlap non-printable peer bytes (or a varying-trailer single-byte boundary) is detected; an equal-length
+ * raw-concatenated change whose differing bytes land on offsets where same-length peer templates carry non-printable
+ * binary bytes (or on that single-byte boundary) is conservatively masked to prevent false positives from random nonces.
  */
 function extractConnectionTags(connChunkLists: readonly PoolChunk[][]): string[] {
   interface ChunkInfo {
@@ -347,24 +348,56 @@ function extractConnectionTags(connChunkLists: readonly PoolChunk[][]): string[]
     }
   }
 
-  // Pass 2: within each exact-geometry bucket of size >= 2, mask every relative offset that carries at least one
-  // non-printable byte and at least one printable byte across peer templates.
+  // Pass 2: within each exact-geometry bucket of size >= 2, determine binary offsets by Rule A and Rule B.
   const bucketMasks = new Map<string, Set<number>>();
   for (const [key, items] of buckets) {
     if (items.length < 2) continue;
-    const seenP = new Set<number>();
-    const seenNp = new Set<number>();
+    interface OffsetStat {
+      pVals: Set<number>;
+      npVals: Set<number>;
+      allPrevLetter: boolean;
+      allNextNonPrintable: boolean;
+      count: number;
+    }
+    const stats = new Map<number, OffsetStat>();
+    let maxSubD = 0;
     for (const it of items) {
       const start = it.run!.start;
+      maxSubD = Math.max(maxSubD, it.subEnd - start);
       for (let i = 0; i < it.ch.bytes.length; i++) {
         const d = i - start;
-        if (isPrintable(it.ch.bytes[i])) seenP.add(d);
-        else seenNp.add(d);
+        let st = stats.get(d);
+        if (!st) {
+          st = { pVals: new Set(), npVals: new Set(), allPrevLetter: true, allNextNonPrintable: true, count: 0 };
+          stats.set(d, st);
+        }
+        st.count++;
+        const b = it.ch.bytes[i];
+        if (isPrintable(b)) st.pVals.add(b);
+        else st.npVals.add(b);
+        if (i === 0 || !isLetter(it.ch.bytes[i - 1])) st.allPrevLetter = false;
+        if (i + 1 >= it.subEnd || isPrintable(it.ch.bytes[i + 1])) st.allNextNonPrintable = false;
       }
     }
+
     const masked = new Set<number>();
-    for (const d of seenNp) {
-      if (seenP.has(d)) masked.add(d);
+    for (const [d, st] of stats) {
+      if (st.pVals.size === 0) continue;
+      // Rule A: at least one peer has a non-printable byte at exact offset d.
+      if (st.npVals.size >= 1) {
+        masked.add(d);
+        continue;
+      }
+      // Rule B: 2+ rows all rolled printable bytes at offset d right after a letter and right before a varying
+      // non-printable trailer in the same subchunk.
+      if (d > 0 && st.count === items.length && st.pVals.size >= 2 && st.allPrevLetter && st.allNextNonPrintable) {
+        let hasVaryingTrailer = false;
+        for (let k = d + 1; k < maxSubD; k++) {
+          const tail = stats.get(k);
+          if (tail && tail.pVals.size + tail.npVals.size >= 2) { hasVaryingTrailer = true; break; }
+        }
+        if (hasVaryingTrailer) masked.add(d);
+      }
     }
     if (masked.size > 0) bucketMasks.set(key, masked);
   }
@@ -373,43 +406,17 @@ function extractConnectionTags(connChunkLists: readonly PoolChunk[][]): string[]
   const distinct = new Map<string, string>();
   for (const list of chunkInfos) {
     const runs: string[] = [];
-    for (const { ch, run, subEnd, key } of list) {
+    for (const { ch, run, key } of list) {
       const maskedOffsets = run ? bucketMasks.get(key) : null;
       const bytes = ch.bytes;
-      const isMasked = new Uint8Array(bytes.length);
-      if (run && maskedOffsets) {
-        for (let i = 0; i < bytes.length; i++) {
-          if (isPrintable(bytes[i]) && maskedOffsets.has(i - run.start)) isMasked[i] = 1;
-        }
-        // High-confidence textual suffix guard: unmask a masked printable suffix of >= 4 bytes containing >= 3 ASCII
-        // letters (e.g. "pool" in "slushpool", ".com" in "PoolZ.com") when glued to a letter or followed by trailing
-        // binary bytes, while leaving 1–3 byte suffixes and terminal non-letter-preceded 4-byte nonces cleanly masked.
-        let i = 0;
-        while (i < bytes.length) {
-          if (!isPrintable(bytes[i])) { i++; continue; }
-          let end = i;
-          while (end < bytes.length && !ch.breaks.has(end) && isPrintable(bytes[end])) end++;
-          let firstM = -1;
-          for (let j = i; j < end; j++) { if (isMasked[j]) { firstM = j; break; } }
-          if (firstM > i && end - firstM >= 4) {
-            let letters = 0;
-            for (let j = firstM; j < end; j++) {
-              if (isLetter(bytes[j])) letters++;
-            }
-            if (letters >= 3 && (isLetter(bytes[firstM - 1]) || end < subEnd)) {
-              for (let j = firstM; j < end; j++) isMasked[j] = 0;
-            }
-          }
-          i = end === i ? i + 1 : end;
-        }
-      }
       let cur = '';
       for (let i = 0; i < bytes.length; i++) {
         if (ch.breaks.has(i)) {
           if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());
           cur = '';
         }
-        if (!isMasked[i] && isPrintable(bytes[i])) {
+        const masked = run !== null && maskedOffsets?.has(i - run.start) === true;
+        if (!masked && isPrintable(bytes[i])) {
           cur += String.fromCharCode(bytes[i]);
         } else {
           if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());

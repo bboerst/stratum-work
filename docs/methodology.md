@@ -1229,15 +1229,15 @@ fields per collector connection inside the height's window and deduplicate per f
   `OP_RETURN` commitments, and any extranonce bytes inside a script), parsed strictly with unique `extranonce2_length`
   repair in `0..16` (unparseable coinbases are skipped).
 - **Coinbase tag:** changes to the scriptSig's printable text runs outside the BIP34 height, AuxPoW commitment,
-  extranonce bytes, and pushed Unix time (after applying `COINBASE_REDACT`), masking byte offsets proven to be binary
-  nonces by non-printable bytes in peer templates of the same chunk layout on the same connection, ignoring numeric
-  counters, case, edge punctuation, and steady differences between separate connections of a feed. When a pool appends
-  raw binary nonce or counter bytes directly to its tag without a script-push separator and changes the tag by 1–3
-  characters while shrinking the binary trailer by the exact same byte count so total chunk length stays identical,
-  those 1–3 bytes at offsets where peer templates carry non-printable bytes are conservatively masked to avoid false
-  positives from accidental printable nonce bytes; any tag change that alters chunk length, sits in its own script push,
-  does not overlap a non-printable peer offset, or adds a textual suffix of at least 4 printable bytes (at least 3
-  letters) is detected.
+  extranonce bytes, and pushed Unix time (after applying `COINBASE_REDACT`), ignoring numeric counters, case, edge
+  punctuation, and steady differences between separate connections of a feed. Within a connection's templates that
+  share the same anchored tag prefix and remaining chunk length (outside AuxPoW), byte offsets where peer templates
+  carry non-printable binary data — or a single varying byte glued directly to a letter immediately before a varying
+  non-printable trailer — are masked as binary fields. Consequently, any tag change that alters chunk length, sits in
+  its own push inside a push-only `scriptSig`, or does not overlap non-printable peer bytes is detected; an
+  equal-length raw-concatenated change whose differing bytes land on offsets where same-length peer templates carry
+  non-printable binary bytes (or on that single-byte boundary) is conservatively masked to prevent false positives from
+  random nonces.
 
 The rules are in `web/lib/heightDigest.ts` and `web/lib/midHeightChanges.ts`. Observations that are true of almost every block (the same first transaction on several
 feeds, different merkle branches, empty templates in the first seconds, feeds changing at the same moment, a block

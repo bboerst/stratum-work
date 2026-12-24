@@ -174,12 +174,17 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
     }
   }, [connectionRows, divergenceStore, publishConnections]);
   useEffect(() => {
+    if (paused) return;
+    const immediate = setTimeout(publishConnections, 0);
     const id = setInterval(() => {
       connectionRows.prune(Date.now());
       publishConnections();
     }, CONNECTION_ROWS_MS);
-    return () => clearInterval(id);
-  }, [connectionRows, publishConnections]);
+    return () => {
+      clearTimeout(immediate);
+      clearInterval(id);
+    };
+  }, [paused, connectionRows, publishConnections]);
   const handleConnectionMessage = useCallback((m: Record<string, unknown>) => {
     if (m.type === 'connection_divergence') {
       divergenceStore.applyStream(m);
@@ -190,12 +195,12 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
   const onPrefillConnections = useCallback(
     (body: Parameters<ConnectionRows["applyPrefill"]>[0]) => connectionRows.applyPrefill(body, Date.now()), [connectionRows]);
 
-  const handleStreamGap = useCallback((poolName?: string) => {
+  const handleStreamGap = useCallback((poolName?: string, reason?: 'disconnect' | 'pause' | 'burst') => {
     buffer.markGap(poolName);
     // A pool's own gap (a throttled burst) doesn't touch other connections' messages; any other gap may have.
     if (poolName === undefined) {
       connectionRows.gap();
-      divergenceStore.clear();
+      divergenceStore.handleGap(poolName, reason);
     }
   }, [buffer, connectionRows, divergenceStore]);
 

@@ -23,9 +23,10 @@ interface UseDataStreamOptions {
   /**
    * Templates were missed: from one pool (`poolName`: the stream route throttled a burst) or from every pool (no
    * argument: the page was paused or the stream dropped). The next template after it isn't the one after the last
-   * received, so change detection mustn't compare them.
+   * received, so change detection mustn't compare them. `reason` distinguishes local `'pause'` (the EventSource stays
+   * open and does not receive a fresh server snapshot on resume) from a real `'disconnect'`/`'burst'`.
    */
-  onGap?: (poolName?: string) => void;
+  onGap?: (poolName?: string, reason?: 'disconnect' | 'pause' | 'burst') => void;
   /**
    * Ask the stream for connection metadata: `'all'` (`?connections=all`, #321/#357) sends other connections' distinct
    * templates, copy notices and shown letters; `'summary'` (`?connections=summary`, #356) sends only lightweight
@@ -79,8 +80,43 @@ export const CONNECTION_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'connection_divergence',
 ]);
 
+/**
+ * Change-only connection metadata messages (#356, #357) that the server will not re-send on local unpause (because
+ * pausing keeps the EventSource open). They keep updating the backing stores while paused while the published UI
+ * snapshot stays frozen until resume.
+ */
+export const PAUSE_SAFE_CONNECTION_TYPES: ReadonlySet<string> = new Set([
+  'connection_letters',
+  'connection_divergence',
+]);
+
 export function isConnectionMessage(parsed: unknown): boolean {
   return typeof parsed === 'object' && parsed !== null && CONNECTION_MESSAGE_TYPES.has(String((parsed as { type?: unknown }).type));
+}
+
+export function isPauseSafeConnectionMessage(parsed: unknown): boolean {
+  return typeof parsed === 'object' && parsed !== null && PAUSE_SAFE_CONNECTION_TYPES.has(String((parsed as { type?: unknown }).type));
+}
+
+/**
+ * Parses and forwards change-only connection metadata arriving while the stream is paused; ignores all other frames
+ * without JSON-parsing normal templates.
+ */
+export function forwardPausedConnectionMessage(
+  raw: unknown,
+  onConnectionMessage: ((message: Record<string, unknown>) => void) | undefined,
+): boolean {
+  if (!onConnectionMessage || typeof raw !== 'string' || !raw.includes('"connection_')) return false;
+  try {
+    const parsed = JSON.parse(raw);
+    if (isPauseSafeConnectionMessage(parsed)) {
+      onConnectionMessage(parsed);
+      return true;
+    }
+  } catch {
+    // ignore malformed frames while paused
+  }
+  return false;
 }
 
 /** A burst episode ends (for the indicator) when no marker came for this long. */
@@ -177,7 +213,7 @@ export function useDataStream({
   useEffect(() => {
     pausedRef.current = paused;
     // Messages are dropped while paused (processMessage), so whatever arrives after the pause follows a gap.
-    if (paused) onGapRef.current?.();
+    if (paused) onGapRef.current?.(undefined, 'pause');
   }, [paused]);
 
   useEffect(() => {
@@ -238,7 +274,10 @@ export function useDataStream({
   // Process incoming message
   const processMessage = useCallback((event: MessageEvent) => {
     lastMessageAtRef.current = Date.now();
-    if (pausedRef.current) return;
+    if (pausedRef.current) {
+      forwardPausedConnectionMessage(event.data, onConnectionMessageRef.current);
+      return;
+    }
     
     try {
       const parsedData = JSON.parse(event.data);
@@ -263,7 +302,7 @@ export function useDataStream({
       } else if ('type' in parsedData && parsedData.type === 'burst') {
         // The stream route throttled this pool's templates (#105): record it, don't add it to the data.
         if (typeof parsedData.pool_name === 'string' && typeof parsedData.suppressed === 'number') {
-          if (parsedData.suppressed > 0) onGapRef.current?.(parsedData.pool_name);
+          if (parsedData.suppressed > 0) onGapRef.current?.(parsedData.pool_name, 'burst');
           startTransition(() => setBurstsByPool(prev => applyBurstMarker(prev, parsedData, Date.now())));
         }
         return;
@@ -328,7 +367,7 @@ export function useDataStream({
 
       // Connect to the SSE endpoint. A new connection is a new live run (the template buffer's onGap), whatever led to
       // it; its replay (app/api/stream) belongs to it.
-      onGapRef.current?.();
+      onGapRef.current?.(undefined, 'disconnect');
       lastMessageAtRef.current = Date.now();
       evtSourceRef.current = new EventSource(url.toString());
       setIsConnected(true);
@@ -337,7 +376,7 @@ export function useDataStream({
 
       evtSourceRef.current.onerror = () => {
         setIsConnected(false);
-        onGapRef.current?.(); // messages sent until the reconnect are lost
+        onGapRef.current?.(undefined, 'disconnect'); // messages sent until the reconnect are lost
         evtSourceRef.current?.close();
         evtSourceRef.current = null;
         
@@ -366,7 +405,7 @@ export function useDataStream({
       if (evtSourceRef.current && !stale) return;
       evtSourceRef.current?.close();
       evtSourceRef.current = null;
-      onGapRef.current?.();
+      onGapRef.current?.(undefined, 'disconnect');
       reconnectFrequencyRef.current = initialReconnectFrequency;
       lastMessageAtRef.current = Date.now();
       setupEventSource();

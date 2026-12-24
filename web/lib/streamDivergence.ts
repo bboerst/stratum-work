@@ -268,6 +268,16 @@ export class ClientDivergenceStore {
     this.version += 1;
   }
 
+  /**
+   * Handles a stream gap notification (#356): a real disconnect/reconnect clears divergence state (the server sends a
+   * fresh snapshot on reconnect), whereas a local pause keeps EventSource open and keeps applying change-only updates
+   * to the store so unpausing never loses ongoing divergence markers.
+   */
+  handleGap(poolName: string | undefined, reason?: 'disconnect' | 'pause' | 'burst'): void {
+    if (poolName !== undefined || reason === 'pause') return;
+    this.clear();
+  }
+
   byPool(): Map<string, DivergenceConnection[]> {
     return new Map(this.pools);
   }

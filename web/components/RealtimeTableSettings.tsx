@@ -93,6 +93,7 @@ export default function RealtimeTableSettings({
           </span>
           <button
             type="button"
+            aria-label="Latency adjusted"
             aria-pressed={latencyAdjusted}
             onClick={() => setLatencyAdjusted(!latencyAdjusted)}
             className={toggleBtnClass(latencyAdjusted)}
@@ -110,6 +111,7 @@ export default function RealtimeTableSettings({
             </span>
             <button
               type="button"
+              aria-label="Connections"
               aria-pressed={allConnections}
               onClick={() => setAllConnections(!allConnections)}
               className={toggleBtnClass(allConnections)}

@@ -16,6 +16,7 @@ import {
 } from '../streamDivergence';
 import { ConnectionRanks } from '../connectionRanks';
 import { STREAM_LEAD_MS } from '../streamConnections';
+import { forwardPausedConnectionMessage, isPauseSafeConnectionMessage } from '../useDataStream';
 
 const T = 1_000_000;
 const H = STREAM_LEAD_MS;
@@ -161,6 +162,61 @@ describe('ClientDivergenceStore & visibleDivergence', () => {
     // clear() resets everything
     store.applyStream({ type: 'connection_divergence', pool_name: 'Q', entries: [{ connection: 'b', height: 10, merkle_steps: [0], branch_count: 1 }] });
     store.clear();
+    expect(store.byPool().size).toBe(0);
+  });
+
+  it('preserves and updates +N markers across local pause/unpause without reconnect, and clears on real disconnect', () => {
+    const store = new ClientDivergenceStore();
+    const apply = (m: Record<string, unknown>) => { store.applyStream(m); };
+
+    // Before pause: P and R each have +1 divergence
+    apply({ type: 'connection_divergence', pool_name: 'P', entries: [{ connection: 'b', height: 10, merkle_steps: [0], branch_count: 2 }] });
+    apply({ type: 'connection_divergence', pool_name: 'R', entries: [{ connection: 'b', height: 10, merkle_steps: [1], branch_count: 2 }] });
+
+    // Global pause (e.g. on /sankey or /infra) triggers onGap(undefined, 'pause'): must NOT wipe divergence store
+    store.handleGap(undefined, 'pause');
+    expect(store.byPool().get('P')).toHaveLength(1);
+    expect(store.byPool().get('R')).toHaveLength(1);
+
+    // While paused:
+    // - P stays unchanged (server sends nothing because divergence is change-only)
+    // - Q starts diverging (forwarded through pause-safe path)
+    // - R converges (forwarded through pause-safe path)
+    // - Normal templates and connection_template are ignored while paused
+    expect(forwardPausedConnectionMessage(
+      JSON.stringify({ type: 'connection_divergence', pool_name: 'Q', entries: [{ connection: 'b', height: 10, merkle_steps: [0, 1], branch_count: 2 }] }),
+      apply,
+    )).toBe(true);
+    expect(forwardPausedConnectionMessage(
+      JSON.stringify({ type: 'connection_divergence', pool_name: 'R', entries: [] }),
+      apply,
+    )).toBe(true);
+    expect(forwardPausedConnectionMessage(
+      JSON.stringify({ type: 'connection_template', connection: 'b', data: { pool_name: 'Z' } }),
+      apply,
+    )).toBe(false);
+    expect(forwardPausedConnectionMessage(
+      JSON.stringify({ pool_name: 'P', height: 10 }),
+      apply,
+    )).toBe(false);
+
+    // connection_letters is also pause-safe; connection_copy / burst are not
+    expect(isPauseSafeConnectionMessage({ type: 'connection_letters' })).toBe(true);
+    expect(isPauseSafeConnectionMessage({ type: 'connection_divergence' })).toBe(true);
+    expect(isPauseSafeConnectionMessage({ type: 'connection_copy' })).toBe(false);
+    expect(isPauseSafeConnectionMessage({ type: 'connection_burst' })).toBe(false);
+
+    // On unpause (no EventSource reconnect): P is preserved, Q is present, R is cleared
+    expect([...store.byPool().keys()].sort()).toEqual(['P', 'Q']);
+    expect(store.byPool().get('P')![0].merkle_steps).toEqual([0]);
+    expect(store.byPool().get('Q')![0].merkle_steps).toEqual([0, 1]);
+
+    // Pool-specific burst gap does not clear divergence
+    store.handleGap('P', 'burst');
+    expect([...store.byPool().keys()].sort()).toEqual(['P', 'Q']);
+
+    // Real disconnect/reconnect gap DOES clear divergence (server sends a fresh snapshot on reconnect)
+    store.handleGap(undefined, 'disconnect');
     expect(store.byPool().size).toBe(0);
   });
 });

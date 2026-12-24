@@ -1161,8 +1161,10 @@ transaction's position in the block is kept too (`mempool_offmempool`).
     is about twice that). Resync times are read from rows closed with `removed_src = 'resync'`.
   - **Coinbase only:** a block with no transactions besides the coinbase has no share (0 of 0).
 - **Limits:** a resync that closed no rows leaves no trace in `mempool_txs`, so the 6 blocks after it show as measured
-  (recording each sync explicitly is tracked in #331). Incremental resync refreshes run at most every 10 minutes, so a
-  block just after a new resync can show as measured for up to 10 minutes. A low-fee transaction broadcast during a gap
+  (recording each sync explicitly is tracked in #331). Resync scans run in bounded 5-day chunks (caching immutable
+  history older than 15 days and refreshing the active 15-day tail every 10 minutes), so a block just after a new
+  resync can show as measured for up to 10 minutes; if a cold scan is still completing or times out, the API returns
+  `resync_checked: false` and the visual re-checks shortly. A low-fee transaction broadcast during a gap
   and mined much later still counts as never seen in that later block. Only active-chain blocks are shown; excluded
   pools count here because mined blocks and template providers are history, not live work.
 

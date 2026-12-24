@@ -91,8 +91,15 @@ describe("assembleOffMempool", () => {
     rec.delete(hash(from - 2));
     const g = assembleOffMempool(chain(lo, from + 5), rec, [], H0, from);
     expect(states(g)).toEqual([G, G, G, G, G, OK]);
-    // syncs before the lead-in only reach lead-in blocks
+    // syncs strictly before the lead-in only reach earlier blocks
     expect(states(assembleOffMempool(chain(lo, from + 5), recorder(lo, from + 5), [seen(lo) - 1], H0, from)).every((s) => s === OK)).toBe(true);
+    // a resync coinciding with the lead-in's first recorded block (t === first.seen_ms) marks it and the next 5
+    const atLo = assembleOffMempool(chain(lo, from + 5), recorder(lo, from + 5), [seen(lo)], H0, lo);
+    expect(states(atLo.slice(0, AFTER_GAP_BLOCKS + 1))).toEqual([...Array(AFTER_GAP_BLOCKS).fill(G), OK]);
+    // when the first recorded block is inside the lead-in (e.g. from - 3), a sync at its exact seen_ms reaches into the range
+    const shortStart = from - 3;
+    const atShort = assembleOffMempool(chain(shortStart, from + 5), recorder(shortStart, from + 5), [seen(shortStart)], H0, from);
+    expect(states(atShort)).toEqual([G, G, G, OK, OK, OK]);
   });
 
   it("a coinbase-only block has no share (not 0%)", () => {

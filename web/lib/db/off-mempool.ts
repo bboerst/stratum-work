@@ -11,6 +11,10 @@ import { reverseHex, type ChainBlock, type RecordedBlock } from '../offMempool';
 
 /** Lookback on first_seen before a resync: default -mempoolexpiry is 14 days, so open stays entered within 15 days. */
 export const RESYNC_LOOKBACK_MS = 15 * 86_400_000;
+/** Width of one chunked first_seen scan of mempool_txs (~1.5 s uncompressed / ~1.8 s compressed on production). */
+export const RESYNC_CHUNK_MS = 5 * 86_400_000;
+/** Per-chunk server-side statement_timeout (ms) so no resync scan can hang for the pool's 30 s limit. */
+export const RESYNC_CHUNK_TIMEOUT_MS = 8_000;
 
 /** The first height the recorder wrote (null: no record yet). */
 export async function getRecordFrom(): Promise<number | null> {
@@ -52,39 +56,63 @@ export async function getRecordedBlocks(from: number, to: number): Promise<Map<s
   return out;
 }
 
+export interface ResyncQueryOptions {
+  /** Upper bound (exclusive, ms) on first_seen so TimescaleDB prunes chunks to one bounded slice. */
+  firstSeenToMs?: number;
+  /** Per-query server-side statement_timeout (ms), clamped to [100, 30_000]. */
+  timeoutMs?: number;
+}
+
 /**
- * When the recorder resynced in [since_ms, before_ms): each sync closes the rows of transactions that left while it
+ * When the recorder resynced in [since_ms, beforeMs): each sync closes the rows of transactions that left while it
  * wasn't following, all at the sync's time (removed_src = 'resync'). A sync that closed nothing leaves no trace here.
  *
- * `first_seen` is the hypertable partition column, so bounding it lets TimescaleDB skip older chunks at plan time and
- * use mempool_txs_first_seen_idx on incremental refreshes (~5 ms for a 1-hour tail). Callers cache historical resyncs
- * and refresh incrementally rather than rescanning history.
+ * `removed_src` is not indexed on `mempool_txs`, so scans prune hypertable chunks via `first_seen` and run parallel
+ * seq scans (uncompressed) or columnar scans (compressed) at ~1.5–1.8 s per 5-day slice. Callers scan in 5-day
+ * `first_seen` chunks (caching immutable chunks > 15 days old) and pass a per-chunk `timeoutMs` so no scan can hit
+ * the pool's 30 s statement timeout or starve the 5-connection pool.
  */
 export async function getResyncTimes(
   since_ms: number,
   firstSeenFromMs: number = since_ms - RESYNC_LOOKBACK_MS,
   beforeMs?: number,
+  opts: ResyncQueryOptions = {},
 ): Promise<number[]> {
-  const { rows } = beforeMs !== undefined
-    ? await getPgPool().query<{ ms: string }>(
-        `SELECT DISTINCT (extract(epoch FROM removed_at) * 1000)::bigint AS ms
-           FROM mempool_txs
-          WHERE removed_src = 'resync'
-            AND first_seen >= to_timestamp($2 / 1000.0)
-            AND first_seen < to_timestamp($3 / 1000.0)
-            AND removed_at >= to_timestamp($1 / 1000.0)
-            AND removed_at < to_timestamp($3 / 1000.0)`,
-        [since_ms, firstSeenFromMs, beforeMs],
-      )
-    : await getPgPool().query<{ ms: string }>(
-        `SELECT DISTINCT (extract(epoch FROM removed_at) * 1000)::bigint AS ms
-           FROM mempool_txs
-          WHERE removed_src = 'resync'
-            AND first_seen >= to_timestamp($2 / 1000.0)
-            AND removed_at >= to_timestamp($1 / 1000.0)`,
-        [since_ms, firstSeenFromMs],
-      );
-  return rows.map((r) => Number(r.ms)).sort((a, b) => a - b);
+  const timeoutMs = Math.max(100, Math.min(30_000, Math.round(opts.timeoutMs ?? RESYNC_CHUNK_TIMEOUT_MS)));
+  const firstSeenToMs = opts.firstSeenToMs;
+
+  const client = await getPgPool().connect();
+  try {
+    await client.query('BEGIN READ ONLY');
+    await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
+    const conds = [
+      `removed_src = 'resync'`,
+      `removed_at >= to_timestamp($1 / 1000.0)`,
+      `first_seen >= to_timestamp($2 / 1000.0)`,
+    ];
+    const params: number[] = [since_ms, firstSeenFromMs];
+    if (firstSeenToMs !== undefined) {
+      params.push(firstSeenToMs);
+      conds.push(`first_seen < to_timestamp($${params.length} / 1000.0)`);
+    }
+    if (beforeMs !== undefined) {
+      params.push(beforeMs);
+      conds.push(`removed_at < to_timestamp($${params.length} / 1000.0)`);
+    }
+    const { rows } = await client.query<{ ms: string }>(
+      `SELECT DISTINCT (extract(epoch FROM removed_at) * 1000)::bigint AS ms
+         FROM mempool_txs
+        WHERE ${conds.join(' AND ')}`,
+      params,
+    );
+    await client.query('COMMIT');
+    return rows.map((r) => Number(r.ms)).sort((a, b) => a - b);
+  } catch (err) {
+    try { await client.query('ROLLBACK'); } catch { /* ignore rollback error on broken connection */ }
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 /** The off-mempool positions (1 = first after the coinbase) of the active-chain block at a height. */

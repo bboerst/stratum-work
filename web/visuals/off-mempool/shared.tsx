@@ -11,6 +11,11 @@ import type { CoverageCounts, OffPoint } from "./selectors";
 
 export const pct = (s: number) => (s === 0 ? "0%" : s < 0.001 ? "<0.1%" : `${(s * 100).toFixed(s < 0.1 ? 1 : 0)}%`);
 
+export const COMBINED_CAVEAT_TIP =
+  "Combined total: per-transaction relay-policy classification is not yet stored. Where a provider's share is large, " +
+  "almost all of those transactions fail Bitcoin Core's default relay policy (mostly zero-fee dust-output transactions " +
+  "and descendants) rather than being transactions our node missed. The remainder is never labelled private.";
+
 /** Loading, error (with retry), or empty state before any chart can be drawn. */
 export function viewEmpty(view: OffMempoolView): React.ReactNode | null {
   if (view.loading && view.rows.length === 0 && !view.error) {
@@ -54,10 +59,12 @@ export function BlockTip({
   p,
   runs,
   providerName,
+  policySplit = false,
 }: {
   p: OffPoint;
   runs: [number, number][] | undefined;
   providerName?: string;
+  policySplit?: boolean;
 }) {
   return (
     <>
@@ -68,6 +75,9 @@ export function BlockTip({
       <div className="tabular-nums">
         {p.off.toLocaleString("en-US")} of {p.txs.toLocaleString("en-US")} never in our mempool ({pct(p.share)})
       </div>
+      {!policySplit && p.off > 0 && (
+        <div className="text-muted-foreground">combined total (includes below default relay policy)</div>
+      )}
       {runs && runs.length > 0 && <div className="text-muted-foreground tabular-nums">positions {formatRuns(runs)}</div>}
       <div className="text-muted-foreground">{new Date(p.time_s * 1000).toLocaleString()}</div>
     </>
@@ -93,9 +103,13 @@ export function CoverageFooter({
     view.fromHeight !== null && view.recordFrom > view.fromHeight
       ? ` Blocks below ${view.recordFrom.toLocaleString("en-US")} predate the mempool recorder and have no data.`
       : "";
+  const resyncNote = view.resyncChecked
+    ? ""
+    : " Recorder resync check is still completing in the background; inter-block gap masking will update shortly.";
   const tip =
     `No data (${parts.length ? parts.join(", ") : "none"}) never counts as 0%.` +
     beforeNote +
+    resyncNote +
     (view.policySplit
       ? ""
       : " Combined total: per-transaction Bitcoin Core default-relay-policy split is not yet stored in the database.");
@@ -105,6 +119,7 @@ export function CoverageFooter({
       Heights {shownFrom.toLocaleString("en-US")}–{view.tipHeight.toLocaleString("en-US")}:{" "}
       {coverage.measured.toLocaleString("en-US")} of {coverage.total.toLocaleString("en-US")} blocks measured
       {coverage.noData > 0 ? `, ${coverage.noData.toLocaleString("en-US")} no data` : ""}
+      {!view.resyncChecked ? " · checking recorder resyncs…" : ""}
       {!view.policySplit ? " · combined share (below default relay policy + remainder)" : ""}.
     </p>
   );

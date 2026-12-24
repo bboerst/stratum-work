@@ -78,7 +78,7 @@ export function assembleOffMempool(
   // only reaches lead-in blocks)
   let sinceGap = chain[0].height === recordFrom ? 0 : AFTER_GAP_BLOCKS;
   const first = chain.map((b) => recorded.get(b.hash)).find((r) => r !== undefined);
-  let nextSync = first ? syncs.findIndex((t) => t > first.seen_ms) : syncs.length;   // earlier syncs: lead-in only
+  let nextSync = first ? syncs.findIndex((t) => t >= first.seen_ms) : syncs.length;   // earlier syncs: lead-in only
   if (nextSync < 0) nextSync = syncs.length;
   for (const b of chain) {
     const r = recorded.get(b.hash);

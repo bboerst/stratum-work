@@ -696,6 +696,7 @@ export class Fixture {
       record_from: recordFrom,
       after_gap_blocks: 6,
       policy_split: false,
+      resync_checked: true,
       generated_at: Math.round(nowS * 1000),
       rows,
       providers,

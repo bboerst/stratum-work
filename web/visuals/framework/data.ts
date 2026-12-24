@@ -827,6 +827,7 @@ export function useConnections(n: number): ConnectionsView {
 // --- off-mempool share per block (/api/off-mempool; lib/offMempool.ts) ----------------------------------------------
 
 const OFF_MEMPOOL_REFRESH_MS = 5 * 60_000;
+const OFF_MEMPOOL_RESYNC_RECHECK_MS = 5_000;
 const OFF_MEMPOOL_TIMEOUT_MS = 20_000;
 
 export interface OffMempoolProvider {
@@ -845,6 +846,8 @@ export interface OffMempoolView {
   afterGapBlocks: number;
   /** False while per-transaction Bitcoin Core default-relay-policy classification is not yet stored in the DB. */
   policySplit: boolean;
+  /** False while a cold resync scan is still warming up or timed out; the client re-checks shortly. */
+  resyncChecked: boolean;
   /** Template providers as the Template providers "All" pie groups them, and each row's index (null: uncounted). */
   providers: OffMempoolProvider[];
   rowProvider: (number | null)[];
@@ -861,6 +864,7 @@ interface OffMempoolPayload {
   record_from?: number | null;
   after_gap_blocks?: number;
   policy_split?: boolean;
+  resync_checked?: boolean;
   providers?: OffMempoolProvider[];
   row_provider?: (number | null)[];
   error?: string;
@@ -880,8 +884,10 @@ export function useOffMempool(range: OffMempoolRange): OffMempoolView {
   useEffect(() => {
     let live = true;
     let activeCtl: AbortController | null = null;
+    let recheckTimer: ReturnType<typeof setTimeout> | null = null;
     const read = () => {
       activeCtl?.abort();
+      if (recheckTimer) { clearTimeout(recheckTimer); recheckTimer = null; }
       const ctl = new AbortController();
       activeCtl = ctl;
       const timer = setTimeout(() => ctl.abort(), OFF_MEMPOOL_TIMEOUT_MS);
@@ -899,6 +905,7 @@ export function useOffMempool(range: OffMempoolRange): OffMempoolView {
             setState({ range, attempt, data: null, error: "Historical data is disabled on this deployment." });
             return;
           }
+          const resyncChecked = b.resync_checked !== false;
           setState({
             range,
             attempt,
@@ -909,11 +916,15 @@ export function useOffMempool(range: OffMempoolRange): OffMempoolView {
               recordFrom: b.record_from ?? null,
               afterGapBlocks: b.after_gap_blocks ?? 6,
               policySplit: Boolean(b.policy_split),
+              resyncChecked,
               providers: Array.isArray(b.providers) ? b.providers : [],
               rowProvider: Array.isArray(b.row_provider) ? b.row_provider : [],
             },
             error: null,
           });
+          if (!resyncChecked) {
+            recheckTimer = setTimeout(read, OFF_MEMPOOL_RESYNC_RECHECK_MS);
+          }
         })
         .catch((e) => {
           if (!live) return;
@@ -926,7 +937,7 @@ export function useOffMempool(range: OffMempoolRange): OffMempoolView {
     };
     read();
     const t = setInterval(read, OFF_MEMPOOL_REFRESH_MS);
-    return () => { live = false; activeCtl?.abort(); clearInterval(t); };
+    return () => { live = false; activeCtl?.abort(); clearInterval(t); if (recheckTimer) clearTimeout(recheckTimer); };
   }, [range, attempt]);
 
   const current = state?.range === range && state.attempt === attempt ? state : null;
@@ -938,6 +949,7 @@ export function useOffMempool(range: OffMempoolRange): OffMempoolView {
     recordFrom: d?.recordFrom ?? null,
     afterGapBlocks: d?.afterGapBlocks ?? 6,
     policySplit: d?.policySplit ?? false,
+    resyncChecked: d?.resyncChecked ?? true,
     providers: d?.providers ?? [],
     rowProvider: d?.rowProvider ?? [],
     loading: current === null,

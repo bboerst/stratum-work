@@ -5,11 +5,12 @@ import * as d3 from "d3";
 import type { SettingsOf, VisualProps } from "../framework/types";
 import { useOffMempool, type OffMempoolView } from "../framework/data";
 import { useElementWidth } from "../framework/useElementWidth";
-import { svgTipAttrs } from "@/lib/touchTooltip";
+import { svgTipAttrs, tipAttrs } from "@/lib/touchTooltip";
+import { usePerfGateHandle } from "@/lib/perfReady";
 import { NO_DATA_LABEL, epochTicks, nearestPoint, offMempoolLayout, type OffPoint } from "./selectors";
 import type { offMempoolSettings } from "./settings";
 import ByProvider from "./ByProvider";
-import { BlockTip, CoverageFooter, useDwellPositions, viewEmpty } from "./shared";
+import { BlockTip, COMBINED_CAVEAT_TIP, CoverageFooter, useDwellPositions, viewEmpty } from "./shared";
 
 type Settings = SettingsOf<typeof offMempoolSettings>;
 
@@ -39,6 +40,7 @@ export default function OffMempool({ settings, instanceKey }: VisualProps<typeof
  */
 function ByHeight({ view, instanceKey }: { view: OffMempoolView; instanceKey: string }) {
   const { ref, width } = useElementWidth<HTMLDivElement>();
+  const setPerfReady = usePerfGateHandle("off-mempool");
   const canvas = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<ActiveHeightDot | null>(null);
   const [pinned, setPinned] = useState<ActiveHeightDot | null>(null);
@@ -56,9 +58,19 @@ function ByHeight({ view, instanceKey }: { view: OffMempoolView; instanceKey: st
   const x = useMemo(() => d3.scaleLinear().domain([from - 0.5, to + 0.5]).range([0, innerW]), [from, to, innerW]);
   const y = useMemo(() => d3.scaleLinear().domain([0, 1]).range([innerH, 0]), [innerH]);
 
+  const hasChart = !view.loading && !view.error && view.recordFrom !== null;
+
   useEffect(() => {
+    if (view.loading) {
+      setPerfReady(false);
+      return;
+    }
+    if (!hasChart) {
+      setPerfReady(true);
+      return;
+    }
     const c = canvas.current;
-    if (!c) return;
+    if (!c || width <= 0) return;
     const dpr = window.devicePixelRatio || 1;
     c.width = Math.round(innerW * dpr);
     c.height = Math.round(innerH * dpr);
@@ -76,7 +88,8 @@ function ByHeight({ view, instanceKey }: { view: OffMempoolView; instanceKey: st
       ctx.arc(cx, cy, R, 0, 2 * Math.PI);
     }
     ctx.fill();
-  }, [layout.points, x, y, innerW, innerH]);
+    setPerfReady(true);
+  }, [view.loading, hasChart, layout.points, x, y, width, innerW, innerH, setPerfReady]);
 
   // the measured wrapper is always mounted, so its width is known when the data arrives
   const empty = viewEmpty(view);
@@ -109,9 +122,20 @@ function ByHeight({ view, instanceKey }: { view: OffMempoolView; instanceKey: st
 
   return (
     <div ref={ref} className="relative w-full">
-      <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span><span className="mr-1 inline-block h-2 w-2 rounded-full bg-sky-500 align-middle" />measured block</span>
-        <span><span className="mr-1 inline-block h-1.5 w-3 rounded-sm bg-muted-foreground/45 align-middle" />no data</span>
+        <span>
+          <span className="mr-1 inline-block h-1.5 w-3 rounded-sm bg-muted-foreground/45 align-middle" />
+          no data{layout.coverage.noData > 0 ? ` (${layout.coverage.noData.toLocaleString("en-US")})` : ""}
+        </span>
+        {!view.policySplit && (
+          <span className="underline decoration-dotted underline-offset-2" {...tipAttrs(COMBINED_CAVEAT_TIP)}>
+            combined: includes below default relay policy (not yet split)
+          </span>
+        )}
+        {!view.resyncChecked && (
+          <span className="text-amber-600 dark:text-amber-400">checking recorder resyncs…</span>
+        )}
         {recordStarts && <span>record starts at {view.recordFrom!.toLocaleString("en-US")}</span>}
       </div>
       <div className="relative" style={{ height: HEIGHT }}>
@@ -123,7 +147,8 @@ function ByHeight({ view, instanceKey }: { view: OffMempoolView; instanceKey: st
         />
         <svg width={innerW + left + M.right} height={HEIGHT} role="img" aria-labelledby={descId} className="absolute left-0 top-0">
           <desc id={descId}>
-            Off-mempool share of each block from height {from} to {to}: {layout.points.length} measured blocks, {layout.coverage.noData} with no data.
+            Off-mempool share of each block from height {from} to {to} (combined total including below-default-relay-policy transactions):{" "}
+            {layout.points.length} measured blocks, {layout.coverage.noData} with no data.
           </desc>
           <g transform={`translate(${left},${M.top})`} className="text-muted-foreground">
             {(narrow ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((v) => (
@@ -191,7 +216,7 @@ function ByHeight({ view, instanceKey }: { view: OffMempoolView; instanceKey: st
               width: Math.min(224, Math.max(160, width - 8)),
             }}
           >
-            <BlockTip p={active.p} runs={positions?.runs} />
+            <BlockTip p={active.p} runs={positions?.runs} policySplit={view.policySplit} />
           </div>
         )}
       </div>

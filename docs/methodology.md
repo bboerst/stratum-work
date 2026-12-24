@@ -1218,9 +1218,10 @@ unusual one. **Departures** are **modelled**: thresholds we chose, each listed w
 is compared against fewer than 10 heights with templates. A value departs when it is more than twice the highest of
 the heights before, or under half the lowest; a late first template or a long empty start must also exceed the
 highest by 5 s; per-minute rates are compared only at a height that has its block and lasted 2 minutes or more, against
-heights that lasted at least 1; a feed, or a pair's identical sets, is "usually there" at 80% of the heights. A stored finding, an
-empty block, a feed on a parent other than the active chain's block, and rare mid-height template changes on one
-connection are always listed (**observed**). Mid-height template changes (`web/lib/midHeightChanges.ts`) check three
+heights that lasted at least 1; a feed is "usually there" at 80% of the heights, and a pair's identical sets at 95% of
+the heights where both sent sets (checked at heights lasting 2 minutes or more when each feed sent at least 5 sets). A
+stored finding, an empty block, a feed on a parent other than the active chain's block, and rare mid-height template
+changes on one connection are always listed (**observed**). Mid-height template changes (`web/lib/midHeightChanges.ts`) check three
 fields per collector connection inside the height's window and deduplicate per feed:
 
 - **Block version:** changes to the template's header `version` outside the BIP320 general-purpose version-rolling

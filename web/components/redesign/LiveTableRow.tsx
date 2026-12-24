@@ -41,7 +41,14 @@ export function shareTitle(feed: string, share: FeedShare | undefined, window: {
   if (!share) return `${feed}: no transaction sets counted for it in blocks ${range}, so no share yet.`;
   if (!share.pool) return `${feed}'s templates pay no identified pool, so its blocks can't be counted.`;
   const paid = share.paid_fraction < 0.995 ? ` (in ${Math.round(share.paid_fraction * 100)}% of its transaction sets)` : "";
-  return `${feed}'s templates pay ${share.pool}${paid}. ${share.pool} mined ${fmt(share.blocks ?? 0)} of the last ${fmt(window.blocks)} blocks (${range}). Inferred: the feed is joined to that pool by what its templates pay; both pools are identified from coinbase addresses and tags.`;
+  const foreign = share.foreign_sets
+    ? ` Left out ${fmt(share.foreign_sets)} transaction sets whose coinbase paid another pool${
+        share.foreign_episodes?.length
+          ? ` (${share.foreign_episodes.length} ${share.foreign_episodes.length === 1 ? "episode" : "episodes"})`
+          : ""
+      }.`
+    : "";
+  return `${feed}'s templates pay ${share.pool}${paid}. ${share.pool} mined ${fmt(share.blocks ?? 0)} of the last ${fmt(window.blocks)} blocks (${range}). Inferred: the feed is joined to that pool by what its templates pay; both pools are identified from coinbase addresses and tags.${foreign}`;
 }
 
 export interface LiveRowProps {

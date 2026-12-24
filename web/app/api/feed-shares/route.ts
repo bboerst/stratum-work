@@ -8,17 +8,20 @@ import { blacklistedPoolNames } from "../../../lib/poolBlacklist";
 export const dynamic = "force-dynamic";
 
 /**
- * Share of blocks per feed, for the live templates table (#446; lib/feedShares.ts; docs/methodology.md, "Share of
- * blocks"):
+ * Share of blocks per feed, for the live templates table (#446, #502; lib/feedShares.ts; docs/methodology.md,
+ * "Share of blocks"):
  *
  *   GET /api/feed-shares
- *       { from_height, to_height, blocks, feeds: [{ feed, pool, blocks, paid_fraction }], not_collected, unidentified,
- *         generated_at (ms) }   ({ enabled: false } with historical data disabled)
+ *       { from_height, to_height, blocks,
+ *         feeds: [{ feed, pool, blocks, paid_fraction, foreign_sets?, foreign_episodes? }],
+ *         not_collected, unidentified, generated_at (ms) }   ({ enabled: false } with historical data disabled)
  *
- * A feed's share is the share of the pool its templates paid in most transaction sets over the last 2,016 blocks.
- * Excluded feeds are left out of `feeds` (the live table never shows them), but still count as collecting the pool
- * they pay; the blocks of every pool count. Computed once per
- * CACHE_MS per process (a new block moves it by at most one block in 2,016), served stale while a refresh runs.
+ * A feed's share is the share of the pool its templates paid in most transaction sets over its dated period in the
+ * last 2,016 blocks; rows paying another identified non-marketplace pool are left out at read time and counted in
+ * `foreign_sets` / `foreign_episodes`. Excluded feeds are left out of `feeds` (the live table never shows them) and
+ * excluded pool names are redacted from `foreign_episodes`, while still counting as collecting the non-foreign pools
+ * they pay; the blocks of every pool count. Computed once per CACHE_MS per process (a new block moves it by at most
+ * one block in 2,016), served stale while a refresh runs.
  */
 const CACHE_MS = 5 * 60_000;
 
@@ -42,7 +45,13 @@ function refresh(now: number): Entry {
     at: now, settled: previous,
     promise: getFeedShareInputs().then(i => ({
       ...(i
-        ? feedShares({ from_height: i.from_height, to_height: i.to_height }, i.blockPools, i.feedPools, new Set(blacklistedPoolNames()))
+        ? feedShares(
+            { from_height: i.from_height, to_height: i.to_height },
+            i.blockPools,
+            i.feedPools,
+            new Set(blacklistedPoolNames()),
+            i.priorEpochPools?.length ? { epochContext: i.priorEpochPools } : undefined,
+          )
         : EMPTY_SHARES),
       generated_at: Date.now(),
     })),

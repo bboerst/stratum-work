@@ -11,6 +11,39 @@
  */
 import type { SortedRow } from "@/types/tableTypes";
 import { templateTimeMs } from "@/lib/txFeeRates";
+import { foreignPoolFromOutputs } from "@/lib/foreignCoinbase";
+import type { PoolAddressMap } from "@/lib/poolAddresses";
+
+export interface ForeignLiveExclusion {
+  feed: string;
+  paid: string;
+}
+
+/**
+ * Filter live rows whose coinbase outputs pay an identified non-marketplace pool other than the feed's usual pool
+ * (#502). Returns the kept rows plus each excluded feed and the pool its latest template paid so the UI can report
+ * what was left out rather than dropping it silently. Extra connection rows are left untouched (poolRows skips them).
+ */
+export function filterForeignLiveRows(
+  rows: readonly SortedRow[],
+  usualPool: (feed: string) => string | null | undefined,
+  poolAddresses: PoolAddressMap | null,
+): { rows: SortedRow[]; excluded: ForeignLiveExclusion[] } {
+  if (!poolAddresses) return { rows: [...rows], excluded: [] };
+  const kept: SortedRow[] = [];
+  const excluded: ForeignLiveExclusion[] = [];
+  for (const r of rows) {
+    if (r.connection) { kept.push(r); continue; }
+    const paid = foreignPoolFromOutputs(r.coinbase_outputs, usualPool(r.pool_name), poolAddresses);
+    if (paid !== null) {
+      excluded.push({ feed: r.pool_name, paid });
+      continue;
+    }
+    kept.push(r);
+  }
+  excluded.sort((a, b) => a.feed.localeCompare(b.feed, undefined, { sensitivity: "base" }));
+  return { rows: kept, excluded };
+}
 
 /** Unadjusted collector arrival time in ms (`received_timestamp ?? raw_timestamp ?? timestamp`), matching ChangeFeed and
  * tip `latestAt` so Home's ages never disagree when latency adjustment is toggled; 0 when unreadable. */

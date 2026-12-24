@@ -7,9 +7,21 @@ import { useSyncExternalStore } from 'react';
 import { fetchWithRetry } from './fetchRetry';
 import type { PoolAddressMap, PoolLabel } from './poolAddresses';
 
-let map: PoolAddressMap | null = null;
+export interface PoolAddressesState {
+  map: PoolAddressMap | null;
+  /** True once the initial /api/pool-addresses request has finished (with data or error), so perf gates never deadlock. */
+  settled: boolean;
+}
+
+const SERVER_SNAPSHOT: PoolAddressesState = Object.freeze({ map: null, settled: false });
+
+let state: PoolAddressesState = SERVER_SNAPSHOT;
 let started = false;
 const listeners = new Set<() => void>();
+
+function notify() {
+  listeners.forEach(l => l());
+}
 
 function load() {
   if (started) return;
@@ -17,11 +29,16 @@ function load() {
   fetchWithRetry('/api/pool-addresses')
     .then(r => (r.ok ? r.json() : null))
     .then((m: unknown) => {
-      if (!m || typeof m !== 'object' || Array.isArray(m)) return;
-      map = Object.freeze(m as Record<string, PoolLabel>);
-      listeners.forEach(l => l());
+      const nextMap = m && typeof m === 'object' && !Array.isArray(m)
+        ? Object.freeze(m as Record<string, PoolLabel>)
+        : state.map;
+      state = Object.freeze({ map: nextMap, settled: true });
+      notify();
     })
-    .catch(() => {});
+    .catch(() => {
+      state = Object.freeze({ map: state.map, settled: true });
+      notify();
+    });
 }
 
 function subscribe(listener: () => void) {
@@ -30,6 +47,10 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
+export function usePoolAddressesState(): PoolAddressesState {
+  return useSyncExternalStore(subscribe, () => state, () => SERVER_SNAPSHOT);
+}
+
 export function usePoolAddresses(): PoolAddressMap | null {
-  return useSyncExternalStore(subscribe, () => map, () => null);
+  return usePoolAddressesState().map;
 }

@@ -92,8 +92,8 @@ export function coalition(col: Pick<GroupColumn, "tot" | "groups">): Coalition {
   };
 }
 
-/** The epoch columns (not "now", the last 144 blocks), oldest first. */
-export const epochColumnsOf = (columns: readonly GroupColumn[]): GroupColumn[] => columns.filter(c => c.label !== "now");
+/** The epoch columns (any non-epoch column skipped), oldest first. */
+export const epochColumnsOf = (columns: readonly GroupColumn[]): GroupColumn[] => columns.filter(c => columnFirst(c) !== null);
 
 export const EPOCH_BLOCKS = 2016;
 

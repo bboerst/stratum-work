@@ -225,6 +225,8 @@ describe('agentGuide', () => {
     expect(text).toContain(`Don't call a pool "independent".`);
     expect(text).toContain('It is a label: it does not say that pool runs the provider');
     expect(text).toContain('The last full epoch is the one before it.');
+    expect(text).not.toContain('then `now` (the last 144 blocks)');
+    expect(text).toContain('2,016 is the default, and `legend` is ordered by it');
     // the first rule is the one that stops an answer made without the data, and what is routine is spelled out
     expect(text).toMatch(/## Rules for every answer\n\n1\. \*\*No data, no answer\.\*\*/);
     expect(text).toContain('Read the tip first and give its height and block hash in your answer: https://example.org/api/blocks?n=1');

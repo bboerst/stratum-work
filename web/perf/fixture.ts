@@ -279,12 +279,23 @@ export class Fixture {
       return column(fmt(lo), `blocks ${fmt(lo)}–${fmt(hi)}${last < hi ? ` (to ${fmt(last)} so far)` : ""}, ${day(lo)} to ${day(last)}`, last - lo + 1, i < 8);
     });
     const keep = range === "6e" ? 6 : range === "26e" ? 26 : epochs.length;
-    const now = column("now", "last 144 blocks", 144);
+    const defaultPie = epochs[epochs.length - 2];
+    const firstHeight = (current - 65) * 2016;
+    const pieRanges: readonly { blocks: number | null; label: string }[] = [
+      { blocks: 144, label: "144 blocks" }, { blocks: 2016, label: "2,016 blocks" },
+      { blocks: 12096, label: "12,096 blocks" }, { blocks: 52416, label: "52,416 blocks" }, { blocks: null, label: "All" },
+    ];
     return {
-      columns: [...epochs.slice(-keep), now],
-      pies: ["144 blocks", "2,016 blocks", "12,096 blocks", "52,416 blocks", "All"].map((label) => ({ label, tot: now.tot, groups: now.groups })),
+      columns: epochs.slice(-keep),
+      pies: pieRanges.map(({ blocks: n, label }) => ({
+        label,
+        from_height: n === null ? firstHeight : Math.max(firstHeight, tip - n + 1),
+        to_height: tip,
+        tot: defaultPie.tot,
+        groups: defaultPie.groups,
+      })),
       legend: [...palette.map((colour, k) => ({ name: name(k), colour })), { name: "miner-built templates", colour: "#facc15" }, { name: "others", colour: "#5d5c57" }],
-      tip_height: tip, from_height: (current - 65) * 2016, heights_counted: tip - (current - 65) * 2016, range, generated_at: nowS * 1000,
+      tip_height: tip, from_height: firstHeight, heights_counted: tip - firstHeight, range, generated_at: nowS * 1000,
     };
   }
 

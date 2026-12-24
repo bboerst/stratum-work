@@ -410,7 +410,7 @@ export function useEpochProviders({ epochs }: { epochs: number }): EpochProvider
       .then(r => (r.status === 404 ? { columns: [] } : r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
       .then((b: { columns?: GroupColumn[]; tip_height?: number | null }) => {
         if (!live) return;
-        const columns = Array.isArray(b.columns) ? b.columns.filter(c => c.label !== "now").slice(-epochs) : [];
+        const columns = Array.isArray(b.columns) ? b.columns.filter(c => /^[0-9][0-9,]*$/.test(c.label)).slice(-epochs) : [];
         setView({ columns, tipHeight: b.tip_height ?? null, error: columns.length ? null : "No template providers counted here yet" });
       })
       .catch(e => { if (live) setView(v => ({ ...v, error: `Couldn't load the template providers (${e instanceof Error ? e.message : String(e)})` })); });

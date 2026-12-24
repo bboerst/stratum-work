@@ -9,9 +9,14 @@ describe("the template providers fixture", () => {
   const answer = (range: string) => new Fixture(DEFAULT_FIXTURE).templateProviders(now, range) as unknown as TemplateProviders;
 
   it("gives the page its epoch columns per range, the current epoch last and so far", () => {
+    expect(answer("6e").columns).toHaveLength(6);
+    expect(answer("26e").columns).toHaveLength(26);
     expect(epochColumns(answer("6e"))).toHaveLength(6);
     expect(epochColumns(answer("26e"))).toHaveLength(26);
-    const all = epochColumns(answer("all"));
+    const rawAll = answer("all");
+    expect(rawAll.columns.some((c) => c.label === "now")).toBe(false);
+    expect(rawAll.pies.find((p) => p.label === "2,016 blocks")?.tot).toBe(2016);
+    const all = epochColumns(rawAll);
     expect(all).toHaveLength(66);
     expect(all.slice(0, -1).every((c) => c.complete && c.blocks === 2016)).toBe(true);
     expect(all[65].complete).toBe(false);

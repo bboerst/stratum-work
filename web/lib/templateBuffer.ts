@@ -172,6 +172,8 @@ const SRC = Symbol('src');
 const CJ = Symbol('cj');
 const COPIES = Symbol('copies');
 const DEAD = Symbol('dead');
+/** Gap after a server-throttled burst: change detection must not compare across it, but it must not trigger GapBackfill (#358). */
+const NO_BACKFILL = Symbol('noBackfill');
 
 /**
  * Internal entry stored in `TemplateBuffer`: Symbol-keyed metadata keeps single-copy entries compact (zero WeakMap,
@@ -187,6 +189,8 @@ interface InternalEntry extends BufferedTemplate {
   [COPIES]?: CopyRecord[];
   /** Marked during trim/setTip before `dropRemovedFromPools()` compacts `byPool`. */
   [DEAD]?: true;
+  /** Throttled-burst gap excluded from GapBackfill (`pendingGaps` / `gapVersion`), cleared if a later read covers both sides. */
+  [NO_BACKFILL]?: true;
 }
 
 interface PendingItem {
@@ -326,6 +330,14 @@ const shareSeg = (a: BufferedTemplate, b: BufferedTemplate) => a.segs.some(s => 
 /** Whether `b` follows `a` (the pool's one before it) in one observation, with nothing of the pool left out between. */
 const linked = (a: BufferedTemplate, b: BufferedTemplate) => !b.cut && shareSeg(a, b);
 
+/** Index of a split history response segment (`h<n>.<k>`), or -1 if `segs` has none with `prefix`. */
+function splitIndex(segs: string[], prefix: string): number {
+  for (let i = 0; i < segs.length; i++) {
+    if (segs[i].startsWith(prefix)) return Number(segs[i].slice(prefix.length));
+  }
+  return -1;
+}
+
 export class TemplateBuffer {
   private readonly limits: TemplateBufferLimits;
   private count = 0;
@@ -345,10 +357,14 @@ export class TemplateBuffer {
    */
   private liveRunAll = 0;
   private readonly liveRunByPool = new Map<string, number>();
+  /** Pools whose next live entry follows a live below-floor template (permanently unfillable cut). */
+  private readonly pendingCutByPool = new Set<string>();
+  /** Pools whose next live entry follows a server-throttled burst (gapBefore without GapBackfill). */
+  private readonly noBackfillByPool = new Set<string>();
   private responses = 0;
   /** Each pool's entries in receive order. */
   private readonly byPool = new Map<string, InternalEntry[]>();
-  /** Bumped whenever an entry gets `gapBefore`: a history read may now fill it in. */
+  /** Bumped whenever an entry gets a fillable `gapBefore`: a history read may now fill it in. */
   gapVersion = 0;
 
   /** Bumped on every change. */
@@ -477,13 +493,23 @@ export class TemplateBuffer {
 
       let list = this.byPool.get(pool);
       if (!list) this.byPool.set(pool, (list = []));
+      if (live) {
+        if (this.pendingCutByPool.delete(pool)) entry.cut = true;
+        if (this.noBackfillByPool.delete(pool) && list.length > 0) entry[NO_BACKFILL] = true;
+      }
       if (list.length === 0 || compareReceived(list[list.length - 1], entry) < 0) {
         // The usual case: the pool's newest. Only its own link to the one before it is new.
         const prev = list[list.length - 1];
+        if (prev && responseSeg !== null && skippedByPool!.has(pool)) {
+          const prefix = `${responseSeg}.`;
+          const prevSplit = splitIndex(prev.segs, prefix);
+          const curSplit = splitIndex(entry.segs, prefix);
+          if (prevSplit >= 0 && curSplit > prevSplit) entry.cut = true;
+        }
         list.push(entry);
         if (prev && !linked(prev, entry)) {
           entry.gapBefore = true;
-          this.gapVersion++;
+          if (!entry.cut && !entry[NO_BACKFILL]) this.gapVersion++;
         }
       } else {
         let i = list.length;
@@ -510,7 +536,12 @@ export class TemplateBuffer {
       const floor = current === null ? null : current - this.limits.heights + 1;
       if (floor !== null && data.height < floor) {
         // A live template of an old height: the pool's next one must not be compared across it.
-        if (live && typeof data.pool_name === 'string') this.markGap(data.pool_name);
+        // Marked as a permanent cut rather than a fillable gap: /api/realtime-prefill only reads
+        // kept heights ([tip-1..tip+1]), so re-reading history cannot restore the dropped template.
+        if (live && typeof data.pool_name === 'string') {
+          this.markGap(data.pool_name);
+          this.pendingCutByPool.add(data.pool_name);
+        }
         continue;
       }
 
@@ -572,7 +603,11 @@ export class TemplateBuffer {
         } else if (bucket.seq < firstSeq) {
           bucket.segs.push(seg);
           recompute.add(pool);
-          if (live && !bucket.live) bucket.live = true;
+          if (live) {
+            if (!bucket.live) bucket.live = true;
+            if (this.pendingCutByPool.delete(pool)) bucket.cut = true;
+            this.noBackfillByPool.delete(pool);
+          }
           if (preferTiming(bucket, timeMs, data.vpn === true)) {
             bucket.timeMs = timeMs;
             bucket.recvMs = recvMs;
@@ -627,7 +662,14 @@ export class TemplateBuffer {
             existing.segs.push(seg);
             recompute.add(pool);
           }
-          if (live && !existing.live) existing.live = true;
+          if (live) {
+            if (!existing.live) existing.live = true;
+            if (this.pendingCutByPool.delete(pool)) {
+              existing.cut = true;
+              recompute.add(pool);
+            }
+            this.noBackfillByPool.delete(pool);
+          }
           if (preferTiming(existing, timeMs, vpn)) {
             const prevRecvMs = existing.recvMs;
             existing.timeMs = timeMs;
@@ -652,7 +694,8 @@ export class TemplateBuffer {
     // A flag that changes on an entry already handed out needs consumers to rebuild (like an out-of-order arrival).
     let relinked = false;
     for (const pool of recompute) {
-      const r = this.relink(pool, firstSeq);
+      const splitPrefix = responseSeg !== null && skippedByPool!.has(pool) ? `${responseSeg}.` : null;
+      const r = this.relink(pool, firstSeq, splitPrefix);
       if (r === 'old') outOfOrder = true;
       if (r !== 'none') relinked = true;
     }
@@ -691,19 +734,25 @@ export class TemplateBuffer {
   }
 
   /** Re-derives `gapBefore` for a pool's entries: whether it changed, and on an entry added before `firstSeq`. */
-  private relink(pool: string, firstSeq: number): 'none' | 'new' | 'old' {
+  private relink(pool: string, firstSeq: number, splitPrefix: string | null = null): 'none' | 'new' | 'old' {
     const list = this.byPool.get(pool);
     if (!list) return 'none';
     let changed: 'none' | 'new' | 'old' = 'none';
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
+      if (i > 0 && splitPrefix !== null) {
+        const prevSplit = splitIndex(list[i - 1].segs, splitPrefix);
+        const curSplit = splitIndex(e.segs, splitPrefix);
+        if (prevSplit >= 0 && curSplit > prevSplit) e.cut = true;
+      }
       const gap = i > 0 && !linked(list[i - 1], e);
       if (!!e.gapBefore === gap) continue;
       if (gap) {
         e.gapBefore = true;
-        this.gapVersion++;
+        if (!e.cut && !e[NO_BACKFILL]) this.gapVersion++;
       } else {
         delete e.gapBefore;
+        delete e[NO_BACKFILL];
       }
       if (e.seq < firstSeq) changed = 'old';
       else if (changed === 'none') changed = 'new';
@@ -712,8 +761,9 @@ export class TemplateBuffer {
   }
 
   /**
-   * How many templates received within `windowMs` of the newest one still follow an unproven gap (the collectors'
-   * clock, not the viewer's).
+   * How many templates received within `windowMs` of the newest one still follow an unproven, backfillable gap
+   * (the collectors' clock, not the viewer's). Permanent cuts (`cut`) and throttled-burst gaps (`NO_BACKFILL`)
+   * are excluded: cuts cannot be filled by a history read, and bursts were deliberately throttled (#358).
    */
   pendingGaps(windowMs: number): number {
     let newest = -Infinity;
@@ -724,7 +774,7 @@ export class TemplateBuffer {
     for (const list of this.byPool.values()) {
       for (let i = 0; i < list.length; i++) {
         const e = list[i];
-        if (e.gapBefore && e.recvMs >= newest - windowMs) n++;
+        if (e.gapBefore && !e.cut && !e[NO_BACKFILL] && e.recvMs >= newest - windowMs) n++;
       }
     }
     return n;
@@ -733,11 +783,18 @@ export class TemplateBuffer {
   /**
    * Templates were missed (a throttled burst for `poolName`, or a pause or dropped stream for every pool): the live
    * stream's next template of the pool (or of each pool) starts a new run, so it follows a gap until a history read
-   * covers it.
+   * covers it. Pass `{ backfill: false }` for a throttled burst so change detection still refuses to compare across
+   * it without triggering GapBackfill (#358).
    */
-  markGap(poolName?: string): void {
-    if (poolName === undefined) this.liveRunAll++;
-    else this.liveRunByPool.set(poolName, (this.liveRunByPool.get(poolName) ?? 0) + 1);
+  markGap(poolName?: string, { backfill = true }: { backfill?: boolean } = {}): void {
+    if (poolName === undefined) {
+      this.liveRunAll++;
+      if (backfill) this.noBackfillByPool.clear();
+    } else {
+      this.liveRunByPool.set(poolName, (this.liveRunByPool.get(poolName) ?? 0) + 1);
+      if (backfill) this.noBackfillByPool.delete(poolName);
+      else this.noBackfillByPool.add(poolName);
+    }
   }
 
   /** All entries, oldest first (receive time, then insertion order). The array is cached until the next change. */
@@ -1146,6 +1203,8 @@ export class TemplateBuffer {
     this.count = 0;
     this.byContent.clear();
     this.byPool.clear();
+    this.pendingCutByPool.clear();
+    this.noBackfillByPool.clear();
     this.maxTemplateHeight = null;
     this.epoch++;
     this.changed();
@@ -1225,7 +1284,6 @@ export class TemplateBuffer {
           e.cut = true;
           if (!e.gapBefore) {
             e.gapBefore = true;
-            this.gapVersion++;
             reflagged = true;
           }
         }

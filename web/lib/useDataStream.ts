@@ -397,15 +397,14 @@ export function useDataStream({
 
     setupEventSource();
 
-    // Back on the page with a stream that has gone quiet: reopen it now, with the backoff reset. What was missed in
-    // between is a gap (onGap), which the template buffer fills from history.
+    // Back on the page with a stream that has gone quiet: reopen it now, with the backoff reset. setupEventSource
+    // marks the gap (onGap), which the template buffer fills from history if replay does not overlap.
     const onVisible = () => {
       if (document.hidden) return;
       const stale = Date.now() - lastMessageAtRef.current > RESUME_STALE_MS;
       if (evtSourceRef.current && !stale) return;
       evtSourceRef.current?.close();
       evtSourceRef.current = null;
-      onGapRef.current?.(undefined, 'disconnect');
       reconnectFrequencyRef.current = initialReconnectFrequency;
       lastMessageAtRef.current = Date.now();
       setupEventSource();

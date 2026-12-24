@@ -109,3 +109,116 @@ export async function prefillTemplateBuffer(
   const count = buffer.add(Array.isArray(body.templates) ? body.templates : []);
   return { status: 'loaded', count };
 }
+
+export type PrefillOutcome = PrefillResult | { status: 'error'; count: number };
+
+export interface PrefillCoordinatorDeps {
+  /** Fetches `/api/realtime-prefill` (with `?connections=all` when `includeConnections` is true) and publishes. */
+  fetchPrefill: (includeConnections: boolean) => Promise<PrefillResult>;
+  onInitialResult: (result: PrefillOutcome) => void;
+  onConnectionsReady: (ready: boolean) => void;
+  onConnectionsClear: () => void;
+  onDivergenceClear: () => void;
+  onBackfillNotify: () => void;
+  onError?: (kind: 'initial' | 'connections', error: unknown) => void;
+}
+
+/**
+ * Coordinates the initial history pre-fill and the "Connections: All" pre-fill (#358) while maintaining the `#362`
+ * `"prefill"` and `"connections-prefill"` readiness gates.
+ *
+ * When `allConnections` is already on at load (restored from localStorage), the initial pre-fill fetches
+ * `?connections=all` in a single request instead of firing `/api/realtime-prefill` and
+ * `/api/realtime-prefill?connections=all` in parallel. Subsequent `false -> true` toggles fetch `?connections=all`
+ * once; `true -> false` toggles clear the rows with zero fetches.
+ */
+export class PrefillCoordinator {
+  private historical: boolean | null = null;
+  private allConnections: boolean;
+  private initialStarted = false;
+  private initialOwnedConnections = false;
+  private initialRunId = 0;
+  private connectionsRunId = 0;
+  private disposed = false;
+
+  constructor(initialAllConnections: boolean, private readonly d: PrefillCoordinatorDeps) {
+    this.allConnections = initialAllConnections;
+  }
+
+  setHistorical(enabled: boolean): void {
+    if (this.disposed) return;
+    this.historical = enabled;
+    if (!enabled) {
+      this.d.onConnectionsReady(true);
+      return;
+    }
+    if (this.initialStarted) return;
+    this.initialStarted = true;
+    const includeConnections = this.allConnections;
+    this.initialOwnedConnections = includeConnections;
+    if (includeConnections) {
+      this.d.onDivergenceClear();
+      this.d.onConnectionsReady(false);
+    }
+    const runId = ++this.initialRunId;
+    this.d.fetchPrefill(includeConnections)
+      .then(result => {
+        if (this.disposed || this.initialRunId !== runId) return;
+        this.d.onInitialResult(result);
+        this.d.onBackfillNotify();
+      })
+      .catch(error => {
+        this.d.onError?.('initial', error);
+        if (!this.disposed && this.initialRunId === runId) {
+          this.d.onInitialResult({ status: 'error', count: 0 });
+        }
+      })
+      .finally(() => {
+        if (!this.disposed && this.initialRunId === runId && includeConnections && this.initialOwnedConnections) {
+          this.d.onConnectionsReady(true);
+        }
+      });
+  }
+
+  setAllConnections(on: boolean): void {
+    if (this.disposed) return;
+    const changed = this.allConnections !== on;
+    this.allConnections = on;
+    if (!on) {
+      this.initialOwnedConnections = false;
+      this.connectionsRunId++;
+      this.d.onConnectionsClear();
+      this.d.onConnectionsReady(true);
+      return;
+    }
+    this.d.onDivergenceClear();
+    if (this.historical === null) {
+      this.d.onConnectionsReady(false);
+      return;
+    }
+    if (!this.historical) {
+      this.d.onConnectionsReady(true);
+      return;
+    }
+    // Initial pre-fill already requested `?connections=all` for this on-state and owns the readiness gate.
+    if (this.initialOwnedConnections) return;
+    if (!changed && this.connectionsRunId > 0) return;
+    this.d.onConnectionsReady(false);
+    const runId = ++this.connectionsRunId;
+    this.d.fetchPrefill(true)
+      .catch(error => {
+        this.d.onError?.('connections', error);
+      })
+      .finally(() => {
+        if (!this.disposed && this.connectionsRunId === runId) {
+          this.d.onConnectionsReady(true);
+        }
+      });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.initialRunId++;
+    this.connectionsRunId++;
+  }
+}

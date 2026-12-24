@@ -7,7 +7,7 @@ import { DEFAULT_STREAM_ENDPOINT } from "./streamEndpoint";
 import { StreamData, StreamDataType, StratumV1Data } from "./types";
 import { usePathname } from "next/navigation";
 import { BufferedTemplate, TemplateBuffer } from "./templateBuffer";
-import { PREFILL_WINDOW_MS, prefillTemplateBuffer } from "./prefill";
+import { PREFILL_WINDOW_MS, PrefillCoordinator, prefillTemplateBuffer } from "./prefill";
 import { GapBackfill } from "./gapBackfill";
 import { fetchWithRetry } from "./fetchRetry";
 import { configureTxApi } from "./txFeeRates";
@@ -162,8 +162,9 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
       divergenceByPool: divergenceStore.byPool(),
     }));
   }, [connectionRows, divergenceStore, letterOf]);
-  const allConnectionsRef = useRef(false);
+  const allConnectionsRef = useRef(allConnections);
   const setAllConnections = useCallback((on: boolean) => {
+    allConnectionsRef.current = on;
     setAllConnectionsState(on);
     if (on) divergenceStore.clear();
     else connectionRows.clear();
@@ -197,7 +198,10 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
     (body: Parameters<ConnectionRows["applyPrefill"]>[0]) => connectionRows.applyPrefill(body, Date.now()), [connectionRows]);
 
   const handleStreamGap = useCallback((poolName?: string, reason?: 'disconnect' | 'pause' | 'burst') => {
-    buffer.markGap(poolName);
+    // A throttled burst still marks gapBefore (change detection must not compare across skipped templates),
+    // but must not trigger GapBackfill: re-reading /api/realtime-prefill on bursts bypasses the server flood
+    // throttle (#105) and loops re-reads while a pool bursts (#358).
+    buffer.markGap(poolName, { backfill: reason !== 'burst' });
     // A pool's own gap (a throttled burst) doesn't touch other connections' messages; any other gap may have.
     if (poolName === undefined) {
       connectionRows.gap();
@@ -212,10 +216,15 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const backfill = new GapBackfill({
       read: async () => {
+        const withConnections = allConnectionsRef.current;
         await prefillTemplateBuffer(buffer, {
-          historicalDataEnabled: true, onConnections: allConnectionsRef.current ? onPrefillConnections : undefined,
+          historicalDataEnabled: true,
+          onConnections: withConnections
+            ? body => { if (allConnectionsRef.current) onPrefillConnections(body); }
+            : undefined,
         });
         publishBuffer();
+        if (withConnections && allConnectionsRef.current) publishConnections();
       },
       pending: () => buffer.pendingGaps(PREFILL_WINDOW_MS),
       gapVersion: () => buffer.gapVersion,
@@ -223,7 +232,7 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
     });
     backfillRef.current = backfill;
     return () => backfill.dispose();
-  }, [buffer, publishBuffer, onPrefillConnections]);
+  }, [buffer, publishBuffer, publishConnections, onPrefillConnections]);
   const scheduleBackfill = useCallback(() => {
     if (historicalRef.current) backfillRef.current?.notify();
   }, []);
@@ -265,71 +274,59 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
     };
   }, []);
   
-  // Pre-fill the buffer from history once, alongside connecting the stream (#130). With historical data disabled
-  // nothing is fetched and the visuals fill from the stream only, as before.
-  useEffect(() => {
-    if (!historicalDataEnabled) return;
-
-    let cancelled = false;
-    historicalRef.current = true;
-    prefillTemplateBuffer(buffer, { historicalDataEnabled })
-      .then(result => {
-        if (cancelled) return;
-        publishBuffer();
-        setPrefillResult(result);
-        scheduleBackfill();
-      })
-      .catch(error => {
-        console.error("Error pre-filling realtime data", error);
-        if (!cancelled) setPrefillResult({ status: "error", count: 0 });
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [historicalDataEnabled, buffer, publishBuffer, scheduleBackfill]);
-
   // Perf readiness (#362): the global history pre-fill runs on every page, so wait for it before ending load.
   usePerfGate("prefill", prefill.status !== "pending" && prefill.status !== "loading");
   const setConnectionsPrefillReady = usePerfGateHandle("connections-prefill");
 
-  // The setting turned on: read the connections' state once (the stream reconnects with ?connections=all, below);
-  // turned off: drop the rows (the stream reconnects with ?connections=summary for lightweight divergence markers).
+  // Coordinates the initial history pre-fill (#130) and the "Connections: All" pre-fill (#321, #358) so an initial
+  // load with Connections on makes one `?connections=all` request instead of two, while keeping the `#362` gates accurate.
+  const prefillCoordinatorRef = useRef<PrefillCoordinator | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    const coordinator = new PrefillCoordinator(allConnectionsRef.current, {
+      fetchPrefill: async (includeConnections) => {
+        const result = await prefillTemplateBuffer(buffer, {
+          historicalDataEnabled: true,
+          onConnections: includeConnections
+            ? body => { if (!disposed && allConnectionsRef.current) onPrefillConnections(body); }
+            : undefined,
+        });
+        if (!disposed) {
+          publishBuffer();
+          if (includeConnections && allConnectionsRef.current) publishConnections();
+        }
+        return result;
+      },
+      onInitialResult: result => setPrefillResult(result),
+      onConnectionsReady: ready => setConnectionsPrefillReady(ready),
+      onConnectionsClear: () => connectionRows.clear(),
+      onDivergenceClear: () => divergenceStore.clear(),
+      onBackfillNotify: scheduleBackfill,
+      onError: (kind, error) => {
+        console.error(
+          kind === "initial" ? "Error pre-filling realtime data" : "Error pre-filling the connections' state",
+          error,
+        );
+      },
+    });
+    prefillCoordinatorRef.current = coordinator;
+    return () => {
+      disposed = true;
+      coordinator.dispose();
+      if (prefillCoordinatorRef.current === coordinator) prefillCoordinatorRef.current = null;
+    };
+  }, [buffer, connectionRows, divergenceStore, onPrefillConnections, publishBuffer, publishConnections, scheduleBackfill, setConnectionsPrefillReady]);
+
+  useEffect(() => {
+    if (historicalDataEnabled === null) return;
+    historicalRef.current = historicalDataEnabled;
+    prefillCoordinatorRef.current?.setHistorical(historicalDataEnabled);
+  }, [historicalDataEnabled]);
+
   useEffect(() => {
     allConnectionsRef.current = allConnections;
-    if (!allConnections) {
-      connectionRows.clear();
-      setConnectionsPrefillReady(true);
-      return;
-    }
-    divergenceStore.clear();
-    if (historicalDataEnabled === null) {
-      setConnectionsPrefillReady(false);
-      return;
-    }
-    if (!historicalDataEnabled) {
-      setConnectionsPrefillReady(true);
-      return;
-    }
-    setConnectionsPrefillReady(false);
-    let cancelled = false;
-    prefillTemplateBuffer(buffer, {
-      historicalDataEnabled, onConnections: body => { if (!cancelled) onPrefillConnections(body); },
-    })
-      .then(() => {
-        if (!cancelled) {
-          publishBuffer();
-          publishConnections();
-        }
-      })
-      .catch(error => console.error("Error pre-filling the connections' state", error))
-      .finally(() => {
-        if (!cancelled) setConnectionsPrefillReady(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [allConnections, historicalDataEnabled, buffer, connectionRows, divergenceStore, onPrefillConnections, publishBuffer, publishConnections, setConnectionsPrefillReady]);
+    prefillCoordinatorRef.current?.setAllConnections(allConnections);
+  }, [allConnections]);
 
   // Auto-resume (unpause) on page navigation: reset while rendering the new route (React's "adjust state when a
   // prop changes" pattern), so no frame of the new page renders paused

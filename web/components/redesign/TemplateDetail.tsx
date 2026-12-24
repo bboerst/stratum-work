@@ -110,6 +110,13 @@ function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, set
           <div className={s.prose}>
             {shareTitle(row.pool_name, share, shareWindow)}
             {shareWindow && `\n\nOf those ${fmt(shareWindow.blocks)} blocks, ${fmt(shareWindow.notCollected)} were mined by pools none of our feeds pay, and ${fmt(shareWindow.unidentified)} by unidentified pools.`}
+            {share?.foreign_episodes && share.foreign_episodes.length > 0 && (
+              `\n\nLeft-out episodes (coinbase paid another pool):\n` +
+              share.foreign_episodes.map(ep =>
+                `• ${ep.start_height === ep.end_height ? `height ${fmt(ep.start_height)}` : `heights ${fmt(ep.start_height)}–${fmt(ep.end_height)}`}: ` +
+                `${fmt(ep.sets)} sets (${fmt(ep.templates)} templates) paying ${ep.pool ?? "another pool"}`
+              ).join("\n")
+            )}
           </div>
         </details>}
         <details>

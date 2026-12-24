@@ -4,8 +4,9 @@ import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, 
 import Link from "next/link";
 import type { SortedRow } from "@/types/tableTypes";
 import { assignSetSlots, feedsBySet, setKey, slotColour, type SetSlots } from "@/lib/liveTable";
-import { btc4, feeRiseText, poolRows, sortPoolRows, type PoolRow, type PoolSort } from "@/lib/homeTable";
+import { btc4, feeRiseText, filterForeignLiveRows, poolRows, sortPoolRows, type PoolRow, type PoolSort } from "@/lib/homeTable";
 import type { FeedShare, FeedShares } from "@/lib/feedShares";
+import { usePoolAddresses } from "@/lib/usePoolAddresses";
 import { poolColour, poolFill } from "@/lib/poolPalette";
 import { ehText, sumSeries, POINTS, SERIES_DAYS } from "@/lib/reportedHashrate";
 import { useReportedHashrate } from "@/visuals/framework/data";
@@ -227,8 +228,13 @@ function PoolTable({ rows, height, loading, shares, byFeed, pausedAt, onPause, c
   const toggleHr = useCallback(() => setShowHr(v => { writeStorage(HR_KEY, v ? "0" : "1"); if (v) setExpandedHr(null); return !v; }), []);
   const toggleHrDetail = useCallback((pool: string) => setExpandedHr(cur => (cur === pool ? null : pool)), []);
   const hr = useReportedHashrate(showHr);
+  const poolAddresses = usePoolAddresses();
 
-  const pools = useMemo(() => sortPoolRows(poolRows(rows, f => byFeed?.get(f), shares?.blocks ?? null), sort), [rows, byFeed, shares, sort]);
+  const { rows: cleanRows, excluded: foreignExcluded } = useMemo(
+    () => filterForeignLiveRows(rows, f => byFeed?.get(f)?.pool, poolAddresses),
+    [rows, byFeed, poolAddresses],
+  );
+  const pools = useMemo(() => sortPoolRows(poolRows(cleanRows, f => byFeed?.get(f), shares?.blocks ?? null), sort), [cleanRows, byFeed, shares, sort]);
   // each feed's newest change; none while the table is frozen
   const latest = useMemo(() => {
     const m = new Map<string, ChangeEvent>();
@@ -244,10 +250,10 @@ function PoolTable({ rows, height, loading, shares, byFeed, pausedAt, onPause, c
   // colour slots for sets two or more feeds share now, kept from update to update while the set stays shared
   const [slotState] = useState(() => new Map<"last", SetSlots>());
   const slots = useMemo(() => {
-    const next = assignSetSlots(slotState.get("last") ?? null, feedsBySet(rows, height));
+    const next = assignSetSlots(slotState.get("last") ?? null, feedsBySet(cleanRows, height));
     slotState.set("last", next);
     return next.slots;
-  }, [rows, height, slotState]);
+  }, [cleanRows, height, slotState]);
 
   // rows glide to their new place when the order changes (FLIP)
   const body = useRef<HTMLTableSectionElement>(null);
@@ -282,15 +288,22 @@ function PoolTable({ rows, height, loading, shares, byFeed, pausedAt, onPause, c
   const maxShare = Math.max(1, ...pools.map(p => p.share ?? 0));
   const hasWindow = shares !== null && shares.blocks > 0 && shares.from_height !== null && shares.to_height !== null;
   const window_ = hasWindow ? `blocks ${fmt(shares.from_height!)}–${fmt(shares.to_height!)}` : "the last 2,016 blocks";
-  const shareTitle = (p: PoolRow) => (p.share === null
-    ? `${p.pool}: no share of blocks known (its feeds' templates pay no identified pool, or none counted yet)`
-    : `${p.pool} mined ${p.share.toFixed(1)}% of ${window_}. Inferred: feeds are joined to the pool by what their templates pay.`);
+  const shareTitle = (p: PoolRow) => {
+    if (p.share === null) {
+      return `${p.pool}: no share of blocks known (its feeds' templates pay no identified pool, or none counted yet)`;
+    }
+    const foreignSets = p.feeds.reduce((sum, f) => sum + (byFeed?.get(f.pool_name)?.foreign_sets ?? 0), 0);
+    const foreignNote = foreignSets > 0 ? ` Left out ${fmt(foreignSets)} transaction sets whose coinbase paid another pool.` : "";
+    return `${p.pool} mined ${p.share.toFixed(1)}% of ${window_}. Inferred: feeds are joined to the pool by what their templates pay.${foreignNote}`;
+  };
   const chipTitle = (r: SortedRow, slot: number | undefined) => {
     const k = setKey(r.merkle_branches);
     const parts = [`${r.pool_name} · ${r.height === height ? `height ${fmt(r.height)}` : `still on ${fmt(r.height)}`}`];
     if (!k) parts.push("empty template (coinbase only)");
     else if (slot !== undefined) parts.push("same colour: the exact same transaction set as other feeds");
     else parts.push("a transaction set no other feed has now");
+    const fs = byFeed?.get(r.pool_name)?.foreign_sets ?? 0;
+    if (fs > 0) parts.push(`${fmt(fs)} sets paying another pool left out of its block share`);
     return parts.join(" · ");
   };
 
@@ -365,6 +378,11 @@ function PoolTable({ rows, height, loading, shares, byFeed, pausedAt, onPause, c
         <div className={s.tblLegend}>
           <span><i className={s.soloSq} aria-hidden="true" /> own transaction set</span>
           <span><i className={s.sharedSq} aria-hidden="true" /> matching colour = identical transaction set</span>
+          {foreignExcluded.length > 0 && (
+            <span {...tipAttrs(`Left out of live rows because the latest template's coinbase pays a different pool than the feed's usual one: ${foreignExcluded.map(e => `${e.feed} → ${e.paid}`).join(", ")}`)}>
+              {foreignExcluded.length} {foreignExcluded.length === 1 ? "feed" : "feeds"} left out (paying another pool)
+            </span>
+          )}
         </div>
       )}
     </section>

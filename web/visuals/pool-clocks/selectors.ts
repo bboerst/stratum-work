@@ -1,10 +1,14 @@
 import { parseCoinbase } from "@/utils/coinbaseParser";
 import type { BufferedTemplate } from "@/lib/templateBuffer";
 import type { StratumV1Data } from "@/lib/types";
+import { foreignPoolFromRawTemplate } from "@/lib/foreignCoinbase";
+import type { PoolAddressMap } from "@/lib/poolAddresses";
 
-// Pool clocks (#157): some pools push a Unix time into the coinbase scriptSig when they build a job
+// Pool clocks (#157, #502): some pools push a Unix time into the coinbase scriptSig when they build a job
 // (coinbaseParser's "time" segment). Comparing it with the header's ntime, or with our own receive time, shows each
-// pool backend's clock: a stable per-pool offset, and pools that share one may share infrastructure.
+// pool backend's clock: a stable per-pool offset, and pools that share one may share infrastructure. Templates whose
+// coinbase pays a different identified pool than the feed's usual one are left out when `foreignFilter` is supplied,
+// and counted in `foreignExcluded` / `foreignByFeed` so nothing is dropped silently.
 
 export type ClockReference = "ntime" | "received";
 
@@ -24,10 +28,19 @@ export interface PoolClock {
   coverage: number;
 }
 
+export interface ForeignClockFilter {
+  usualPool: (feed: string) => string | null | undefined;
+  poolAddresses: PoolAddressMap | null;
+}
+
 export interface PoolClocksResult {
   pools: PoolClock[];
   /** Pools with templates in the window but no pushed time in any of them. */
   withoutClock: string[];
+  /** Templates left out because their coinbase paid a different identified pool than the feed's usual one. */
+  foreignExcluded: number;
+  /** Excluded foreign template count per feed (only feeds with > 0 excluded). */
+  foreignByFeed: Record<string, number>;
 }
 
 // Parsing is per template object and templates are immutable once buffered, so cache by object identity.
@@ -54,11 +67,22 @@ function median(sorted: number[]): number {
 export function poolClocks(
   templates: BufferedTemplate[],
   reference: ClockReference,
-  sortBy: "offset" | "name" = "offset"
+  sortBy: "offset" | "name" = "offset",
+  foreignFilter?: ForeignClockFilter,
 ): PoolClocksResult {
   const byPool = new Map<string, { samples: ClockSample[]; total: number }>();
+  let foreignExcluded = 0;
+  const foreignByFeed: Record<string, number> = {};
   for (const e of templates) {
     const pool = e.data.pool_name;
+    if (
+      foreignFilter?.poolAddresses &&
+      foreignPoolFromRawTemplate(e.data, foreignFilter.usualPool(pool), foreignFilter.poolAddresses) !== null
+    ) {
+      foreignExcluded++;
+      foreignByFeed[pool] = (foreignByFeed[pool] ?? 0) + 1;
+      continue;
+    }
     let entry = byPool.get(pool);
     if (!entry) byPool.set(pool, (entry = { samples: [], total: 0 }));
     entry.total++;
@@ -93,7 +117,7 @@ export function poolClocks(
   }
   pools.sort((a, b) => (sortBy === "name" ? a.pool.localeCompare(b.pool) : a.median - b.median || a.pool.localeCompare(b.pool)));
   withoutClock.sort((a, b) => a.localeCompare(b));
-  return { pools, withoutClock };
+  return { pools, withoutClock, foreignExcluded, foreignByFeed };
 }
 
 /** Pools whose medians are within `toleranceS` of each other, in runs along the sorted offsets: shared-clock hints. */

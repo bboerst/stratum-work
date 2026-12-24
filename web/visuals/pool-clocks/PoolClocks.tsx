@@ -3,7 +3,7 @@
 import React, { useMemo } from "react";
 import * as d3 from "d3";
 import type { SettingsOf, VisualProps } from "../framework/types";
-import { useTemplates } from "../framework/data";
+import { useFeedShares, usePoolAddresses, useTemplates } from "../framework/data";
 import { poolColor } from "../framework/poolColors";
 import { useElementWidth } from "../framework/useElementWidth";
 import { VisualMessage } from "../framework/VisualFrame";
@@ -26,9 +26,14 @@ function fmtOffset(s: number): string {
 export default function PoolClocks({ settings, instanceKey }: VisualProps<typeof poolClocksSettings>) {
   const s = settings as Settings;
   const { templates, loading } = useTemplates({ heights: s.heights });
+  const { byFeed } = useFeedShares();
+  const poolAddresses = usePoolAddresses();
   const { ref, width } = useElementWidth<HTMLDivElement>();
 
-  const result = useMemo(() => poolClocks(templates, s.reference, s.sortBy), [templates, s.reference, s.sortBy]);
+  const result = useMemo(
+    () => poolClocks(templates, s.reference, s.sortBy, { usualPool: (f) => byFeed?.get(f)?.pool, poolAddresses }),
+    [templates, s.reference, s.sortBy, byFeed, poolAddresses],
+  );
   usePerfGate("pool-clocks", !loading && (result.pools.length === 0 || width > 0));
   const groups = useMemo(() => clockGroups(result.pools, s.groupTolerance), [result.pools, s.groupTolerance]);
   const groupOf = useMemo(() => {
@@ -89,11 +94,14 @@ export default function PoolClocks({ settings, instanceKey }: VisualProps<typeof
             const cy = (y(p.pool) ?? 0) + y.bandwidth() / 2;
             const color = poolColor(p.pool);
             const g = groupOf.get(p.pool);
+            const excluded = result.foreignByFeed[p.pool] ?? 0;
             return (
               <g key={p.pool}
                 {...svgTipAttrs(
                   `${p.pool}: median ${fmtOffset(p.median)} (min ${fmtOffset(p.min)}, max ${fmtOffset(p.max)}), ${p.samples.length} templates, ` +
-                    `${Math.round(p.coverage * 100)}% carried a time${g !== undefined ? `; similar offset to ${groups[g].filter((n) => n !== p.pool).join(", ")}` : ""}`,
+                    `${Math.round(p.coverage * 100)}% carried a time` +
+                    `${excluded > 0 ? `; left out ${excluded} paying another pool` : ""}` +
+                    `${g !== undefined ? `; similar offset to ${groups[g].filter((n) => n !== p.pool).join(", ")}` : ""}`,
                 )}>
                 {g !== undefined && (
                   <rect x={-MARGIN.left + 4} y={y(p.pool)} width={4} height={y.bandwidth()} fill={d3.schemeTableau10[g % 10]} rx={1} />
@@ -125,6 +133,17 @@ export default function PoolClocks({ settings, instanceKey }: VisualProps<typeof
       {result.withoutClock.length > 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
           No timestamp in the coinbase ({result.withoutClock.length}): {result.withoutClock.join(", ")}.
+        </p>
+      )}
+      {result.foreignExcluded > 0 && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Left out {result.foreignExcluded} {result.foreignExcluded === 1 ? "template" : "templates"} whose coinbase paid
+          another pool than the feed&apos;s usual one (
+          {Object.entries(result.foreignByFeed)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([feed, n]) => `${feed}: ${n}`)
+            .join(", ")}
+          ).
         </p>
       )}
     </div>

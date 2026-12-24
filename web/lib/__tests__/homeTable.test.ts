@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SortedRow } from "@/types/tableTypes";
-import { arrivalMs, btc4, feeRiseText, feesOf, poolRows, sortPoolRows, subsidyAt } from "../homeTable";
+import { arrivalMs, btc4, feeRiseText, feesOf, filterForeignLiveRows, poolRows, sortPoolRows, subsidyAt } from "../homeTable";
+import type { PoolAddressMap } from "../poolAddresses";
 
 // synthetic feeds and pools only (public repository)
 const ts = (ms: number) => (BigInt(ms) * BigInt(1_000_000)).toString(16);
@@ -54,5 +55,38 @@ describe("feeRiseText", () => {
   it("shows nothing when the displayed value didn't rise", () => {
     expect(feeRiseText(4_980_000, 4_984_000)).toBeNull(); // both 0.0498
     expect(feeRiseText(5_000_000, 4_990_000)).toBeNull();
+  });
+});
+
+describe("filterForeignLiveRows", () => {
+  const map: PoolAddressMap = { addrA: { pool: "PA" }, addrB: { pool: "PB" }, addrNH: { pool: "NiceHash" } };
+  const usual: Record<string, string | null> = { F1: "PA", F2: "PA", F3: null };
+
+  it("leaves out feeds whose latest template pays another identified pool while keeping matching, unknown and NiceHash rows", () => {
+    const out = filterForeignLiveRows(
+      [
+        row("F1", { coinbase_outputs: [{ address: "addrA", value: 1, type: "address" }] }),
+        row("F2", { coinbase_outputs: [{ address: "addrB", value: 1, type: "address" }] }), // foreign
+        row("F3", { coinbase_outputs: [{ address: "addrB", value: 1, type: "address" }] }), // unidentified usual pool
+        row("F4", { coinbase_outputs: [{ address: "addrUnknown", value: 1, type: "address" }] }),
+        row("F1", { coinbase_outputs: [{ address: "addrNH", value: 1, type: "address" }], connection: "b" }),
+      ],
+      f => usual[f],
+      map,
+    );
+    expect(out.rows.map(r => [r.pool_name, r.connection ?? null])).toEqual([
+      ["F1", null],
+      ["F3", null],
+      ["F4", null],
+      ["F1", "b"],
+    ]);
+    expect(out.excluded).toEqual([{ feed: "F2", paid: "PB" }]);
+  });
+
+  it("does not filter when poolAddresses has not loaded yet", () => {
+    const input = [row("F2", { coinbase_outputs: [{ address: "addrB", value: 1, type: "address" }] })];
+    const out = filterForeignLiveRows(input, f => usual[f], null);
+    expect(out.rows).toHaveLength(1);
+    expect(out.excluded).toEqual([]);
   });
 });

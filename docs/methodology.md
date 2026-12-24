@@ -143,7 +143,10 @@ not appear in the clock log.
 coinbase scriptSig when it builds a job; the coinbase parser takes a 4-byte pushed value within two hours of the
 template's ntime as that time. Against ntime the offset is internal to the pool (its job builder's clock against the
 header time it hands out); against our receive time it is the pool clock's skew against our collector's clock, plus
-network latency and the time the job waited before it was sent. Pools that push no time are listed, not dropped. Two
+network latency and the time the job waited before it was sent. Pools that push no time are listed, not dropped.
+Templates whose coinbase outputs pay an identified pool other than the feed's usual pool ([Share of
+blocks](#share-of-blocks)) are left out of that feed's clock samples at read time and counted below the chart, so
+another pool's clock isn't mixed into the feed's offset. Two
 pools with the same stable offset is a hint of shared software or infrastructure, not proof. The pushed time itself
 is **modelled**: it assumes a 4-byte push near ntime is the pool's clock.
 
@@ -433,7 +436,10 @@ one height *h* (the templates' height) with the two blocks competing at *h* − 
 One row per **pool paid**: the feeds whose templates pay the same pool (the pool from [Share of
 blocks](#share-of-blocks)) are one row, each feed a chip; a feed paying no identified pool is a row of its own. The
 pool's coinbase text tags (as the pools write them, from the byte map) follow its name. Sorted by share of blocks, or
-by the newest template (the viewer's choice, kept in the browser).
+by the newest template (the viewer's choice, kept in the browser). A feed whose latest template's coinbase outputs pay
+an identified pool other than its usual pool (neither unidentified nor NiceHash) is left out of its live row at read
+time and noted below the table, so another pool's coinbase tag, fees and transaction set aren't attributed to the
+feed's usual pool; stored templates are unchanged.
 
 The **updated** column shows the time since the row's newest template arrived at our collectors (**observed** receive
 time, without latency adjustment, matching [latest changes](#latest-changes)). When a row has received no template for
@@ -466,13 +472,27 @@ That feeds received the same set **right now** says nothing on its own about a s
 ### Share of blocks
 
 A feed's templates and blocks are joined by what the feed's templates pay: the pool its templates paid in the most
-transaction sets over the last 2,016 blocks of our active chain (the backend's per-height counts, each template's pool
-identified like a block's: its output addresses, else its coinbase tags, as in [Blocks](#blocks)), and that pool's
-blocks in the same 2,016 (**inferred**: both rest on that identification). On Home a row is that pool, so a proxy
-pool's feeds sit in the row of the pool they pay; on the Block page it weighs each feed in the timeline's band. A feed whose templates pay no identified pool, or with no counted sets yet, shows "–". The
+transaction sets over its current dated period in the last 2,016 blocks of our active chain (the backend's per-height
+counts, each template's pool identified like a block's: its output addresses, else its coinbase tags, as in
+[Blocks](#blocks)), and that pool's blocks in the same 2,016 (**inferred**: both rest on that identification). On Home
+a row is that pool, so a proxy pool's feeds sit in the row of the pool they pay; on the Block page it weighs each feed
+in the timeline's band. A feed whose templates pay no identified pool, or with no counted sets yet, shows "–". The
 column's hover gives the coverage: blocks of pools none of our feeds pay, and of unidentified pools. Read once per 5
-minutes on the server (`/api/feed-shares`); excluded pools' feeds are left out of the answer but still count as
-collecting the pool they pay.
+minutes on the server (`/api/feed-shares`); excluded pools' feeds are left out of the answer (and excluded pool names
+redacted from episode lists) but still count as collecting the non-foreign pools they pay.
+
+- **Leaving out rows paying another pool (read time).** A feed can temporarily receive templates whose coinbase pays a
+  different pool than the feed's usual one, for hours or days at a time. Stored data is never changed: at read time
+  (`web/lib/foreignCoinbase.ts`), each feed's usual pool is dated per difficulty epoch (2,016 blocks; a partial epoch
+  with fewer than 144 counted heights for that feed inherits the nearest established epoch's usual pool). Because a
+  feed's usual pool can change legitimately (for example, a proxy pool switching upstream), a clean prefix or suffix of
+  at least 144 counted heights (~1 day) in which another identified pool accounts for at least 95% of identified sets
+  and the previous usual pool under 1% updates the feed's dated usual pool from the switch height onward rather than
+  dropping the feed's work. Rows paying an identified pool other than the height's usual pool are left out of the
+  feed's `paid_fraction` and collected-pool set; unidentified rows (`pool_id` null) and NiceHash (where the hashrate
+  renter chooses the coinbase) are never treated as foreign, nor is a feed whose usual pool is unidentified or
+  NiceHash. Excluded set counts (`foreign_sets`) and height-run episodes (`foreign_episodes`) are returned in
+  `/api/feed-shares` and surfaced in hovers so nothing is dropped silently.
 
 ### Fees in a template
 

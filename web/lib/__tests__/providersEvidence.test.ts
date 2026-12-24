@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deriveTemplateProviders, EPOCH_BLOCKS, nodeKey, SEVERAL_PROVIDERS, type TemplateGroup } from '../templateProviders';
+import { coalition } from '../cooperate';
 import { deriveEvidence, parseEpoch, shareOf, type EvidenceInputs, type ProvidersEvidence } from '../providersEvidence';
 import { E, FIRST, largeEpoch, smallEpoch } from './providersEvidenceFixture';
 
@@ -98,6 +99,19 @@ describe('deriveEvidence', () => {
     expect(e.providers.reduce((s, g) => s + g.blocks, 0) + e.other_blocks.miner_built + e.other_blocks.not_on_our_feeds + e.other_blocks.unidentified)
       .toBe(summary.columns[0].tot);
     expect(e.blocks).toBe(summary.columns[0].tot);
+    // coalition summary agrees identically with cooperate.ts on /api/template-providers' column
+    const colCo = coalition(summary.columns[0]);
+    expect(e.coalition).toMatchObject({
+      operators: colCo.operators,
+      partial_pairs: colCo.partialPairs,
+      proven: colCo.proven,
+      tiebreak: colCo.tiebreak,
+      by_name: colCo.byName,
+      miner_built: colCo.minerBuilt,
+      unplaced: colCo.notCollected + colCo.several + colCo.unidentified,
+      k50: { k: colCo.k50.k, lo: colCo.k50.lo, hi: colCo.k50.hi, top: colCo.k50.top, top_minus_one: colCo.k50.topMinusOne },
+      k33: { k: colCo.k33.k, lo: colCo.k33.lo, hi: colCo.k33.hi, top: colCo.k33.top, top_minus_one: colCo.k33.topMinusOne },
+    });
   });
 
   it('says what it covers: the epoch\'s heights, what is counted, and whether that is final', () => {
@@ -148,6 +162,46 @@ describe('deriveEvidence', () => {
     expect(e.providers.reduce((s, g) => s + g.blocks, 0)
       + e.other_blocks.miner_built + e.other_blocks.not_on_our_feeds + e.other_blocks.unidentified + (e.other_blocks.several_providers ?? 0))
       .toBe(e.blocks);
+  });
+
+  it('caps miner-built creators at CREATORS_MAX (40) identically to /api/template-providers so coalition counts always agree', () => {
+    // 80 distinct miner creators (750 miner-built blocks) + 32 unidentified blocks (tot = 782):
+    // without the CREATORS_MAX cap on deriveEvidence, the two routes would disagree (k50 = 41 vs 42).
+    const base = smallEpoch({ heights: 782, blocks: 0 });
+    const blocks: EvidenceInputs['blocks'] = [];
+    let h = FIRST;
+    // 30 creators with 10 blocks each (300) + 50 creators with 9 blocks each (450) = 750 miner-built blocks:
+    // top 40 creators sum to 30*10 + 10*9 = 390 (<= 391 = 782/2); with CREATORS_MAX=40, the remaining 360 blocks
+    // count as size-1 units so k50 = 42 (390 + 1 + 1 = 392 > 391), whereas uncapped would give k50 = 41 (390 + 9).
+    for (let c = 0; c < 80; c++) {
+      const cnt = c < 30 ? 10 : 9;
+      for (let j = 0; j < cnt; j++, h++) {
+        blocks.push({ height: h, pool_id: 5, pool: 'Pool E', creator: `creator-${String(c).padStart(2, '0')}`, time_ms: Date.UTC(2026, 10, 14) + j * 600_000 });
+      }
+    }
+    for (let j = 0; j < 32; j++, h++) {
+      blocks.push({ height: h, pool_id: null, pool: null, creator: null, time_ms: Date.UTC(2026, 10, 14) + j * 600_000 });
+    }
+    expect(blocks).toHaveLength(782);
+    const ev = deriveEvidence({ ...base, blocks });
+    const summary = deriveTemplateProviders({
+      nodes: base.nodes, pairs: base.pairs, counted: [{ epoch: base.epoch, heights: base.heights }],
+      blocks, poolNames: base.poolNames,
+    })!;
+    const colCo = coalition(summary.columns[0]);
+    expect(ev.coalition).toMatchObject({
+      k50: {
+        k: colCo.k50.k, lo: colCo.k50.lo, hi: colCo.k50.hi,
+        unplaced_lo: colCo.k50.unplacedLo, unplaced_hi: colCo.k50.unplacedHi,
+        proven_lo: colCo.k50.provenLo, proven_hi: colCo.k50.provenHi,
+      },
+      k33: {
+        k: colCo.k33.k, lo: colCo.k33.lo, hi: colCo.k33.hi,
+        unplaced_lo: colCo.k33.unplacedLo, unplaced_hi: colCo.k33.unplacedHi,
+        proven_lo: colCo.k33.provenLo, proven_hi: colCo.k33.provenHi,
+      },
+    });
+    expect(ev.coalition!.k50).toMatchObject({ k: 42, lo: 37, hi: 42 });
   });
 });
 

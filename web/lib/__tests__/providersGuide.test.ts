@@ -38,6 +38,7 @@ describe('providersGuide', () => {
   it('says what the page does not show and the kind of each statement, in the glossary\'s words', () => {
     const text = page();
     expect(text).toContain('"One template provider serves these feeds."');
+    expect(text).toContain('the modelled coalition count joins providers paying the same pool into one unit and names no one');
     expect(text).toContain('**What this page does not show.** Who runs a template provider, which pool a provider belongs to, or why feeds share one.');
     expect(text).toContain('A feed alone in its row has a provider of its own *on our feeds*');
     expect(text).toContain('*Observed*: the counts');
@@ -62,6 +63,7 @@ describe('providersGuide', () => {
     const s = section(page(), E);
     expect(s).toContain(`## Epoch ${E}: heights 975,744 to 977,759 (the last full epoch)`);
     expect(s).toContain('Final: all 2,016 heights are counted and all 2,016 blocks are in. Its blocks are dated 2026-11-14 to 2026-11-27 (header times).');
+    expect(s).toContain('Coalition (modelled): >1/2 2 (top 1: 30.1%, −19.9%), >1/3 1–2; proven 0%, unplaced 9.9%.');
     expect(s).toContain('**one template provider serves the feeds in a row** (modelled, from observed sets)');
     expect(s).toContain('| # | Feeds it serves | Pool its templates pay | Blocks counted for it |');
     // three feeds on one pool, and another feed's smaller node paying it

@@ -8,9 +8,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  blockProviders, deriveTemplateProviders, DEFAULT_PIE_BLOCKS, feedProviders, groupEpoch, groupEpochs, nodeKey, placeBlock, EPOCH_BLOCKS, GREY, MINER_COLOUR, OTHER_COLOUR, PALETTE, SEVERAL_PROVIDERS, NOT_ON_FEEDS, UNIDENTIFIED,
+  blockProviders, deriveTemplateProviders, DEFAULT_PIE_BLOCKS, feedProviders, groupEpoch, groupEpochs, nodeKey,
+  operatorOfGroups, placeBlock, wilsonLower95, EPOCH_BLOCKS, GREY, MINER_COLOUR, OTHER_COLOUR, PALETTE,
+  SEVERAL_PROVIDERS, NOT_ON_FEEDS, UNIDENTIFIED,
   type BlockRow, type NodeRow, type PairRow, type ProviderInputs, type TemplateGroup,
 } from '../templateProviders';
+import { NEVER_FOREIGN_POOLS } from '../foreignCoinbase';
 
 const node = (feed: string, pool_id: number | null, sets: number, templates = sets, epoch = 0): NodeRow =>
   ({ epoch, feed, pool_id, sets, templates });
@@ -299,6 +302,72 @@ describe('deriveTemplateProviders', () => {
     });
     expect(r.columns[0].groups[0].pools).toEqual(expect.arrayContaining(['Pool Z', UNIDENTIFIED]));
     expect(NOT_ON_FEEDS).toBe('not on our feeds');
+  });
+
+  it('tracks proven/tiebreak/by_name coverage, joins operators via zero-block bridging groups, and detects partial sharing above chance', () => {
+    // Wilson 95% lower bound separates chance matches (<= 2.4%) from partial sharing (> 5%)
+    expect(wilsonLower95(0, 100)).toBe(0);
+    expect(wilsonLower95(12, 508)).toBeLessThan(0.05);     // 2.36%: control-level, not flagged
+    expect(wilsonLower95(3, 168)).toBeLessThan(0.05);      // 1.79%: control-level, not flagged
+    expect(wilsonLower95(35, 402)).toBeGreaterThan(0.05);  // 8.71%: flagged
+    expect(wilsonLower95(12, 67)).toBeGreaterThan(0.05);   // 17.91%: flagged
+
+    // Zero-block bridging group links two block-bearing providers into one operator; marketplace payer stays apart
+    const mpName = [...NEVER_FOREIGN_POOLS][0];
+    const opNames = new Map([[1, 'Pool A'], [2, 'Pool B'], [3, 'Pool C'], [4, mpName]]);
+    const opNodes = [
+      node('fA', 1, 100, 100, E0),
+      node('fBridge', 1, 50, 50, E0), node('fBridge', 2, 50, 50, E0), // one provider paying Pool A and Pool B
+      node('fB', 2, 100, 100, E0),
+      node('fC', 3, 100, 100, E0), node('fC', 4, 20, 20, E0),
+      node('fM', 4, 50, 50, E0),
+    ];
+    const opPairs = [
+      pair(['fBridge', 1], ['fBridge', 2], 50, E0),
+      pair(['fC', 3], ['fC', 4], 20, E0),
+    ];
+    const eg = groupEpoch(opNodes, opPairs);
+    const ops = operatorOfGroups(eg, opNames);
+    expect(ops.get(eg.groupOf.get(nodeKey('fA', 1))!)).toBe(ops.get(eg.groupOf.get(nodeKey('fB', 2))!));
+    // fC and fM both pay the marketplace pool, so they stay separate operators
+    expect(ops.get(eg.groupOf.get(nodeKey('fC', 3))!)).not.toBe(ops.get(eg.groupOf.get(nodeKey('fM', 4))!));
+
+    // Three separate operators: Op0 (Pool A, 60 blocks), Op1 (Pool B, 60 blocks), Op2 (Pool C, 60 blocks).
+    // Op0's blocks: 10 match BOTH fA and fB (tiebreak -> Op0; 10/60 = 16.7%, lower95 > 5% -> flags pair {Op0, Op1}!),
+    // 1 matches BOTH fA and fC (1/60 = 1.7%, below chance -> does NOT flag {Op0, Op2}!),
+    // 40 match fA alone (proven), 9 unmatched (by_name).
+    const pNodes = [node('fA', 1, 200, 200, E0), node('fB', 2, 200, 200, E0), node('fC', 3, 200, 200, E0)];
+    const pBlocks: BlockRow[] = [];
+    const blockMatches = new Map<number, string[]>();
+    let hh = h0;
+    for (let i = 0; i < 60; i++, hh++) {
+      pBlocks.push(blk(hh, 1));
+      if (i < 10) blockMatches.set(hh, [nodeKey('fA', 1), nodeKey('fB', 2)]);
+      else if (i === 10) blockMatches.set(hh, [nodeKey('fA', 1), nodeKey('fC', 3)]);
+      else if (i < 51) blockMatches.set(hh, [nodeKey('fA', 1)]);
+    }
+    for (let i = 0; i < 60; i++, hh++) {
+      pBlocks.push(blk(hh, 2));
+      blockMatches.set(hh, [nodeKey('fB', 2)]);
+    }
+    for (let i = 0; i < 60; i++, hh++) {
+      pBlocks.push(blk(hh, 3));
+      blockMatches.set(hh, [nodeKey('fC', 3)]);
+    }
+    const res = deriveTemplateProviders({
+      counted: [{ epoch: E0, heights: 2016 }],
+      nodes: pNodes, pairs: [], blocks: pBlocks, poolNames: NAMES, blockMatches,
+    })!;
+    const col0 = res.columns[0];
+    expect(col0.tot).toBe(180);
+    expect(col0.proven).toBe(160);      // 40 on A + 60 on B + 60 on C
+    expect(col0.tiebreak).toBe(11);     // 10 (A+B) + 1 (A+C)
+    expect(col0.by_name).toBe(9);       // 9 unmatched on A
+    expect(col0.proven! + col0.tiebreak! + col0.by_name!).toBe(col0.tot);
+    const opOf = (poolName: string) => col0.groups.find(g => g.name === poolName)!.op!;
+    expect(col0.groups.find(g => g.name === 'Pool A')!.proven_n).toBe(40);
+    const pairAB = [opOf('Pool A'), opOf('Pool B')].sort((a, b) => a - b);
+    expect(col0.partial_pairs).toEqual([pairAB]);
   });
 });
 

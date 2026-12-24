@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GroupColumn, TemplateGroup } from "../templateProviders";
 import { NOT_ON_FEEDS, SEVERAL_PROVIDERS, UNIDENTIFIED } from "../templateProviders";
-import { baseName, placeTip, poolShareAt, providerChart, segmentInfo, shortDates } from "../homeProviders";
+import { baseName, coalitionTipText, placeTip, poolShareAt, providerChart, segmentInfo, shortDates } from "../homeProviders";
 import { POOL_COLOURS, SPARE_COLOURS, poolColour, poolFill } from "../poolPalette";
 
 // synthetic groups only (public repository): providers P…, pools X…
@@ -55,9 +55,33 @@ describe("provider bands", () => {
     ]);
   });
 
-  it("writes the fewest providers above half per column", () => {
-    const chart = providerChart([col("0", [g("producer", "PA", 60), g("producer", "PB", 40)]), col("2,016", [g("producer", "PA", 40), g("producer", "PB", 35), g("producer", "PC", 25)])]);
+  it("writes the fewest operators above half per column, with range label and detailed coalition tooltip", () => {
+    const chart = providerChart([
+      col("0", [g("producer", "PA", 60), g("producer", "PB", 40)]),
+      {
+        label: "2,016",
+        title: "blocks 2,016–4,031, 2026-01-01 to 2026-01-14",
+        tot: 100,
+        proven: 72,
+        tiebreak: 8,
+        by_name: 20,
+        partial_pairs: [[1, 2]],
+        groups: [
+          g("producer", "PA", 40, { op: 0, proven_n: 30 }),
+          g("producer", "PB", 35, { op: 1, proven_n: 25 }),
+          g("producer", "PC", 25, { op: 2, proven_n: 17 }),
+        ],
+      },
+    ]);
     expect(chart.columns.map(c => c.k)).toEqual([1, 2]);
+    expect(chart.columns[0].kLabel).toBe("1");
+    expect(chart.columns[1].kLabel).toBe("1–2");
+    const tip = coalitionTipText(chart.columns[1]);
+    expect(tip).toContain("> 1/2: 1–2 operators (top 1: 40.0% (10.0% from 50%))");
+    expect(tip).toContain("> 1/3: 1 operator");
+    expect(tip).toContain("72.0% proven by exact template match");
+    expect(tip).toContain("20.0% by pool name");
+    expect(tip).toContain("Modelled:");
   });
 
   it("leaves non-epoch columns out", () => {

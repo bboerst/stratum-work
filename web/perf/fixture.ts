@@ -256,17 +256,25 @@ export class Fixture {
       const groups = weights.map((w, k) => {
         const payers = k % 5 === 0 ? [name(k), name(14 + k)] : [name(k)];
         const feeds = k % 3 === 1 ? [...payers, name(20 + k)] : payers;
+        const n = Math.floor((tot * 0.94 * w) / sum);
+        const proven_n = Math.floor(n * 0.72);
         return {
-          name: name(k) + (payers.length > 1 ? ` +${payers.length - 1}` : ""), n: Math.floor((tot * 0.94 * w) / sum),
-          colour: palette[k] ?? "#5d5c57", hatched: payers.length > 1, pools: payers, payers, feeds, kind: "producer", creators: [], via: [],
+          name: name(k) + (payers.length > 1 ? ` +${payers.length - 1}` : ""), n,
+          colour: palette[k] ?? "#5d5c57", hatched: payers.length > 1, pools: payers, payers, feeds, kind: "producer",
+          creators: [], via: [], op: k, proven_n,
         };
       });
       const missed = gap ? groups.splice(1, 1)[0].n : 0;
       groups.sort((a, b) => b.n - a.n);
+      groups.forEach((g, idx) => { g.op = idx; });
+      const proven = groups.reduce((s, g) => s + g.proven_n, 0);
+      const prodTotal = groups.reduce((s, g) => s + g.n, 0);
+      const tiebreak = Math.floor((prodTotal - proven) * 0.35);
+      const by_name = prodTotal - proven - tiebreak;
       const miner = Math.floor(tot * 0.03);
-      const rest = tot - miner - groups.reduce((a, g) => a + g.n, 0);
+      const rest = tot - miner - prodTotal;
       const via: [string, number][] = missed ? [[name(1), missed], [name(29), rest - missed]] : [[name(29), rest]];
-      return { label, title, tot, groups: [
+      return { label, title, tot, proven, tiebreak, by_name, partial_pairs: groups.length >= 3 ? [[1, 2]] : [], groups: [
         ...groups,
         { name: "Miner-built", n: miner, colour: "#facc15", hatched: false, pools: ["Miner-built templates"], payers: [], feeds: [], kind: "miner",
           creators: Array.from({ length: 12 }, (_, i) => [`Miner ${i + 1}`, 12 - i]), via: [[name(9), miner]] },

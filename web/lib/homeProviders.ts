@@ -12,9 +12,9 @@
  *   bands kept      every band with more than 1% of all blocks over the whole history shown, in a fixed order (most
  *                   blocks first, at the bottom); everything else one "others" band. Bottom to top: those bands,
  *                   others, several providers, unidentified, miner-built.
- *   count           per column, the fewest providers above half (lib/cooperate.ts coalition, its k).
+ *   count           per column, the fewest modelled operators above half (lib/cooperate.ts coalition, its k50).
  */
-import { coalition } from "./cooperate";
+import { coalition, countText, marginText, rangeReason, type Coalition } from "./cooperate";
 import { NOT_ON_FEEDS, SEVERAL_PROVIDERS, UNIDENTIFIED, type GroupColumn } from "./templateProviders";
 
 /** A band's share of all blocks shown, above which it keeps its own band. */
@@ -37,7 +37,11 @@ export interface ProviderColumn {
   label: string;          // the epoch's first height ("977,760")
   title: string;          // its heights (and dates) from the API, for the hover
   tot: number;
-  k: number | null;       // fewest providers above half
+  k: number | null;       // fewest operator units above half (point count)
+  /** Displayed > 1/2 count or range ("3" or "2–3"). */
+  kLabel: string;
+  /** Full operator-level coalition metrics (> 1/3, > 1/2, ranges, margin, proven coverage). */
+  coalition: Coalition;
   segments: Segment[];    // bottom up
   /** The API's column, for the hover's detail (segmentInfo). */
   src: GroupColumn;
@@ -97,7 +101,8 @@ export function providerChart(columns: readonly GroupColumn[]): ProviderChart {
     push(SEVERAL_PROVIDERS, "several", several, false);
     push(UNIDENTIFIED, "unidentified", unidentified, false);
     push(MINER_BUILT, "miner", miner, false);
-    return { label: col.label, title: col.title, tot: col.tot, k: coalition(col).k, segments, src: col };
+    const co = coalition(col);
+    return { label: col.label, title: col.title, tot: col.tot, k: co.k, kLabel: countText(co.k50), coalition: co, segments, src: col };
   });
   return { bands, columns: out };
 }
@@ -154,10 +159,11 @@ export interface SegmentInfo {
   feeds: string[];
   /** For miner-built: the template creators, most blocks first. */
   creators: [string, number][];
-  /** The epoch: its number, dates and the fewest providers above half. */
+  /** The epoch: its number, dates, point count (> 1/2), and full coalition summary. */
   epoch: number | null;
   dates: string;
   k: number | null;
+  coalition: Coalition;
 }
 
 const byCount = (m: Map<string, number>): [string, number][] => [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
@@ -223,7 +229,47 @@ export function segmentInfo(chart: ProviderChart, i: number, j: number): Segment
     epoch: first !== null ? Math.floor(first / 2016) : null,
     dates: shortDates(c.title),
     k: c.k,
+    coalition: c.coalition,
   };
+}
+
+const fmtShare = (n: number, tot: number): string => {
+  if (tot <= 0 || n <= 0) return "0%";
+  const p = (n / tot) * 100;
+  return p < 0.05 ? "<0.1%" : `${p >= 99.95 ? "100" : p.toFixed(1)}%`;
+};
+
+/** Hover/tap tooltip for an epoch's coalition count above the chart column (pure, unit-tested). */
+export function coalitionTipText(col: Pick<ProviderColumn, "title" | "coalition">): string {
+  const c = col.coalition;
+  const lines: string[] = [col.title];
+  if (c.k50.k !== null) {
+    const m50 = marginText(c.k50, c.tot, "50%");
+    const u50 = c.k50.k === 1 && c.k50.lo === c.k50.hi ? "operator" : "operators";
+    lines.push(`> 1/2: ${countText(c.k50)} ${u50}${m50 ? ` (${m50})` : ""}`);
+  }
+  if (c.k33.k !== null) {
+    const m33 = marginText(c.k33, c.tot, "33.3%");
+    const u33 = c.k33.k === 1 && c.k33.lo === c.k33.hi ? "operator" : "operators";
+    lines.push(`> 1/3: ${countText(c.k33)} ${u33}${m33 ? ` (${m33})` : ""}`);
+  }
+  const why = rangeReason(c.k50, c.partialPairs);
+  if (why) lines.push(why);
+  const unplaced = c.notCollected + c.several + c.unidentified;
+  if (c.proven !== null) {
+    const parts = [`${fmtShare(c.proven, c.tot)} proven by exact template match`];
+    if (c.tiebreak && c.tiebreak > 0) parts.push(`${fmtShare(c.tiebreak, c.tot)} multi-match tiebreak`);
+    if (c.byName && c.byName > 0) parts.push(`${fmtShare(c.byName, c.tot)} by pool name`);
+    if (unplaced > 0) parts.push(`${fmtShare(unplaced, c.tot)} unplaced`);
+    lines.push(parts.join(" · "));
+    if (c.k50.provenLo !== null && c.k50.provenHi !== null) {
+      lines.push(`If unproven blocks move: ${c.k50.provenLo}–${c.k50.provenHi} for > 1/2`);
+    }
+  } else if (unplaced > 0) {
+    lines.push(`${fmtShare(unplaced, c.tot)} unplaced`);
+  }
+  lines.push("Modelled: providers paying the same identified pool count as one operator.");
+  return lines.join("\n");
 }
 
 /**

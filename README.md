@@ -473,6 +473,7 @@ db/test-migrations.sh                  # migrations up/down/up + role privileges
 backend/test-stale-blocks-e2e.sh       # stale blocks: two regtest nodes, a fork and a reorg
 backend/test-reorg-reconcile-e2e.sh    # active chain across reorgs: tracker off, backend down, 2 deep, full-history check
 backend/test-block-gap-fill-e2e.sh     # historical gaps on a pruned node (-prune=550 -fastprune), filled via getblockfrompeer
+backend/test-winning-template-e2e.sh   # winning template (#373): regtest getblocktemplate -> PoW mine -> backend -> SQL (+ --with-web)
 mempool-recorder/test-e2e.sh           # regtest node + TimescaleDB + recorder image
 ```
 Client performance: `npm run perf` against a running production build ([web/perf/README.md](web/perf/README.md)).
@@ -492,7 +493,7 @@ node web/smoke/run.mjs --base-url <url>           # the crawl alone, against a r
 | `conventions.yml` | Every PR, `main` | `tools/check_conventions.py`: every SELECT from `templates` bounds `received_at` (opt out per statement with `unbounded-ok: <reason>`); every environment variable the code reads is documented in `.env.example`, `docker-compose.yml` or a README; every migration has a non-empty `-- migrate:down` and grants nothing to PUBLIC; workflow actions are pinned to a commit and workflow and Dockerfile images to a digest; no machine-specific IPv4 addresses or tailnet host names (`ip-ok: <reason>` per line); application code never turns off TLS verification (`tls-ok: <reason>` per line) |
 | `images.yml` | PRs, `main`, releases | Builds multi-arch images (amd64 + arm64) of changed components; PRs push nothing, `main` pushes `bboerst/stratum-work-<component>:sha-<7>` and `:main`, releases push every component as `:<tag>` and `:latest` |
 | `tests.yml` | Changes to `web/`, `collector-go/`, `backend/` | Web vitest, tsc and eslint (no warnings; suppressions baseline); collector-go gofmt, vet, tests and each fuzz target for 20 s (passes when no crash is found); backend ruff and pytest, Hypothesis properties included (derandomized; Postgres-backed tests skip there; `db.yml` runs them, failing on any skip) |
-| `db.yml` | Changes to `db/`, `postgres/`, `collector-go/`, the backend's storage code | Migrations on the local and the production image, collector-go's sink and the backend store against a migrated database (as their roles), stale blocks e2e, active-chain reconciliation e2e, historical gap fill e2e |
+| `db.yml` | Changes to `db/`, `postgres/`, `collector-go/`, the backend's storage code | Migrations on the local and the production image, collector-go's sink and the backend store against a migrated database (as their roles), stale blocks e2e, active-chain reconciliation e2e, historical gap fill e2e, winning-template regtest e2e (with web route check) |
 | `mempool-recorder.yml` | Changes to `mempool-recorder/` or migrations | gofmt, go vet, go test, each fuzz target for 20 s, e2e |
 | `fuzz-nightly.yml` | Nightly, manual | Each Go fuzz target for 5 minutes and the Hypothesis properties with 50,000 examples; a crash fails the run (Actions only, Go crashers as an artifact) |
 | `perf.yml` | PRs touching `web/` | Measures the PR against its base with `web/perf` and posts the table as a PR comment |

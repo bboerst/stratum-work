@@ -391,7 +391,7 @@ func TestEventWriteRepeatedFailureBoundsQueueAndCountsDropped(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		q.SubmitEvent(IngestEvent{Kind: "burst", Start: evAt, End: evAt, Templates: i})
 	}
-	_, _, taken, ok := q.takeWork()
+	_, _, taken, ok := q.takeWork(time.Time{})
 	if !ok || len(taken) != 3 {
 		t.Fatalf("taken %d ok=%v", len(taken), ok)
 	}
@@ -506,6 +506,61 @@ func TestCloseInterruptsEventRetryBackoff(t *testing.T) {
 	s.Close(5 * time.Second)
 	if el := time.Since(start); el > time.Second {
 		t.Errorf("Close blocked in retry backoff for %v", el)
+	}
+}
+
+// #350: persistent WriteEvents failures must back off events independently without stalling later waves of templates
+// (even with the default 1s+ event backoff), while the event queue stays bounded and counts overflow drops.
+func TestPersistentEventFailureNeverStallsTemplateWaves(t *testing.T) {
+	db := &fakeDB{failEvents: true}
+	s := newTestSink(func(context.Context, PGConfig) (pgConn, error) { return db, nil })
+	// Keep the real default retryBase (1s) to prove later template waves do not wait on event backoff.
+	s.maxEvQueue = 5
+	s.batchSize = 2
+	evAt := time.Unix(0, testNS).UTC()
+	s.Start()
+
+	// Wave 0: initial template commits while WriteEvents fails and enters 1s event backoff.
+	s.Submit(testDoc(map[string]string{"job_id": `"w0"`}))
+	for i := 0; i < 10; i++ {
+		s.SubmitEvent(IngestEvent{Kind: "burst", Start: evAt, End: evAt, Templates: i})
+	}
+	if !waitFor(func() bool { return db.count("templates") == 1 && s.Stats()["events_db_errors"] >= 1 }, 3*time.Second) {
+		t.Fatalf("wave 0 did not finish: templates=%d stats=%v", db.count("templates"), s.Stats())
+	}
+
+	// Waves 1..5: submit multiple sequential waves of templates + more events while failEvents stays true.
+	// All 5 waves must flush well within milliseconds (nowhere near the 1s+ event backoff).
+	wavesStart := time.Now()
+	wantTemplates := 1
+	for wave := 1; wave <= 5; wave++ {
+		for j := 0; j < 2; j++ {
+			s.Submit(testDoc(map[string]string{"job_id": strconv.Quote(fmt.Sprintf("w%d-%d", wave, j))}))
+			wantTemplates++
+		}
+		for j := 0; j < 3; j++ {
+			s.SubmitEvent(IngestEvent{Kind: "burst", Start: evAt, End: evAt, Templates: 100*wave + j})
+		}
+		if !waitFor(func() bool { return db.count("templates") == wantTemplates }, 500*time.Millisecond) {
+			t.Fatalf("wave %d stalled by event backoff: got %d templates, want %d (elapsed=%v stats=%v)",
+				wave, db.count("templates"), wantTemplates, time.Since(wavesStart), s.Stats())
+		}
+	}
+	if el := time.Since(wavesStart); el >= 500*time.Millisecond {
+		t.Errorf("5 template waves took %v (expected immediate flushing during event backoff)", el)
+	}
+	if qe := s.QueuedEvents(); qe > s.maxEvQueue {
+		t.Errorf("QueuedEvents = %d > maxEvQueue %d", qe, s.maxEvQueue)
+	}
+	st := s.Stats()
+	if st["written"] != int64(wantTemplates) || st["db_errors"] != 0 || st["events_db_errors"] != 1 || st["events_dropped"] < 20 {
+		t.Errorf("unexpected stats during persistent event failure: %v", st)
+	}
+
+	closeStart := time.Now()
+	s.Close(2 * time.Second)
+	if el := time.Since(closeStart); el > 500*time.Millisecond {
+		t.Errorf("Close blocked on pending event backoff for %v", el)
 	}
 }
 

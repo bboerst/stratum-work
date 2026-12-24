@@ -50,7 +50,7 @@ describe('/api/template-providers/evidence', () => {
     expect(last.body).toMatchObject({ epoch: E, first_height: E * 2016, last_height: E * 2016 + 2015, heights_counted: 2016,
       blocks: 2016, complete: true, tip_height: TIP, share_min: 0.8, sets_min: 5, pair_fields: ['a', 'b', 'shared', 'share'] });
     expect(typeof last.body.generated_at).toBe('number');
-    expect(Object.keys(last.body).sort()).toEqual(['blocks', 'complete', 'epoch', 'first_block_ms', 'first_height', 'generated_at',
+    expect(Object.keys(last.body).sort()).toEqual(['blocks', 'coalition', 'complete', 'epoch', 'first_block_ms', 'first_height', 'generated_at',
       'heights_counted', 'last_block_ms', 'last_height', 'nodes', 'other_blocks', 'pair_fields', 'pairs', 'providers', 'read_me', 'sets_min',
       'share_min', 'tip_height']);
     // read_me comes first, so a tool that summarises the JSON keeps it

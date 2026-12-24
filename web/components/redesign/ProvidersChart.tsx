@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { columnStart, placeTip, segmentInfo, type ProviderChart, type Segment, type SegmentInfo } from "@/lib/homeProviders";
+import { coalitionTipText, columnStart, placeTip, segmentInfo, type ProviderChart, type Segment, type SegmentInfo } from "@/lib/homeProviders";
+import { countText, marginText } from "@/lib/cooperate";
 import { MINER_BUILT_COLOUR, poolColour, poolFill } from "@/lib/poolPalette";
 import { columnAt, pathsByKey, type Box } from "@/lib/svgBands";
 import { svgTipAttrs } from "@/lib/touchTooltip";
@@ -141,7 +142,8 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
   const fills: { key: string; box: Box }[] = [];
   const segBoxes: Box[][] = []; // per column, per segment: where it's drawn (the hovered one gets an outline)
   const counts: React.ReactNode[] = [];
-  let prevK: number | null = null;
+  let prevLabel: string | null = null;
+  let lastLabelEnd = -Infinity;
   let selX: number | null = null;
   chart.columns.forEach((c, i) => {
     const x = L + i * (cw + gap);
@@ -158,15 +160,20 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
       fills.push({ key: seg.notCollected ? hatch(fill) : fill, box });
     }
     segBoxes.push(boxes);
-    if (c.k !== null && c.k !== prevK) {
-      counts.push(
-        <text key={`k${i}`} x={x} y={top - 5} className={s.chartDim}
-          {...svgTipAttrs(`${c.title}\nthe fewest template providers that built more than half of these blocks: ${c.k}`)}>
-          {c.k}
-        </text>,
-      );
+    if (c.k !== null && c.kLabel !== prevLabel) {
+      const estW = Math.max(10, c.kLabel.length * 6.5);
+      const lx = Math.min(x, Math.max(L, w - estW));
+      if (lx >= lastLabelEnd + 4) {
+        counts.push(
+          <text key={`k${i}`} x={lx} y={top - 5} className={s.chartDim}
+            {...svgTipAttrs(coalitionTipText(c))}>
+            {c.kLabel}
+          </text>,
+        );
+        lastLabelEnd = lx + estW;
+      }
     }
-    prevK = c.k;
+    prevLabel = c.k !== null ? c.kLabel : null;
   });
   const paths = pathsByKey(fills);
   const at = (e: React.PointerEvent<SVGRectElement> | React.MouseEvent<SVGRectElement>) => {
@@ -255,7 +262,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
           <rect x={selX - 2.5} y={top - 2.5} width={cw + 5} height={ch + 5} fill="none" stroke="var(--sw-text)" strokeWidth={1} pointerEvents="none" />
         )}
         {counts}
-        <text x={0} y={top - 5} className={s.chartDim} {...svgTipAttrs("Fewest template providers needed to reach 50% of blocks in each epoch")}>
+        <text x={0} y={top - 5} className={s.chartDim} {...svgTipAttrs("Fewest operators needed for > 50% of blocks per epoch (range shows unplaced blocks and partially sharing pairs); hover or tap a count for > 1/3, margin, and coverage")}>
           ≥50%
         </text>
         <line x1={L} x2={w} y1={y50} y2={y50} className={s.half} pointerEvents="none" />
@@ -339,7 +346,24 @@ function ChartTip({ tipRef, info, fill, x, y, w, h, pick, pinned, onOpenEpoch }:
       )}
       <div className={s.tipFoot}>
         Epoch {info.epoch ?? "–"}{info.dates ? ` · ${info.dates}` : ""}
-        {info.k !== null && <><br />fewest providers above half: {info.k}</>}
+        {info.coalition.k50.k !== null && (
+          <>
+            <br />
+            &gt;50%: {countText(info.coalition.k50)} · &gt;⅓: {countText(info.coalition.k33)} operators
+            {(() => {
+              const m50 = marginText(info.coalition.k50, info.coalition.tot, "50%");
+              return m50 ? <><br />{m50}</> : null;
+            })()}
+          </>
+        )}
+        {info.coalition.proven !== null && info.coalition.tot > 0 && (() => {
+          const c = info.coalition;
+          const unplaced = c.notCollected + c.several + c.unidentified;
+          const parts = [`${((c.proven! / c.tot) * 100).toFixed(1)}% proven by exact match`];
+          if (c.byName && c.byName > 0) parts.push(`${((c.byName / c.tot) * 100).toFixed(1)}% by name`);
+          if (unplaced > 0) parts.push(`${((unplaced / c.tot) * 100).toFixed(1)}% unplaced`);
+          return <><br />{parts.join(" · ")}</>;
+        })()}
         {pick && (
           <>
             <br />

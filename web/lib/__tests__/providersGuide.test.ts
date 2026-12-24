@@ -62,6 +62,7 @@ describe('providersGuide', () => {
     const s = section(page(), E);
     expect(s).toContain(`## Epoch ${E}: heights 975,744 to 977,759 (the last full epoch)`);
     expect(s).toContain('Final: all 2,016 heights are counted and all 2,016 blocks are in. Its blocks are dated 2026-11-14 to 2026-11-27 (header times).');
+    expect(s).toContain('Coalition (modelled): >1/2 2 (top 1: 30.1%, −19.9%), >1/3 1–2; proven 0%, unplaced 9.9%.');
     expect(s).toContain('**one template provider serves the feeds in a row** (modelled, from observed sets)');
     expect(s).toContain('| # | Feeds it serves | Pool its templates pay | Blocks counted for it |');
     // three feeds on one pool, and another feed's smaller node paying it

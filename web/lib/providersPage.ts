@@ -31,6 +31,10 @@ export interface EpochColumn {
   blocks: number;                // blocks counted in it
   title: string;                 // the API's: its range and dates (dates only on hover)
   groups: TemplateGroup[];
+  proven?: number;
+  tiebreak?: number;
+  by_name?: number;
+  partial_pairs?: [number, number][];
 }
 
 /**
@@ -45,7 +49,12 @@ export function epochColumns(data: ProvidersData): EpochColumn[] {
     if (!Number.isSafeInteger(first) || first % EPOCH_BLOCKS !== 0) continue;
     const end = first + EPOCH_BLOCKS - 1;
     const complete = tip !== null && tip >= end;
-    out.push({ first, last: complete ? end : Math.min(end, tip ?? first + c.tot - 1), complete, blocks: c.tot, title: c.title, groups: c.groups });
+    out.push({
+      first, last: complete ? end : Math.min(end, tip ?? first + c.tot - 1), complete, blocks: c.tot,
+      title: c.title, groups: c.groups,
+      ...(c.proven !== undefined ? { proven: c.proven, tiebreak: c.tiebreak, by_name: c.by_name } : {}),
+      ...(c.partial_pairs ? { partial_pairs: c.partial_pairs } : {}),
+    });
   }
   return out.sort((a, b) => a.first - b.first);
 }

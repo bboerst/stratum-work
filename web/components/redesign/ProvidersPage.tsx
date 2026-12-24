@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { useTemplateProviders } from "@/visuals/framework/data";
-import { coalition, countText, type Coalition } from "@/lib/cooperate";
+import { coalition, countText, marginText, rangeReason, type Coalition, type ThresholdCoalition } from "@/lib/cooperate";
 import { baseName, providerChart } from "@/lib/homeProviders";
 import { NOT_ON_FEEDS, SEVERAL_PROVIDERS } from "@/lib/templateProviders";
 import {
@@ -34,15 +34,47 @@ const EPOCH = 2016;
 const fmt = (n: number) => n.toLocaleString("en-US");
 const epochNo = (c: EpochColumn) => Math.floor(c.first / EPOCH);
 
-/** The count's words: "3 providers", "2–3 providers". */
-const needText = (c: Coalition) => `${countText(c)} provider${c.k === 1 && c.lo === c.hi ? "" : "s"}`;
+/** The count's words: "3 operators", "2–3 operators". */
+const needText = (t: ThresholdCoalition) => `${countText(t)} operator${t.k === 1 && t.lo === t.hi ? "" : "s"}`;
 
-/** What the blocks we can't place do to the count (as the Home card says it). */
-function rangeNote(c: Coalition): string {
-  if (c.k === null) return "";
-  return c.lo === c.hi
-    ? "The blocks we can't place don't change it, wherever they belong."
-    : `The blocks we can't place could make it ${c.lo} (all with the largest) to ${c.hi} (each its own provider).`;
+/** Detailed tap/hover explanation for a threshold (> 1/2 or > 1/3). */
+function thresholdTip(c: Coalition, t: ThresholdCoalition, label: string): string {
+  if (t.k === null) return "";
+  const parts: string[] = [];
+  const m = marginText(t, c.tot, label);
+  if (m) parts.push(`${m}.`);
+  const why = rangeReason(t, c.partialPairs);
+  if (why) parts.push(why);
+  if (t.provenLo !== null && t.provenHi !== null) {
+    parts.push(`Moving all unproven blocks gives ${t.provenLo}–${t.provenHi}.`);
+  }
+  parts.push("Modelled: template providers whose nodes pay the same identified pool count as one operator; miner-built blocks count per creator.");
+  return parts.join(" ");
+}
+
+/** Detailed tap/hover breakdown of block credit coverage in this epoch. */
+function coverageTip(c: Coalition): string {
+  const unplaced = c.notCollected + c.several + c.unidentified;
+  const parts: string[] = [];
+  if (c.proven !== null) {
+    parts.push(`${plural(c.proven, "block")} (${pct(c.proven, c.tot)}) proven by a unique exact transaction-set match`);
+    if (c.tiebreak && c.tiebreak > 0) parts.push(`${plural(c.tiebreak, "block")} (${pct(c.tiebreak, c.tot)}) matched several providers (payer tiebreak)`);
+    if (c.byName && c.byName > 0) parts.push(`${plural(c.byName, "block")} (${pct(c.byName, c.tot)}) credited by pool name fallback`);
+  }
+  if (c.minerBuilt > 0) parts.push(`${plural(c.minerBuilt, "block")} (${pct(c.minerBuilt, c.tot)}) miner-built`);
+  if (unplaced > 0) parts.push(`${plural(unplaced, "block")} (${pct(unplaced, c.tot)}) unplaced`);
+  return parts.join(" · ");
+}
+
+/** Detailed tap/hover breakdown of unplaced blocks. */
+function unplacedTip(c: Coalition): string {
+  const parts: string[] = [];
+  if (c.notCollected > 0) parts.push(`${plural(c.notCollected, "block")} from pools not on our feeds`);
+  if (c.several > 0) parts.push(`${plural(c.several, "block")} matching several providers (none paying the block's pool)`);
+  if (c.unidentified > 0) parts.push(`${plural(c.unidentified, "block")} unidentified`);
+  return parts.length
+    ? `Blocks we can't place: ${parts.join(", ")}.`
+    : "Every block in this epoch is placed under a provider or miner-built creator.";
 }
 
 const PROVIDER_HINT = "Modelled from identical transaction sets. The name is a label (the paid pool with the most blocks in the group, else its paid pool or feed), not who runs it.";
@@ -101,7 +133,10 @@ function EpochCard({ col, prev, next, bands, onPick }: {
   onPick: (first: number) => void;
 }) {
   const d = useMemo(() => epochDetail(col), [col]);
-  const c = useMemo(() => coalition({ tot: col.blocks, groups: col.groups }), [col]);
+  const c = useMemo(() => coalition({
+    tot: col.blocks, groups: col.groups, proven: col.proven, tiebreak: col.tiebreak, by_name: col.by_name, partial_pairs: col.partial_pairs,
+  }), [col]);
+  const unplaced = c.notCollected + c.unidentified + c.several;
   const step = (to: EpochColumn | undefined, label: string, glyph: string) => (
     <button type="button" className={p.step} disabled={!to} onClick={() => to && onPick(to.first)} aria-label={label} title={label}>{glyph}</button>
   );
@@ -112,10 +147,19 @@ function EpochCard({ col, prev, next, bands, onPick }: {
         <span className={p.steps}>{step(prev, "The epoch before", "‹")}{step(next, "The next epoch", "›")}</span>
       </div>
       <p className={p.summary}>
-        <InfoTip text={`${rangeNote(c)} Inferred: blocks count for the provider whose feeds carried their transaction set (falling back to the pool's largest node when unmatched).`}>{needText(c)}</InfoTip>
-        {" "}for 50%{c.k !== null ? ` (${pct(c.top, c.tot)})` : ""} ·{" "}
-        <InfoTip text="Blocks whose template provider we can't place: pools none of our feeds pay, unidentified pools, and multi-provider matches where none pays the block's pool.">
-          can&apos;t place {pct(c.notCollected + c.unidentified + c.several, c.tot)}
+        <InfoTip text={thresholdTip(c, c.k50, "50%")}>{needText(c.k50)}</InfoTip>
+        {" "}for &gt;½{c.k50.k !== null ? ` (${pct(c.k50.top, c.tot)})` : ""} ·{" "}
+        <InfoTip text={thresholdTip(c, c.k33, "33.3%")}>{countText(c.k33)}</InfoTip>
+        {" "}for &gt;⅓{c.k33.k !== null ? ` (${pct(c.k33.top, c.tot)})` : ""}
+        {c.proven !== null && (
+          <>
+            {" "}·{" "}
+            <InfoTip text={coverageTip(c)}>{pct(c.proven, c.tot)} proven</InfoTip>
+          </>
+        )}
+        {" "}·{" "}
+        <InfoTip text={unplacedTip(c)}>
+          unplaced {pct(unplaced, c.tot)}
         </InfoTip>
       </p>
       <table className={`${h.tbl} ${p.tbl}`}>

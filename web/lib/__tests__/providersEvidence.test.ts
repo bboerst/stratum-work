@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deriveTemplateProviders, EPOCH_BLOCKS, nodeKey, SEVERAL_PROVIDERS, type TemplateGroup } from '../templateProviders';
+import { coalition } from '../cooperate';
 import { deriveEvidence, parseEpoch, shareOf, type EvidenceInputs, type ProvidersEvidence } from '../providersEvidence';
 import { E, FIRST, largeEpoch, smallEpoch } from './providersEvidenceFixture';
 
@@ -98,6 +99,19 @@ describe('deriveEvidence', () => {
     expect(e.providers.reduce((s, g) => s + g.blocks, 0) + e.other_blocks.miner_built + e.other_blocks.not_on_our_feeds + e.other_blocks.unidentified)
       .toBe(summary.columns[0].tot);
     expect(e.blocks).toBe(summary.columns[0].tot);
+    // coalition summary agrees identically with cooperate.ts on /api/template-providers' column
+    const colCo = coalition(summary.columns[0]);
+    expect(e.coalition).toMatchObject({
+      operators: colCo.operators,
+      partial_pairs: colCo.partialPairs,
+      proven: colCo.proven,
+      tiebreak: colCo.tiebreak,
+      by_name: colCo.byName,
+      miner_built: colCo.minerBuilt,
+      unplaced: colCo.notCollected + colCo.several + colCo.unidentified,
+      k50: { k: colCo.k50.k, lo: colCo.k50.lo, hi: colCo.k50.hi, top: colCo.k50.top, top_minus_one: colCo.k50.topMinusOne },
+      k33: { k: colCo.k33.k, lo: colCo.k33.lo, hi: colCo.k33.hi, top: colCo.k33.top, top_minus_one: colCo.k33.topMinusOne },
+    });
   });
 
   it('says what it covers: the epoch\'s heights, what is counted, and whether that is final', () => {

@@ -42,9 +42,17 @@
  * named by feed and pool only.
  */
 
+import { NEVER_FOREIGN_POOLS } from "./foreignCoinbase";
+
 export const EPOCH_BLOCKS = 2016;
 export const SHARE_MIN = 0.8;
 export const SETS_MIN = 5;
+/** Cross-operator exact mined-block match rule for partial-sharing sensitivity (docs/methodology.md, "Who would have to cooperate"). */
+export const PARTIAL_N_MIN = 20;
+export const PARTIAL_MATCHES_MIN = 5;
+export const PARTIAL_SHARE_MIN = 0.05;
+/** One-sided 95% normal quantile (Phi^-1(0.95)) for the Wilson lower bound on cross-operator exact block matches. */
+const Z95 = 1.6448536269514722;
 export const PIE_RANGES: readonly { blocks: number | null; label: string }[] = [
   { blocks: 144, label: "144 blocks" }, { blocks: 2016, label: "2,016 blocks" }, { blocks: 12096, label: "12,096 blocks" },
   { blocks: 52416, label: "52,416 blocks" }, { blocks: null, label: "All" },
@@ -90,8 +98,25 @@ export interface TemplateGroup {
   kind: GroupKind; creators: [string, number][]; via: [string, number][];
   /** A producer group's blocks per pool, in the order of `pools` (the share of blocks of one pool in an epoch, #478). */
   pool_n?: number[];
+  /** Column producer groups only: 0-based operator unit index (providers joined when their nodes pay the same identified pool). */
+  op?: number;
+  /** Column producer groups only: blocks in this group credited by a unique exact transaction-set match (`matched_block`). */
+  proven_n?: number;
 }
-export interface GroupColumn { label: string; title: string; tot: number; groups: TemplateGroup[] }
+export interface GroupColumn {
+  label: string;
+  title: string;
+  tot: number;
+  groups: TemplateGroup[];
+  /** Blocks credited to a provider by a unique exact transaction-set match (`matched_block` -> 1 provider group). */
+  proven?: number;
+  /** Blocks matching several provider groups, credited to one by the matched-payer tiebreak. */
+  tiebreak?: number;
+  /** Blocks with no qualifying exact match, credited to a provider by the pool's largest node in the epoch. */
+  by_name?: number;
+  /** Unordered pairs of distinct column `op` indices that shared mined block sets above chance in this epoch. */
+  partial_pairs?: [number, number][];
+}
 /** A trailing window: `from_height` to `to_height` (the tip), both included; null when it holds no blocks. */
 export interface GroupPie { label: string; from_height: number | null; to_height: number | null; tot: number; groups: TemplateGroup[] }
 export interface TemplateProviders {
@@ -249,6 +274,88 @@ export function feedProviders(feeds: readonly string[], groups: EpochGroups | un
   return { providers: provider_groups.length, provider_groups };
 }
 
+/** One-sided 95% Wilson lower bound for `hits` out of `n` trials; 0 when `n <= 0` or `hits <= 0`. */
+export function wilsonLower95(hits: number, n: number): number {
+  if (n <= 0 || hits <= 0) return 0;
+  const p = Math.min(1, hits / n);
+  const z2 = Z95 * Z95;
+  const denom = 1 + z2 / n;
+  const center = p + z2 / (2 * n);
+  const half = Z95 * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n);
+  return Math.max(0, (center - half) / denom);
+}
+
+/** Whether a pool name is excluded from same-pool operator joining (unidentified or renter-chosen marketplaces). */
+export function isExcludedOperatorPayer(name: string): boolean {
+  const low = name.trim().toLowerCase();
+  return !low || low === UNIDENTIFIED || low === "unknown" || NEVER_FOREIGN_POOLS.has(low);
+}
+
+/**
+ * Operator unit of each provider group in an epoch: joins template-provider groups whose nodes pay the same identified
+ * pool (excluding unidentified payers and renter-chosen marketplaces). Uses every group in `groups` (including
+ * zero-block groups that bridge two providers via a shared payer). Returns `groupIndex -> canonicalOperatorRoot`.
+ */
+export function operatorOfGroups(groups: EpochGroups, poolNames: ReadonlyMap<number, string>): Map<number, number> {
+  const n = groups.groups.length;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x: number): number => {
+    let r = x;
+    while (parent[r] !== r) r = parent[r];
+    let y = x;
+    while (parent[y] !== r) { const nx = parent[y]; parent[y] = r; y = nx; }
+    return r;
+  };
+  const byPool = new Map<number, number[]>();
+  for (let gi = 0; gi < n; gi++) {
+    for (const pid of groups.groups[gi].payers) {
+      const pname = poolNames.get(pid);
+      if (pname !== undefined && isExcludedOperatorPayer(pname)) continue;
+      let list = byPool.get(pid);
+      if (!list) { list = []; byPool.set(pid, list); }
+      list.push(gi);
+    }
+  }
+  for (const gis of byPool.values()) {
+    for (let i = 1; i < gis.length; i++) {
+      const ra = find(gis[0]), rb = find(gis[i]);
+      if (ra !== rb) {
+        if (ra < rb) parent[rb] = ra;
+        else parent[ra] = rb;
+      }
+    }
+  }
+  const out = new Map<number, number>();
+  for (let gi = 0; gi < n; gi++) out.set(gi, find(gi));
+  return out;
+}
+
+/**
+ * Pairs of distinct operator roots that shared mined block sets above chance in one epoch: for every directed pair
+ * `opX -> opY` (`opX !== opY`), `n` = non-miner blocks credited to `opX`, `a` = those blocks whose exact non-empty
+ * transaction set was also carried by a qualifying node (`>= SETS_MIN` sets) of `opY`. Flags `{opX, opY}` when
+ * `n >= PARTIAL_N_MIN`, `a >= PARTIAL_MATCHES_MIN`, and `wilsonLower95(a, n) > PARTIAL_SHARE_MIN`.
+ */
+export function partialOperatorPairs(
+  opBlocks: ReadonlyMap<number, number>,
+  crossMatches: ReadonlyMap<number, ReadonlyMap<number, number>>,
+): [number, number][] {
+  const seen = new Set<string>();
+  const out: [number, number][] = [];
+  for (const [opX, targets] of crossMatches) {
+    const n = opBlocks.get(opX) ?? 0;
+    if (n < PARTIAL_N_MIN) continue;
+    for (const [opY, a] of targets) {
+      if (opX === opY || a < PARTIAL_MATCHES_MIN) continue;
+      if (wilsonLower95(a, n) <= PARTIAL_SHARE_MIN) continue;
+      const lo = Math.min(opX, opY), hi = Math.max(opX, opY);
+      const key = `${lo}:${hi}`;
+      if (!seen.has(key)) { seen.add(key); out.push([lo, hi]); }
+    }
+  }
+  return out.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
+
 // --- attribution ----------------------------------------------------------------------------------------------------
 type Counter = Map<string, number>;
 const inc = (m: Counter, k: string, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
@@ -257,6 +364,8 @@ const mostCommon = (m: Counter): [string, number][] => [...m].sort((a, b) => b[1
 interface Bucket {
   kind: GroupKind;
   n: number;
+  proven: number;
+  opRoot?: number;
   pools: Counter;            // blocks by pool name
   payers: Set<string>;
   feeds: Set<string>;
@@ -264,7 +373,7 @@ interface Bucket {
   via: Counter;
   lead?: string;             // pies: the identity pool, listed first
 }
-const bucket = (kind: GroupKind): Bucket => ({ kind, n: 0, pools: new Map(), payers: new Set(), feeds: new Set(), creators: new Map(), via: new Map() });
+const bucket = (kind: GroupKind): Bucket => ({ kind, n: 0, proven: 0, pools: new Map(), payers: new Set(), feeds: new Set(), creators: new Map(), via: new Map() });
 
 function isOwnCreator(creator: string, prefixes: readonly string[]): boolean {
   return prefixes.some(p => p.length > 0 && creator.startsWith(p));
@@ -280,6 +389,61 @@ export type BlockPlace =
   | { kind: "other"; name: typeof NOT_ON_FEEDS | typeof UNIDENTIFIED | typeof SEVERAL_PROVIDERS }
   | { kind: "producer"; group: number };
 
+export type BlockCreditKind = "exact" | "tiebreak" | "fallback" | "miner" | "unplaced";
+
+export interface BlockPlacement {
+  place: BlockPlace | null;
+  credit: BlockCreditKind;
+  /** Distinct qualifying provider group indices (`>= SETS_MIN` sets) whose templates matched this block's exact tx set. */
+  matchedGroups: number[];
+}
+
+/**
+ * Detailed block placement (place + how it was credited + all qualifying matched provider groups), used by both
+ * deriveTemplateProviders and deriveEvidence so coalition counts and proven-block coverage agree everywhere.
+ */
+export function placeBlockDetailed(
+  b: BlockRow,
+  groups: EpochGroups | undefined,
+  prefixes: readonly string[],
+  matched?: readonly NodeKey[],
+): BlockPlacement {
+  if (b.creator && !isOwnCreator(b.creator, prefixes)) return { place: { kind: "miner" }, credit: "miner", matchedGroups: [] };
+  if (!groups) return { place: b.pool_id === null ? { kind: "other", name: UNIDENTIFIED } : null, credit: "unplaced", matchedGroups: [] };
+  const hit = new Set<number>();
+  if (matched && matched.length > 0) {
+    for (const k of matched) {
+      if ((groups.nodeSets.get(k) ?? 0) < SETS_MIN) continue;
+      const gi = groups.groupOf.get(k);
+      if (gi !== undefined) hit.add(gi);
+    }
+  }
+  const matchedGroups = [...hit].sort((a, b) => a - b);
+  if (matchedGroups.length === 1) {
+    return { place: { kind: "producer", group: matchedGroups[0] }, credit: "exact", matchedGroups };
+  }
+  if (matchedGroups.length > 1) {
+    if (b.pool_id !== null) {
+      const byGroup = groups.poolGroupBest.get(b.pool_id);
+      if (byGroup) {
+        let bestGi: number | undefined;
+        let best: NodeRank | undefined;
+        for (const gi of matchedGroups) {
+          const cand = byGroup.get(gi);
+          if (cand && betterNode(cand, cand.key, best)) { best = cand; bestGi = gi; }
+        }
+        if (bestGi !== undefined) return { place: { kind: "producer", group: bestGi }, credit: "tiebreak", matchedGroups };
+      }
+    }
+    return { place: { kind: "other", name: SEVERAL_PROVIDERS }, credit: "unplaced", matchedGroups };
+  }
+  if (b.pool_id === null) return { place: { kind: "other", name: UNIDENTIFIED }, credit: "unplaced", matchedGroups: [] };
+  const gi = groups.ownerOf.get(b.pool_id);
+  return gi === undefined
+    ? { place: { kind: "other", name: NOT_ON_FEEDS }, credit: "unplaced", matchedGroups: [] }
+    : { place: { kind: "producer", group: gi }, credit: "fallback", matchedGroups: [] };
+}
+
 /**
  * Where a block counts (the rules above: miner, matched provider, fallback, other), with its epoch's groups and
  * optional exact-match `(feed, pool_id)` nodes. null: the block's pool needs its epoch's groups and there are none.
@@ -292,35 +456,7 @@ export function placeBlock(
   prefixes: readonly string[],
   matched?: readonly NodeKey[],
 ): BlockPlace | null {
-  if (b.creator && !isOwnCreator(b.creator, prefixes)) return { kind: "miner" };
-  if (!groups) return b.pool_id === null ? { kind: "other", name: UNIDENTIFIED } : null;
-  if (matched && matched.length > 0) {
-    const hit = new Set<number>();
-    for (const k of matched) {
-      if ((groups.nodeSets.get(k) ?? 0) < SETS_MIN) continue;
-      const gi = groups.groupOf.get(k);
-      if (gi !== undefined) hit.add(gi);
-    }
-    if (hit.size === 1) return { kind: "producer", group: [...hit][0] };
-    if (hit.size > 1) {
-      if (b.pool_id !== null) {
-        const byGroup = groups.poolGroupBest.get(b.pool_id);
-        if (byGroup) {
-          let bestGi: number | undefined;
-          let best: NodeRank | undefined;
-          for (const gi of hit) {
-            const cand = byGroup.get(gi);
-            if (cand && betterNode(cand, cand.key, best)) { best = cand; bestGi = gi; }
-          }
-          if (bestGi !== undefined) return { kind: "producer", group: bestGi };
-        }
-      }
-      return { kind: "other", name: SEVERAL_PROVIDERS };
-    }
-  }
-  if (b.pool_id === null) return { kind: "other", name: UNIDENTIFIED };
-  const gi = groups.ownerOf.get(b.pool_id);
-  return gi === undefined ? { kind: "other", name: NOT_ON_FEEDS } : { kind: "producer", group: gi };
+  return placeBlockDetailed(b, groups, prefixes, matched).place;
 }
 
 /** A pool's name (pools.name), or "pool <id>" for an id the pool list no longer has. */
@@ -337,6 +473,8 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
   const counted = [...input.counted].filter(c => c.heights > 0).sort((a, b) => a.epoch - b.epoch);
   if (counted.length === 0) return null;
   const grouping = groupEpochs(input.nodes, input.pairs, counted);
+  const opByEpoch = new Map<number, Map<number, number>>();
+  for (const [e, eg] of grouping) opByEpoch.set(e, operatorOfGroups(eg, input.poolNames));
   const lastCounted = counted[counted.length - 1].epoch;
   const firstHeight = counted[0].epoch * EPOCH_BLOCKS;
 
@@ -349,20 +487,22 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
   };
   const poolLabel = (b: BlockRow) => blockPoolLabel(b, input.poolNames);
 
-  /** Which bucket a block goes to (placeBlock), keyed for aggregation. `lead` = the pie identity (null in columns). */
-  type Place = { key: string; kind: GroupKind; epoch?: number; group?: number };
+  /** Which bucket a block goes to (placeBlockDetailed), keyed for aggregation. `lead` = the pie identity (null in columns). */
+  type Place = { key: string; kind: GroupKind; epoch?: number; group?: number; credit: BlockCreditKind; matchedGroups: number[] };
   const place = (b: BlockRow): Place | null => {
     const e = epochOf(b.height);
-    const p = placeBlock(b, e === null ? undefined : grouping.get(e), prefixes, input.blockMatches?.get(b.height));
+    const { place: p, credit, matchedGroups } = placeBlockDetailed(b, e === null ? undefined : grouping.get(e), prefixes, input.blockMatches?.get(b.height));
     if (!p) return null;
-    if (p.kind === "miner") return { key: "m", kind: "miner" };
-    if (p.kind === "other") return { key: `x:${p.name}`, kind: "other" };
-    return { key: `g:${e}:${p.group}`, kind: "producer", epoch: e!, group: p.group };
+    if (p.kind === "miner") return { key: "m", kind: "miner", credit, matchedGroups };
+    if (p.kind === "other") return { key: `x:${p.name}`, kind: "other", credit, matchedGroups };
+    return { key: `g:${e}:${p.group}`, kind: "producer", epoch: e!, group: p.group, credit, matchedGroups };
   };
   const addTo = (bk: Bucket, b: BlockRow, p: Place) => {
     bk.n++;
+    if (p.credit === "exact") bk.proven++;
     if (p.kind === "miner") { inc(bk.creators, b.creator!); inc(bk.via, poolLabel(b)); return; }
     if (p.kind === "other") { if (b.pool_id !== null) inc(bk.via, poolLabel(b)); return; }
+    if (bk.opRoot === undefined) bk.opRoot = opByEpoch.get(p.epoch!)!.get(p.group!);
     inc(bk.pools, poolLabel(b));
     const g = grouping.get(p.epoch!)!.groups[p.group!];
     for (const id of g.payers) bk.payers.add(name(id));
@@ -371,20 +511,46 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
 
   // columns: per counted epoch, plus the tip's epoch while it isn't counted yet (its blocks use the last counted
   // epoch's groups, as in the pies)
-  const colBuckets: { label: string; title: string; buckets: Map<string, Bucket>; tot: number }[] = [];
+  const colBuckets: {
+    label: string; title: string; buckets: Map<string, Bucket>; tot: number;
+    proven: number; tiebreak: number; byName: number; partialRootPairs: [number, number][];
+  }[] = [];
   const timeOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
   const fmt = (h: number) => h.toLocaleString("en-US");
-  const makeColumn = (rows: BlockRow[], label: string, title: string) => {
+  const makeColumn = (rows: BlockRow[], label: string, title: string, epoch: number) => {
     const buckets = new Map<string, Bucket>();
-    let tot = 0;
+    const opBlocks = new Map<number, number>();
+    const crossMatches = new Map<number, Map<number, number>>();
+    let tot = 0, proven = 0, tiebreak = 0, byName = 0;
+    const ops = opByEpoch.get(epoch);
     for (const b of rows) {
       const p = place(b);
       if (!p) continue;
       tot++;
+      if (p.credit === "exact") proven++;
+      else if (p.credit === "tiebreak") tiebreak++;
+      else if (p.credit === "fallback") byName++;
       if (!buckets.has(p.key)) buckets.set(p.key, bucket(p.kind));
       addTo(buckets.get(p.key)!, b, p);
+      if (p.kind === "producer" && p.epoch === epoch && ops) {
+        const opX = ops.get(p.group!)!;
+        opBlocks.set(opX, (opBlocks.get(opX) ?? 0) + 1);
+        if (p.matchedGroups.length > 0) {
+          const otherOps = new Set<number>();
+          for (const mg of p.matchedGroups) {
+            const opY = ops.get(mg);
+            if (opY !== undefined && opY !== opX) otherOps.add(opY);
+          }
+          if (otherOps.size > 0) {
+            let row = crossMatches.get(opX);
+            if (!row) { row = new Map(); crossMatches.set(opX, row); }
+            for (const opY of otherOps) row.set(opY, (row.get(opY) ?? 0) + 1);
+          }
+        }
+      }
     }
-    colBuckets.push({ label, title, buckets, tot });
+    const partialRootPairs = ops ? partialOperatorPairs(opBlocks, crossMatches) : [];
+    colBuckets.push({ label, title, buckets, tot, proven, tiebreak, byName, partialRootPairs });
   };
   const columnEpochs = counted.map(c => c.epoch);
   if (tip !== null && Math.floor(tip / EPOCH_BLOCKS) > lastCounted) columnEpochs.push(Math.floor(tip / EPOCH_BLOCKS));
@@ -394,7 +560,7 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
     if (rows.length === 0) continue;
     const last = rows[rows.length - 1];
     const title = `blocks ${fmt(lo)}–${fmt(hi)}${last.height < hi ? ` (to ${fmt(last.height)} so far)` : ""}, ${timeOf(rows[0].time_ms)} to ${timeOf(last.time_ms)}`;
-    makeColumn(rows, fmt(lo), title);
+    makeColumn(rows, fmt(lo), title, epoch);
   }
 
   // colours: the lead pools (most blocks in each column's producer groups), top 8 over all columns
@@ -409,7 +575,7 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
   for (const [p] of mostCommon(totBy).slice(0, PALETTE.length)) leads.set(p, PALETTE[leads.size]);
   const identOf = (pools: string[]) => pools.find(p => leads.has(p)) ?? pools[0];
 
-  const out = (bk: Bucket, otherName?: string): TemplateGroup => {
+  const out = (bk: Bucket, otherName?: string, forColumn = false): TemplateGroup => {
     if (bk.kind === "miner") {
       return { name: "Miner-built", n: bk.n, colour: MINER_COLOUR, hatched: false, pools: ["Miner-built templates"], payers: [],
         feeds: [], kind: "miner", creators: mostCommon(bk.creators).slice(0, CREATORS_MAX), via: mostCommon(bk.via) };
@@ -430,13 +596,45 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
     const k = identOf(namedPools);
     const extra = payers.filter(p => p !== label).length;
     return { name: label + (extra > 0 ? ` +${extra}` : ""), n: bk.n, colour: leads.get(k) ?? GREY, hatched: payers.length > 1,
-      pools, payers, feeds, kind: "producer", creators: [], via: [], pool_n };
+      pools, payers, feeds, kind: "producer", creators: [], via: [], pool_n,
+      ...(forColumn ? { proven_n: bk.proven } : {}) };
   };
   const finish = (buckets: Map<string, Bucket>, otherLast: boolean): TemplateGroup[] => {
-    const gs = [...buckets].map(([key, bk]) => out(bk, key.startsWith("x:") ? key.slice(2) : undefined));
+    const gs = [...buckets].map(([key, bk]) => out(bk, key.startsWith("x:") ? key.slice(2) : undefined, false));
     return gs.sort((a, b) => (otherLast ? (a.kind === "other" ? 1 : 0) - (b.kind === "other" ? 1 : 0) : 0) || b.n - a.n);
   };
-  const columns = colBuckets.map(c => ({ label: c.label, title: c.title, tot: c.tot, groups: finish(c.buckets, true) }));
+  const columns: GroupColumn[] = colBuckets.map(c => {
+    const entries = [...c.buckets].map(([key, bk]) => ({
+      g: out(bk, key.startsWith("x:") ? key.slice(2) : undefined, true),
+      opRoot: bk.opRoot,
+    }));
+    entries.sort((a, b) => ((a.g.kind === "other" ? 1 : 0) - (b.g.kind === "other" ? 1 : 0)) || b.g.n - a.g.n);
+    // dense 0-based operator index per column, in sorted group order
+    const denseOf = new Map<number, number>();
+    for (const e of entries) {
+      if (e.g.kind !== "producer" || e.opRoot === undefined) continue;
+      let idx = denseOf.get(e.opRoot);
+      if (idx === undefined) { idx = denseOf.size; denseOf.set(e.opRoot, idx); }
+      e.g.op = idx;
+    }
+    const partialPairs: [number, number][] = [];
+    for (const [ra, rb] of c.partialRootPairs) {
+      const a = denseOf.get(ra), b = denseOf.get(rb);
+      if (a === undefined || b === undefined || a === b) continue;
+      partialPairs.push(a < b ? [a, b] : [b, a]);
+    }
+    partialPairs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    return {
+      label: c.label,
+      title: c.title,
+      tot: c.tot,
+      groups: entries.map(e => e.g),
+      proven: c.proven,
+      tiebreak: c.tiebreak,
+      by_name: c.byName,
+      ...(partialPairs.length > 0 ? { partial_pairs: partialPairs } : {}),
+    };
+  });
 
   // pies: each block with its own epoch's groups, aggregated across epochs by each group's identity: the first of its
   // pools (most blocks first, over all its blocks) that has a colour, else its lead pool. So a provider is one slice

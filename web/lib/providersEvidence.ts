@@ -21,9 +21,11 @@ import { enableHistoricalData } from "./db/blocks";
 import { getEpochEvidenceInputs, type EpochEvidenceInputs } from "./db/template-providers";
 import { getBestTipHeight } from "./db/unknown-parents";
 import {
-  EPOCH_BLOCKS, SETS_MIN, SHARE_MIN, blockPoolLabel, groupEpoch, nodeKey, ownCreatorPrefixes, placeBlock, poolNameOf,
-  NOT_ON_FEEDS, SEVERAL_PROVIDERS, type NodeKey,
+  EPOCH_BLOCKS, SETS_MIN, SHARE_MIN, blockPoolLabel, groupEpoch, nodeKey, operatorOfGroups, ownCreatorPrefixes,
+  partialOperatorPairs, placeBlockDetailed, poolNameOf, NOT_ON_FEEDS, SEVERAL_PROVIDERS, UNIDENTIFIED,
+  type GroupColumn, type NodeKey, type TemplateGroup,
 } from "./templateProviders";
+import { coalition, type ThresholdCoalition } from "./cooperate";
 
 export const SUMMARY_MS = 5 * 60_000;
 export const STALE_MAX_MS = 3 * SUMMARY_MS;
@@ -49,6 +51,33 @@ export interface EvidenceProvider {
 export type EvidencePair = [number, number, number, number];
 export const PAIR_FIELDS = ["a", "b", "shared", "share"] as const;
 
+export interface EvidenceThreshold {
+  k: number | null;
+  lo: number | null;
+  hi: number | null;
+  unplaced_lo: number | null;
+  unplaced_hi: number | null;
+  partial_lo: number | null;
+  proven_lo: number | null;
+  proven_hi: number | null;
+  top: number;
+  top_minus_one: number;
+  margin_blocks: number | null;
+  margin_pct: number | null;
+}
+
+export interface EvidenceCoalition {
+  operators: number;
+  partial_pairs: number;
+  k50: EvidenceThreshold;
+  k33: EvidenceThreshold;
+  proven: number;
+  tiebreak: number;
+  by_name: number;
+  miner_built: number;
+  unplaced: number;
+}
+
 export interface ProvidersEvidence {
   epoch: number;
   first_height: number;
@@ -65,6 +94,7 @@ export interface ProvidersEvidence {
   nodes: EvidenceNode[];
   providers: EvidenceProvider[];
   other_blocks: { miner_built: number; not_on_our_feeds: number; unidentified: number; several_providers?: number };
+  coalition?: EvidenceCoalition;
   pair_fields: typeof PAIR_FIELDS;
   pairs: EvidencePair[];             // every pair that shares at least one set, the largest share first
 }
@@ -100,21 +130,125 @@ export function deriveEvidence(input: EvidenceInputs): ProvidersEvidence {
     info.set(k, o);
   }
 
-  // blocks per group, and the rest
+  // blocks per group, coverage, and cross-operator exact matches (same rule as deriveTemplateProviders)
+  const ops = operatorOfGroups(groups, input.poolNames);
   const counted = groups.groups.map(() => new Map<string, number>());
+  const provenPerGroup = groups.groups.map(() => 0);
   const other_blocks: ProvidersEvidence["other_blocks"] = { miner_built: 0, not_on_our_feeds: 0, unidentified: 0 };
+  const minerCreators = new Map<string, number>();
+  const notOnFeedsVia = new Map<string, number>();
+  const severalVia = new Map<string, number>();
+  const opBlocks = new Map<number, number>();
+  const crossMatches = new Map<number, Map<number, number>>();
+  let proven = 0, tiebreak = 0, byName = 0;
   for (const b of blocks) {
-    const p = placeBlock(b, groups, prefixes, input.blockMatches?.get(b.height))!;
-    if (p.kind === "miner") other_blocks.miner_built++;
-    else if (p.kind === "other") {
-      if (p.name === NOT_ON_FEEDS) other_blocks.not_on_our_feeds++;
-      else if (p.name === SEVERAL_PROVIDERS) other_blocks.several_providers = (other_blocks.several_providers ?? 0) + 1;
-      else other_blocks.unidentified++;
+    const { place: p, credit, matchedGroups } = placeBlockDetailed(b, groups, prefixes, input.blockMatches?.get(b.height));
+    if (!p) continue;
+    if (credit === "exact") proven++;
+    else if (credit === "tiebreak") tiebreak++;
+    else if (credit === "fallback") byName++;
+    if (p.kind === "miner") {
+      other_blocks.miner_built++;
+      if (b.creator) minerCreators.set(b.creator, (minerCreators.get(b.creator) ?? 0) + 1);
+    } else if (p.kind === "other") {
+      const label = b.pool_id !== null ? blockPoolLabel(b, input.poolNames) : null;
+      if (p.name === NOT_ON_FEEDS) {
+        other_blocks.not_on_our_feeds++;
+        if (label) notOnFeedsVia.set(label, (notOnFeedsVia.get(label) ?? 0) + 1);
+      } else if (p.name === SEVERAL_PROVIDERS) {
+        other_blocks.several_providers = (other_blocks.several_providers ?? 0) + 1;
+        if (label) severalVia.set(label, (severalVia.get(label) ?? 0) + 1);
+      } else {
+        other_blocks.unidentified++;
+      }
     } else {
       const m = counted[p.group], label = blockPoolLabel(b, input.poolNames);
       m.set(label, (m.get(label) ?? 0) + 1);
+      if (credit === "exact") provenPerGroup[p.group]++;
+      const opX = ops.get(p.group)!;
+      opBlocks.set(opX, (opBlocks.get(opX) ?? 0) + 1);
+      if (matchedGroups.length > 0) {
+        const otherOps = new Set<number>();
+        for (const mg of matchedGroups) {
+          const opY = ops.get(mg);
+          if (opY !== undefined && opY !== opX) otherOps.add(opY);
+        }
+        if (otherOps.size > 0) {
+          let row = crossMatches.get(opX);
+          if (!row) { row = new Map(); crossMatches.set(opX, row); }
+          for (const opY of otherOps) row.set(opY, (row.get(opY) ?? 0) + 1);
+        }
+      }
     }
   }
+  const partialRootPairs = partialOperatorPairs(opBlocks, crossMatches);
+
+  // build the matching column shape for cooperate.ts so coalition counts agree identically with /api/template-providers
+  const denseOf = new Map<number, number>();
+  const colGroups: TemplateGroup[] = [];
+  for (let i = 0; i < groups.groups.length; i++) {
+    const n = [...counted[i].values()].reduce((s, v) => s + v, 0);
+    if (n <= 0) continue;
+    const opRoot = ops.get(i)!;
+    let opIdx = denseOf.get(opRoot);
+    if (opIdx === undefined) { opIdx = denseOf.size; denseOf.set(opRoot, opIdx); }
+    colGroups.push({
+      name: `g${i}`, n, colour: "", hatched: false, pools: [...counted[i].keys()],
+      payers: groups.groups[i].payers.map(id => poolNameOf(id, input.poolNames)).sort(),
+      feeds: groups.groups[i].feeds, kind: "producer", creators: [], via: [], op: opIdx, proven_n: provenPerGroup[i],
+    });
+  }
+  if (other_blocks.miner_built > 0) {
+    colGroups.push({
+      name: "Miner-built", n: other_blocks.miner_built, colour: "", hatched: false, pools: [], payers: [], feeds: [],
+      kind: "miner", creators: [...minerCreators].sort((a, b) => b[1] - a[1] || byText(a[0], b[0])), via: [],
+    });
+  }
+  if (other_blocks.not_on_our_feeds > 0) {
+    colGroups.push({
+      name: NOT_ON_FEEDS, n: other_blocks.not_on_our_feeds, colour: "", hatched: false, pools: [], payers: [], feeds: [],
+      kind: "other", creators: [], via: [...notOnFeedsVia].sort((a, b) => b[1] - a[1] || byText(a[0], b[0])),
+    });
+  }
+  if ((other_blocks.several_providers ?? 0) > 0) {
+    colGroups.push({
+      name: SEVERAL_PROVIDERS, n: other_blocks.several_providers!, colour: "", hatched: false, pools: [], payers: [], feeds: [],
+      kind: "other", creators: [], via: [...severalVia].sort((a, b) => b[1] - a[1] || byText(a[0], b[0])),
+    });
+  }
+  if (other_blocks.unidentified > 0) {
+    colGroups.push({
+      name: UNIDENTIFIED, n: other_blocks.unidentified, colour: "", hatched: false, pools: [], payers: [], feeds: [],
+      kind: "other", creators: [], via: [],
+    });
+  }
+  const partial_pairs: [number, number][] = [];
+  for (const [ra, rb] of partialRootPairs) {
+    const a = denseOf.get(ra), b = denseOf.get(rb);
+    if (a === undefined || b === undefined || a === b) continue;
+    partial_pairs.push(a < b ? [a, b] : [b, a]);
+  }
+  const colShape: Pick<GroupColumn, "tot" | "groups" | "proven" | "tiebreak" | "by_name" | "partial_pairs"> = {
+    tot: blocks.length, groups: colGroups, proven, tiebreak, by_name: byName, partial_pairs,
+  };
+  const co = coalition(colShape);
+  const toThreshold = (t: ThresholdCoalition): EvidenceThreshold => ({
+    k: t.k, lo: t.lo, hi: t.hi, unplaced_lo: t.unplacedLo, unplaced_hi: t.unplacedHi,
+    partial_lo: t.partialLo, proven_lo: t.provenLo, proven_hi: t.provenHi,
+    top: t.top, top_minus_one: t.topMinusOne, margin_blocks: t.marginBlocks,
+    margin_pct: t.marginPct === null ? null : Math.round(t.marginPct * 100) / 100,
+  });
+  const coalitionOut: EvidenceCoalition = {
+    operators: co.operators,
+    partial_pairs: co.partialPairs,
+    k50: toThreshold(co.k50),
+    k33: toThreshold(co.k33),
+    proven,
+    tiebreak,
+    by_name: byName,
+    miner_built: co.minerBuilt,
+    unplaced: co.notCollected + co.several + co.unidentified,
+  };
 
   // providers: most blocks first, then most sets on one node, then by node key; nodes: most sets first
   const most = (a: [string, number], b: [string, number]) => b[1] - a[1] || byText(a[0], b[0]);
@@ -162,7 +296,7 @@ export function deriveEvidence(input: EvidenceInputs): ProvidersEvidence {
     last_block_ms: blocks.length ? blocks[blocks.length - 1].time_ms : null,
     tip_height: input.tip_height, generated_at: input.generated_at,
     share_min: SHARE_MIN, sets_min: SETS_MIN,
-    nodes, providers, other_blocks, pair_fields: PAIR_FIELDS, pairs,
+    nodes, providers, other_blocks, coalition: coalitionOut, pair_fields: PAIR_FIELDS, pairs,
   };
 }
 

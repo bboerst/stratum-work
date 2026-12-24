@@ -5,6 +5,8 @@ import Link from "next/link";
 import type { Block } from "@/types/blockTypes";
 import type { BlockCredit } from "@/lib/blockProviders";
 import { ageLabel, knownPoolName, stripScrollFor, stripTileMax, unattributedStatus } from "@/lib/stripBlocks";
+import { formatUpdatedAge, formatUpdatedTitle, isQuietFeed } from "@/lib/relativeAge";
+import { useNow } from "@/lib/useNow";
 import { useBlockCredits, useRecentBlocks, useTipPools, type BlockCreditsView, type TipPoolsView } from "@/visuals/framework/data";
 import s from "./BlocksStrip.module.css";
 
@@ -101,6 +103,26 @@ const BlockTile = memo(function BlockTile({ block, credit, selected, age, tall, 
   );
 });
 
+/** Compact relative age on the live/being-mined tile (#324): subscribes to the shared 1s clock so the strip doesn't re-render. */
+const NextTileAge = memo(function NextTileAge({ latestAt }: { latestAt: number | null }) {
+  const now = useNow(1000, latestAt !== null);
+  if (latestAt === null) return <small className={s.kick}>live</small>;
+  const quiet = isQuietFeed(latestAt, now);
+  const title = formatUpdatedTitle(latestAt, now);
+  return (
+    <small className={`${s.kick} ${s.kickAge} ${quiet ? s.kickQuiet : ""}`} title={title} aria-label={title}>
+      {formatUpdatedAge(latestAt, now)}
+    </small>
+  );
+});
+
+const NextPopoverUpdated = memo(function NextPopoverUpdated({ latestAt }: { latestAt: number | null }) {
+  const now = useNow(1000, latestAt !== null);
+  if (latestAt === null) return null;
+  const quiet = isQuietFeed(latestAt, now);
+  return <p className={quiet ? s.popQuiet : undefined}>{formatUpdatedTitle(latestAt, now)}.</p>;
+});
+
 function NextTile({ tip, selected, onEnter, onLeave, onActivate }: {
   tip: TipPoolsView; selected: boolean;
   onEnter: TileProps["onEnter"]; onLeave: TileProps["onLeave"]; onActivate: TileProps["onActivate"];
@@ -121,7 +143,7 @@ function NextTile({ tip, selected, onEnter, onLeave, onActivate }: {
       onBlur={onLeave}
       onClick={e => onActivate("next", e.currentTarget, -1, touch.current)}
     >
-      <span className={s.h}>{tip.height ? fmt(tip.height) : "…"}<small className={s.kick}>live</small></span>
+      <span className={s.h}>{tip.height ? fmt(tip.height) : "…"}<NextTileAge latestAt={tip.latestAt} /></span>
       <span className={s.cnt}>{tip.pools.length > 0 ? `${on}/${tip.pools.length} feeds on tip` : "no templates yet"}</span>
     </button>
   );
@@ -370,6 +392,7 @@ export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight, 
                   {tip.pools.some(p => !p.onTip) && <> Not yet: {list(tip.pools.filter(p => !p.onTip).map(p => p.pool))}.</>}
                 </p>
               )}
+              <NextPopoverUpdated latestAt={tip.latestAt} />
               {pop.pinned && <p className={s.meta}><button type="button" className={s.link} onClick={() => { setPop(null); onBlockClick?.(-1); }}>Show the live templates →</button></p>}
             </>
           ) : popBlock ? (

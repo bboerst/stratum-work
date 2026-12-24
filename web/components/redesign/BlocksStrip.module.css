@@ -236,6 +236,19 @@
   border-radius: 50%;
   background: var(--sw-warn);
 }
+.next .kickAge {
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.next .kickQuiet {
+  color: var(--sw-warn);
+}
+.next .kickQuiet::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--sw-warn);
+}
 .cnt {
   font-size: 11px;
   line-height: 1;
@@ -296,6 +309,9 @@
   margin: 4px 0 0;
 }
 .pop .inf {
+  color: var(--sw-warn);
+}
+.pop .popQuiet {
   color: var(--sw-warn);
 }
 .pop .meta {

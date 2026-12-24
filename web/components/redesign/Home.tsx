@@ -17,16 +17,20 @@ import s from "./home/Home.module.css";
 
 export default function RedesignHome() {
   const router = useRouter();
-  const [paused, setPaused] = useState(false);
-  const { rows, height, loading } = useLiveTemplateRows({ paused });
+  const [pausedAt, setPausedAt] = useState<number | null>(null);
+  const paused = pausedAt !== null;
+  const { rows, height, loading, latestAt } = useLiveTemplateRows({ paused });
   const { shares, byFeed } = useFeedShares();
   const providers = useTemplateProviders();
   const changes = useTemplateChanges();
   const left = useRef<HTMLDivElement>(null);
   const onBlockClick = useCallback((h: number) => { if (h > 0) router.push(`/height/${h}`); }, [router]);
-  const onPause = useCallback(() => setPaused(p => !p), []);
+  const onPause = useCallback(() => {
+    const now = Date.now();
+    setPausedAt(cur => (cur === null ? now : null));
+  }, []);
   const columns = providers.data?.columns ?? null;
-  const slot = <ChangeFeed height={height} events={changes} />;
+  const slot = <ChangeFeed height={height} events={changes} latestAt={latestAt} />;
 
   return (
     <main className={`${s.page} font-ui text-sw-text`}>
@@ -38,7 +42,7 @@ export default function RedesignHome() {
       <div className={s.main}>
         <div className={s.left} ref={left}>
           <ProvidersTile columns={columns} error={providers.missing ? "No template providers counted here" : providers.error} />
-          <PoolTable rows={rows} height={height} loading={loading} shares={shares} byFeed={byFeed} paused={paused} onPause={onPause} changes={changes} />
+          <PoolTable rows={rows} height={height} loading={loading} shares={shares} byFeed={byFeed} pausedAt={pausedAt} onPause={onPause} changes={changes} />
         </div>
         <ForksTile columns={columns} byFeed={byFeed} matchRef={left} />
       </div>

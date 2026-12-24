@@ -430,7 +430,13 @@ one height *h* (the templates' height) with the two blocks competing at *h* − 
 One row per **pool paid**: the feeds whose templates pay the same pool (the pool from [Share of
 blocks](#share-of-blocks)) are one row, each feed a chip; a feed paying no identified pool is a row of its own. The
 pool's coinbase text tags (as the pools write them, from the byte map) follow its name. Sorted by share of blocks, or
-by the newest template (the viewer's choice, kept in the browser). Pause freezes the rows; the stream keeps buffering.
+by the newest template (the viewer's choice, kept in the browser).
+
+The **updated** column shows the time since the row's newest template arrived at our collectors (**observed** receive
+time, without latency adjustment, matching [latest changes](#latest-changes)). When a row has received no template for
+3 minutes (chosen above slower pools' normal refresh cadence), its age turns amber; on a multi-feed row whose newest
+feed is fresh while another feed has been quiet for 3 minutes, an amber dot marks the cell and the hover names the
+oldest feed's age. Pause freezes the rows and their displayed ages while the stream keeps buffering.
 
 ### Transactions in a template
 

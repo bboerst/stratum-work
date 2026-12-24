@@ -303,7 +303,8 @@ function streamMessages(connections = false): unknown[] {
 }
 
 async function callStream(qs?: string): Promise<{ status: number; text: string; body: unknown }> {
-  const connections = qs === 'connections=all';
+  const connections = qs === 'connections=all' || qs === 'connections=summary';
+  const extraType = qs === 'connections=summary' ? '"connection_divergence"' : '"connection_template"';
   let onMessage: ((msg: { content: Buffer } | null) => void) | undefined;
   const channel = {
     assertQueue: vi.fn(async () => ({ queue: 'q' })), bindQueue: vi.fn(async () => {}),
@@ -315,8 +316,8 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
     createRabbitmqChannel: vi.fn(async () => ({ channel, connection: { close: vi.fn(async () => {}) } })),
   }));
   try {
-    // ?connections=all judges another connection's template 10 s after it arrived (and not in the first 10 s after the
-    // consumer started): the clock is moved, the hub's timers run for real.
+    // ?connections=all / ?connections=summary judge another connection's template 10 s after it arrived (and not in
+    // the first 10 s after the consumer started): the clock is moved, the hub's timers run for real.
     const start = Date.now();
     if (connections) vi.useFakeTimers({ toFake: ['Date'], now: start });
     const { GET } = await import('../../app/api/stream/route');
@@ -331,7 +332,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
       vi.setSystemTime(start + 22_000);
       // the control feed's second connection: its letter comes from the sources table (read in the background)
       const deadline = performance.now() + 15_000;
-      const controlExtra = () => text.split('\n\n').some(l => l.includes('"connection_template"') && l.includes(CONTROL));
+      const controlExtra = () => text.split('\n\n').some(l => l.includes(extraType) && l.includes(CONTROL));
       let pending = reader.read();
       while (!controlExtra() && performance.now() < deadline) {
         const r = await Promise.race([pending, new Promise<null>(ok => setTimeout(() => ok(null), 200))]);
@@ -654,6 +655,13 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
     const extras = (shut.body as { type?: string; connection?: string; data?: { pool_name?: string } }[])
       .filter(m => m.type === 'connection_template');
     expect(extras.map(m => [m.connection, m.data?.pool_name])).toEqual([['b', CONTROL]]);
+  }, 60_000);
+
+  it('/api/stream?connections=summary with the blacklist still sends the control feed\'s divergence for b', async () => {
+    const shut = await call('stream', { qs: 'connections=summary' }, EXCLUDED);
+    const divs = (shut.body as { type?: string; pool_name?: string; entries?: { connection: string }[] }[])
+      .filter(m => m.type === 'connection_divergence');
+    expect(divs.map(m => [m.pool_name, m.entries?.map(e => e.connection)])).toEqual([[CONTROL, ['b']]]);
   }, 60_000);
 
   // it.each needs the cases at collection time, before beforeAll has set H: iterate inside one test per route instead.

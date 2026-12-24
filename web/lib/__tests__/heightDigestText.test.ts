@@ -60,6 +60,7 @@ describe('the text page of an ordinary height', () => {
     expect(page).toContain(`${ORIGIN}/llms/height/${H - 1}`);
     expect(page).toContain(`${ORIGIN}/llms/height/last`);
     expect(page).toContain(`${ORIGIN}/llms.txt`);
+    expect(s.get('How these numbers were made')).toContain('a feed is "usually there" at 80% of the heights, and a pair\'s identical sets at 95% of the heights where both sent sets.');
     expect(page).not.toContain('example.org//');
   });
 
@@ -157,7 +158,7 @@ describe('the text page of a height that departs', () => {
     manyGone.departures = Array.from({ length: 15 }, (_, i) => ({
       kind: 'pair_gone' as const,
       feeds: [`FeedA${i}`, `FeedB${i}`] as [string, string],
-      prev: [18, 20] as [number, number],
+      prev: [19, 20] as [number, number],
     }));
     const goneDeparts = sections(heightDigestText(manyGone, { origin: ORIGIN })).get('What departs from the 20 heights before (modelled)')!;
     expect(goneDeparts).toContain('- 15 pairs of feeds received no identical transaction set here though they usually did at the 20 heights before (observed):');
@@ -290,7 +291,7 @@ describe('production-scale and edge-case size guarantees (under 10 KB)', () => {
           { kind: 'first_template_late', feed: feeds[feedCount - 1].feed, value_ms: 28_000, median_ms: 400, max_ms: 900 },
           { kind: 'empty_long', feed: feeds[feedCount - 3].feed, value_ms: 35_000, median_ms: 300, max_ms: 800 },
           ...Array.from({ length: 12 }, (_, k): Departure => ({
-            kind: 'pair_gone', feeds: [feeds[k].feed, feeds[k + 1].feed], prev: [18, 20],
+            kind: 'pair_gone', feeds: [feeds[k].feed, feeds[k + 1].feed], prev: [19, 20],
           })),
         ],
       };

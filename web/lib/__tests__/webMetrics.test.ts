@@ -293,6 +293,23 @@ describe('metricsServer', () => {
     const res = await httpRequest(first!, '/metrics');
     expect(res.status).toBe(200);
   });
+
+  it('ensureMetricsServerStarted logs and returns null on bind error (EADDRINUSE) without crashing', async () => {
+    const blocker = await startMetricsServer({ port: 0, host: '127.0.0.1' });
+    servers.push(blocker);
+    const busyPort = (blocker.address() as AddressInfo).port;
+
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const result = await ensureMetricsServerStarted({
+      WEB_METRICS_PORT: String(busyPort),
+      WEB_METRICS_HOST: '127.0.0.1',
+    });
+    expect(result).toBeNull();
+    expect(errSpy).toHaveBeenCalledWith(
+      `[web-metrics] failed to start on 127.0.0.1:${busyPort}:`,
+      expect.objectContaining({ code: 'EADDRINUSE' }),
+    );
+  });
 });
 
 describe('/api/stream metrics integration', () => {
@@ -478,7 +495,7 @@ describe('/api/stream metrics integration', () => {
       closed: { default: 1, all: 0, summary: 0 },
     });
 
-    // 2) Enqueue/encode error while sending a live message closes stream cleanly.
+    // 2) Error inside send() (simulated by throwing from TextEncoder.encode) closes stream cleanly.
     const a2 = new AbortController();
     const r2 = (await GET(new NextRequest('http://test/api/stream?connections=summary', { signal: a2.signal }))).body!.getReader();
     await readUntil(r2, t => t.includes('"connected"'));
@@ -497,6 +514,32 @@ describe('/api/stream metrics integration', () => {
       open: { default: 0, all: 0, summary: 0 },
       opened: { default: 1, all: 0, summary: 1 },
       closed: { default: 1, all: 0, summary: 1 },
+    });
+  });
+
+  it('decrements gauge cleanly when heartbeat enqueue fails', async () => {
+    vi.useFakeTimers();
+    const { HEARTBEAT_MS } = await import('../streamHeartbeat');
+    const { GET } = await import('../../app/api/stream/route');
+    const { streamHub } = await import('../streamHub');
+
+    const a = new AbortController();
+    const reader = (await GET(new NextRequest('http://test/api/stream', { signal: a.signal }))).body!.getReader();
+    await readUntil(reader, t => t.includes('"connected"'));
+    expect(webMetrics().snapshot().open.default).toBe(1);
+
+    const encodeSpy = vi.spyOn(TextEncoder.prototype, 'encode').mockImplementationOnce(() => {
+      throw new TypeError('Controller is already closed');
+    });
+    await vi.advanceTimersByTimeAsync(HEARTBEAT_MS);
+    encodeSpy.mockRestore();
+
+    expect((await reader.read()).done).toBe(true);
+    expect(streamHub().viewerCount).toBe(0);
+    expect(webMetrics().snapshot()).toEqual({
+      open: { default: 0, all: 0, summary: 0 },
+      opened: { default: 1, all: 0, summary: 0 },
+      closed: { default: 1, all: 0, summary: 0 },
     });
   });
 

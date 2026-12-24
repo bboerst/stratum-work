@@ -384,6 +384,73 @@ class PostgresStoreIntegrationTests(unittest.TestCase):
                           (name, "a2", "ci", "a", "00000082"), (name, "b9", "ci", "b", "0000012c")])
         self.assertEqual(int(got[0]["timestamp"], 16) // 1000, 1_794_437_000_010_000)   # each row's own time
 
+    def test_stale_block_coinbase_sync_fill_and_template_matches_isolation(self):
+        """#463: stale_blocks stores merkle_branches/coinbase_tx, syncs from blocks, fills nulls only, and
+        stale_block_template_matches() stays strictly isolated from active-chain block_template_matches()."""
+        h = self.h + 50
+        t0 = 1_794_440_000
+        active_h = "f1" * 32
+        stale_h = "f2" * 32
+        stale_sync_h = "f3" * 32
+        active_br = "11" * 32
+        stale_br = "22" * 32
+        sync_br = "33" * 32
+        cb_tx = "0100000001" + "00" * 32 + "ffffffff0503a0e40e00ffffffff0100f2052a01000000026a0000000000"
+        self.store.save_block(dict(self._block(h, "f1"), merkle_branches=active_br, coinbase_txid="aa" * 32,
+                                   coinbase_tx=cb_tx), is_new_block=False)
+        self.store.save_block(dict(self._block(h + 1, "f3"), merkle_branches=sync_br, coinbase_txid="cc" * 32,
+                                   coinbase_tx=cb_tx), is_new_block=False)
+        try:
+            self.store.save_stale_branch([{
+                "block_hash": stale_h, "height": h, "prev_hash": "00" * 32, "version": 1,
+                "block_time": datetime.fromtimestamp(t0, timezone.utc), "bits": 1, "nonce": 1,
+                "merkle_root": "01" * 32, "status": "valid-fork", "tip_hash": stale_h, "fork_height": h - 1,
+                "first_seen": datetime.fromtimestamp(t0, timezone.utc), "was_active": False, "newly_stale": True,
+                "full_block": True, "coinbase_script_sig": "00", "coinbase_outputs": [], "tx_count": 2,
+                "size": 500, "weight": 2000, "mining_pool": {"id": 1, "name": "StalePool"},
+                "merkle_branches": stale_br, "coinbase_txid": "bb" * 31 + "02", "coinbase_tx": cb_tx,
+            }])
+            # A second stale block recorded without branches yet, whose branches already live in blocks
+            self.store.save_stale_branch([{
+                "block_hash": stale_sync_h, "height": h + 1, "prev_hash": "00" * 32, "version": 1,
+                "block_time": datetime.fromtimestamp(t0 + 600, timezone.utc), "bits": 1, "nonce": 1,
+                "merkle_root": "02" * 32, "status": "valid-fork", "tip_hash": stale_sync_h, "fork_height": h,
+                "first_seen": datetime.fromtimestamp(t0 + 600, timezone.utc), "was_active": True, "newly_stale": True,
+                "full_block": True, "coinbase_script_sig": "00", "coinbase_outputs": [],
+                "mining_pool": {"id": 2, "name": "SyncPool"},
+            }])
+            self.assertIn((stale_sync_h, h + 1), self.store.stale_blocks_missing_branches(1000))
+            self.assertNotIn(stale_h, dict(self.store.stale_blocks_missing_branches(1000)))
+            self.assertGreaterEqual(self.store.sync_stale_coinbase_from_blocks(), 1)
+            self.assertNotIn(stale_sync_h, dict(self.store.stale_blocks_missing_branches(1000)))
+            # fill_stale_coinbase is idempotent and does not overwrite existing non-null columns
+            self.store.fill_stale_coinbase([{"block_hash": stale_h, "merkle_branches": "ff" * 32}])
+            with self.psycopg.connect(self.admin) as c:
+                row = c.execute(
+                    "SELECT encode(merkle_branches, 'hex'), encode(coinbase_txid, 'hex'), encode(coinbase_tx, 'hex') "
+                    "FROM stale_blocks WHERE block_hash = %s", (bytes.fromhex(stale_h),)).fetchone()
+                self.assertEqual(row, (stale_br, "02" + "bb" * 31, cb_tx))
+                sid = c.execute("INSERT INTO sources (name, site) VALUES (%s, 'ci') ON CONFLICT (name, site, replica) "
+                                "DO UPDATE SET name = EXCLUDED.name RETURNING id", (f"itest-stale-{h}",)).fetchone()[0]
+                for job, br in (("ja", active_br), ("js", stale_br)):
+                    c.execute("""INSERT INTO templates (received_at, source_id, height, job_id, prev_hash, coinbase1,
+                                 coinbase2, merkle_branches, version, nbits, ntime, clean_jobs, extranonce1,
+                                 extranonce2_length)
+                                 VALUES (to_timestamp(%s), %s, %s, %s, '\\x00', '\\x01', '\\x02', %s, 1, 1, 1, true,
+                                         '\\x03', 4)""", (t0 - 10, sid, h, job, bytes.fromhex(br)))
+            active_matches = self.store._run(lambda c: c.execute(
+                "SELECT block_hash, full_match FROM block_template_matches(%s, %s)", (h, h)).fetchall())
+            stale_matches = self.store._run(lambda c: c.execute(
+                "SELECT block_hash, full_match FROM stale_block_template_matches(%s, %s)", (h, h)).fetchall())
+            self.assertEqual(active_matches, [(active_h, True)])
+            self.assertEqual(stale_matches, [(stale_h, True)])
+        finally:
+            with self.psycopg.connect(self.admin) as c:
+                c.execute("DELETE FROM templates WHERE height = %s", (h,))
+                c.execute("DELETE FROM stale_blocks WHERE block_hash = ANY(%s)",
+                          ([bytes.fromhex(stale_h), bytes.fromhex(stale_sync_h)],))
+                c.execute("DELETE FROM blocks WHERE height IN (%s, %s)", (h, h + 1))
+
 
 if __name__ == "__main__":
     unittest.main()

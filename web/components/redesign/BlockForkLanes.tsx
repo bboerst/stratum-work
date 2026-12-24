@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { HeightDigest } from "@/lib/heightDigest";
 import { blockTimeline, compactSpan, shortSpan } from "@/lib/blockPage";
 import { blockForkView, placeLabels, type ForkColour, type ForkMark, type ForkSeg } from "@/lib/blockFork";
+import { creditText } from "@/lib/creditWords";
 import { roleTitle } from "@/lib/forksPage";
 import { logX } from "@/lib/homeForks";
 import { useForkLanes } from "@/visuals/framework/data";
@@ -39,7 +40,8 @@ function segTitle(feed: string, s: ForkSeg, height: number): string {
 function markTitle(m: ForkMark): string {
   const whose = m.next ? `the next block, ${fmt(m.height)}` : `${m.best ? "the active chain's" : "a stale"} block ${fmt(m.height)}`;
   const how = m.firstWork ? "no arrival recorded; first built on by our feeds" : "reached our node";
-  return `${whose}${m.miner ? `, mined by ${m.miner}` : ""}: ${how} ${m.before ? "before the first template" : `at ${at(m.t)}`}`;
+  const built = !m.next ? creditText(m.credit) : null;
+  return `${whose}${m.miner ? `, mined by ${m.miner}` : ""}${built ? `, template: ${built.text}` : ""}: ${how} ${m.before ? "before the first template" : `at ${at(m.t)}`}`;
 }
 
 function BlockForkLanes({ height, digest, zeroMs, forksHref }: {
@@ -65,6 +67,12 @@ function BlockForkLanes({ height, digest, zeroMs, forksHref }: {
   const labels = placeLabels(marks.map(m => ({ x: X(m.t), w: m.label.length * 5.6 + 8, next: m.next })), W);
   const endLabel = zeroMs !== null && tl.blockMs !== null ? `${fmt(height)} · ${compactSpan(tl.blockMs)}` : view ? compactSpan(view.end) : "";
   const H = TOP + rows.length * ROW;
+  const raceBlocks = useMemo(() => {
+    if (!lanes) return [];
+    return lanes.blocks
+      .filter(bk => bk.height === height - 1 && bk.credit)
+      .sort((a, x) => Number(x.best) - Number(a.best));
+  }, [lanes, height]);
 
   return (
     <section className={`${h.card} ${b.findings}`} aria-label={`Templates on more than one parent at ${fmt(height)}`}>
@@ -80,6 +88,22 @@ function BlockForkLanes({ height, digest, zeroMs, forksHref }: {
               <i style={{ background: BTC, opacity: EMPTY_OPACITY }} />empty (soft)
             </span>
           )}
+        </div>
+      )}
+      {raceBlocks.length > 0 && (
+        <div className={b.forkBuilders}>
+          <span className={h.dim}>competing at {fmt(height - 1)}:</span>
+          {raceBlocks.map(bk => {
+            const ct = creditText(bk.credit);
+            if (!ct) return null;
+            return (
+              <span key={bk.hash} className={b.forkBuilderItem} title={ct.title}>
+                <i style={{ background: bk.best ? BTC : COLOUR.stale }} />
+                <span>{bk.miner ?? "unidentified"}</span>
+                <span className={h.dim}>· template: {ct.text}</span>
+              </span>
+            );
+          })}
         </div>
       )}
       <div className={b.tl}>

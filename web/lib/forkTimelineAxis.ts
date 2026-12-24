@@ -97,6 +97,8 @@ export function mapTimeToVisual(
   return zones[zones.length - 1].visualEndPct;
 }
 
+import type { BlockBuilderCredit } from "./blockProviders";
+
 /** A block at height - 1 or height and when our node saw it (null: no seen time recorded, e.g. older history). */
 export interface ArrivalBlock {
   hash: string;
@@ -113,6 +115,8 @@ export interface ArrivalBlock {
   work_ms?: number | null;
   /** Set by markerBlocks: seen_ms is the first work on it, not an arrival. */
   firstWork?: boolean;
+  /** Template-provider credit from the block's own transaction set (competing blocks at height - 1, #463). */
+  credit?: BlockBuilderCredit | null;
 }
 
 /**

@@ -795,17 +795,62 @@ class PostgresStore:
         return {r[0] for r in rows}
 
     def stale_blocks_missing_coinbase(self) -> List[Dict[str, Any]]:
-        """Blocks in both blocks and stale_blocks still without merkle branches, coinbase txid or coinbase bytes
-        (stale_import --coinbase-fill, #339): {block_hash, height, merkle_root (blocks', else stale_blocks'),
-        coinbase_txid (as RPC displays it, or None)}, newest first. Hashes hex as RPC displays them."""
+        """Stale blocks still without merkle branches, coinbase txid or coinbase bytes — both rows in `blocks`
+        (stale_import --coinbase-fill, #339) and full stale blocks in `stale_blocks` (#463): {block_hash, height,
+        merkle_root (blocks', else stale_blocks'), coinbase_txid (as RPC displays it, or None)}, newest first.
+        Hashes hex as RPC displays them."""
         rows = self._run(lambda c: c.execute(
-            "SELECT encode(b.block_hash, 'hex'), b.height, encode(COALESCE(b.merkle_root, s.merkle_root), 'hex'),"
-            "       encode(b.coinbase_txid, 'hex')"
-            "  FROM blocks b JOIN stale_blocks s ON s.block_hash = b.block_hash"
-            " WHERE b.merkle_branches IS NULL OR b.coinbase_txid IS NULL OR b.coinbase_tx IS NULL"
-            " ORDER BY b.height DESC").fetchall())
+            "SELECT encode(s.block_hash, 'hex'), s.height, encode(COALESCE(b.merkle_root, s.merkle_root), 'hex'),"
+            "       encode(COALESCE(b.coinbase_txid, s.coinbase_txid), 'hex')"
+            "  FROM stale_blocks s LEFT JOIN blocks b ON b.block_hash = s.block_hash"
+            " WHERE (b.block_hash IS NOT NULL"
+            "        AND (b.merkle_branches IS NULL OR b.coinbase_txid IS NULL OR b.coinbase_tx IS NULL))"
+            "    OR (s.full_block"
+            "        AND (s.merkle_branches IS NULL OR s.coinbase_txid IS NULL OR s.coinbase_tx IS NULL))"
+            " ORDER BY s.height DESC").fetchall())
         return [{"block_hash": h, "height": height, "merkle_root": root or None,
                  "coinbase_txid": bytes.fromhex(txid)[::-1].hex() if txid else None} for h, height, root, txid in rows]
+
+    def sync_stale_coinbase_from_blocks(self) -> int:
+        """Copy already-filled merkle_branches/coinbase_txid/coinbase_tx from blocks into stale_blocks (#463)."""
+        return self._run(lambda c: c.execute("""
+            UPDATE stale_blocks s
+               SET merkle_branches = COALESCE(s.merkle_branches, b.merkle_branches),
+                   coinbase_txid   = COALESCE(s.coinbase_txid,   b.coinbase_txid),
+                   coinbase_tx     = COALESCE(s.coinbase_tx,     b.coinbase_tx)
+              FROM blocks b
+             WHERE b.block_hash = s.block_hash
+               AND ((s.merkle_branches IS NULL AND b.merkle_branches IS NOT NULL)
+                 OR (s.coinbase_txid   IS NULL AND b.coinbase_txid   IS NOT NULL)
+                 OR (s.coinbase_tx     IS NULL AND b.coinbase_tx     IS NOT NULL))""").rowcount)
+
+    def stale_blocks_missing_branches(self, limit: int) -> List[Tuple[str, int]]:
+        """(block hash, height) of currently-stale node blocks still without merkle_branches or coinbase_tx, newest
+        first (for local node backfill in coinbase_fill.py, #463). Excludes headers-only and dataset-only rows."""
+        rows = self._run(lambda c: c.execute(
+            "SELECT encode(block_hash, 'hex'), height FROM stale_blocks"
+            " WHERE header_source = 'node' AND reorged_in_at IS NULL AND full_block"
+            "   AND (merkle_branches IS NULL OR coinbase_tx IS NULL)"
+            " ORDER BY height DESC LIMIT %s", (limit,)).fetchall())
+        return [(r[0], r[1]) for r in rows]
+
+    _STALE_COINBASE_FILL = """
+        UPDATE stale_blocks SET
+            merkle_branches = COALESCE(merkle_branches, %(merkle_branches)s),
+            coinbase_txid   = COALESCE(coinbase_txid,   %(coinbase_txid)s),
+            coinbase_tx     = COALESCE(coinbase_tx,     %(coinbase_tx)s)
+        WHERE block_hash = %(block_hash)s"""
+
+    def fill_stale_coinbase(self, docs: List[Dict[str, Any]]) -> int:
+        """Fill only the #463 columns on stale_blocks that are still NULL, from {block_hash, <coinbase facts>}."""
+        params = [dict(block_hash=_to_bytes(d["block_hash"]), **_coinbase_params(d)) for d in docs]
+        if not params:
+            return 0
+        def run(c):
+            with c.cursor() as cur:
+                cur.executemany(self._STALE_COINBASE_FILL, params)
+        self._run(run)
+        return len(params)
 
     def stale_block_hashes(self, hashes: List[str]) -> Set[str]:
         """Which of these hashes are stale blocks (in stale_blocks and not active again); the coinbase fill (#339)."""
@@ -830,11 +875,13 @@ class PostgresStore:
     _STALE_UPSERT = """
         INSERT INTO stale_blocks (block_hash, height, prev_hash, version, block_time, bits, nonce, merkle_root,
             chaintip_status, last_status, tip_hash, fork_height, first_seen, was_active, reorg_id, full_block,
-            block_fetched_at, coinbase_script_sig, coinbase_outputs, tx_count, size, weight, pool_id, mining_pool)
+            block_fetched_at, coinbase_script_sig, coinbase_outputs, tx_count, size, weight, pool_id, mining_pool,
+            merkle_branches, coinbase_txid, coinbase_tx)
         VALUES (%(block_hash)s, %(height)s, %(prev_hash)s, %(version)s, %(block_time)s, %(bits)s, %(nonce)s,
             %(merkle_root)s, %(status)s, %(status)s, %(tip_hash)s, %(fork_height)s, %(first_seen)s, %(was_active)s,
             %(reorg_id)s, %(full_block)s, %(block_fetched_at)s, %(coinbase_script_sig)s, %(coinbase_outputs)s,
-            %(tx_count)s, %(size)s, %(weight)s, %(pool_id)s, %(mining_pool)s)
+            %(tx_count)s, %(size)s, %(weight)s, %(pool_id)s, %(mining_pool)s,
+            %(merkle_branches)s, %(coinbase_txid)s, %(coinbase_tx)s)
         ON CONFLICT (block_hash) DO UPDATE SET
             last_status = EXCLUDED.last_status,
             was_active = stale_blocks.was_active OR EXCLUDED.was_active,
@@ -848,7 +895,10 @@ class PostgresStore:
             size = COALESCE(stale_blocks.size, EXCLUDED.size),
             weight = COALESCE(stale_blocks.weight, EXCLUDED.weight),
             pool_id = COALESCE(stale_blocks.pool_id, EXCLUDED.pool_id),
-            mining_pool = COALESCE(stale_blocks.mining_pool, EXCLUDED.mining_pool)"""
+            mining_pool = COALESCE(stale_blocks.mining_pool, EXCLUDED.mining_pool),
+            merkle_branches = COALESCE(stale_blocks.merkle_branches, EXCLUDED.merkle_branches),
+            coinbase_txid = COALESCE(stale_blocks.coinbase_txid, EXCLUDED.coinbase_txid),
+            coinbase_tx = COALESCE(stale_blocks.coinbase_tx, EXCLUDED.coinbase_tx)"""
 
     def save_stale_branch(self, rows: List[Dict[str, Any]], reorg: Optional[Dict[str, Any]] = None) -> Optional[int]:
         """One branch in one transaction: the reorg (if any) first, then its blocks, fork point first."""
@@ -862,6 +912,7 @@ class PostgresStore:
                      reorg["old_tip_height"], _to_bytes(reorg["new_tip_hash"]), reorg["new_tip_height"])).fetchone()[0]
             for r in rows:
                 full = r.get("full_block", False)
+                cb = _coinbase_params(r) if full else {"merkle_branches": None, "coinbase_txid": None, "coinbase_tx": None}
                 c.execute(self._STALE_UPSERT, dict(
                     block_hash=_to_bytes(r["block_hash"]), height=r["height"], prev_hash=_to_bytes(r["prev_hash"]),
                     version=r["version"], block_time=r["block_time"], bits=r["bits"], nonce=r["nonce"],
@@ -873,7 +924,8 @@ class PostgresStore:
                     coinbase_outputs=json.dumps(r["coinbase_outputs"]) if full else None,
                     tx_count=r.get("tx_count"), size=r.get("size"), weight=r.get("weight"),
                     pool_id=_pool_id(r.get("mining_pool")) if full else None,
-                    mining_pool=json.dumps(r.get("mining_pool") or {}, default=str) if full else None))
+                    mining_pool=json.dumps(r.get("mining_pool") or {}, default=str) if full else None,
+                    **cb))
             return reorg_id
         return self._run(tx)
 
@@ -978,14 +1030,17 @@ class PostgresStore:
         """One imported stale block (header_source 'bitcoin-data/stale-blocks'). An existing row is left as it is
         (never updated); returns whether it was inserted."""
         full = r.get("full_block", False)
+        cb = _coinbase_params(r) if full else {"merkle_branches": None, "coinbase_txid": None, "coinbase_tx": None}
         return self._run(lambda c: c.execute("""
             INSERT INTO stale_blocks (block_hash, height, prev_hash, version, block_time, bits, nonce, merkle_root,
                 chaintip_status, last_status, tip_hash, fork_height, first_seen, was_active, header_source, full_block,
-                block_fetched_at, coinbase_script_sig, coinbase_outputs, tx_count, size, weight, pool_id, mining_pool)
+                block_fetched_at, coinbase_script_sig, coinbase_outputs, tx_count, size, weight, pool_id, mining_pool,
+                merkle_branches, coinbase_txid, coinbase_tx)
             VALUES (%(block_hash)s, %(height)s, %(prev_hash)s, %(version)s, %(block_time)s, %(bits)s, %(nonce)s,
                 %(merkle_root)s, 'not-in-node', 'not-in-node', %(tip_hash)s, %(fork_height)s, %(first_seen)s, false,
                 'bitcoin-data/stale-blocks', %(full_block)s, %(block_fetched_at)s, %(coinbase_script_sig)s,
-                %(coinbase_outputs)s, %(tx_count)s, %(size)s, %(weight)s, %(pool_id)s, %(mining_pool)s)
+                %(coinbase_outputs)s, %(tx_count)s, %(size)s, %(weight)s, %(pool_id)s, %(mining_pool)s,
+                %(merkle_branches)s, %(coinbase_txid)s, %(coinbase_tx)s)
             ON CONFLICT (block_hash) DO NOTHING""", dict(
                 block_hash=_to_bytes(r["block_hash"]), height=r["height"], prev_hash=_to_bytes(r["prev_hash"]),
                 version=r["version"], block_time=r["block_time"], bits=r["bits"], nonce=r["nonce"],
@@ -996,7 +1051,8 @@ class PostgresStore:
                 coinbase_outputs=json.dumps(r["coinbase_outputs"]) if full else None,
                 tx_count=r.get("tx_count"), size=r.get("size"), weight=r.get("weight"),
                 pool_id=_pool_id(r.get("mining_pool")) if full else None,
-                mining_pool=json.dumps(r.get("mining_pool") or {}, default=str) if full else None)).rowcount == 1)
+                mining_pool=json.dumps(r.get("mining_pool") or {}, default=str) if full else None,
+                **cb)).rowcount == 1)
 
 
 def make_store() -> PostgresStore:

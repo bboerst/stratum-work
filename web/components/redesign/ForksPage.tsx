@@ -60,7 +60,7 @@ function ForkList({ rows, shown, columns, byFeed, hit, now, emptyText, onMore }:
           {shown.map(r => {
             const v = views?.get(r.height);
             return v
-              ? <ForkEpisode key={r.height} v={v} w={width} max={max} now={now} hit={hit === r.height} />
+              ? <ForkEpisode key={r.height} v={v} w={width} max={max} now={now} hit={hit === r.height} showBuilders />
               : <ForkEpisodePending key={r.height} row={r} now={now} hit={hit === r.height} failed={failed.has(r.height)} />;
           })}
         </div>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { bucketOf, creditBlocks, creditCoverage, providerName, type CreditBlockRow, type EpochProviders } from '../blockProviders';
+import { blockBuilderCredit, bucketOf, creditBlocks, creditCoverage, providerName, type CreditBlockRow, type EpochProviders } from '../blockProviders';
+import { creditText } from '../creditWords';
 import { deriveEvidence } from '../providersEvidence';
 
 // Synthetic feeds and pools only (public repository).
@@ -253,5 +254,22 @@ describe('creditCoverage and buckets', () => {
     expect(bucketOf(979363)).toBe(979360);
     expect(bucketOf(16)).toBe(16);
     expect(bucketOf(15)).toBe(0);
+  });
+});
+
+describe('blockBuilderCredit and creditText (#463)', () => {
+  it('marks header-only stale blocks explicitly instead of pending, and never invents a provider', () => {
+    const [pending] = creditBlocks([row({ branches: null })], epochs);
+    const hdr = blockBuilderCredit(pending, { fullBlock: false });
+    expect(hdr).toEqual({ state: 'header_only', feeds: [], providers: [], epoch: null });
+    expect(creditText(hdr)).toEqual({
+      text: 'header only',
+      title: "Full block unavailable (header only): transactions aren't stored, so no template match can be checked.",
+    });
+    expect(blockBuilderCredit(pending, { fullBlock: true }).state).toBe('pending');
+    const [prov] = creditBlocks([row({ feeds: ['FeedA'], matches: [{ feed: 'FeedA', pool: 'Pool A' }] })], epochs);
+    expect(blockBuilderCredit(prov, { fullBlock: true })).toEqual({
+      state: 'provider', feeds: ['FeedA'], providers: [{ name: 'Pool A', feeds: ['FeedA', 'FeedA2'] }], epoch: E,
+    });
   });
 });

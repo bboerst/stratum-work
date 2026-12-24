@@ -16,6 +16,11 @@ export interface MatchBlockSql {
   coinbase_known: boolean;       // its coinbase bytes are stored (the coinbase checks can run)
 }
 
+export interface StaleMatchBlockSql extends MatchBlockSql {
+  full_block: boolean;           // false: header-only (full block unavailable from node or dataset)
+  header_source: string;         // 'node' | 'bitcoin-data/stale-blocks'
+}
+
 export interface MatchRowSql {
   block_hash: string;            // display order
   pool: string;
@@ -52,6 +57,41 @@ export async function getMatchRows(height: number): Promise<MatchRowSql[]> {
        -- the block as stored: block_template_matches gave its hash byte-reversed before 20261125000001, so either order
        JOIN blocks_best b ON b.height = m.height
                          AND m.block_hash IN (encode(b.block_hash, 'hex'), hash_display(b.block_hash))
+       JOIN (SELECT id, ${SOURCE_RANK_SQL}::int AS conn, timing_source(kind) AS timing FROM sources) r ON r.id = m.source_id
+      ORDER BY m.full_match DESC, m.match_depth DESC, NOT r.timing, m.first_received`, [height]);
+  return rows;
+}
+
+/**
+ * Currently-stale blocks at `height` (reorged_in_at IS NULL), coalescing coinbase/branches from `blocks` when the node
+ * also stored the block there (#463). `seen_ms` is only ever a live arrival time (from blocks.seen_at, never reconcile
+ * and never stale_blocks.first_seen, which is a poll/evidence time).
+ */
+export async function getStaleMatchBlocks(height: number): Promise<StaleMatchBlockSql[]> {
+  const { rows } = await getPgPool().query<StaleMatchBlockSql>(
+    `SELECT encode(s.block_hash, 'hex') AS block_hash,
+            COALESCE(s.mining_pool->>'name', b.mining_pool->>'name') AS pool,
+            (extract(epoch FROM CASE WHEN b.seen_via IS DISTINCT FROM 'reconcile' THEN b.seen_at END) * 1000)::bigint::text AS seen_ms,
+            (length(COALESCE(s.merkle_branches, b.merkle_branches)) / 32)::int AS branches,
+            COALESCE(s.coinbase_tx, b.coinbase_tx) IS NOT NULL AS coinbase_known,
+            (s.full_block OR COALESCE(s.merkle_branches, b.merkle_branches) IS NOT NULL) AS full_block,
+            s.header_source
+       FROM stale_blocks s
+       LEFT JOIN blocks b ON b.block_hash = s.block_hash
+      WHERE s.height = $1 AND s.reorged_in_at IS NULL
+      ORDER BY s.block_hash`, [height]);
+  return rows;
+}
+
+/** Template matches for currently-stale blocks at `height` via stale_block_template_matches() (#463). */
+export async function getStaleMatchRows(height: number): Promise<MatchRowSql[]> {
+  const { rows } = await getPgPool().query<MatchRowSql>(
+    `SELECT encode(s.block_hash, 'hex') AS block_hash, m.pool, r.conn, m.source_id::int AS source_id,
+            (extract(epoch FROM m.first_received) * 1000000)::bigint::text AS first_us, r.timing, m.n_rows::text AS n_rows,
+            m.branches, m.match_depth, m.full_match, m.coinbase_prefix, m.coinbase_suffix, m.coinbase_layout
+       FROM stale_block_template_matches($1, $1) m
+       JOIN stale_blocks s ON s.height = m.height AND s.reorged_in_at IS NULL
+                          AND m.block_hash = encode(s.block_hash, 'hex')
        JOIN (SELECT id, ${SOURCE_RANK_SQL}::int AS conn, timing_source(kind) AS timing FROM sources) r ON r.id = m.source_id
       ORDER BY m.full_match DESC, m.match_depth DESC, NOT r.timing, m.first_received`, [height]);
   return rows;

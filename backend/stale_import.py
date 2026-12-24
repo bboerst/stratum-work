@@ -332,8 +332,11 @@ def full_block_fields(raw: bytes, header: bytes, merkle_root: str,
     blk = parse_block(raw)
     if blk["header"] != header:
         raise ValueError("the block's header isn't the validated header")
-    if fold(blk["txids"][0], merkle_branches(blk["txids"]))[::-1].hex() != merkle_root:
+    branches = merkle_branches(blk["txids"])
+    if fold(blk["txids"][0], branches)[::-1].hex() != merkle_root:
         raise ValueError("the transactions don't fold to the header's merkle root")
+    if dsha256(blk["coinbase"]) != blk["txids"][0]:
+        raise ValueError("the witness-stripped coinbase doesn't hash to its txid")
     script_sig, outs = parse_coinbase(blk["coinbase"])
     outputs = [{"value_sat": v, "script_pubkey": spk.hex(), "address": script_address(spk)} for v, spk in outs]
     # addresses by the value paid to them, highest first (bitcoin_utils.extract_coinbase_data's order)
@@ -350,7 +353,10 @@ def full_block_fields(raw: bytes, header: bytes, merkle_root: str,
             logger.error("Pool identification failed: %s", e)
     return {"full_block": True, "block_fetched_at": datetime.now(timezone.utc), "coinbase_script_sig": script_sig.hex(),
             "coinbase_outputs": outputs, "tx_count": len(blk["txs"]), "size": blk["size"], "weight": blk["weight"],
-            "mining_pool": mining_pool or {"name": "Unknown", "id": "unknown"}}
+            "mining_pool": mining_pool or {"name": "Unknown", "id": "unknown"},
+            "merkle_branches": b"".join(branches).hex(),
+            "coinbase_txid": blk["txids"][0][::-1].hex(),
+            "coinbase_tx": blk["coinbase"].hex()}
 
 
 # --- the dataset over HTTPS (--fetch) ----------------------------------------------------------------------------------
@@ -522,19 +528,32 @@ def coinbase_doc(raw: bytes, row: Dict[str, Any]) -> Dict[str, Any]:
                        "transactions": fields["tx_count"]}}
 
 
-def fill_coinbase(store: Any, blocks_dir: str, dry_run: bool = False, log: logging.Logger = logger) -> Dict[str, Any]:
-    """Coinbase data for stale blocks in `blocks` from the dataset's block files. Returns the summary."""
-    s: Dict[str, Any] = {"dry_run": dry_run, "missing": 0, "filled": [], "not_in_dataset": [], "failed": []}
+def fill_coinbase(store: Any, blocks_dir: Optional[str] = None, dry_run: bool = False, log: logging.Logger = logger,
+                  read_block: Optional[Callable[[int, str], Optional[bytes]]] = None) -> Dict[str, Any]:
+    """Coinbase data for stale blocks (in `blocks` and/or `stale_blocks`) from the dataset's block files.
+    Returns the summary."""
+    if read_block is None:
+        if not blocks_dir:
+            raise ValueError("fill_coinbase needs blocks_dir or read_block")
+        read_block = block_dir_reader(blocks_dir)
+    s: Dict[str, Any] = {"dry_run": dry_run, "missing": 0, "filled": [], "not_in_dataset": [], "failed": [],
+                         "block_fetch_failed": []}
     for row in store.stale_blocks_missing_coinbase():
         s["missing"] += 1
         ref = {"height": row["height"], "block_hash": row["block_hash"]}
-        path = pathlib.Path(blocks_dir) / f"{row['height']}-{row['block_hash']}.bin"
-        if not path.is_file():
+        try:
+            raw = read_block(row["height"], row["block_hash"])
+        except BlockFetchFailed as e:
+            s["block_fetch_failed"].append(dict(ref, reason=str(e)))
+            log.warning("Stale block %s at %d: block file couldn't be read, skipped until the next run: %s",
+                        row["block_hash"], row["height"], e)
+            continue
+        if raw is None:
             s["not_in_dataset"].append(ref)
             log.warning("Stale block %s at %d: not in the dataset", row["block_hash"], row["height"])
             continue
         try:
-            doc = coinbase_doc(path.read_bytes(), row)
+            doc = coinbase_doc(raw, row)
         except (ValueError, IndexError) as e:
             s["failed"].append(dict(ref, reason=str(e)))
             log.warning("Stale block %s at %d: dataset block fails a check, not stored: %s", row["block_hash"],
@@ -544,6 +563,8 @@ def fill_coinbase(store: Any, blocks_dir: str, dry_run: bool = False, log: loggi
             header = doc.pop("header")
             store.fill_block_coinbase([doc])
             store.fill_block_headers([header])
+            if hasattr(store, "fill_stale_coinbase"):
+                store.fill_stale_coinbase([doc])
         s["filled"].append(ref)
         log.info("Stale block %s at %d: coinbase data %s from the dataset", row["block_hash"], row["height"],
                  "checked (dry run)" if dry_run else "stored")
@@ -577,19 +598,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--to-height", type=int, help="highest template height to read (default: above the tip)")
     p.add_argument("--chunk", type=int, default=CHUNK_HEIGHTS, help="template heights per query")
     args = p.parse_args(argv)
-    if args.coinbase_fill and not args.blocks_dir:
-        p.error("--coinbase-fill needs --blocks-dir")
+    if args.coinbase_fill and not args.blocks_dir and not args.fetch:
+        p.error("--coinbase-fill needs --blocks-dir or --fetch")
     if not args.coinbase_fill and not args.csv and not args.fetch:
         p.error("--csv or --fetch is required (or --coinbase-fill)")
-    if args.fetch and (args.csv or args.blocks_dir or args.coinbase_fill):
-        p.error("--fetch replaces --csv and --blocks-dir, and doesn't do --coinbase-fill")
+    if args.fetch and (args.csv or args.blocks_dir):
+        p.error("--fetch replaces --csv and --blocks-dir")
     if args.recent is not None and (args.recent < 1 or args.from_height is not None):
         p.error("--recent needs N >= 1 and no --from-height")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s", stream=sys.stderr)
     store = _postgres_store()
     if args.coinbase_fill:
-        print(json.dumps(fill_coinbase(store, args.blocks_dir, args.dry_run), indent=2, default=str))
-        return 0
+        read_block = block_fetcher(os.getenv("STALE_BLOCKS_DATASET_URL", DATASET_URL).rstrip("/") + "/") if args.fetch else None
+        summary = fill_coinbase(store, args.blocks_dir, args.dry_run, read_block=read_block)
+        print(json.dumps(summary, indent=2, default=str))
+        return 1 if summary["block_fetch_failed"] else 0
     read_block = None
     if args.fetch:
         base = os.getenv("STALE_BLOCKS_DATASET_URL", DATASET_URL).rstrip("/") + "/"

@@ -13,8 +13,8 @@ import {
 } from "@/visuals/framework/data";
 import { blockSetKey, compactSpan, epochOf, findingLines, hasFork, shortSpan, zeroFromRows } from "@/lib/blockPage";
 import { blockArrivalMs } from "@/lib/blockArrival";
-import { connectionDetailLine, matchesByPool, type BlockMatches, type CoinbaseFit } from "@/lib/blockTemplateMatches";
-import type { BlockCredit } from "@/lib/blockProviders";
+import { connectionDetailLine, matchesByPool, type BlockMatches, type CoinbaseFit, type StaleBlockMatches } from "@/lib/blockTemplateMatches";
+import type { BlockBuilderCredit, BlockCredit } from "@/lib/blockProviders";
 import { creditText } from "@/lib/creditWords";
 import type { HeightDigest } from "@/lib/heightDigest";
 import h from "./home/Home.module.css";
@@ -104,7 +104,9 @@ function BlockFacts({ height, digest, error }: { height: number; digest: HeightD
   );
 }
 
-function Matched({ block, credit }: { block: BlockMatches; credit: BlockCredit | undefined }) {
+function Matched({ block, credit, accent = BTC }: {
+  block: BlockMatches; credit: BlockCredit | BlockBuilderCredit | undefined; accent?: string;
+}) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   // receive times as received, like the timeline beside it
   const rows = matchesByPool(block.matches, false);
@@ -122,7 +124,7 @@ function Matched({ block, credit }: { block: BlockMatches; credit: BlockCredit |
   return (
     <div className={b.match}>
       <div className={b.leadRow} title={`When the block's transaction set first reached one of our collectors, before the block reached our node. ${CLOCKS}`}>
-        <span className={b.big} style={{ color: BTC }}>{lead === null ? "–" : lead >= 0 ? `−${shortSpan(lead)}` : "after"}</span>
+        <span className={b.big} style={{ color: accent }}>{lead === null ? "–" : lead >= 0 ? `−${shortSpan(lead)}` : "after"}</span>
         <span className={h.dim}>{lead === null ? "no arrival time" : lead >= 0 ? "before the block reached us" : "the block reached us first"}</span>
       </div>
       {rows.map((r, i) => {
@@ -137,7 +139,7 @@ function Matched({ block, credit }: { block: BlockMatches; credit: BlockCredit |
               onClick={() => toggle(r.pool)}
               title={lines.join("\n")}
             >
-              <i style={{ background: BTC }} />
+              <i style={{ background: accent }} />
               <span>{r.pool}</span>{" "}
               <span className={h.dim}>· connection{r.connections.length === 1 ? "" : "s"} {conns(r)}</span>
               {i > 0 && block.seen_ms !== null && r.t_ms !== null && <span className={h.dim}> · −{shortSpan(block.seen_ms - r.t_ms)}</span>}
@@ -162,7 +164,10 @@ function Matched({ block, credit }: { block: BlockMatches; credit: BlockCredit |
   );
 }
 
-function Winner({ blocks, error, credit }: { blocks: BlockMatches[] | null; error: string | null; credit: BlockCredit | undefined }) {
+function Winner({ height, blocks, staleBlocks, error, credit }: {
+  height: number; blocks: BlockMatches[] | null; staleBlocks: StaleBlockMatches[] | null;
+  error: string | null; credit: BlockCredit | undefined;
+}) {
   return (
     <section className={`${h.card} ${b.tile}`} aria-label="Template that became the block">
       <div className={h.cardHead}><h2>Template that became the block</h2></div>
@@ -182,6 +187,38 @@ function Winner({ blocks, error, credit }: { blocks: BlockMatches[] | null; erro
               )}
           </div>
         ))}
+      {staleBlocks && staleBlocks.length > 0 && (
+        <div className={b.staleSection}>
+          <div className={b.staleTitle}>
+            {staleBlocks.length === 1 ? `Stale block at ${fmt(height)} (lost race)` : `${staleBlocks.length} stale blocks at ${fmt(height)} (lost race)`}
+          </div>
+          {staleBlocks.map(sb => {
+            const prov = creditText(sb.credit);
+            return (
+              <div key={sb.hash} className={b.staleEntry}>
+                <div className={b.staleHead}>
+                  <i style={{ background: "var(--sw-muted)" }} />
+                  <span>{sb.pool ?? (sb.full_block ? "unidentified pool" : "header only")}</span>
+                  <span className={`${h.dim} ${b.mono}`} title={sb.hash}>…{sb.hash.slice(-8)}</span>
+                  {prov && <span className={h.dim} title={prov.title}>· {prov.text}</span>}
+                </div>
+                {sb.state === "verified" ? <Matched block={sb} credit={sb.credit} accent="var(--sw-muted)" />
+                  : !sb.full_block && !sb.transactions_known ? (
+                    <p className={h.note}>Header only: full block unavailable (not stored by our node or the public dataset), so no template match can be checked.</p>
+                  )
+                  : sb.state === "unknown" ? <p className={h.note}>Not checked yet: this stale block&apos;s merkle path isn&apos;t stored.</p>
+                  : sb.state === "empty_block" ? <p className={h.note}>Empty block: any empty template has its transactions, so nothing is proven.</p>
+                  : (
+                    <p className={h.note} title="the pool isn't one we collect, the job was never sent to our connections, or our collection had a gap">
+                      No stored template has this stale block&apos;s transactions.
+                      {sb.closest && <><br /><span className={h.dim}>Closest: the first {fmt(sb.closest.transactions)} transactions agree, in templates from {sb.closest.pools.join(", ")}.</span></>}
+                    </p>
+                  )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }
@@ -213,7 +250,7 @@ export default function BlockPage({ height }: { height: number }) {
   const { byFeed } = useFeedShares();
   const providers = useTemplateProviders();
   const { rows, loading, error: rowsError } = useHeightTemplateRows(height);
-  const { blocks, error: matchError } = useBlockTemplateMatches(height);
+  const { blocks, staleBlocks, error: matchError } = useBlockTemplateMatches(height);
   const coinbase = useBlockCoinbase(height);
   const onBlockClick = useCallback((x: number) => router.push(x > 0 ? `/height/${x}` : "/"), [router]);
   const blockSeenMs = blockArrivalMs(digest?.block);
@@ -238,7 +275,7 @@ export default function BlockPage({ height }: { height: number }) {
           columns={providers.data?.columns ?? null} />
         <div className={b.right}>
           <BlockFacts height={height} digest={digest} error={error} />
-          <Winner blocks={blocks} error={matchError} credit={credit} />
+          <Winner height={height} blocks={blocks} staleBlocks={staleBlocks} error={matchError} credit={credit} />
         </div>
       </div>
       {digest && <Findings digest={digest} />}

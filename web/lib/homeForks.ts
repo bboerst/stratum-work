@@ -18,6 +18,7 @@
  *   end          the next block (height h): our node's arrival where recorded, else the first template on it
  *                (markerBlocks); with neither, the first feed moving on to the next height.
  */
+import type { BlockBuilderCredit } from "./blockProviders";
 import type { ForkLanes, LaneRun } from "./forkLanes";
 import { markerBlocks, type ArrivalBlock } from "./forkTimelineAxis";
 import { groupOf, type ForkGroup } from "./forksPage";
@@ -41,8 +42,8 @@ export interface Arrival { t: number; firstWork: boolean }
 export interface ForkView {
   height: number;            // h: the templates' height
   firstMs: number | null;    // the episode's first template (absolute ms), for its age
-  winner: { hash: string | null; name: string | null; arrival: Arrival | null };
-  other: { hash: string | null; kind: ForkTileKind; name: string | null; arrival: Arrival | null; recorded: boolean };
+  winner: { hash: string | null; name: string | null; arrival: Arrival | null; credit?: BlockBuilderCredit | null };
+  other: { hash: string | null; kind: ForkTileKind; name: string | null; arrival: Arrival | null; recorded: boolean; credit?: BlockBuilderCredit | null };
   next: { name: string | null; arrival: Arrival | null };
   end: number;               // where the race ends, ms
   steps: ForkStep[];         // from 0; each lasts until the next step's t (the last one until `end`)
@@ -191,8 +192,14 @@ export function forkView(eps: readonly TileEpisode[], lanes: Lanes, weights: Rea
   return {
     height: lanes.height,
     firstMs: firsts.length ? Math.min(...firsts) : null,
-    winner: { hash: active, name: winBlock?.miner ?? null, arrival: arrivalOf(active, lanes.height - 1) },
-    other: { hash: otherHash, kind, name: otherBlock?.miner ?? null, arrival: arrivalOf(otherHash, lanes.height - 1), recorded: !!otherBlock },
+    winner: {
+      hash: active, name: winBlock?.miner ?? null, arrival: arrivalOf(active, lanes.height - 1),
+      ...(winBlock?.credit !== undefined ? { credit: winBlock.credit } : {}),
+    },
+    other: {
+      hash: otherHash, kind, name: otherBlock?.miner ?? null, arrival: arrivalOf(otherHash, lanes.height - 1), recorded: !!otherBlock,
+      ...(otherBlock?.credit !== undefined ? { credit: otherBlock.credit } : {}),
+    },
     next: { name: nextBlock?.miner ?? null, arrival: nextArrival },
     end,
     steps,

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useForkLanes } from "@/visuals/framework/data";
 import type { GroupColumn } from "@/lib/templateProviders";
 import type { FeedShare } from "@/lib/feedShares";
+import { creditText } from "@/lib/creditWords";
 import { agoText, axisMax, clampLabel, forkViews, logX, type ForkView, type HeightRow, type Mix } from "@/lib/homeForks";
 import { boxesPath, indexAt, type Box } from "@/lib/svgBands";
 import s from "./home/Home.module.css";
@@ -135,14 +136,25 @@ interface EpisodeProps {
   now: number;
   /** Marked (a link opened it). */
   hit?: boolean;
+  /** Show the compact one-line template-builder strip below the chart (Forks page; Home keeps builders in hover/detail). */
+  showBuilders?: boolean;
 }
 
-function ForkEpisodeRow({ v, w, max, now, hit = false }: EpisodeProps) {
+const builderHover = (c: ForkView["winner"]["credit"], ct: { text: string } | null): string => {
+  if (!c || !ct) return "";
+  return c.state === "provider" || c.state === "several" ? ` · built by ${ct.text}` : ` · ${ct.text}`;
+};
+
+function ForkEpisodeRow({ v, w, max, now, hit = false, showBuilders = false }: EpisodeProps) {
   const [open, setOpen] = useState(false);
   const lc = otherColour(v.other.kind);
   const kindWord = OTHER_LABEL[v.other.kind];
   const red = v.other.kind === "invalid_parent" || v.other.kind === "invalid_coinbase";
   const otherName = v.other.kind === "stale" ? v.other.name ?? "?" : kindWord;
+  const winCredit = creditText(v.winner.credit);
+  const otherCredit = v.other.kind === "stale" ? creditText(v.other.credit) : null;
+  const winFeeds = v.winner.credit?.feeds ?? [];
+  const otherFeeds = v.other.credit?.feeds ?? [];
   return (
     <div className={`${s.fk} ${hit ? s.fkHit : ""}`} data-height={v.height}>
       <Head height={v.height} firstMs={v.firstMs} now={now} />
@@ -152,15 +164,15 @@ function ForkEpisodeRow({ v, w, max, now, hit = false }: EpisodeProps) {
           className={`${s.fn} ${s.fnBtn}`}
           aria-expanded={open}
           onClick={() => setOpen(o => !o)}
-          title="Tap or click for competing block details and full hashes"
+          title="Tap or click for competing block details, template builders and full hashes"
         >
-          <span className={`${s.fnLine} ${s.fnWin}`} title="the block that stayed in the chain">
+          <span className={`${s.fnLine} ${s.fnWin}`} title={`the block that stayed in the chain${builderHover(v.winner.credit, winCredit)}`}>
             <i style={{ background: BTC }} />
             <span className={s.fnText}>{v.winner.name ?? "?"}</span>
             <span className={s.fnCaret} aria-hidden="true">{open ? "▾" : "▸"}</span>
           </span>
           <span className={`${s.fnLine} ${s.fnOther}`} style={red ? { color: "var(--sw-bad)" } : undefined}
-            title={v.other.hash ? `the other parent: ${v.other.hash}` : "no other block: the invalid work built on the winner"}>
+            title={v.other.hash ? `the other parent: ${v.other.hash}${builderHover(v.other.credit, otherCredit)}` : "no other block: the invalid work built on the winner"}>
             <i style={{ background: lc }} />
             <span className={s.fnText}>{otherName}</span>
           </span>
@@ -171,6 +183,23 @@ function ForkEpisodeRow({ v, w, max, now, hit = false }: EpisodeProps) {
           <div>{Math.round(v.endShares[1])}%</div>
         </div>
       </div>
+      {showBuilders && (winCredit || otherCredit) && (
+        <div className={s.fkBuilders}>
+          <span className={s.dim}>template</span>
+          {winCredit && (
+            <span className={s.fkBuilderItem} title={winCredit.title}>
+              <i style={{ background: BTC }} />
+              {winCredit.text}
+            </span>
+          )}
+          {otherCredit && (
+            <span className={s.fkBuilderItem} title={otherCredit.title}>
+              <i style={{ background: lc }} />
+              {otherCredit.text}
+            </span>
+          )}
+        </div>
+      )}
       {v.other.hash && !v.other.recorded && !open && (
         <div className={s.hs} title={`the other parent: ${v.other.hash}`}>{v.other.hash}</div>
       )}
@@ -180,6 +209,15 @@ function ForkEpisodeRow({ v, w, max, now, hit = false }: EpisodeProps) {
             <dt>active chain ({fmt(v.height - 1)})</dt>
             <dd>
               {v.winner.name ?? "unidentified pool"}
+              {winCredit && (
+                <>
+                  {" · "}
+                  <span title={winCredit.title}>
+                    template: <b>{winCredit.text}</b>
+                    {winFeeds.length > 0 && ` (${winFeeds.join(", ")})`}
+                  </span>
+                </>
+              )}
               {v.winner.arrival && ` · ${how(v.winner.arrival.firstWork)} at ${secs(v.winner.arrival.t)}`}
               {v.winner.hash && <span className={s.fkHash}>{v.winner.hash}</span>}
             </dd>
@@ -188,6 +226,15 @@ function ForkEpisodeRow({ v, w, max, now, hit = false }: EpisodeProps) {
             <dt>other</dt>
             <dd>
               {v.other.kind === "stale" ? (v.other.name ?? "unidentified pool") : kindWord}
+              {otherCredit && (
+                <>
+                  {" · "}
+                  <span title={otherCredit.title}>
+                    template: <b>{otherCredit.text}</b>
+                    {otherFeeds.length > 0 && ` (${otherFeeds.join(", ")})`}
+                  </span>
+                </>
+              )}
               {v.other.recorded && v.other.arrival && ` · ${how(v.other.arrival.firstWork)} at ${secs(v.other.arrival.t)}`}
               {v.other.hash ? <span className={s.fkHash}>{v.other.hash}</span> : " · built on the active chain's block"}
             </dd>

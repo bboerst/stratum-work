@@ -202,11 +202,15 @@ function cases(): Record<string, Case[]> {
         { path: '$.blocks[*].miner', why: DRILL_MINER }, { path: '$.episode.facts.stale_block.miner', why: STALE_MINER.why },
         ...FORKS_DRILL] },
     ],
-    // the Forks rows' timeline, by the same rule: at H (our tip) the excluded feed's lane shows; at H + 1 it doesn't
+    // the Forks rows' timeline, by the same rule: at H (our tip) the excluded feed's lane shows; at H + 1 its lane
+    // stays out, while blocks at H (our mined tip, height - 1) keep their historical template-provider credit (#463)
     'forks/timeline': [
       { qs: `height=${H}`, allow: [{ path: '$.blocks[*].miner', why: DRILL_MINER },
         { path: '$.lanes[*].pool', why: FORKS_HISTORY }] },
-      { qs: `height=${H + 1}`, aboveTip: (b: { lanes: { pool: string }[] }) => b.lanes.filter(l => l.pool === EXCLUDED) },
+      { qs: `height=${H + 1}`, allow: [
+        { path: '$.blocks[*].credit.feeds[*]', why: 'which feeds carried the mined block at H (height - 1 <= tip) is history, as in /api/block-providers' },
+        { path: '$.blocks[*].credit.providers[*].feeds[*]', why: PROVIDERS_HISTORY },
+      ], aboveTip: (b: { lanes: { pool: string }[] }) => b.lanes.filter(l => l.pool === EXCLUDED) },
     ],
     // one height's digest: at our tip the excluded pool is history like in the other analysis routes; at H + 1 (the
     // work being handed out now) its feed is in nothing, the baseline of the heights before included

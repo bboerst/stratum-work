@@ -23,8 +23,28 @@ import { SETS_MIN } from './templateProviders';
 
 export type CreditState = 'provider' | 'several' | 'matched' | 'not_matched' | 'not_collected' | 'empty' | 'pending';
 
+/** Like CreditState, with 'header_only' for a stale block whose full block data is unavailable (#463). */
+export type BlockBuilderState = CreditState | 'header_only';
+
 /** One provider group, as the strip shows it: its name (as on Template providers) and the feeds it serves in the epoch. */
 export interface CreditProvider { name: string; feeds: string[] }
+
+/** Compact template-provider credit for a single block (active or stale), for Forks and Block pages (#463). */
+export interface BlockBuilderCredit {
+  state: BlockBuilderState;
+  feeds: string[];
+  providers: CreditProvider[];
+  epoch: number | null;
+}
+
+/** Narrow a BlockCredit to BlockBuilderCredit, marking header-only stale blocks explicitly instead of 'pending'. */
+export function blockBuilderCredit(
+  credit: Pick<BlockCredit, 'state' | 'feeds' | 'providers' | 'epoch'>,
+  opts?: { fullBlock?: boolean },
+): BlockBuilderCredit {
+  const state: BlockBuilderState = credit.state === 'pending' && opts?.fullBlock === false ? 'header_only' : credit.state;
+  return { state, feeds: credit.feeds, providers: credit.providers, epoch: credit.epoch };
+}
 
 export interface BlockCredit {
   height: number;

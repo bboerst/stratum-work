@@ -111,7 +111,7 @@ function epochSection(e: ProvidersEvidence, role: "last" | "current"): string {
   const node = (n: EvidenceNode) => `${text(n.feed)} (${n.pool === null ? "unidentified payer" : `pays ${text(n.pool)}`})`;
 
   out.push("### Template providers", "");
-  out.push(`Each row is one template provider: **one template provider serves the feeds in a row** (modelled, from observed sets). Blocks follow the exact transaction-set match, or the pool's largest node when unmatched.`, "");
+  out.push(`Each row is one template provider: **one template provider serves the feeds in a row** (modelled, from observed sets). Blocks use exact set matches, else the pool's largest node.`, "");
   out.push("| # | Feeds it serves | Pool its templates pay | Blocks counted for it |", "|---|---|---|---|");
   for (const { p, i, main, rest } of shown) {
     const one = new Set(p.nodes.map(k => nodes[k].pool)).size === 1;
@@ -236,7 +236,7 @@ ${head}
 ## Read this first
 
 - **Three words.** A **feed** is the templates we collect from one pool endpoint, under our own label. A **pool** is who a template or a block pays or names. A **template provider** is whatever chooses a template's transactions; several feeds can have one.
-- **What to write.** "One template provider serves these feeds." A row with several feeds shows exactly that: feeds that received the same transaction sets (the counts are in the evidence table). The data has no direction between feeds, no agreement and no operator in it, so add none.
+- **What to write.** "One template provider serves these feeds." A row with several feeds shows feeds receiving the same transaction sets, with no direction, agreement or named company/operator (add none); the modelled coalition count joins providers paying the same pool into one unit and names no one.
 - **What this page does not show.** Who runs a template provider, which pool a provider belongs to, or why feeds share one. A feed alone in its row has a provider of its own *on our feeds*: it can still have sets in common with other feeds (partial overlap), and a pool can have feeds we don't collect.
 - **The kind of each statement.** *Observed*: the counts (sets, templates, blocks, the sets two nodes both received) and the pool a template or block pays or names, read from its coinbase against the public pool list. *Modelled*: the template providers (a rule applied to those counts; the rule is a choice) and which provider a pool's blocks are counted for. *Verified*: nothing here; ${base}/api/block-template-matches?height=<height> has verified matches between a mined block and stored templates.
 - **Terms.** A *node* is a feed together with the pool its templates pay; a feed can have several. *Sets* are distinct non-empty transaction sets, counted per height. *Both received* is the number of sets two nodes both received; a *share* is that over the smaller node's sets. A difficulty *epoch* is 2,016 blocks; epoch N starts at height N × 2,016. Say which epoch a statement is from; the current one is provisional.

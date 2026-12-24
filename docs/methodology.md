@@ -1031,7 +1031,7 @@ Bitcoin block at h − 1 that we know. Templates for other chains and work on pa
 **How the page shows it** (**modelled**, like the providers themselves). The page draws the chart of [Template
 providers on Home](#template-providers-on-home), larger: one stacked column per difficulty epoch over all counted
 history (the current epoch's column is its blocks so far and is provisional), with the same bands, colours and
-hatching, the 50% line and the fewest providers above half where it changes. Clicking a column (or ‹ ›, or the arrow
+hatching, the 50% line and the fewest modelled operators above half where it changes. Clicking a column (or ‹ ›, or the arrow
 keys) selects its epoch; unless another is picked, it opens on the current epoch once it has 144 blocks, else the last
 full one (a day's blocks are too few for shares to mean much; `/providers/<height>` is the epoch holding that height).
 Below the chart, that epoch's providers are listed in the chart's colours, most blocks first, with the blocks, the

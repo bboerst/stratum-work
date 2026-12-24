@@ -21,9 +21,9 @@ import { enableHistoricalData } from "./db/blocks";
 import { getEpochEvidenceInputs, type EpochEvidenceInputs } from "./db/template-providers";
 import { getBestTipHeight } from "./db/unknown-parents";
 import {
-  EPOCH_BLOCKS, SETS_MIN, SHARE_MIN, blockPoolLabel, groupEpoch, nodeKey, operatorOfGroups, ownCreatorPrefixes,
-  partialOperatorPairs, placeBlockDetailed, poolNameOf, NOT_ON_FEEDS, SEVERAL_PROVIDERS, UNIDENTIFIED,
-  type GroupColumn, type NodeKey, type TemplateGroup,
+  CREATORS_MAX, EPOCH_BLOCKS, SETS_MIN, SHARE_MIN, blockPoolLabel, groupEpoch, nodeKey, operatorOfGroups,
+  ownCreatorPrefixes, partialOperatorPairs, placeBlockDetailed, poolNameOf, NOT_ON_FEEDS, SEVERAL_PROVIDERS,
+  UNIDENTIFIED, type GroupColumn, type NodeKey, type TemplateGroup,
 } from "./templateProviders";
 import { coalition, type ThresholdCoalition } from "./cooperate";
 
@@ -201,7 +201,7 @@ export function deriveEvidence(input: EvidenceInputs): ProvidersEvidence {
   if (other_blocks.miner_built > 0) {
     colGroups.push({
       name: "Miner-built", n: other_blocks.miner_built, colour: "", hatched: false, pools: [], payers: [], feeds: [],
-      kind: "miner", creators: [...minerCreators].sort((a, b) => b[1] - a[1] || byText(a[0], b[0])), via: [],
+      kind: "miner", creators: [...minerCreators].sort((a, b) => b[1] - a[1] || byText(a[0], b[0])).slice(0, CREATORS_MAX), via: [],
     });
   }
   if (other_blocks.not_on_our_feeds > 0) {

@@ -38,6 +38,7 @@ describe('providersGuide', () => {
   it('says what the page does not show and the kind of each statement, in the glossary\'s words', () => {
     const text = page();
     expect(text).toContain('"One template provider serves these feeds."');
+    expect(text).toContain('the modelled coalition count joins providers paying the same pool into one unit and names no one');
     expect(text).toContain('**What this page does not show.** Who runs a template provider, which pool a provider belongs to, or why feeds share one.');
     expect(text).toContain('A feed alone in its row has a provider of its own *on our feeds*');
     expect(text).toContain('*Observed*: the counts');

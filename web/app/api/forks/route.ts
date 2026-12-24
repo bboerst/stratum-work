@@ -8,6 +8,7 @@ import { getDrill, providerEpoch, readEpochGroups, type Drill, type Episode } fr
 import { excludedAt, realtimeExclusion } from "../../../lib/poolBlacklist";
 import { getSummary, type SummaryResponse } from "../../../lib/forksSummary";
 import { raceRows } from "../../../lib/forkRaces";
+import { withHeightConcurrency } from "../../../lib/heightConcurrency";
 
 /**
  * GET /api/forks?view=strip: the page's history strip, all history in a few KB: per row (lib/forkRaces.ts: a race
@@ -141,18 +142,26 @@ export async function GET(request: Request) {
 
     const now = Date.now();
     const cacheKey = `${key}:${p}`;
-    let entry = drills.get(cacheKey);
-    if (!entry || now - entry.at > DRILL_MS) {
-      // the summary's tip: never ahead of ours, so an excluded pool's templates above it stay out
-      const promise = getDrill(episode, realtimeExclusion(summary.tip_height))
-        .then((d): DrillResponse => ({ enabled: true, supported: true, episode, ...d }));
-      entry = { at: now, promise };
-      drills.delete(cacheKey);
-      drills.set(cacheKey, entry);
-      while (drills.size > DRILL_CACHE_ENTRIES) drills.delete(drills.keys().next().value as string);
-      promise.catch(() => { if (drills.get(cacheKey)?.promise === promise) drills.delete(cacheKey); });
+    const cached = drills.get(cacheKey);
+    if (cached && now - cached.at <= DRILL_MS) {
+      return NextResponse.json(await cached.promise, { headers: { "Cache-Control": "public, max-age=60" } });
     }
-    return NextResponse.json(await entry.promise, { headers: { "Cache-Control": "public, max-age=60" } });
+    // Uncached drill-ins decode up to DRILL_MAX_TEMPLATES full templates: share the per-height concurrency gate (#366).
+    return await withHeightConcurrency(request.signal, async () => {
+      const at = Date.now();
+      let entry = drills.get(cacheKey);
+      if (!entry || at - entry.at > DRILL_MS) {
+        // the summary's tip: never ahead of ours, so an excluded pool's templates above it stay out
+        const promise = getDrill(episode, realtimeExclusion(summary.tip_height))
+          .then((d): DrillResponse => ({ enabled: true, supported: true, episode, ...d }));
+        entry = { at, promise };
+        drills.delete(cacheKey);
+        drills.set(cacheKey, entry);
+        while (drills.size > DRILL_CACHE_ENTRIES) drills.delete(drills.keys().next().value as string);
+        promise.catch(() => { if (drills.get(cacheKey)?.promise === promise) drills.delete(cacheKey); });
+      }
+      return NextResponse.json(await entry.promise, { headers: { "Cache-Control": "public, max-age=60" } });
+    });
   } catch (error: unknown) {
     console.error("Error reading forks:", error);
     const errorMessage = error instanceof Error ? error.message : "Unknown error";

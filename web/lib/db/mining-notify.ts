@@ -27,6 +27,24 @@ const blockCache = new LRUCache({
   updateAgeOnGet: true,
 });
 
+const inflight = new Map<string, Promise<MiningNotify[]>>();
+
+function cacheKeyFor(height: number, connections: 'one' | 'all'): string {
+  return connections === 'all' ? `block_all_${height}` : `block_${height}`;
+}
+
+/**
+ * The cached templates for a height, or undefined on a cache miss (returns [] when historical data is disabled so
+ * callers skip both the database and the concurrency gate).
+ */
+export function getCachedMiningNotifyByHeight(
+  height: number,
+  connections: 'one' | 'all' = 'one',
+): MiningNotify[] | undefined {
+  if (!enableHistoricalData) return [];
+  return blockCache.get(cacheKeyFor(height, connections)) as MiningNotify[] | undefined;
+}
+
 /**
  * A height's templates are cached for good only once they can't change any more: once the height's receive window
  * has closed (height_window().t_to, db migration 20261118000006: two hours after its block arrived; infinity above the
@@ -54,28 +72,41 @@ export async function getMiningNotifyByHeight(height: number, connections: 'one'
     return []; // Return empty array if disabled
   }
 
-  try {
-    const cacheKey = connections === 'all' ? `block_all_${height}` : `block_${height}`;
-    const cachedRecords = blockCache.get(cacheKey) as MiningNotify[] | undefined; // Added type assertion
-
-    if (cachedRecords) {
-      return cachedRecords;
-    }
-
-    // If not in cache, fetch from database. Finality is checked first: a height that becomes final between the two
-    // reads is then only cached briefly, never the other way round.
-    const final = await isHeightFinal(height);
-    const records = connections === 'all' ? await pg.templatesAtHeightAllConnections(height)
-      : await fetchMiningNotifyByHeight(height);
-
-    // Store in cache: for good if final, briefly otherwise
-    blockCache.set(cacheKey, records, final ? undefined : { ttl: UNFINISHED_TTL_MS });
-
-    return records;
-  } catch (error) {
-    console.error('Error fetching mining notifications:', error);
-    throw error;
+  const cacheKey = cacheKeyFor(height, connections);
+  const cachedRecords = blockCache.get(cacheKey) as MiningNotify[] | undefined;
+  if (cachedRecords) {
+    return cachedRecords;
   }
+
+  // Coalesce concurrent uncached reads of the same height and connection mode so Postgres isn't queried twice.
+  const existing = inflight.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+
+  const load = async (): Promise<MiningNotify[]> => {
+    try {
+      // If not in cache, fetch from database. Finality is checked first: a height that becomes final between the two
+      // reads is then only cached briefly, never the other way round.
+      const final = await isHeightFinal(height);
+      const records = connections === 'all' ? await pg.templatesAtHeightAllConnections(height)
+        : await fetchMiningNotifyByHeight(height);
+
+      // Store in cache: for good if final, briefly otherwise
+      blockCache.set(cacheKey, records, final ? undefined : { ttl: UNFINISHED_TTL_MS });
+
+      return records;
+    } catch (error) {
+      console.error('Error fetching mining notifications:', error);
+      throw error;
+    }
+  };
+
+  const promise = load().finally(() => {
+    if (inflight.get(cacheKey) === promise) inflight.delete(cacheKey);
+  });
+  inflight.set(cacheKey, promise);
+  return promise;
 }
 
 /**

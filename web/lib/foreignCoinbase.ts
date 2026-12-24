@@ -36,6 +36,17 @@ export const MIGRATION_MAX_OLD_SHARE = 0.01;
 /** Pools where the hashrate buyer chooses the coinbase: never marked foreign, and never judged as a fixed family. */
 export const NEVER_FOREIGN_POOLS: ReadonlySet<string> = new Set(["nicehash"]);
 
+/** One epoch's summary context outside the main window (e.g. earlier heights of the first epoch in a trailing window). */
+export interface EpochContextRow {
+  epoch: number;
+  feed: string;
+  pool: string | null;
+  /** Distinct counted heights this feed had in the context slice of `epoch` (outside the main window). */
+  heights: number;
+  sets: number;
+  templates?: number;
+}
+
 export interface ForeignFilterOptions {
   /** Minimum counted heights for an epoch to fix its own usual pool (default MIGRATION_MIN_HEIGHTS). */
   minEpochHeights?: number;
@@ -43,6 +54,8 @@ export interface ForeignFilterOptions {
   minMigrationHeights?: number;
   /** Pool names (lowercase) never treated as foreign (default NEVER_FOREIGN_POOLS). */
   neverForeign?: ReadonlySet<string>;
+  /** Full-epoch context rows outside the main window so a partial boundary epoch knows its true established usual pool. */
+  epochContext?: readonly EpochContextRow[];
 }
 
 /** One row of a feed's counted transaction sets per paid pool (either per height or already summed when height is null). */
@@ -268,6 +281,7 @@ function detectSpanMigration(
 function classifySingleFeed(
   feed: string,
   rows: readonly FeedCountRow[],
+  contextRows: readonly EpochContextRow[],
   minEpochHeights: number,
   minMigrationHeights: number,
   neverForeign: ReadonlySet<string>,
@@ -340,10 +354,11 @@ function classifySingleFeed(
 
   const globalUsual = pickUsualPool(globalTotals);
   const usual: (string | null)[] = new Array(entries.length).fill(globalUsual);
+  let sparseUnjudged = false;
 
   // Only when a feed paid >= 2 distinct identified non-marketplace pools can foreign rows or migrations exist.
   if (distinctIdentified.size >= 2) {
-    // 1. Epoch-local usual pool (dated reference per difficulty epoch).
+    // 1. Epoch-local usual pool (dated reference per difficulty epoch), folded with any full-epoch boundary context.
     const epochTotals = new Map<number, { heights: number; totals: Map<string | null, PoolTotals> }>();
     for (const e of entries) {
       const ep = Math.floor(e.height / EPOCH_BLOCKS);
@@ -352,42 +367,57 @@ function classifySingleFeed(
       acc.heights++;
       for (const r of e.rows) addTotal(acc.totals, r.pool, r.sets, r.templates);
     }
+    const ctxHeightsByEpoch = new Map<number, number>();
+    for (const ctx of contextRows) {
+      if (ctx.sets <= 0 && ctx.heights <= 0) continue;
+      let acc = epochTotals.get(ctx.epoch);
+      if (!acc) epochTotals.set(ctx.epoch, (acc = { heights: 0, totals: new Map() }));
+      addTotal(acc.totals, ctx.pool, ctx.sets, ctx.templates ?? ctx.sets);
+      ctxHeightsByEpoch.set(ctx.epoch, Math.max(ctxHeightsByEpoch.get(ctx.epoch) ?? 0, ctx.heights));
+    }
+    for (const [ep, h] of ctxHeightsByEpoch) epochTotals.get(ep)!.heights += h;
+
     const established = new Map<number, string | null>();
     for (const [ep, acc] of epochTotals) {
       if (acc.heights >= minEpochHeights) established.set(ep, pickUsualPool(acc.totals));
     }
     const establishedEpochs = [...established.keys()].sort((a, b) => a - b);
-    const epochUsual = new Map<number, string | null>();
-    for (const ep of epochTotals.keys()) {
-      if (established.has(ep)) {
-        epochUsual.set(ep, established.get(ep)!);
-      } else if (establishedEpochs.length === 0) {
-        epochUsual.set(ep, globalUsual);
-      } else {
-        // Nearest established epoch (prefer the later one on a tie).
-        let nearest = establishedEpochs[0];
-        let bestDist = Math.abs(ep - nearest);
-        for (const cand of establishedEpochs) {
-          const d = Math.abs(ep - cand);
-          if (d < bestDist || (d === bestDist && cand > nearest)) { nearest = cand; bestDist = d; }
-        }
-        epochUsual.set(ep, established.get(nearest)!);
-      }
-    }
-    for (let i = 0; i < entries.length; i++) {
-      usual[i] = epochUsual.get(Math.floor(entries[i].height / EPOCH_BLOCKS)) ?? globalUsual;
-    }
 
-    // 2. Mid-epoch / boundary clean migration detection inside each contiguous same-baseline span.
-    let spanStart = 0;
-    while (spanStart < entries.length) {
-      const base = usual[spanStart];
-      let spanEnd = spanStart;
-      while (spanEnd + 1 < entries.length && usual[spanEnd + 1] === base) spanEnd++;
-      if (base !== null && !isNeverForeignPool(base, neverForeign)) {
-        detectSpanMigration(entries, usual, spanStart, spanEnd, base, minMigrationHeights, neverForeign);
+    if (establishedEpochs.length === 0) {
+      // Sparse feed: no epoch has enough counted heights to establish a usual pool. Stay conservative and drop nothing.
+      sparseUnjudged = true;
+      usual.fill(null);
+    } else {
+      const epochUsual = new Map<number, string | null>();
+      for (const ep of epochTotals.keys()) {
+        if (established.has(ep)) {
+          epochUsual.set(ep, established.get(ep)!);
+        } else {
+          // Nearest established epoch (prefer the later one on a tie).
+          let nearest = establishedEpochs[0];
+          let bestDist = Math.abs(ep - nearest);
+          for (const cand of establishedEpochs) {
+            const d = Math.abs(ep - cand);
+            if (d < bestDist || (d === bestDist && cand > nearest)) { nearest = cand; bestDist = d; }
+          }
+          epochUsual.set(ep, established.get(nearest)!);
+        }
       }
-      spanStart = spanEnd + 1;
+      for (let i = 0; i < entries.length; i++) {
+        usual[i] = epochUsual.get(Math.floor(entries[i].height / EPOCH_BLOCKS)) ?? null;
+      }
+
+      // 2. Mid-epoch / boundary clean migration detection inside each contiguous same-baseline span.
+      let spanStart = 0;
+      while (spanStart < entries.length) {
+        const base = usual[spanStart];
+        let spanEnd = spanStart;
+        while (spanEnd + 1 < entries.length && usual[spanEnd + 1] === base) spanEnd++;
+        if (base !== null && !isNeverForeignPool(base, neverForeign)) {
+          detectSpanMigration(entries, usual, spanStart, spanEnd, base, minMigrationHeights, neverForeign);
+        }
+        spanStart = spanEnd + 1;
+      }
     }
   }
 
@@ -395,12 +425,15 @@ function classifySingleFeed(
   for (let i = 0; i < entries.length; i++) usualByHeight.set(entries[i].height, usual[i]);
 
   // Identify the active regime (from the last usual-pool change to the end of the window).
-  const currentUsual = entries.length ? usual[entries.length - 1] : null;
+  // For sparse unjudged feeds (no established epoch), keep `globalUsual` for display while dropping zero rows.
+  const currentUsual = sparseUnjudged ? globalUsual : entries.length ? usual[entries.length - 1] : null;
   let activeStartIdx = 0;
-  for (let i = entries.length - 2; i >= 0; i--) {
-    if (usual[i] !== currentUsual) { activeStartIdx = i + 1; break; }
+  if (!sparseUnjudged) {
+    for (let i = entries.length - 2; i >= 0; i--) {
+      if (usual[i] !== currentUsual) { activeStartIdx = i + 1; break; }
+    }
   }
-  const migratedAt = activeStartIdx > 0 ? entries[activeStartIdx].height : null;
+  const migratedAt = !sparseUnjudged && activeStartIdx > 0 ? entries[activeStartIdx].height : null;
 
   // Classify every row, aggregate active-period totals, and collect maximal foreign episodes.
   const paidPools = new Set<string>();
@@ -489,9 +522,19 @@ export function classifyFeedHistory(
     list.push(r);
   }
 
+  const contextByFeed = new Map<string, EpochContextRow[]>();
+  for (const ctx of opts.epochContext ?? []) {
+    let list = contextByFeed.get(ctx.feed);
+    if (!list) contextByFeed.set(ctx.feed, (list = []));
+    list.push(ctx);
+  }
+
   const out = new Map<string, FeedClassification>();
   for (const [feed, list] of byFeed) {
-    out.set(feed, classifySingleFeed(feed, list, minEpochHeights, minMigrationHeights, neverForeign));
+    out.set(
+      feed,
+      classifySingleFeed(feed, list, contextByFeed.get(feed) ?? [], minEpochHeights, minMigrationHeights, neverForeign),
+    );
   }
   return out;
 }

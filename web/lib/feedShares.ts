@@ -86,10 +86,12 @@ export function feedShares(
   for (const [feed, c] of classified) {
     for (const p of c.paidPools) paidPools.add(p);
     if (hidden.has(feed) || hiddenLower.has(feed.toLowerCase())) continue;
+    const poolHidden = c.currentUsual !== null && hiddenLower.has(c.currentUsual.toLowerCase());
+    const pool = poolHidden ? null : c.currentUsual;
     const entry: FeedShare = {
       feed,
-      pool: c.currentUsual,
-      blocks: c.currentUsual === null ? null : byPool.get(c.currentUsual) ?? 0,
+      pool,
+      blocks: pool === null ? null : byPool.get(pool) ?? 0,
       paid_fraction: c.keptSets > 0 ? c.currentUsualSets / c.keptSets : 0,
     };
     if (c.foreignSets > 0) {

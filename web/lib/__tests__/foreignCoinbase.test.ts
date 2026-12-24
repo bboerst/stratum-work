@@ -218,6 +218,42 @@ describe("classifyFeedHistory", () => {
     ]);
     expect(MIGRATION_MIN_HEIGHTS).toBe(144);
   });
+
+  it("short left-edge previous-epoch slice (15 heights Pool A + 2,001 heights Pool B) uses full-epoch context and drops 0 rows", () => {
+    const leftFrom = H1 - 15;
+    const rows: FeedCountRow[] = [
+      ...span("edge-mig", leftFrom, 15, "Pool A", 10, 20),
+      ...span("edge-mig", H1, 2001, "Pool B", 10, 20),
+    ];
+    const c = classifyFeedHistory(rows, {
+      epochContext: [
+        { epoch: E0, feed: "edge-mig", pool: "Pool A", heights: EPOCH_BLOCKS - 15, sets: (EPOCH_BLOCKS - 15) * 10, templates: (EPOCH_BLOCKS - 15) * 20 },
+      ],
+    }).get("edge-mig")!;
+    expect(c.currentUsual).toBe("Pool B");
+    expect(c.migratedAt).toBe(H1);
+    expect(c.foreignSets).toBe(0);
+    expect(c.episodes).toEqual([]);
+    expect(c.usualByHeight.get(leftFrom)).toBe("Pool A");
+    expect(c.usualByHeight.get(H1 - 1)).toBe("Pool A");
+    expect(c.usualByHeight.get(H1)).toBe("Pool B");
+    expect([...c.paidPools].sort()).toEqual(["Pool A", "Pool B"]);
+  });
+
+  it("sparse feed where no epoch reaches 144 heights (50 Pool A in E0 + 50 Pool B in E1) stays conservative and drops 0 rows", () => {
+    const rows: FeedCountRow[] = [
+      ...span("sparse-feed", H0, 50, "Pool A", 10, 20),
+      ...span("sparse-feed", H1, 50, "Pool B", 10, 20),
+    ];
+    const c = classifyFeedHistory(rows).get("sparse-feed")!;
+    expect(c.foreignSets).toBe(0);
+    expect(c.foreignTemplates).toBe(0);
+    expect(c.episodes).toEqual([]);
+    expect(c.keptSets).toBe(1000);
+    expect([...c.paidPools].sort()).toEqual(["Pool A", "Pool B"]);
+    expect(c.usualByHeight.get(H0)).toBeNull();
+    expect(c.usualByHeight.get(H1)).toBeNull();
+  });
 });
 
 describe("live template foreign detection", () => {

@@ -454,7 +454,7 @@ export function useTemplateProviders(): TemplateProvidersView {
 }
 
 /** The address → pool map for labelling coinbase outputs (#344); null until loaded. */
-export { usePoolAddresses } from "@/lib/usePoolAddresses";
+export { usePoolAddresses, usePoolAddressesState } from "@/lib/usePoolAddresses";
 
 // --- one block height (the redesign's Block page, #459) --------------------------------------------------------------
 

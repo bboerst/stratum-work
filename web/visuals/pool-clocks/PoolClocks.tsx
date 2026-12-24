@@ -3,7 +3,7 @@
 import React, { useMemo } from "react";
 import * as d3 from "d3";
 import type { SettingsOf, VisualProps } from "../framework/types";
-import { useFeedShares, usePoolAddresses, useTemplates } from "../framework/data";
+import { useFeedShares, usePoolAddressesState, useTemplates } from "../framework/data";
 import { poolColor } from "../framework/poolColors";
 import { useElementWidth } from "../framework/useElementWidth";
 import { VisualMessage } from "../framework/VisualFrame";
@@ -26,15 +26,19 @@ function fmtOffset(s: number): string {
 export default function PoolClocks({ settings, instanceKey }: VisualProps<typeof poolClocksSettings>) {
   const s = settings as Settings;
   const { templates, loading } = useTemplates({ heights: s.heights });
-  const { byFeed } = useFeedShares();
-  const poolAddresses = usePoolAddresses();
+  const { shares, byFeed, error: sharesError } = useFeedShares();
+  const { map: poolAddresses, settled: addressesSettled } = usePoolAddressesState();
+  const sharesSettled = shares !== null || sharesError !== null;
   const { ref, width } = useElementWidth<HTMLDivElement>();
 
   const result = useMemo(
     () => poolClocks(templates, s.reference, s.sortBy, { usualPool: (f) => byFeed?.get(f)?.pool, poolAddresses }),
     [templates, s.reference, s.sortBy, byFeed, poolAddresses],
   );
-  usePerfGate("pool-clocks", !loading && (result.pools.length === 0 || width > 0));
+  usePerfGate(
+    "pool-clocks",
+    !loading && sharesSettled && addressesSettled && (result.pools.length === 0 || width > 0),
+  );
   const groups = useMemo(() => clockGroups(result.pools, s.groupTolerance), [result.pools, s.groupTolerance]);
   const groupOf = useMemo(() => {
     const m = new Map<string, number>();

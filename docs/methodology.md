@@ -483,16 +483,20 @@ redacted from episode lists) but still count as collecting the non-foreign pools
 
 - **Leaving out rows paying another pool (read time).** A feed can temporarily receive templates whose coinbase pays a
   different pool than the feed's usual one, for hours or days at a time. Stored data is never changed: at read time
-  (`web/lib/foreignCoinbase.ts`), each feed's usual pool is dated per difficulty epoch (2,016 blocks; a partial epoch
-  with fewer than 144 counted heights for that feed inherits the nearest established epoch's usual pool). Because a
-  feed's usual pool can change legitimately (for example, a proxy pool switching upstream), a clean prefix or suffix of
-  at least 144 counted heights (~1 day) in which another identified pool accounts for at least 95% of identified sets
-  and the previous usual pool under 1% updates the feed's dated usual pool from the switch height onward rather than
+  (`web/lib/foreignCoinbase.ts`), each feed's usual pool is dated per difficulty epoch (2,016 blocks). When a trailing
+  2,016-block window starts mid-epoch, the earlier heights of that boundary epoch are included in its baseline so a
+  short left-edge slice keeps its full-epoch usual pool rather than inheriting the following epoch's. A partial epoch
+  with fewer than 144 counted heights for that feed inherits the nearest established epoch's usual pool; if no epoch
+  for a sparse feed reaches 144 counted heights, the filter stays conservative and leaves out no rows. Because a feed's
+  usual pool can change legitimately (for example, a proxy pool switching upstream), a clean prefix or suffix of at
+  least 144 counted heights (~1 day) in which another identified pool accounts for at least 95% of identified sets and
+  the previous usual pool under 1% updates the feed's dated usual pool from the switch height onward rather than
   dropping the feed's work. Rows paying an identified pool other than the height's usual pool are left out of the
   feed's `paid_fraction` and collected-pool set; unidentified rows (`pool_id` null) and NiceHash (where the hashrate
   renter chooses the coinbase) are never treated as foreign, nor is a feed whose usual pool is unidentified or
   NiceHash. Excluded set counts (`foreign_sets`) and height-run episodes (`foreign_episodes`) are returned in
-  `/api/feed-shares` and surfaced in hovers so nothing is dropped silently.
+  `/api/feed-shares` (with excluded pool names redacted from both `pool` and `foreign_episodes`) and surfaced in hovers
+  so nothing is dropped silently.
 
 ### Fees in a template
 

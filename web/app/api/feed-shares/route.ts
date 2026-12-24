@@ -45,7 +45,13 @@ function refresh(now: number): Entry {
     at: now, settled: previous,
     promise: getFeedShareInputs().then(i => ({
       ...(i
-        ? feedShares({ from_height: i.from_height, to_height: i.to_height }, i.blockPools, i.feedPools, new Set(blacklistedPoolNames()))
+        ? feedShares(
+            { from_height: i.from_height, to_height: i.to_height },
+            i.blockPools,
+            i.feedPools,
+            new Set(blacklistedPoolNames()),
+            i.priorEpochPools?.length ? { epochContext: i.priorEpochPools } : undefined,
+          )
         : EMPTY_SHARES),
       generated_at: Date.now(),
     })),

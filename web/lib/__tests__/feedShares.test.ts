@@ -97,24 +97,49 @@ describe("feedShares", () => {
     // Both Pool A (pre-migration) and Pool B (post-migration) were genuinely collected in the window.
     expect(r.not_collected).toBe(300);
   });
+
+  it("preserves a short 15-height previous-epoch slice on an epoch-boundary switch when prior epoch context is given", () => {
+    const E0 = 400;
+    const H1 = (E0 + 1) * EPOCH_BLOCKS;
+    const from = H1 - 15;
+    const rows: FeedPoolRow[] = [];
+    for (let i = 0; i < 15; i++) rows.push({ height: from + i, feed: "edge-mig", pool: "Pool A", sets: 10, templates: 20 });
+    for (let i = 0; i < 2001; i++) rows.push({ height: H1 + i, feed: "edge-mig", pool: "Pool B", sets: 10, templates: 20 });
+    const r = feedShares(
+      { from_height: from, to_height: H1 + 2000 },
+      blocks,
+      rows,
+      new Set(),
+      { epochContext: [{ epoch: E0, feed: "edge-mig", pool: "Pool A", heights: 2001, sets: 20010, templates: 40020 }] },
+    );
+    expect(r.feeds).toEqual([
+      { feed: "edge-mig", pool: "Pool B", blocks: 600, paid_fraction: 1 },
+    ]);
+    // Pool A (15 heights in E0) was NOT dropped as foreign, so both Pool A and Pool B count as collected.
+    expect(r.not_collected).toBe(300);
+  });
 });
 
 describe("feedShares with hidden feeds", () => {
-  it("leaves a hidden feed out of the answer, redacts hidden pools from foreign_episodes, and still counts its pool as collected", () => {
+  it("omits hidden feeds, redacts hidden pools from both feeds[].pool and foreign_episodes, and still counts them as collected", () => {
     const H0 = 400 * EPOCH_BLOCKS;
-    const rows: FeedPoolRow[] = [
-      { height: H0, feed: "shown", pool: "Pool A", sets: 10, templates: 10 },
-      { height: H0 + 1, feed: "shown", pool: "Pool A", sets: 10, templates: 10 },
-      { height: H0 + 1, feed: "shown", pool: "HiddenPool", sets: 5, templates: 5 },
-      { height: H0, feed: "HiddenPool", pool: "HiddenPool", sets: 10, templates: 10 },
-    ];
+    const rows: FeedPoolRow[] = [];
+    for (let i = 0; i < 150; i++) {
+      rows.push({ height: H0 + i, feed: "shown", pool: "Pool A", sets: 10, templates: 10 });
+      rows.push({ height: H0 + i, feed: "proxy-to-hidden", pool: "HiddenPool", sets: 10, templates: 10 });
+    }
+    rows.push({ height: H0 + 10, feed: "shown", pool: "HiddenPool", sets: 5, templates: 5 });
+    rows.push({ height: H0, feed: "HiddenPool", pool: "HiddenPool", sets: 10, templates: 10 });
+
     const r = feedShares(
-      { from_height: H0, to_height: H0 + 1 },
+      { from_height: H0, to_height: H0 + 149 },
       [{ pool: "Pool A", blocks: 10 }, { pool: "HiddenPool", blocks: 5 }],
       rows,
       new Set(["HiddenPool"]),
     );
+    expect(JSON.stringify(r)).not.toContain("HiddenPool");
     expect(r.feeds).toEqual([
+      { feed: "proxy-to-hidden", pool: null, blocks: null, paid_fraction: 1 },
       {
         feed: "shown",
         pool: "Pool A",
@@ -122,7 +147,7 @@ describe("feedShares with hidden feeds", () => {
         paid_fraction: 1,
         foreign_sets: 5,
         foreign_episodes: [
-          { pool: null, start_height: H0 + 1, end_height: H0 + 1, heights: 1, sets: 5, templates: 5 },
+          { pool: null, start_height: H0 + 10, end_height: H0 + 10, heights: 1, sets: 5, templates: 5 },
         ],
       },
     ]);

@@ -664,6 +664,42 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
     expect(divs.map(m => [m.pool_name, m.entries?.map(e => e.connection)])).toEqual([[CONTROL, ['b']]]);
   }, 60_000);
 
+  it('/api/feed-shares redacts an excluded pool from both feeds[].pool and foreign_episodes on non-excluded feeds', async () => {
+    const proxyFeed = `ProxyShown-${SITE}`;
+    const bleedFeed = `BleedShown-${SITE}`;
+    const T = NOW - 1000;
+    try {
+      await admin.query(
+        `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
+         -- Shown proxy feed whose usual pool IS the excluded pool PX
+         SELECT h, $1::text, $3::int, 10, 10, to_timestamp($5::double precision), to_timestamp($5::double precision)
+           FROM generate_series($6::int - 299, $6::int) h
+         UNION ALL
+         -- Shown feed with an established epoch (>= 144 heights in E-1, inherited by E) paying PY plus a foreign episode paying PX
+         SELECT h, $2::text, $4::int, 10, 10, to_timestamp($5::double precision), to_timestamp($5::double precision)
+           FROM generate_series($6::int - 299, $6::int) h
+         UNION ALL
+         SELECT h, $2::text, $3::int, 5, 5, to_timestamp($5::double precision), to_timestamp($5::double precision)
+           FROM generate_series($6::int - 10, $6::int - 9) h`,
+        [proxyFeed, bleedFeed, PX, PY, T, H],
+      );
+      const open = await call('feed-shares', {}, '');
+      expect(open.status).toBe(200);
+      const openFeeds = (open.body as { feeds: { feed: string; pool: string | null; foreign_episodes?: { pool: string | null }[] }[] }).feeds;
+      expect(openFeeds.find(f => f.feed === proxyFeed)?.pool).toBe(EXCLUDED);
+      expect(openFeeds.find(f => f.feed === bleedFeed)?.foreign_episodes?.[0]?.pool).toBe(EXCLUDED);
+
+      const shut = await call('feed-shares', {}, EXCLUDED);
+      expect(shut.status).toBe(200);
+      expect(EXCLUDED_RE.test(shut.text)).toBe(false);
+      const shutFeeds = (shut.body as { feeds: { feed: string; pool: string | null; blocks: number | null; foreign_sets?: number; foreign_episodes?: { pool: string | null }[] }[] }).feeds;
+      expect(shutFeeds.find(f => f.feed === proxyFeed)).toMatchObject({ pool: null, blocks: null });
+      expect(shutFeeds.find(f => f.feed === bleedFeed)).toMatchObject({ foreign_sets: 10, foreign_episodes: [{ pool: null }] });
+    } finally {
+      await admin.query(`DELETE FROM template_set_feeds WHERE feed = ANY ($1::text[])`, [[proxyFeed, bleedFeed]]);
+    }
+  }, 60_000);
+
   // it.each needs the cases at collection time, before beforeAll has set H: iterate inside one test per route instead.
   for (const route of discoverRoutes()) {
     it(`/api/${route}`, async () => {

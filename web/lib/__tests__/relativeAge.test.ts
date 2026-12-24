@@ -60,7 +60,10 @@ describe("formatUpdatedAge", () => {
 describe("isQuietFeed and formatUpdatedTitle", () => {
   const now = 1_800_000_000_000;
 
-  it("flags feeds at or beyond the quiet threshold", () => {
+  it("flags feeds at or beyond the 3-minute quiet threshold (above healthy slow-pool gaps)", () => {
+    expect(QUIET_FEED_MS).toBe(180_000);
+    expect(isQuietFeed(now - 120_000, now)).toBe(false);
+    expect(isQuietFeed(now - 150_000, now)).toBe(false);
     expect(isQuietFeed(now - (QUIET_FEED_MS - 1), now)).toBe(false);
     expect(isQuietFeed(now - QUIET_FEED_MS, now)).toBe(true);
     expect(isQuietFeed(now - 5 * 60_000, now)).toBe(true);
@@ -72,6 +75,7 @@ describe("isQuietFeed and formatUpdatedTitle", () => {
   it("produces accessible titles for fresh, quiet, paused, and empty states", () => {
     expect(formatUpdatedTitle(now - 500, now)).toBe("Updated just now");
     expect(formatUpdatedTitle(now - 14_000, now)).toBe("Updated 14s ago");
+    expect(formatUpdatedTitle(now - 120_000, now)).toBe("Updated 2m ago");
     expect(formatUpdatedTitle(now - 180_000, now)).toBe("Updated 3m ago (quiet)");
     expect(formatUpdatedTitle(now - 14_000, now, { paused: true })).toBe("Paused · updated 14s ago");
     expect(formatUpdatedTitle(now - 180_000, now, { paused: true })).toBe("Paused · updated 3m ago (quiet)");
@@ -96,7 +100,6 @@ describe("pause freezing and ageCellState", () => {
       feedCount: 1,
       liveNow: base + 10 * 60_000,
       pausedAt: base + 12_000,
-      paused: true,
     });
     expect(state.text).toBe("12s");
     expect(state.paused).toBe(true);
@@ -201,7 +204,8 @@ describe("PoolTable updated column rendering", () => {
       ["FeedMixB", { feed: "FeedMixB", pool: "PoolMix", blocks: 100, paid_fraction: 1 }],
     ]);
     const rows: SortedRow[] = [
-      mkRow("FeedFresh", pausedAt - 15_000),
+      // Latency-adjusted `timestamp` is 2s earlier, but unadjusted `raw_timestamp` drives the updated age.
+      mkRow("FeedFresh", pausedAt - 17_000, { raw_timestamp: tsHex(pausedAt - 15_000) }),
       mkRow("FeedQuiet", pausedAt - 180_000),
       mkRow("FeedMixA", pausedAt - 5_000),
       mkRow("FeedMixB", pausedAt - 240_000),
@@ -214,7 +218,6 @@ describe("PoolTable updated column rendering", () => {
         loading: false,
         shares: { blocks: 2016, from_height: 897_985, to_height: 900_000, not_collected: 0, unidentified: 0, feeds: [] },
         byFeed,
-        paused: true,
         pausedAt,
         onPause: () => {},
         changes: [],

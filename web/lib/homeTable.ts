@@ -10,7 +10,13 @@
  *   latest   the newest receive time of its feeds' templates.
  */
 import type { SortedRow } from "@/types/tableTypes";
-import { receivedMs } from "./liveTable";
+import { templateTimeMs } from "@/lib/txFeeRates";
+
+/** Unadjusted collector arrival time in ms (`received_timestamp ?? raw_timestamp ?? timestamp`), matching ChangeFeed and
+ * tip `latestAt` so Home's ages never disagree when latency adjustment is toggled; 0 when unreadable. */
+export const arrivalMs = (
+  r: Pick<SortedRow, "timestamp"> & Partial<Pick<SortedRow, "raw_timestamp" | "received_timestamp">>,
+): number => templateTimeMs(r.received_timestamp) ?? templateTimeMs(r.raw_timestamp) ?? templateTimeMs(r.timestamp) ?? 0;
 
 /** The block subsidy at a height, in sats. */
 export const subsidyAt = (height: number) => (height >= 64 * 210_000 ? 0 : Math.floor(5_000_000_000 / 2 ** Math.floor(height / 210_000)));
@@ -62,7 +68,7 @@ export function poolRows(
       if (tag && !row.tags.includes(tag)) row.tags.push(tag);
       const fee = feesOf(f);
       if (fee !== null && (row.fees === null || fee > row.fees)) row.fees = fee;
-      const t = receivedMs(f);
+      const t = arrivalMs(f);
       if (t > 0) {
         if (t > row.latest) row.latest = t;
         if (row.oldest === 0 || t < row.oldest) row.oldest = t;

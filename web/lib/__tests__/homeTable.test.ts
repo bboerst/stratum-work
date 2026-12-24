@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SortedRow } from "@/types/tableTypes";
-import { btc4, feeRiseText, feesOf, poolRows, sortPoolRows, subsidyAt } from "../homeTable";
+import { arrivalMs, btc4, feeRiseText, feesOf, poolRows, sortPoolRows, subsidyAt } from "../homeTable";
 
 // synthetic feeds and pools only (public repository)
 const ts = (ms: number) => (BigInt(ms) * BigInt(1_000_000)).toString(16);
@@ -35,6 +35,14 @@ describe("pool rows", () => {
     expect(sortPoolRows(rows, "share").map(r => r.pool)).toEqual(["PA", "F3", "F4"]);
     rows[2].latest = 9000;
     expect(sortPoolRows(rows, "latest").map(r => r.pool)).toEqual(["F4", "PA", "F3"]);
+  });
+
+  it("uses unadjusted collector arrival time (received_timestamp ?? raw_timestamp) over latency-shifted timestamp", () => {
+    expect(arrivalMs(row("F", { timestamp: ts(1000), raw_timestamp: ts(2000) }))).toBe(2000);
+    expect(arrivalMs(row("F", { timestamp: ts(1000), raw_timestamp: ts(2000), received_timestamp: ts(3000) }))).toBe(3000);
+    expect(arrivalMs(row("F", { timestamp: ts(1000) }))).toBe(1000);
+    const [r] = poolRows([row("F", { timestamp: ts(1000), raw_timestamp: ts(2500) })], () => undefined, 2016);
+    expect([r.latest, r.oldest]).toEqual([2500, 2500]);
   });
 });
 

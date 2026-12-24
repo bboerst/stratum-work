@@ -4,7 +4,7 @@
  */
 
 /** A live feed (or candidate block) with no new template for this long stands out as quiet. */
-export const QUIET_FEED_MS = 120_000;
+export const QUIET_FEED_MS = 180_000;
 
 const isValidMs = (ms: number | null | undefined): ms is number =>
   typeof ms === "number" && Number.isFinite(ms) && ms > 0;
@@ -67,10 +67,9 @@ export function ageCellState(params: {
   feedCount: number;
   liveNow: number | null;
   pausedAt: number | null;
-  paused?: boolean;
   thresholdMs?: number;
 }): AgeCellState {
-  const paused = Boolean(params.paused || params.pausedAt !== null);
+  const paused = params.pausedAt !== null && Number.isFinite(params.pausedAt);
   const now = effectiveClockNow(params.liveNow, params.pausedAt);
   const text = formatUpdatedAge(params.latest, now);
   const quiet = isQuietFeed(params.latest, now, params.thresholdMs);

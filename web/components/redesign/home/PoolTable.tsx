@@ -107,16 +107,16 @@ const FeeCell = memo(function FeeCell({ fees, ev }: { fees: number | null; ev: C
 
 /** Time since this row's newest template arrived (#324). Subscribes to the shared 1s clock only while live, so the
  * rest of the table never re-renders on the tick, and freezes when paused. */
-const AgeCell = memo(function AgeCell({ latest, oldest, feedCount, paused, pausedAt }: {
-  latest: number; oldest: number; feedCount: number; paused: boolean; pausedAt: number | null;
+const AgeCell = memo(function AgeCell({ latest, oldest, feedCount, pausedAt }: {
+  latest: number; oldest: number; feedCount: number; pausedAt: number | null;
 }) {
-  const liveNow = useNow(1000, !paused && latest > 0);
-  const { text, title, ariaLabel, quiet, partialQuiet, paused: isPaused } = ageCellState({
-    latest, oldest, feedCount, liveNow, pausedAt, paused,
+  const liveNow = useNow(1000, pausedAt === null && latest > 0);
+  const { text, title, ariaLabel, quiet, partialQuiet, paused } = ageCellState({
+    latest, oldest, feedCount, liveNow, pausedAt,
   });
   return (
     <td
-      className={`${s.num} ${s.ageCol} ${quiet ? s.ageQuiet : ""} ${isPaused ? s.agePaused : ""}`}
+      className={`${s.num} ${s.ageCol} ${quiet ? s.ageQuiet : ""} ${paused ? s.agePaused : ""}`}
       title={title}
       aria-label={ariaLabel}
     >
@@ -202,15 +202,15 @@ interface Props {
   loading: boolean;
   shares: FeedShares | null;
   byFeed: ReadonlyMap<string, FeedShare> | null;
-  paused: boolean;
-  /** Wall-clock ms when pause was engaged, so relative ages freeze instead of ticking while paused. */
-  pausedAt?: number | null;
+  /** Wall-clock ms when pause was engaged (non-null means paused), so relative ages freeze cleanly while paused. */
+  pausedAt: number | null;
   onPause: () => void;
   /** "Latest changes" events, newest first: each row's newest one flashes as tiles. */
   changes: readonly ChangeEvent[];
 }
 
-function PoolTable({ rows, height, loading, shares, byFeed, paused, pausedAt = null, onPause, changes }: Props) {
+function PoolTable({ rows, height, loading, shares, byFeed, pausedAt, onPause, changes }: Props) {
+  const paused = pausedAt !== null;
   const [sort, setSort] = useState<PoolSort>("share");
   const [showHr, setShowHr] = useState(false);
   const [expandedHr, setExpandedHr] = useState<string | null>(null);
@@ -317,7 +317,7 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, pausedAt = n
             <th className={s.hr} title="Hashrate as each pool reports it (miningpoolstats), last 7 days; not measured here">reported eh/s</th>
             <th>feeds · transaction set</th>
             <th className={s.num}>fees btc</th>
-            <th className={`${s.num} ${s.ageCol}`} title="Time since this pool's newest template arrived; turns amber after 2 minutes without an update">updated</th>
+            <th className={`${s.num} ${s.ageCol}`} title="Time since this pool's newest template arrived; turns amber after 3 minutes without an update">updated</th>
           </tr>
         </thead>
         <tbody ref={body}>
@@ -345,7 +345,7 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, pausedAt = n
                     })}
                   </td>
                   <FeeCell fees={p.fees} ev={newestFor(p)} />
-                  <AgeCell latest={p.latest} oldest={p.oldest} feedCount={p.feeds.length} paused={paused} pausedAt={pausedAt} />
+                  <AgeCell latest={p.latest} oldest={p.oldest} feedCount={p.feeds.length} pausedAt={pausedAt} />
                 </tr>
                 {hrDetail && (
                   <tr className={s.hrDetailRow}>

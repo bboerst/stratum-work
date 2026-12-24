@@ -23,7 +23,7 @@ export function SettingsPanel<S extends SettingsSchema>({ schema, values, onChan
         const id = `${idPrefix}-${key}`;
         return (
           <div key={key} className="flex flex-col gap-1">
-            <label htmlFor={id} className="font-medium text-foreground" title={spec.help}>
+            <label htmlFor={id} className="font-medium text-foreground">
               {spec.label}
             </label>
             {spec.type === "boolean" && (

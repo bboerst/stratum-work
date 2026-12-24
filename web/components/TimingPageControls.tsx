@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from "react";
 import PauseButton from "./PauseButton";
 import SettingsButton from "./SettingsButton";
 import { useLatencyAdjusted } from "./TimingDisplayContext";
+import { InfoTip } from "./TouchTooltip";
 
 interface TimingPageControlsProps {
   paused: boolean;
@@ -130,12 +131,12 @@ export default function TimingPageControls({
 
             {/* Latency adjustment toggle */}
             <div className="flex items-center justify-between">
-              <span
+              <InfoTip
                 className="text-xs font-medium"
-                title="Subtracts half of each connection's measured round trip (RTT/2). An estimate that assumes the path is equally fast both ways, not when the pool sent the work."
+                text="Subtracts half of each connection's measured round trip (RTT/2). An estimate that assumes the path is equally fast both ways, not when the pool sent the work."
               >
                 Latency adjusted:
-              </span>
+              </InfoTip>
               <button
                 onClick={() => setLatencyAdjusted(!latencyAdjusted)}
                 className={`px-2 py-1 text-xs rounded ${

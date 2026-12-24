@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useStreamStatus } from "@/lib/DataStreamContext";
 import { connectionState, type ConnectionState as State } from "@/lib/connectionState";
+import { InfoTip } from "@/components/TouchTooltip";
 
 // Liveness, implied (#438): a dot in the top bar instead of a "Live" title. Green while templates stream in (steady:
 // an endless pulse costs every page main-thread CPU), grey while paused, blinking amber while the stream reconnects.
@@ -42,9 +43,11 @@ export function ConnectionDot() {
 
   const state = connectionState(isConnected, paused, everConnected, graceOver);
   return (
-    <span role="status" title={WORDS[state]} className="inline-grid h-[22px] w-[22px] shrink-0 cursor-default place-items-center">
-      <i aria-hidden="true" data-state={state} className={`sw-conn-dot block h-2 w-2 rounded-full ${COLOR[state]}`} />
-      <span className="sr-only">{WORDS[state]}</span>
+    <span role="status" className="inline-grid h-[22px] w-[22px] shrink-0 place-items-center">
+      <InfoTip text={WORDS[state]} underline={false} className="inline-grid h-[22px] w-[22px] place-items-center">
+        <i aria-hidden="true" data-state={state} className={`sw-conn-dot block h-2 w-2 rounded-full ${COLOR[state]}`} />
+        <span className="sr-only">{WORDS[state]}</span>
+      </InfoTip>
     </span>
   );
 }

@@ -8,6 +8,7 @@ import { HistoricalDataProvider } from "@/lib/HistoricalDataContext";
 import { SelectedTemplateProvider } from "@/lib/SelectedTemplateContext";
 import { PoolFilterProvider } from "@/components/PoolFilterContext";
 import TopBar from "@/components/redesign/TopBar";
+import { TouchTooltipHost } from "@/components/TouchTooltip";
 
 // Prerendered pages (home, /timing, /sankey, /infra, /v/…) are shells: the data arrives over the stream and the API.
 // A short revalidate makes Next send `s-maxage=60, stale-while-revalidate=…` (see expireTime in next.config.mjs)
@@ -51,6 +52,7 @@ export default function RootLayout({
                       <TopBar>
                         {children}
                       </TopBar>
+                      <TouchTooltipHost />
                     </TimingDisplayProvider>
                 </SelectedTemplateProvider>
               </HistoricalDataProvider>

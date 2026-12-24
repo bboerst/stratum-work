@@ -3,6 +3,7 @@ import { SortedRow } from '@/types/tableTypes';
 import { useLatencyAdjusted } from "./TimingDisplayContext";
 import type { TimingVisualKey } from "./TimingDisplayContext";
 import { useStreamStatus } from "@/lib/DataStreamContext";
+import { InfoTip } from "@/components/TouchTooltip";
 
 interface RealtimeTableSettingsProps {
   showSettings: boolean;
@@ -85,12 +86,12 @@ export default function RealtimeTableSettings({
     >
       <div className="space-y-1 pb-2 mb-2 border-b border-sw-line-2">
         <div className="flex items-center justify-between gap-4 px-2 py-1">
-          <span
+          <InfoTip
             className="text-sw-meta font-medium text-sw-text"
-            title="Subtract each pool's measured network latency (RTT/2) from Time Received"
+            text="Subtract each pool's measured network latency (RTT/2) from Time Received"
           >
             Latency adjusted
-          </span>
+          </InfoTip>
           <button
             type="button"
             aria-label="Latency adjusted"
@@ -103,12 +104,12 @@ export default function RealtimeTableSettings({
         </div>
         {connectionsSetting && (
           <div className="flex items-center justify-between gap-4 px-2 py-1">
-            <span
+            <InfoTip
               className="text-sw-meta font-medium text-sw-text"
-              title="All: live, a row below a pool's row for each of its other connections while that connection's latest work matches no other connection's (only the cells that differ); at a block height, every connection's templates, with the connections that received each (Conns)"
+              text="All: live, a row below a pool's row for each of its other connections while that connection's latest work matches no other connection's (only the cells that differ); at a block height, every connection's templates, with the connections that received each (Conns)"
             >
               Connections
-            </span>
+            </InfoTip>
             <button
               type="button"
               aria-label="Connections"
@@ -142,4 +143,4 @@ export default function RealtimeTableSettings({
       </div>
     </div>
   );
-} 
+}

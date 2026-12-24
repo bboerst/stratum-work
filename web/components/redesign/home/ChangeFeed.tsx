@@ -4,6 +4,7 @@ import React, { memo } from "react";
 import type { ChangeEvent } from "@/lib/changeFeed";
 import { formatUpdatedAge, formatUpdatedTitle, isQuietFeed, latestTimestampMs } from "@/lib/relativeAge";
 import { useNow } from "@/lib/useNow";
+import { tipAttrs } from "@/lib/touchTooltip";
 import s from "./Home.module.css";
 
 // The slot in front of the chain on the redesign's Home (#478): what changed in each feed's newest template compared
@@ -24,7 +25,7 @@ function ChangeFeed({ height, events, latestAt }: { height: number | null; event
         <i className={quiet ? s.slotDotQuiet : undefined} aria-hidden="true" />
         <span className={s.slotTitle}>{height !== null ? `${fmt(height)} · latest changes` : "latest changes"}</span>
         {newest !== null && (
-          <span className={`${s.slotAge} ${quiet ? s.ageQuiet : ""}`} title={updatedTitle} aria-label={updatedTitle}>
+          <span className={`${s.slotAge} ${quiet ? s.ageQuiet : ""}`} {...tipAttrs(updatedTitle)} aria-label={updatedTitle}>
             {formatUpdatedAge(newest, now)}
           </span>
         )}
@@ -32,7 +33,7 @@ function ChangeFeed({ height, events, latestAt }: { height: number | null; event
       <div className={s.roll}>
         {events.slice(0, ROWS).map(e => (
           <div key={e.key} className={s.rollRow}
-            title={`${e.feed}: ${e.labels.map(l => l.full).join("; ")} (compared with its previous template)`}>
+            {...tipAttrs(`${e.feed}: ${e.labels.map(l => l.full).join("; ")} (compared with its previous template)`)}>
             <span className={s.rollFeed}>{e.feed}</span>
             <span className={s.rollWhat}>{e.labels.map((l, i) => <React.Fragment key={l.short}>{i > 0 && ", "}<b>{l.short}</b></React.Fragment>)}</span>
             <span className={s.rollAge}>{formatUpdatedAge(e.at, now)}</span>

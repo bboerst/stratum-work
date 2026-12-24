@@ -12,6 +12,8 @@ import { useReportedHashrate } from "@/visuals/framework/data";
 import type { ChangeEvent } from "@/lib/changeFeed";
 import { ageCellState } from "@/lib/relativeAge";
 import { useNow } from "@/lib/useNow";
+import { InfoTip } from "@/components/TouchTooltip";
+import { tipAttrs } from "@/lib/touchTooltip";
 import s from "./Home.module.css";
 
 // The live template table on the redesign's Home (#478): one row per pool paid (lib/homeTable.ts), its coinbase tags,
@@ -49,7 +51,7 @@ const FeedChip = memo(function FeedChip({ feed, stamp, slot, title }: { feed: st
   }, [stamp]);
   const colour = slotColour(slot);
   return (
-    <span ref={ref} className={s.chip} title={title}>
+    <span ref={ref} className={s.chip} {...tipAttrs(title)}>
       <i className={colour ? undefined : s.solo} style={colour ? { background: colour } : undefined} />{feed}
     </span>
   );
@@ -99,7 +101,7 @@ const FeeCell = memo(function FeeCell({ fees, ev }: { fees: number | null; ev: C
     restart(el, s.showA, s.showB);
   }, [fees]);
   return (
-    <td className={`${s.num} ${s.fee}`} title="The coinbase's outputs minus the block subsidy: the fees this template collects, the highest of the row's feeds">
+    <td className={`${s.num} ${s.fee}`} {...tipAttrs("The coinbase's outputs minus the block subsidy: the fees this template collects, the highest of the row's feeds")}>
       <span className={s.feeIn}><ChangeTiles ev={ev} /><span ref={delta} className={s.delta} aria-hidden="true" />{fees === null ? "–" : btc4(fees)}</span>
     </td>
   );
@@ -117,7 +119,7 @@ const AgeCell = memo(function AgeCell({ latest, oldest, feedCount, pausedAt }: {
   return (
     <td
       className={`${s.num} ${s.ageCol} ${quiet ? s.ageQuiet : ""} ${paused ? s.agePaused : ""}`}
-      title={title}
+      {...tipAttrs(title)}
       aria-label={ariaLabel}
     >
       {partialQuiet && <span className={s.quietDot} aria-hidden="true" />}
@@ -143,9 +145,9 @@ function HashrateCell({ feeds, data, open, onToggle }: {
   feeds: string[]; data: ReturnType<typeof useReportedHashrate>; open: boolean; onToggle: () => void;
 }) {
   const { pts, last, title } = hashrateInfo(feeds, data);
-  if (last === null || !pts) return <td className={s.hr} title={title} />;
+  if (last === null || !pts) return <td className={s.hr} {...tipAttrs(title)} />;
   return (
-    <td className={s.hr} title={title}>
+    <td className={s.hr}>
       <button type="button" className={s.hrBtn} aria-expanded={open} onClick={onToggle} title={title}>
         <span className={s.hrPhoneLabel}>reported</span>
         <svg viewBox={`0 0 ${POINTS - 1} 14`} preserveAspectRatio="none" aria-hidden="true"><polyline points={pts} vectorEffect="non-scaling-stroke" /></svg>
@@ -313,11 +315,11 @@ function PoolTable({ rows, height, loading, shares, byFeed, pausedAt, onPause, c
         <thead>
           <tr>
             <th>pays · coinbase tag</th>
-            <th title={`The pool's share of ${window_}${hasWindow ? `: ${fmt(shares.not_collected)} by pools none of our feeds pay, ${fmt(shares.unidentified)} by unidentified pools` : ""}`}>share of blocks</th>
-            <th className={s.hr} title="Hashrate as each pool reports it (miningpoolstats), last 7 days; not measured here">reported eh/s</th>
+            <th><InfoTip text={`The pool's share of ${window_}${hasWindow ? `: ${fmt(shares.not_collected)} by pools none of our feeds pay, ${fmt(shares.unidentified)} by unidentified pools` : ""}`}>share of blocks</InfoTip></th>
+            <th className={s.hr}><InfoTip text="Hashrate as each pool reports it (miningpoolstats), last 7 days; not measured here">reported eh/s</InfoTip></th>
             <th>feeds · transaction set</th>
             <th className={s.num}>fees btc</th>
-            <th className={`${s.num} ${s.ageCol}`} title="Time since this pool's newest template arrived; turns amber after 3 minutes without an update">updated</th>
+            <th className={`${s.num} ${s.ageCol}`}><InfoTip text="Time since this pool's newest template arrived; turns amber after 3 minutes without an update">updated</InfoTip></th>
           </tr>
         </thead>
         <tbody ref={body}>
@@ -328,10 +330,10 @@ function PoolTable({ rows, height, loading, shares, byFeed, pausedAt, onPause, c
             return (
               <React.Fragment key={p.pool}>
                 <tr data-pool={p.pool}>
-                  <td className={s.pool} title={p.tags.length ? `${p.pool} · coinbase: ${p.tags.join(" | ")}` : p.pool}>
+                  <td className={s.pool} {...tipAttrs(p.tags.length ? `${p.pool} · coinbase: ${p.tags.join(" | ")}` : undefined)}>
                     {p.pool}{p.tags.length > 0 && <span className={s.tg}>{p.tags.join(" ")}</span>}
                   </td>
-                  <td className={s.sh} title={shareTitle(p)}>
+                  <td className={s.sh} {...tipAttrs(shareTitle(p))}>
                     <span className={s.share}>
                       {p.share !== null && <span className={s.bar} style={{ width: `${Math.max(1, (p.share / maxShare) * 60)}px`, background: poolFill(poolColour(p.pool)) }} />}
                       {p.share === null ? "–" : `${p.share.toFixed(1)}%`}

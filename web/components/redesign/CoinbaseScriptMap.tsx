@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import { coinbaseHex, parseCoinbase, type ParsedCoinbase, type ScriptSegment, type ScriptSegmentKind } from "@/utils/coinbaseParser";
+import { InfoTip } from "@/components/TouchTooltip";
 import s from "./CoinbaseScriptMap.module.css";
 
 // The coinbase scriptSig as a byte map, in the redesign's detail panel (#446): each part coloured by what it is (height,
@@ -90,7 +91,7 @@ export function ScriptMap({ hex, parsed, segments, ntimeSec, mined = false, note
   const size = sig.end - sig.start;
   const shown = active !== null ? segments[active] : null;
   const legend = (Object.keys(KINDS) as ScriptSegmentKind[]).filter(k => used.has(k)).map(k => (
-    <span key={k} className={s.lg} title={kind(k).hint}><i className={`${s.sw} ${s[k]}`} />{kind(k).label}</span>
+    <InfoTip key={k} text={kind(k).hint} className={s.lg} underline={false}><i className={`${s.sw} ${s[k]}`} />{kind(k).label}</InfoTip>
   ));
   return (
     <div className={s.wrap}>

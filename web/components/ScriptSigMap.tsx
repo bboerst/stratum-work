@@ -2,6 +2,8 @@
 
 import React, { useMemo } from "react";
 import { coinbaseHex, parseCoinbase, ScriptSegmentKind } from "@/utils/coinbaseParser";
+import { InfoTip } from "@/components/TouchTooltip";
+import { tipAttrs } from "@/lib/touchTooltip";
 
 // A byte map of the coinbase scriptSig: what each part is (height, the pool's tags, its clock, merge-mining,
 // extranonce), decoded by utils/coinbaseParser.
@@ -44,7 +46,7 @@ const ScriptSigMap: React.FC<Props> = ({ coinbase1, extranonce1, extranonce2Leng
           const k = KINDS[s.kind];
           const bytes = s.kind === "extranonce1" ? "••".repeat(s.end - s.start) : hex.slice(s.start * 2, s.end * 2);
           return (
-            <span key={i} className={`${k.className} rounded-[2px] px-px`} title={`${k.label}: ${s.end - s.start} bytes${s.text ? ` "${s.text}"` : ""}`}>
+            <span key={i} className={`${k.className} rounded-[2px] px-px`} {...tipAttrs(`${k.label}: ${s.end - s.start} bytes${s.text ? ` "${s.text}"` : ""}`)}>
               {bytes}
             </span>
           );
@@ -52,10 +54,10 @@ const ScriptSigMap: React.FC<Props> = ({ coinbase1, extranonce1, extranonce2Leng
       </div>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-[10px]">
         {(Object.keys(KINDS) as ScriptSegmentKind[]).filter((k) => used.has(k)).map((k) => (
-          <span key={k} title={KINDS[k].hint} className="cursor-help">
+          <InfoTip key={k} text={KINDS[k].hint} underline={false}>
             <span className={`${KINDS[k].className} inline-block w-3 h-3 align-middle rounded-[2px] border mr-1`} />
             {KINDS[k].label}
-          </span>
+          </InfoTip>
         ))}
       </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[10px]">

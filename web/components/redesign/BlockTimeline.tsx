@@ -8,6 +8,8 @@ import { feedWeights, logX } from "@/lib/homeForks";
 import { poolShareAt } from "@/lib/homeProviders";
 import { bandSteps, blockTimeline, compactSpan, coverage, offChainFeeds, shortSpan, type TimelineRow } from "@/lib/blockPage";
 import { useElementWidth } from "@/visuals/framework/useElementWidth";
+import { InfoTip } from "@/components/TouchTooltip";
+import { svgTipAttrs, tipAttrs } from "@/lib/touchTooltip";
 import h from "./home/Home.module.css";
 import b from "./BlockPage.module.css";
 
@@ -34,30 +36,27 @@ function Lane({ r, X, blockMs, endMs }: { r: TimelineRow; X: (t: number) => numb
   if (r.emptyFirst) {
     const x1 = X(r.withTxMs ?? end);
     out.push(
-      <rect key="e" x={x0} y={Y - 3} width={Math.max(1, x1 - x0)} height={6} className={b.emptyBar}>
-        <title>{`${r.feed}: empty templates only, ${at(r.firstMs)} to ${r.withTxMs !== null ? at(r.withTxMs) : "the block"}`}</title>
-      </rect>,
+      <rect key="e" x={x0} y={Y - 3} width={Math.max(1, x1 - x0)} height={6} className={b.emptyBar}
+        {...svgTipAttrs(`${r.feed}: empty templates only, ${at(r.firstMs)} to ${r.withTxMs !== null ? at(r.withTxMs) : "the block"}`)} />,
     );
   }
   if (r.withTxMs !== null) {
     out.push(
-      <line key="l" x1={X(r.withTxMs)} x2={X(Math.max(end, r.withTxMs))} y1={Y} y2={Y} className={b.trail}>
-        <title>{`${r.feed}: building with transactions from ${at(r.withTxMs)}${blockMs !== null ? " to the block" : ""}`}</title>
-      </line>,
+      <line key="l" x1={X(r.withTxMs)} x2={X(Math.max(end, r.withTxMs))} y1={Y} y2={Y} className={b.trail}
+        {...svgTipAttrs(`${r.feed}: building with transactions from ${at(r.withTxMs)}${blockMs !== null ? " to the block" : ""}`)} />,
     );
   }
   if (r.emptyFirst) {
-    out.push(<circle key="h" cx={x0} cy={Y} r={2.6} className={b.dotEmpty}><title>{`${r.feed}: first template (empty) at ${at(r.firstMs)}`}</title></circle>);
+    out.push(<circle key="h" cx={x0} cy={Y} r={2.6} className={b.dotEmpty} {...svgTipAttrs(`${r.feed}: first template (empty) at ${at(r.firstMs)}`)} />);
   }
   if (r.withTxMs !== null) {
-    out.push(<circle key="f" cx={X(r.withTxMs)} cy={Y} r={2.8} className={b.dotFull}><title>{`${r.feed}: first template with transactions at ${at(r.withTxMs)}`}</title></circle>);
+    out.push(<circle key="f" cx={X(r.withTxMs)} cy={Y} r={2.8} className={b.dotFull} {...svgTipAttrs(`${r.feed}: first template with transactions at ${at(r.withTxMs)}`)} />);
   }
   if (r.matchMs !== null) {
     const x = X(r.matchMs);
     out.push(
-      <rect key="m" x={x - 3} y={Y - 3} width={6} height={6} transform={`rotate(45 ${x} ${Y})`} fill={BTC}>
-        <title>{`${r.feed} first received the block's transaction set at ${at(r.matchMs)}${blockMs !== null ? `, ${shortSpan(blockMs - r.matchMs)} before the block reached us` : ""} (verified)`}</title>
-      </rect>,
+      <rect key="m" x={x - 3} y={Y - 3} width={6} height={6} transform={`rotate(45 ${x} ${Y})`} fill={BTC}
+        {...svgTipAttrs(`${r.feed} first received the block's transaction set at ${at(r.matchMs)}${blockMs !== null ? `, ${shortSpan(blockMs - r.matchMs)} before the block reached us` : ""} (verified)`)} />,
     );
   }
   if (blockMs !== null) out.push(<rect key="b" x={X(blockMs)} y={-2} width={1.5} height={ROW + 4} className={b.blockLine} />);
@@ -124,12 +123,15 @@ function BlockTimeline({ height, digest, error, zeroMs, byFeed, columns }: Props
     <section className={`${h.card} ${b.timeline}`} aria-label={`Templates over ${fmt(height)}`}>
       <div className={h.cardHead}>
         <h2>Templates over {fmt(height)}</h2>
-        <span className={`${h.dim} ${b.small} ${b.wideOnly}`} title={clockNote}>from the first template to the block</span>
+        <InfoTip text={clockNote} className={`${h.dim} ${b.small} ${b.wideOnly}`}>from the first template to the block</InfoTip>
+        <InfoTip iconOnly label="About timeline clocks" text={clockNote} className="sm:hidden" />
       </div>
       <div className={b.tl}>
         <div className={b.rows}>
-          <div className={b.bandLabel} title="Each feed weighs the share of blocks of the pool its templates pay, split over that pool's feeds here (modelled: share of blocks stands in for hashrate). Solid: building with transactions; dim: on an empty template.">
-            share of blocks<br />building on it
+          <div className={b.bandLabel}>
+            <InfoTip text="Each feed weighs the share of blocks of the pool its templates pay, split over that pool's feeds here (modelled: share of blocks stands in for hashrate). Solid: building with transactions; dim: on an empty template.">
+              share of blocks<br />building on it
+            </InfoTip>
           </div>
           <div ref={ref}>
             {tl && W > 0 && tl.rows.length > 0 && (
@@ -139,8 +141,7 @@ function BlockTimeline({ height, digest, error, zeroMs, byFeed, columns }: Props
                   const t1 = i + 1 < steps.length ? steps[i + 1].t : end;
                   const x0 = X(st.t), wd = Math.max(0.5, X(t1) - x0), k = (BAND - 2) / 100;
                   return (
-                    <g key={i}>
-                      <title>{`${at(st.t)}: ${st.full.toFixed(1)}% of blocks building with transactions, ${st.empty.toFixed(1)}% on an empty template`}</title>
+                    <g key={i} {...svgTipAttrs(`${at(st.t)}: ${st.full.toFixed(1)}% of blocks building with transactions, ${st.empty.toFixed(1)}% on an empty template`)}>
                       <rect x={x0} y={BAND - st.full * k} width={wd} height={st.full * k} fill={BTC} />
                       <rect x={x0} y={BAND - (st.full + st.empty) * k} width={wd} height={st.empty * k} fill={BTC} opacity={0.35} />
                     </g>
@@ -162,9 +163,9 @@ function BlockTimeline({ height, digest, error, zeroMs, byFeed, columns }: Props
           <div className={b.rows}>
             {tl.rows.map(r => (
               <React.Fragment key={r.feed}>
-                <div className={b.name} title={r.feed}>{r.feed}</div>
+                <div className={b.name} {...tipAttrs(r.feed)}>{r.feed}</div>
                 <div>{W > 0 && <svg width={W} height={ROW} className={b.svg}><Lane r={r} X={X} blockMs={tl.blockMs} endMs={tl.endMs} /></svg>}</div>
-                <div className={b.val} title="first template, after the earliest feed's">{shortSpan(r.firstMs)}</div>
+                <div className={b.val} {...tipAttrs("first template, after the earliest feed's")}>{shortSpan(r.firstMs)}</div>
               </React.Fragment>
             ))}
           </div>
@@ -184,7 +185,7 @@ function BlockTimeline({ height, digest, error, zeroMs, byFeed, columns }: Props
           </>
         )}
         {notes.length > 0 && (
-          <p className={b.tlNote} title={cov ? `${cov.feeds} feeds sent templates for this height, ${cov.reliable} also at the one before. A gap in our collection looks the same as a feed that sent nothing.` : undefined}>
+          <p className={b.tlNote} {...tipAttrs(cov ? `${cov.feeds} feeds sent templates for this height, ${cov.reliable} also at the one before. A gap in our collection looks the same as a feed that sent nothing.` : undefined)}>
             {notes.join(" · ")}
           </p>
         )}

@@ -9,6 +9,7 @@ import { useElementWidth } from "../framework/useElementWidth";
 import { VisualMessage } from "../framework/VisualFrame";
 import { feeRows, fmtDelta, type Unit } from "./selectors";
 import type { feeRevenueSettings } from "./settings";
+import { svgTipAttrs, tipAttrs } from "@/lib/touchTooltip";
 
 type Settings = SettingsOf<typeof feeRevenueSettings>;
 
@@ -75,10 +76,8 @@ export default function FeeRevenue({ settings, instanceKey }: VisualProps<typeof
               </text>
             </g>
           ))}
-          <text x={x(0)} y={-10} textAnchor="middle" fontSize={10} fill="currentColor" opacity={0.7}>
-            <title>
-              {`The median provider's template at each block${fees !== null ? `; its fees: median ${Math.round(fees).toLocaleString("en-US")} sats per block` : ""}`}
-            </title>
+          <text x={x(0)} y={-10} textAnchor="middle" fontSize={10} fill="currentColor" opacity={0.7}
+            {...svgTipAttrs(`The median provider's template at each block${fees !== null ? `; its fees: median ${Math.round(fees).toLocaleString("en-US")} sats per block` : ""}`)}>
             = median provider
           </text>
           <text x={innerW} y={plotH + 30} textAnchor="end" fontSize={10} fill="currentColor" opacity={0.6}>paid more →</text>
@@ -88,12 +87,12 @@ export default function FeeRevenue({ settings, instanceKey }: VisualProps<typeof
             const color = poolColor(r.name);
             return (
               <g key={r.name}>
-                <text x={-10} y={cy} dy="0.35em" textAnchor="end" fontSize={12} fill="currentColor">
-                  <title>
-                    {`${r.name}: ${r.n} blocks compared` +
+                <text x={-10} y={cy} dy="0.35em" textAnchor="end" fontSize={12} fill="currentColor"
+                  {...svgTipAttrs(
+                    `${r.name}: ${r.n} blocks compared` +
                       (r.median !== null ? `, median ${fmtDelta(r.median, unit)}` : "") +
-                      `\nFeeds: ${r.feeds.join(", ")}\nPools paid: ${r.pools.length ? r.pools.join(", ") : "unidentified"}`}
-                  </title>
+                      `\nFeeds: ${r.feeds.join(", ")}\nPools paid: ${r.pools.length ? r.pools.join(", ") : "unidentified"}`,
+                  )}>
                   {r.name.length > maxLabel ? r.name.slice(0, maxLabel - 1) + "…" : r.name}
                 </text>
                 {r.p10 !== null && r.p90 !== null && (
@@ -102,14 +101,13 @@ export default function FeeRevenue({ settings, instanceKey }: VisualProps<typeof
                 )}
                 {r.dots.map((d, i) => (
                   <circle key={d.height} cx={x(d.value)} cy={cy + ((i % 5) - 2) * 1.6} r={d.clipped ? 2.5 : 2}
-                    fill={d.clipped ? "none" : color} stroke={d.clipped ? color : "none"} fillOpacity={0.6}>
-                    <title>
-                      {`${r.name} at height ${d.height.toLocaleString("en-US")}: ${fmtSats(d.delta_sats)}` +
+                    fill={d.clipped ? "none" : color} stroke={d.clipped ? color : "none"} fillOpacity={0.6}
+                    {...svgTipAttrs(
+                      `${r.name} at height ${d.height.toLocaleString("en-US")}: ${fmtSats(d.delta_sats)}` +
                         (d.delta_pct !== null ? ` (${fmtDelta(d.delta_pct, "pct")} of the block's fees)` : "") +
                         ` against the median provider; its template was received ${fmtAge(d.age_ms)} before the block` +
-                        (d.clipped ? " (off the scale)" : "")}
-                    </title>
-                  </circle>
+                        (d.clipped ? " (off the scale)" : ""),
+                    )} />
                 ))}
                 {r.median !== null && (
                   <line x1={x(Math.max(domain[0], Math.min(domain[1], r.median)))} x2={x(Math.max(domain[0], Math.min(domain[1], r.median)))}
@@ -123,7 +121,7 @@ export default function FeeRevenue({ settings, instanceKey }: VisualProps<typeof
           })}
         </g>
       </svg>
-      <p className="mt-2 text-xs text-muted-foreground" title="Skipped: blocks without an arrival time, or with fewer than 5 providers' templates before them. Ungrouped: templates of nodes that are no feed's template provider.">
+      <p className="mt-2 text-xs text-muted-foreground" {...tipAttrs("Skipped: blocks without an arrival time, or with fewer than 5 providers' templates before them. Ungrouped: templates of nodes that are no feed's template provider.")}>
         Heights {data.from_height.toLocaleString("en-US")}–{data.to_height.toLocaleString("en-US")}: {data.heights_compared.toLocaleString("en-US")} of{" "}
         {data.blocks.toLocaleString("en-US")} blocks compared
         {data.heights_skipped > 0 ? `, ${data.heights_skipped.toLocaleString("en-US")} skipped` : ""}

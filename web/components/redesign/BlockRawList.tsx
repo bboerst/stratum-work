@@ -8,6 +8,8 @@ import { assignSetSlots, feedsBySet, setKey, slotColour } from "@/lib/liveTable"
 import { rawRow, rawTemplates, type RawMode, type RawRow } from "@/lib/blockPage";
 import type { SortedRow } from "@/types/tableTypes";
 import TemplateDetail from "./TemplateDetail";
+import { InfoTip } from "@/components/TouchTooltip";
+import { tipAttrs } from "@/lib/touchTooltip";
 import h from "./home/Home.module.css";
 import b from "./BlockPage.module.css";
 
@@ -94,9 +96,12 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
                 <label key={m.value}><input type="radio" name="block-raw-mode" checked={mode === m.value} onChange={() => choose(m.value)} /> {m.label}</label>
               ))}
               <div className={h.ph} style={{ marginTop: 8 }}>connections</div>
-              <label title="Every connection's templates: a feed's other connections can carry work the first one doesn't (exact copies once)">
-                <input type="checkbox" checked={allConnections} onChange={() => setAllConnections(!allConnections)} /> every connection
-              </label>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                <label>
+                  <input type="checkbox" checked={allConnections} onChange={() => setAllConnections(!allConnections)} /> every connection
+                </label>
+                <InfoTip iconOnly label="About every connection" text="Every connection's templates: a feed's other connections can carry work the first one doesn't (exact copies once)" />
+              </div>
             </div>
           </details>
         </span>
@@ -105,18 +110,18 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
         <table className={b.raw}>
           <thead>
             <tr>
-              <th title="When our collector received it (UTC), not latency adjusted">received utc</th>
+              <th><InfoTip text="When our collector received it (UTC), not latency adjusted">received utc</InfoTip></th>
               <th>feed</th>
-              {allConnections && <th title="Our connection(s) that received an exact copy, earliest first">conn</th>}
-              <th title="The parent it builds on (display order)">prev_hash</th>
+              {allConnections && <th><InfoTip text="Our connection(s) that received an exact copy, earliest first">conn</InfoTip></th>}
+              <th><InfoTip text="The parent it builds on (display order)">prev_hash</InfoTip></th>
               <th>version</th>
               <th>nbits</th>
-              <th title="As sent (hex); the decoded time on hover">ntime</th>
+              <th><InfoTip text="As sent (hex); open a row for the decoded UTC time">ntime</InfoTip></th>
               <th>clean_jobs</th>
-              <th className={h.num} title="Every coinbase output added up (not minus the subsidy)">coinbase out btc</th>
+              <th className={h.num}><InfoTip text="Every coinbase output added up (not minus the subsidy)">coinbase out btc</InfoTip></th>
               <th>coinbase tag</th>
-              <th className={h.num} title="Merkle branches">branches</th>
-              <th title="A colour: two or more feeds sent this identical transaction set at this height (exact match of every merkle branch). Open a row for its branches.">transaction set</th>
+              <th className={h.num}><InfoTip text="Merkle branches">branches</InfoTip></th>
+              <th><InfoTip text="A colour: two or more feeds sent this identical transaction set at this height (exact match of every merkle branch). Open a row for its branches.">transaction set</InfoTip></th>
             </tr>
           </thead>
           <tbody>
@@ -133,20 +138,24 @@ function BlockRawList({ height, rows, loading, error, blockSeenMs, blockSet }: P
                     <td className={h.dim}>{x.utc}</td>
                     <td>
                       {x.feed}
-                      {isBlock && <span style={{ color: BTC }} title="This template carried exactly the block's transactions (verified)"> ◆</span>}
+                      {isBlock && (
+                        <InfoTip text="This template carried exactly the block's transactions (verified)" underline={false}>
+                          <span style={{ color: BTC }}> ◆</span>
+                        </InfoTip>
+                      )}
                     </td>
                     {allConnections && <td className={h.dim}>{x.conns.length ? <>{x.conns[0]}{x.conns.length > 1 && <span className={b.faint}> {x.conns.slice(1).join(" ")}</span>}</> : "–"}</td>}
-                    <td className={h.dim} title={x.prevHash}>…{x.prevHash.slice(-8)}</td>
+                    <td className={h.dim} {...tipAttrs(x.prevHash)}>…{x.prevHash.slice(-8)}</td>
                     <td className={h.dim}>{x.version}</td>
                     <td className={h.dim}>{x.nbits}</td>
-                    <td title={x.ntimeUtc ?? undefined}>{x.ntime}</td>
+                    <td {...tipAttrs(x.ntimeUtc ?? undefined)}>{x.ntime}</td>
                     <td className={h.dim}>{x.cleanJobs ? "true" : "false"}</td>
                     <td className={h.num}>{x.outputBtc ?? "?"}</td>
-                    <td className={b.tagc} title={x.tag}>{x.tag}</td>
+                    <td className={b.tagc} {...tipAttrs(x.tag || undefined)}>{x.tag}</td>
                     <td className={h.num}>{x.branches || <span className={h.dim}>0</span>}</td>
                     <td>
                       {x.set ? (
-                        <span className={b.setc} title={colour ? `the identical set as ${(sets.get(x.set) ?? []).filter(f => f !== x.feed).join(", ")}` : "a set no other feed sent at this height"}>
+                        <span className={b.setc} {...tipAttrs(colour ? `the identical set as ${(sets.get(x.set) ?? []).filter(f => f !== x.feed).join(", ")}` : "a set no other feed sent at this height")}>
                           <i className={colour ? undefined : b.solo} style={colour ? { background: colour } : undefined} />
                           {/* no branch text: the first branch is the same in nearly every template (the first transaction), so it
                               looks like one set; the box is the exact comparison, the branches are in the row's detail */}

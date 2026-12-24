@@ -39,10 +39,10 @@ function ForksTile({ columns, byFeed, matchRef }: Props) {
   }, [needsWide, loaded, load]);
   const { views: byHeight, max, pending } = useForkViews(rows, columns, byFeed);
   const summarySettled = summary !== null && (!needsWide || loaded["26e"] !== undefined);
-  usePerfGate("forks-tile", summarySettled && !pending);
   const views = useMemo(() => (byHeight ? rows.flatMap(r => byHeight.get(r.height) ?? []) : null), [rows, byHeight]);
   const [now] = useState(() => Date.now());
   const { ref: axisRef, width: axisWidth } = useElementWidth<HTMLDivElement>(0);
+  usePerfGate("forks-tile", summarySettled && !pending && (!views || views.length === 0 || axisWidth > 0));
 
   // as tall as the left column; the rows that don't fit are hidden
   const card = useRef<HTMLElement>(null);

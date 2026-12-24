@@ -85,6 +85,9 @@ export function bandFill(kind: Segment["kind"], band: string): string {
   return "var(--home-others)";
 }
 
+export const PROVIDERS_CHART_MIN_W = 120;
+export const PROVIDERS_CHART_MIN_H = 80;
+
 export default function ProvidersChart({ chart, w, h, selected = null, onPick }: {
   chart: ProviderChart; w: number; h: number;
   /** The selected epoch's first height (outlined), and what a click on a column does. */
@@ -123,7 +126,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
   }, [isPinned]);
 
   const n = chart.columns.length;
-  if (!n || w < 120 || h < 80) return null;
+  if (!n || w < PROVIDERS_CHART_MIN_W || h < PROVIDERS_CHART_MIN_H) return null;
   const L = 30, gap = n > 60 ? 1 : 2, top = 16, ch = h - top - 20;
   const cw = Math.max(1, (w - L - gap * (n - 1)) / n);
   // one hatch pattern per fill: the fill with thin card-coloured diagonal lines

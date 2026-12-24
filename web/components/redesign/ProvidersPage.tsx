@@ -9,7 +9,7 @@ import {
   defaultEpoch, epochColumns, epochDates, epochDetail, epochHeights, epochPath, pct, plural,
   type EpochColumn, type ProviderRow,
 } from "@/lib/providersPage";
-import ProvidersChart, { bandFill, useBox } from "./ProvidersChart";
+import ProvidersChart, { bandFill, PROVIDERS_CHART_MIN_H, PROVIDERS_CHART_MIN_W, useBox } from "./ProvidersChart";
 import { InfoTip } from "@/components/TouchTooltip";
 import { tipAttrs } from "@/lib/touchTooltip";
 import { usePerfGate } from "@/lib/perfReady";
@@ -179,7 +179,8 @@ export default function ProvidersPage({ first = null }: { first?: number | null 
   );
 
   const ready = !!data && !!chart && !!shown && cols.length > 0;
-  const providersSettled = (ready && boxW > 0) || missing || (error !== null && !data) || (data !== null && !ready);
+  const chartMeasured = !chart || chart.columns.length === 0 || (boxW >= PROVIDERS_CHART_MIN_W && boxH >= PROVIDERS_CHART_MIN_H);
+  const providersSettled = (ready && chartMeasured) || missing || (error !== null && !data) || (data !== null && !ready);
   usePerfGate("providers-page", providersSettled, { page: true });
   let msg: string | null = null;
   if (error && !data) msg = error;

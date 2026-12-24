@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import { epochPath } from "@/lib/providersPage";
 import type { GroupColumn } from "@/lib/templateProviders";
 import { providerChart } from "@/lib/homeProviders";
-import ProvidersChart, { useBox } from "../ProvidersChart";
+import ProvidersChart, { PROVIDERS_CHART_MIN_H, PROVIDERS_CHART_MIN_W, useBox } from "../ProvidersChart";
+import { usePerfGate } from "@/lib/perfReady";
 import s from "./Home.module.css";
 
 // The Template providers tile on the redesign's Home (#478): one stacked bar per difficulty epoch since the data
@@ -17,6 +18,10 @@ import s from "./Home.module.css";
 function ProvidersTile({ columns, error }: { columns: readonly GroupColumn[] | null; error: string | null }) {
   const { ref: boxRef, w: boxW, h: boxH } = useBox<HTMLDivElement>();
   const chart = useMemo(() => (columns ? providerChart(columns) : null), [columns]);
+  const chartReady =
+    (columns !== null || error !== null) &&
+    (!chart || chart.columns.length === 0 || (boxW >= PROVIDERS_CHART_MIN_W && boxH >= PROVIDERS_CHART_MIN_H));
+  usePerfGate("providers-tile", chartReady);
   const router = useRouter();
   // a click on an epoch's bar opens the Template providers page with that epoch selected
   const open = useCallback((first: number) => router.push(epochPath(first)), [router]);

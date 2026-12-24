@@ -124,7 +124,7 @@ describe('detectMidHeightChanges: true positives', () => {
     ]);
   });
 
-  it('detects single-connection region, server-letter, word-prefix, and domain tag switches', () => {
+  it('detects single-connection region, server-letter, word-prefix, and domain tag switches (with and without trailing binary nonces)', () => {
     const cases: [string, string][] = [
       ['PoolA/east', 'PoolA/west'],
       ['/PoolX/g', '/PoolX/s'],
@@ -134,11 +134,21 @@ describe('detectMidHeightChanges: true positives', () => {
       ['Mined by PoolA', 'Mined by PoolB'],
     ];
     for (const [first, second] of cases) {
-      const changes = detectMidHeightChanges([
+      const bare = detectMidHeightChanges([
         makeRow({ feed: 'Alpha', source_id: 1, tag: first }),
         makeRow({ feed: 'Alpha', source_id: 1, tag: second }),
       ]);
-      expect(changes, `${first} -> ${second}`).toEqual([
+      expect(bare, `bare ${first} -> ${second}`).toEqual([
+        { feed: 'Alpha', what: 'tag', values: [first, second], distinct: 2, connections: 1 },
+      ]);
+
+      // Even when each tag is immediately followed by a non-printable binary nonce in a non-push-only script,
+      // the shorter tag's trailing binary nonce must NOT mask the extra letters of the longer tag.
+      const withNonce = detectMidHeightChanges([
+        makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `18${hexAscii(first)}a20073070de575c8` }),
+        makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `18${hexAscii(second)}b40013020de5c9d3` }),
+      ]);
+      expect(withNonce, `with nonce ${first} -> ${second}`).toEqual([
         { feed: 'Alpha', what: 'tag', values: [first, second], distinct: 2, connections: 1 },
       ]);
     }
@@ -294,9 +304,11 @@ describe('detectMidHeightChanges: normal non-change controls (zero false positiv
     const betaTag2 = hexAscii('PoolBeta/639/');
     const secTag = hexAscii('Mined by AlphaPool');
     const changes = detectMidHeightChanges([
-      // Non-push-only script: tag + 8-byte binary nonce whose first byte is sometimes non-printable (0xa2) and sometimes 'v' (0x76)
+      // Non-push-only script: tag + binary nonce whose first byte is sometimes non-printable (0xa2) and sometimes 'v' (0x76),
+      // including when a trailing variable-length counter grows by 1 byte while keeping the aligned 0x00 sentinel at d + 1
       makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `18${secTag}a20073070de575c8` }),
       makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `18${secTag}760013020de5c9d3` }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `19${secTag}760013020de5c9d301` }),
       makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by AlphaPool959', trailingSigHex: '3c00' }),
       makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by AlphaPool971', trailingSigHex: '3e00' }),
       // Empty template omits AuxPoW so the 4 random bytes sit right after the tag; non-empty templates include AuxPoW before the 4 random bytes

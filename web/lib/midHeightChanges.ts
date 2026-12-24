@@ -272,14 +272,34 @@ export function normalizeCoinbaseTag(raw: string): string {
  */
 function extractConnectionTags(connChunkLists: readonly PoolChunk[][]): string[] {
   const chunkInfos = connChunkLists.map(chunks => chunks.map(ch => ({ ch, run: firstRunAnchor(ch) })));
-  const binOffsets = new Map<string, Set<number>>();
+  // Collect peer binary-offset evidence on the same connection:
+  // 1. Exact geometry match: (anchor, remaining chunk bytes from anchor start) — AuxPoW bytes are already excised
+  //    from ch.bytes, so empty and AuxPoW templates of the same pool layout share the exact same key, while a shorter
+  //    tag + binary nonce (e.g. "slush" + 0xa2...) never masks the extra letters of a longer tag ("slushpool").
+  // 2. Aligned non-printable sentinel match: when a trailing variable-length counter changes the chunk's tail length,
+  //    a peer with the same anchor having a non-printable byte at relative offset `d` AND the exact same non-printable
+  //    byte value at `d + 1` proves `d` is a binary byte in place (not a tag shifted right by an extra letter).
+  const peerKey = (ch: PoolChunk, run: { start: number; anchor: string }) => `${run.anchor}:${ch.bytes.length - run.start}`;
+  const exactBinOffsets = new Map<string, Set<number>>();
+  const sentinelBinOffsets = new Map<string, Map<number, Set<number>>>();   // anchor -> (d -> set of non-printable bytes at d + 1)
   for (const list of chunkInfos) {
     for (const { ch, run } of list) {
       if (!run) continue;
-      let set = binOffsets.get(run.anchor);
-      if (!set) binOffsets.set(run.anchor, (set = new Set()));
+      const key = peerKey(ch, run);
+      let exact = exactBinOffsets.get(key);
+      if (!exact) exactBinOffsets.set(key, (exact = new Set()));
+      let byOffset = sentinelBinOffsets.get(run.anchor);
+      if (!byOffset) sentinelBinOffsets.set(run.anchor, (byOffset = new Map()));
       for (let i = 0; i < ch.bytes.length; i++) {
-        if (!isPrintable(ch.bytes[i])) set.add(i - run.start);
+        if (!isPrintable(ch.bytes[i])) {
+          const d = i - run.start;
+          exact.add(d);
+          if (i + 1 < ch.bytes.length && !isPrintable(ch.bytes[i + 1])) {
+            let nextBytes = byOffset.get(d);
+            if (!nextBytes) byOffset.set(d, (nextBytes = new Set()));
+            nextBytes.add(ch.bytes[i + 1]);
+          }
+        }
       }
     }
   }
@@ -289,14 +309,23 @@ function extractConnectionTags(connChunkLists: readonly PoolChunk[][]): string[]
   for (const list of chunkInfos) {
     const runs: string[] = [];
     for (const { ch, run } of list) {
-      const relBin = run ? binOffsets.get(run.anchor) : null;
+      const exact = run ? exactBinOffsets.get(peerKey(ch, run)) : null;
+      const sentinel = run ? sentinelBinOffsets.get(run.anchor) : null;
       let cur = '';
       for (let i = 0; i < ch.bytes.length; i++) {
         if (ch.breaks.has(i)) {
           if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());
           cur = '';
         }
-        const masked = relBin && run ? relBin.has(i - run.start) : false;
+        let masked = false;
+        if (run) {
+          const d = i - run.start;
+          if (exact?.has(d)) {
+            masked = true;
+          } else if (i + 1 < ch.bytes.length && !isPrintable(ch.bytes[i + 1]) && sentinel?.get(d)?.has(ch.bytes[i + 1])) {
+            masked = true;
+          }
+        }
         if (!masked && isPrintable(ch.bytes[i])) {
           cur += String.fromCharCode(ch.bytes[i]);
         } else {

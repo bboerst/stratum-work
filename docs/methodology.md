@@ -108,17 +108,33 @@ nearby stratum-1 time servers using chrony, which also reports how far off the c
 |offset| + root dispersion + root delay / 2
 ```
 
-On the collector machines that bound has a median of about 6 ms per machine and a 99th percentile of up to about 16 ms;
-the largest measured so far is under 20 ms. The clocks are measured continuously.
+In routine steady-state operation, the collector machines' error bound has a median of 6.0–7.4 ms per machine and a
+99th percentile of 7.8–8.7 ms (measured over a 51-hour unseen window; the upper end reflects about 1 ms higher
+half-round-trip NTP delay, `root delay / 2`, at one collector site). Across two collector machines, the combined
+steady-state bound has a median of 13.2–14.5 ms and a 99th percentile of 15.3–16.1 ms. The clocks are measured
+continuously (every 30 seconds).
+
+Rare transient clock steps briefly exceed those steady-state bounds. On the collector machines, a maintenance-window
+reboot step reached a single-machine bound of 34.4 ms (two-machine sum 41.8 ms, lasting under a minute), and one
+unannounced step in the prior 30-day window reached 72.3 ms (two-machine sum 77.3 ms, lasting under four minutes). The
+separate host that stamps block arrival times (`blocks.seen_at`) is also kept in step with chrony (steady-state median
+about 4.1 ms, 99th percentile 6.3–8.0 ms), and experienced one unannounced step of about 490 ms (error bound 592 ms,
+lasting several minutes) in the prior 30-day window.
 
 The data also records which machine received each template (from 18 November 2026): each collector process writes an
 `ingest_events` `start` row with its machine, and a template's machine is the one in the latest `start` row of its
 source at or before its `received_at`. So a timing comparison between two templates can be tied to the clocks behind
 it. Two templates stamped by the same machine share its clock, so its error largely cancels out of the difference
-between them, unless the clock was stepped between them.
+between them, unless the clock was stepped between them. Outside maintenance windows, the unseen steady-state window
+had zero collector clock steps of 5 ms or more (99.9th percentile of consecutive 30-second changes at or below
+0.26 ms); however, the rare transient steps above show that single-height timing can still be affected when a step
+occurs.
 
-Limits: across different machines, differences smaller than the two clocks' error bounds added together (typically
-about 11 ms, up to about 36 ms) aren't meaningful.
+Limits: across different collector machines, routine steady-state differences smaller than the two clocks' combined
+error bound (median 13.2–14.5 ms, 99th percentile 15.3–16.1 ms) aren't meaningful, and rare transient steps can push
+the bound to tens of milliseconds (or hundreds of milliseconds when comparing against `blocks.seen_at` during a step
+on the block-arrival host). Sampling is every 30 seconds, so a brief step that begins and clears between polls would
+not appear in the clock log.
 
 ### Pool clocks
 

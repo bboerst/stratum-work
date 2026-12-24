@@ -121,7 +121,7 @@ const HistoricalPoolTiming: React.FC<HistoricalPoolTimingProps> = ({ blockHeight
     barScalingReferenceTime = actualMaxObservedTime;
   }
 
-  const CLOCK_ERROR_TITLE = "Differences under about 11 ms (up to 36 ms) between machines aren't meaningful.";
+  const CLOCK_ERROR_TITLE = "Differences under about 13–16 ms in steady state (up to ~77 ms during rare clock steps) between machines aren't meaningful.";
   const midHeightTitle =
     'Our collector for this pool connected after this height started (no template from it at the previous height), ' +
     "so this is when we first saw its work, not when the pool first sent it.";

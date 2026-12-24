@@ -238,7 +238,7 @@ function Findings({ digest }: { digest: HeightDigest }) {
     <section className={`${h.card} ${b.findings}`} aria-label="Findings">
       <div className={h.cardHead}>
         <h2>Findings</h2>
-        <InfoTip iconOnly label="About findings" text="Compared with the heights before; the thresholds are ours (modelled), the numbers observed" />
+        <InfoTip iconOnly label="About findings" text="Stored block findings, rare mid-height template changes (coinbase tag, payout outputs, block version; observed per connection), and departures from the 20 heights before (modelled thresholds, observed numbers)" />
       </div>
       <div className={b.flist}>
         {lines.map((l, i) => (

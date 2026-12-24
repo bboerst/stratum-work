@@ -17,6 +17,8 @@
 import { getPgPool } from './pg';
 import type { MatchRowSql } from './block-template-matches';
 import { SOURCE_RANK_SQL } from './sources';
+import { maskTemplate } from '../connectionMask';
+import type { MidHeightTemplateRow } from '../midHeightChanges';
 
 /** A height's window: whether it has closed (nothing for the height can still arrive), and the whole range's bounds. */
 export interface HeightWindowSql { height: number; final: boolean; t_from: string; t_to: string }
@@ -214,4 +216,59 @@ export async function getDigestMatchRows(height: number): Promise<MatchRowSql[]>
       WHERE m.full_match OR m.match_depth = (SELECT max(x.match_depth) FROM m x)
       ORDER BY m.full_match DESC, m.match_depth DESC, NOT m.timing, m.first_received`, [height]);
   return rows;
+}
+
+/**
+ * Distinct per-connection template coinbase/version rows at one height, ordered chronologically by first receive time,
+ * for detecting rare mid-height changes (lib/midHeightChanges.ts; #460). Never selects extranonce1 bytes or job_id,
+ * and applies COINBASE_REDACT to coinbase1/coinbase2 before returning so collector account names never leave this layer.
+ */
+export async function getMidHeightRows(height: number): Promise<MidHeightTemplateRow[]> {
+  const pool = getPgPool();
+  const winRes = await pool.query<{ t_from: string; t_to: string }>(
+    'SELECT t_from::text AS t_from, t_to::text AS t_to FROM height_window($1, $1)', [height]);
+  const w = winRes.rows[0];
+  if (!w) return [];
+  const { rows } = await pool.query<{
+    feed: string;
+    source_id: number;
+    version: string | number;
+    coinbase1: string;
+    coinbase2: string;
+    extranonce1_len: number;
+    extranonce2_length: number;
+    ntime: string | number;
+  }>(
+    `SELECT d.feed, d.source_id, d.version, d.coinbase1, d.coinbase2, d.extranonce1_len, d.extranonce2_length, d.ntime
+       FROM (
+         SELECT DISTINCT ON (s.name, t.source_id, t.version, t.coinbase1, t.coinbase2, length(t.extranonce1), t.extranonce2_length)
+                s.name AS feed, t.source_id::int AS source_id, t.version,
+                encode(t.coinbase1, 'hex') AS coinbase1,
+                encode(t.coinbase2, 'hex') AS coinbase2,
+                coalesce(length(t.extranonce1), 0)::int AS extranonce1_len,
+                t.extranonce2_length::int AS extranonce2_length,
+                t.ntime,
+                t.received_at AS first_at
+           FROM templates t
+           JOIN sources s ON s.id = t.source_id
+          WHERE t.height = $1 AND t.received_at >= $2::timestamptz AND t.received_at <= $3::timestamptz AND s.name <> ''
+          ORDER BY s.name, t.source_id, t.version, t.coinbase1, t.coinbase2, length(t.extranonce1), t.extranonce2_length, t.received_at
+       ) d
+      ORDER BY d.first_at, d.source_id`,
+    [height, w.t_from, w.t_to]);
+  return rows.map(r => {
+    const rawCb1 = Buffer.isBuffer(r.coinbase1) ? r.coinbase1.toString('hex') : String(r.coinbase1 ?? '');
+    const rawCb2 = Buffer.isBuffer(r.coinbase2) ? r.coinbase2.toString('hex') : String(r.coinbase2 ?? '');
+    const masked = maskTemplate({ pool_name: r.feed, coinbase1: rawCb1, coinbase2: rawCb2 });
+    return {
+      feed: r.feed,
+      source_id: Number(r.source_id),
+      version: Number(r.version),
+      coinbase1: masked.coinbase1,
+      coinbase2: masked.coinbase2,
+      extranonce1_len: Number(r.extranonce1_len),
+      extranonce2_length: Number(r.extranonce2_length),
+      ntime: Number(r.ntime),
+    };
+  });
 }

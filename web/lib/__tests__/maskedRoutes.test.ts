@@ -192,6 +192,13 @@ describe('the height digest serves counts, never a template', () => {
     statements.push(sql);
     const [from, to] = values as number[];
     if (sql.includes('AS final')) return Array.from({ length: to - from + 1 }, (_, i) => ({ height: from + i, final: from + i < H, t_from: '-infinity', t_to: 'infinity' }));
+    if (sql.includes('FROM height_window')) return [{ t_from: '-infinity', t_to: 'infinity' }];
+    if (sql.includes('extranonce1_len')) {
+      return [
+        { feed: 'PoolA', source_id: 1, version: 0x20000000, coinbase1: COINBASE1_A, coinbase2: COINBASE2, extranonce1_len: 8, extranonce2_length: 4, ntime: 1_797_354_100 },
+        { feed: 'PoolA', source_id: 1, version: 0x20000010, coinbase1: coinbase1A(`/OtherPool/${ACCOUNT}/`), coinbase2: COINBASE2, extranonce1_len: 8, extranonce2_length: 4, ntime: 1_797_354_120 },
+      ];
+    }
     if (sql.includes('WITH per_source')) return s.rows.filter(r => r.height >= from && r.height <= to);
     if (sql.includes('has_findings')) return s.blocks.filter(b => b.height >= from && b.height <= to).map(b => (b.height === H ? { ...b, has_findings: true, flags } : b));
     if (sql.includes('FROM stale_blocks')) return [];
@@ -204,7 +211,13 @@ describe('the height digest serves counts, never a template', () => {
   it('/api/height-digest and /llms/height/<h>', async () => {
     statements.length = 0;
     delete (globalThis as { __heightDigest?: unknown }).__heightDigest;
-    vi.doMock('../db/pg', () => ({ getPgPool: () => ({ query: async (sql: string, values: unknown[] = []) => ({ rows: answer(sql, values).map(r => ({ ...r, ...LEAK })) }) }) }));
+    vi.doMock('../db/pg', () => ({
+      getPgPool: () => ({
+        query: async (sql: string, values: unknown[] = []) => ({
+          rows: answer(sql, values).map(r => (sql.includes('extranonce1_len') ? { ...LEAK, ...r } : { ...r, ...LEAK })),
+        }),
+      }),
+    }));
     vi.doMock('../db/blocks', () => ({ enableHistoricalData: true, getHighestBlock: vi.fn(async () => ({ height: H })) }));
     vi.doMock('../forksSummary', () => ({ getSummary: vi.fn(async () => ({ enabled: true, supported: true, tip_height: H, episodes: [] })) }));
     vi.doMock('../forksShare', () => ({ siteOrigin: async () => new URL('https://example.org') }));
@@ -214,15 +227,26 @@ describe('the height digest serves counts, never a template', () => {
     const text = await (await page.GET(new Request(`http://test/llms/height/${H}`), { params: Promise.resolve({ height: String(H) }) })).text();
     expect(JSON.parse(json)).toMatchObject({ height: H, block: { findings: [{ key: 'invalid_coinbase_no_merkle', pools: [{ pool: 'Alpha', templates: 1 }] }], match: { state: 'verified' } } });
     expect(JSON.parse(json).feeds.length).toBeGreaterThan(0);
+    expect(JSON.parse(json).departures).toContainEqual(
+      { kind: 'mid_height_change', feed: 'PoolA', what: 'tag', values: [TAG_SERVED, `/OtherPool/${'*'.repeat(ACCOUNT.length)}/`], distinct: 2, connections: 1 },
+    );
     expect(text).toContain('| Alpha | 21/20 ');
     for (const out of [json, text]) {
       for (const raw of [...Object.values(RAW), ACCOUNT, hexOf(ACCOUNT), 'JOBSENTINEL', COINBASE2, COINBASE1_A, TAG]) expect(out).not.toContain(raw);
       expect(out).not.toMatch(/extranonce|job_?id|coinbase1|coinbase2/i);
     }
-    // the digest's own statements read no connection identifier and no coinbase bytes (getMatchBlocks, the existing
-    // read of /api/block-template-matches, only asks whether the block's coinbase is stored)
+    // The digest's statements never read raw extranonce1 bytes or job_id; only getMidHeightRows reads coinbase1/2 and
+    // length(extranonce1) server-side (and redacts COINBASE_REDACT before extracting tags, verified above).
     const own = statements.filter(q => !q.includes('coinbase_known'));
-    expect(own.length).toBeGreaterThanOrEqual(5);
-    for (const q of own) expect(q, q.slice(0, 60)).not.toMatch(/extranonce|job_id|coinbase1|coinbase2|coinbase_tx|coinbase_script_sig/);
+    expect(own.length).toBeGreaterThanOrEqual(6);
+    for (const q of own) {
+      expect(q, q.slice(0, 60)).not.toMatch(/job_id|coinbase_tx|coinbase_script_sig/);
+      if (q.includes('extranonce1_len')) {
+        // Must only read length(t.extranonce1), never raw extranonce1 bytes.
+        expect(q.replace(/length\(t\.extranonce1\)/g, '')).not.toMatch(/extranonce1(?!_len)/);
+      } else {
+        expect(q, q.slice(0, 60)).not.toMatch(/extranonce|coinbase1|coinbase2/);
+      }
+    }
   });
 });

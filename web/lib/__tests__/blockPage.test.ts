@@ -168,6 +168,20 @@ describe('findings', () => {
     expect(hasFork(d)).toBe(true);
     expect(hasFork({ block: null, parents: [] })).toBe(false);
   });
+  it('formats rare mid-height tag, payout, and version changes for the Findings card', () => {
+    const l = findingLines({
+      height: 100, block: digestBlock(), parents: [], baseline: base, departures: [
+        { kind: 'mid_height_change', feed: 'Alpha', what: 'tag', values: ['/PoolA/', ''], distinct: 2, connections: 2 },
+        { kind: 'mid_height_change', feed: 'Beta', what: 'payout', values: ['bc1q1111…111111', '1A1zP1eP…divfNa'], distinct: 2, connections: 1 },
+        { kind: 'mid_height_change', feed: 'Gamma', what: 'version', values: ['0x20000000', '0x20000010'], distinct: 5, connections: 1 },
+      ],
+    });
+    expect(l).toEqual([
+      { text: 'Alpha changed coinbase tag mid-height', detail: '/PoolA/ → (none) (observed; on 2 connections)' },
+      { text: 'Beta changed coinbase payout outputs mid-height', detail: 'bc1q1111…111111 → 1A1zP1eP…divfNa (observed)' },
+      { text: 'Gamma changed block version mid-height', detail: '0x20000000 → 0x20000010 (5 distinct) (observed, excluding BIP320 rolling bits)' },
+    ]);
+  });
 });
 
 describe('the raw list', () => {

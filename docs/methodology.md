@@ -551,9 +551,10 @@ template.
   provider](#a-blocks-template-provider). Without a match: why (not checked yet, an empty block, no stored template)
   and the closest sets. When a stale block is also recorded at H, its match and template provider appear below it in
   the same card (or "header only" when only the stale header is stored and its transactions are unavailable).
-- **Findings** (shown only when there is one): the block's stored findings, templates on more than one parent, and the
-  digest's departures from the 20 heights before (**modelled** thresholds, as in the [height digest](#height-digest)),
-  each in one line.
+- **Findings** (shown only when there is one): the block's stored findings, templates on more than one parent, rare
+  mid-height template changes on one connection (coinbase tag, non-OP_RETURN payout outputs, or block header version
+  outside BIP320 rolling bits; **observed**, deduplicated per feed), and the digest's departures from the 20 heights
+  before (**modelled** thresholds, as in the [height digest](#height-digest)), each in one line.
 - **Coinbase:** the block's own coinbase transaction, decoded from its bytes as stored (`/api/block-coinbase`; the
   stored copy is witness-stripped, and a mined block's coinbase is public, so nothing is masked). Its txid (hashed from
   the bytes and checked against the stored one), version, locktime, the input (null prevout, sequence) and its
@@ -1218,8 +1219,20 @@ is compared against fewer than 10 heights with templates. A value departs when i
 the heights before, or under half the lowest; a late first template or a long empty start must also exceed the
 highest by 5 s; per-minute rates are compared only at a height that has its block and lasted 2 minutes or more, against
 heights that lasted at least 1; a feed, or a pair's identical sets, is "usually there" at 80% of the heights. A stored finding, an
-empty block and a feed on a parent other than the active chain's block are always listed. The rules are in
-`web/lib/heightDigest.ts`. Observations that are true of almost every block (the same first transaction on several
+empty block, a feed on a parent other than the active chain's block, and rare mid-height template changes on one
+connection are always listed (**observed**). Mid-height template changes (`web/lib/midHeightChanges.ts`) check three
+fields per collector connection inside the height's window and deduplicate per feed:
+
+- **Block version:** changes to the template's header `version` outside the BIP320 general-purpose version-rolling
+  bits (`0x1fffe000`, bits 13–28); the coinbase transaction's own version is not checked here.
+- **Coinbase payout outputs:** changes to the ordered non-`OP_RETURN` output scripts (ignoring output values,
+  `OP_RETURN` commitments, and any extranonce bytes inside a script), parsed strictly with unique `extranonce2_length`
+  repair in `0..16` (unparseable coinbases are skipped).
+- **Coinbase tag:** changes to the scriptSig's printable text runs outside the BIP34 height, AuxPoW commitment,
+  extranonce bytes, and pushed Unix time (after applying `COINBASE_REDACT`), ignoring numeric counters, case,
+  accidental adjacent printable binary bytes, and steady differences between separate regional connections of a feed.
+
+The rules are in `web/lib/heightDigest.ts` and `web/lib/midHeightChanges.ts`. Observations that are true of almost every block (the same first transaction on several
 feeds, different merkle branches, empty templates in the first seconds, feeds changing at the same moment, a block
 with no matching template, every feed on one parent) are never departures; the text page lists them as routine.
 

@@ -478,4 +478,21 @@ describe('production-scale and edge-case size guarantees (under 10 KB)', () => {
     expect(tail).toContain('## How these numbers were made');
     expect(tail).toContain('Quote this page with its URL');
   });
+
+  it('renders mid-height tag, payout, and version changes cleanly, keeps glossary wording, and stays under 10 KB', () => {
+    const d = digestOf(scenario(), {
+      midHeightChanges: [
+        { feed: 'Alpha', what: 'tag', values: ['/PoolOne/', '/PoolTwo/'], distinct: 2, connections: 2 },
+        { feed: 'Beta', what: 'payout', values: ['bc1q1111…111111', '1A1zP1eP…divfNa'], distinct: 2, connections: 1 },
+        { feed: 'Gamma', what: 'version', values: ['0x20000000', '0x20000010'], distinct: 2, connections: 1 },
+      ],
+    });
+    const out = heightDigestText(d, { origin: ORIGIN });
+    const dep = sections(out).get('What departs from the 20 heights before (modelled)')!;
+    expect(dep).toContain('The Alpha feed changed coinbase tag mid-height (observed on 2 connections): `/PoolOne/` -> `/PoolTwo/`.');
+    expect(dep).toContain('The Beta feed changed coinbase payout outputs mid-height (observed): `bc1q1111…111111` -> `1A1zP1eP…divfNa`.');
+    expect(dep).toContain('The Gamma feed changed block version mid-height (observed): `0x20000000` -> `0x20000010` (excluding BIP320 rolling bits).');
+    expect(out).not.toMatch(AVOIDED);
+    expect(Buffer.byteLength(out, 'utf8')).toBeLessThan(TEXT_MAX_BYTES);
+  });
 });

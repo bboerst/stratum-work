@@ -208,4 +208,21 @@ describe('a pool excluded from the live site', () => {
     // a block's match is a fact about the block: the baseline's blocks keep theirs
     expect(shut.baseline.match).toEqual(open.baseline.match);
   });
+
+  it('includes rare mid-height changes in departures and leaves out excluded feeds', () => {
+    const midHeightChanges = [
+      { feed: 'Alpha', what: 'version' as const, values: ['0x20000000', '0x20000010'], distinct: 2, connections: 1 },
+      { feed: 'Beta', what: 'tag' as const, values: ['/PoolA/', '/PoolB/'], distinct: 2, connections: 2 },
+    ];
+    const open = digestOf(scenario(), { midHeightChanges });
+    expect(of(open, 'mid_height_change')).toEqual([
+      { kind: 'mid_height_change', feed: 'Alpha', what: 'version', values: ['0x20000000', '0x20000010'], distinct: 2, connections: 1 },
+      { kind: 'mid_height_change', feed: 'Beta', what: 'tag', values: ['/PoolA/', '/PoolB/'], distinct: 2, connections: 2 },
+    ]);
+    const shut = digestOf(scenario(), { midHeightChanges, drop: new Set(['Beta']) });
+    expect(of(shut, 'mid_height_change')).toEqual([
+      { kind: 'mid_height_change', feed: 'Alpha', what: 'version', values: ['0x20000000', '0x20000010'], distinct: 2, connections: 1 },
+    ]);
+    expect(JSON.stringify(shut)).not.toContain('Beta');
+  });
 });

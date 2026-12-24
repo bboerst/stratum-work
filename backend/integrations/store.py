@@ -941,10 +941,11 @@ class PostgresStore:
     def unknown_parent_candidates(self, h_from: int, h_to: int) -> List[Dict[str, Any]]:
         """Per (height, prev_hash) in [h_from, h_to]: templates received inside the height's window whose prev_hash
         is no block we know (in neither blocks nor stale_blocks, as bitcoin_parents), with the number of distinct
-        pools (sources.name) and the earliest receive time over timeable sources (timing_source(); None when only kind
-        'vpn' sources built on it: their receive times are never an arrival). The window's overall range is read first and passed as
-        values, unprepared (as in templates_at_height), so TimescaleDB excludes chunks at planning; as text, since it
-        can be +-infinity."""
+        pools (sources.name), their names, dominant nbits, whether any template carried transactions (non-empty
+        merkle_branches), and the earliest receive time over timeable sources (timing_source(); None when only kind
+        'vpn' sources built on it: their receive times are never an arrival). The window's overall range is read first
+        and passed as values, unprepared (as in templates_at_height), so TimescaleDB excludes chunks at planning; as
+        text, since it can be +-infinity."""
         def tx(c):
             t_from, t_to = c.execute("SELECT t_from::text, t_to::text FROM height_window(%s, %s)", (h_from, h_to),
                                      prepare=False).fetchone()
@@ -953,7 +954,10 @@ class PostgresStore:
             return c.execute("""
                 WITH g AS (
                     SELECT t.height, t.prev_hash, count(DISTINCT s.name) AS pools,
-                           min(t.received_at) FILTER (WHERE timing_source(s.kind)) AS first_at
+                           min(t.received_at) FILTER (WHERE timing_source(s.kind)) AS first_at,
+                           mode() WITHIN GROUP (ORDER BY t.nbits) AS nbits,
+                           bool_or(coalesce(octet_length(t.merkle_branches), 0) > 0) AS has_full,
+                           array_agg(DISTINCT s.name ORDER BY s.name) AS pool_names
                       FROM templates t
                       JOIN sources s ON s.id = t.source_id
                       JOIN template_height_windows(%(a)s, %(b)s) w ON w.height = t.height
@@ -963,14 +967,114 @@ class PostgresStore:
                      GROUP BY t.height, t.prev_hash
                 )
                 -- bitcoin_parents' predicate, written as primary-key probes of its two tables (no view-wide hash)
-                SELECT g.height, encode(g.block_hash, 'hex'), g.pools, g.first_at
+                SELECT g.height, encode(g.block_hash, 'hex'), g.pools, g.first_at, g.nbits, g.has_full, g.pool_names
                   FROM (SELECT g.*, stratum_prev_hash_to_block_hash(g.prev_hash) AS block_hash FROM g) g
                  WHERE g.block_hash IS NOT NULL
                    AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.block_hash = g.block_hash)
                    AND NOT EXISTS (SELECT 1 FROM stale_blocks s WHERE s.block_hash = g.block_hash)
                  ORDER BY g.height, g.first_at NULLS LAST""", dict(a=h_from, b=h_to, tf=t_from, tt=t_to),
                 prepare=False).fetchall()
-        return [{"height": h, "block_hash": bh, "pools": n, "first_seen": first} for h, bh, n, first in self._run(tx)]
+        return [{"height": h, "block_hash": bh, "pools": n, "first_seen": first, "nbits": nbits,
+                 "has_full": bool(has_full), "pool_names": list(pool_names or ())}
+                for h, bh, n, first, nbits, has_full, pool_names in self._run(tx)]
+
+    def epoch_provider_inputs(self, epoch: int, epoch_blocks: int = 2016) -> Optional[Dict[str, Any]]:
+        """Transaction-set node and pair counts summed over one difficulty epoch (template_set_heights / _feeds /
+        _pairs), for grouping feeds into template providers. None when the epoch has no counted heights."""
+        h_from, h_to = epoch * epoch_blocks, (epoch + 1) * epoch_blocks
+        def tx(c):
+            counted = c.execute(
+                "SELECT count(*) FROM template_set_heights WHERE height >= %s AND height < %s",
+                (h_from, h_to)).fetchone()[0]
+            if not counted:
+                return None
+            nodes = c.execute(
+                "SELECT feed, pool_id, sum(sets)::bigint, sum(templates)::bigint"
+                " FROM template_set_feeds WHERE height >= %s AND height < %s GROUP BY 1, 2",
+                (h_from, h_to)).fetchall()
+            pairs = c.execute(
+                "SELECT feed_a, pool_a, feed_b, pool_b, sum(shared)::bigint"
+                " FROM template_set_pairs WHERE height >= %s AND height < %s GROUP BY 1, 2, 3, 4",
+                (h_from, h_to)).fetchall()
+            return {
+                "nodes": [{"feed": f, "pool_id": p, "sets": int(s), "templates": int(t)} for f, p, s, t in nodes],
+                "pairs": [{"feed_a": fa, "pool_a": pa, "feed_b": fb, "pool_b": pb, "shared": int(sh)}
+                          for fa, pa, fb, pb, sh in pairs],
+            }
+        return self._run(tx)
+
+    def never_appeared_evidence(self, height: int, block_hash: str,
+                                before_hash: Optional[str]) -> Dict[str, Any]:
+        """Evidence at template `height` for judging whether an empty-only unknown parent `block_hash` never appeared:
+        every other parent built on at `height` (its earliest timeable receive time and dominant nbits, to locate rival
+        Bitcoin blocks) and whether any timeable feed's primary connection went back to `before_hash` at `height - 1`
+        strictly after its first work on `block_hash` at `height`."""
+        def tx(c):
+            t_from, t_to = c.execute("SELECT t_from::text, t_to::text FROM height_window(%s, %s)", (height, height),
+                                     prepare=False).fetchone()
+            if t_from is None:
+                return {"other_parents": [], "went_back": False}
+            bh = _to_bytes(block_hash)
+            others = c.execute("""
+                SELECT encode(stratum_prev_hash_to_block_hash(t.prev_hash), 'hex'),
+                       min(t.received_at) FILTER (WHERE timing_source(s.kind)),
+                       mode() WITHIN GROUP (ORDER BY t.nbits)
+                  FROM templates t
+                  JOIN sources s ON s.id = t.source_id
+                  JOIN template_height_windows(%(h)s, %(h)s) w ON w.height = t.height
+                 WHERE t.height = %(h)s
+                   AND t.received_at >= %(tf)s::timestamptz AND t.received_at <= %(tt)s::timestamptz
+                   AND t.received_at BETWEEN w.w_from AND w.w_to
+                   AND t.prev_hash <> stratum_prev_hash_to_block_hash(%(bh)s)
+                 GROUP BY t.prev_hash""", dict(h=height, tf=t_from, tt=t_to, bh=bh), prepare=False).fetchall()
+            went_back = False
+            if before_hash:
+                went_back = bool(c.execute("""
+                    WITH win AS (
+                        SELECT w_from, w_to FROM template_height_windows(%(h)s, %(h)s) WHERE height = %(h)s
+                    ), here AS (
+                        SELECT t.source_id,
+                               max(t.received_at) AS last_at,
+                               min(t.received_at) FILTER (
+                                   WHERE t.prev_hash = stratum_prev_hash_to_block_hash(%(bh)s)
+                               ) AS first_on_x
+                          FROM templates t, win w
+                         WHERE t.height = %(h)s
+                           AND t.received_at >= %(tf)s::timestamptz AND t.received_at <= %(tt)s::timestamptz
+                           AND t.received_at BETWEEN w.w_from AND w.w_to
+                         GROUP BY t.source_id
+                    ), prim AS (
+                        SELECT DISTINCT ON (s.name) h.source_id, h.first_on_x, h.last_at
+                          FROM here h
+                          JOIN (
+                              SELECT id, name, kind,
+                                     dense_rank() OVER (
+                                         PARTITION BY name
+                                         ORDER BY NOT timing_source(kind), site COLLATE "C", replica COLLATE "C"
+                                     ) AS source_rank
+                                FROM sources
+                          ) s ON s.id = h.source_id
+                         WHERE timing_source(s.kind)
+                         ORDER BY s.name, s.source_rank
+                    )
+                    SELECT EXISTS (
+                        SELECT 1
+                          FROM prim p
+                          JOIN templates t ON t.source_id = p.source_id
+                         WHERE p.first_on_x IS NOT NULL
+                           AND t.height = %(h)s - 1
+                           AND t.prev_hash = stratum_prev_hash_to_block_hash(%(before)s)
+                           AND t.received_at >= %(tf)s::timestamptz AND t.received_at <= %(tt)s::timestamptz
+                           AND t.received_at > p.first_on_x
+                           AND t.received_at <= p.last_at
+                    )""", dict(h=height, tf=t_from, tt=t_to, bh=bh, before=_to_bytes(before_hash)),
+                    prepare=False).fetchone()[0])
+            return {
+                "other_parents": [{"block_hash": obh, "first_seen": first_at, "nbits": nbits}
+                                  for obh, first_at, nbits in others if obh is not None],
+                "went_back": went_back,
+            }
+        return self._run(tx)
 
     def best_blocks_at(self, heights: List[int]) -> Dict[int, List[Dict[str, Any]]]:
         """{height: [{block_hash, bits}]} of blocks_best at these heights (bits None when not stored)."""

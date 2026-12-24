@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { columnStart, placeTip, segmentInfo, type ProviderChart, type Segment, type SegmentInfo } from "@/lib/homeProviders";
+import { coalitionTipText, columnStart, placeTip, segmentInfo, type ProviderChart, type Segment, type SegmentInfo } from "@/lib/homeProviders";
+import { countText, marginText } from "@/lib/cooperate";
 import { MINER_BUILT_COLOUR, poolColour, poolFill } from "@/lib/poolPalette";
 import { columnAt, pathsByKey, type Box } from "@/lib/svgBands";
 import { svgTipAttrs } from "@/lib/touchTooltip";
@@ -10,9 +11,9 @@ import s from "./home/Home.module.css";
 // The Template providers chart (lib/homeProviders.ts), one component for the Home tile (./home/ProvidersTile.tsx) and
 // the Template providers page (./ProvidersPage.tsx): one stacked bar per difficulty epoch since the data starts, each
 // provider in its own fixed colour (lib/poolPalette.ts), blocks whose template we didn't collect hatched in the colour
-// of the pool they paid, a dashed 50% line, and the fewest providers above half written where it changes. Details on
-// hover, and tap-to-pin on touch (#349); a click (or second tap / button inside the pinned tip) opens that epoch.
-// Colours come from the --home-* variables of home/Home.module.css's .page.
+// of the pool they paid, a dashed 50% line, and the fewest modelled operators above half written where it changes.
+// Details on hover, and tap-to-pin on touch (#349); a click (or second tap / button inside the pinned tip) opens that
+// epoch. Colours come from the --home-* variables of home/Home.module.css's .page.
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 
@@ -88,6 +89,74 @@ export function bandFill(kind: Segment["kind"], band: string): string {
 
 export const PROVIDERS_CHART_MIN_W = 120;
 export const PROVIDERS_CHART_MIN_H = 80;
+/** Width of the "template not collected" hatch swatch + label in the SVG key. */
+const HATCH_KEY_W = 140;
+const HATCH_KEY_H = 11;
+
+export interface CountLabelLayout {
+  i: number;
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+}
+
+export interface ProvidersChartLayout {
+  L: number;
+  top: number;
+  ch: number;
+  gap: number;
+  cw: number;
+  y50: number;
+  axisY: number;
+  keyX: number;
+  keyY: number;
+  keyBox: Box;
+  countLabels: CountLabelLayout[];
+}
+
+/**
+ * Pure geometry for ProvidersChart's bars, top-row coalition counts, bottom axis labels, and "template not collected"
+ * hatch key. On narrow viewports (`w < 480`), the hatch key moves onto its own row below the axis labels so it never
+ * overlaps either the axis labels or the top-row `>50%` coalition count/range labels (such as a late-epoch `2–3`).
+ */
+export function layoutProvidersChart(
+  columns: readonly { k: number | null; kLabel: string }[],
+  w: number,
+  h: number,
+): ProvidersChartLayout {
+  const n = columns.length;
+  const L = 30;
+  const top = 16;
+  const narrow = w < 480;
+  const bottom = narrow ? 34 : 20;
+  const ch = Math.max(1, h - top - bottom);
+  const gap = n > 60 ? 1 : 2;
+  const cw = n > 0 ? Math.max(1, (w - L - gap * (n - 1)) / n) : 0;
+  const y50 = top + ch / 2;
+  const axisY = top + ch + 16;
+  const keyY = narrow ? h - 4 : axisY;
+  const keyX = narrow ? L : L + (w - L) / 2 - HATCH_KEY_W / 2;
+  const keyBox: Box = { x: keyX, y: keyY - HATCH_KEY_H + 2, w: HATCH_KEY_W, h: HATCH_KEY_H };
+
+  const countLabels: CountLabelLayout[] = [];
+  let prevLabel: string | null = null;
+  let lastLabelEnd = -Infinity;
+  columns.forEach((c, i) => {
+    const x = L + i * (cw + gap);
+    if (c.k !== null && c.kLabel !== prevLabel) {
+      const estW = Math.max(10, c.kLabel.length * 6.5);
+      const lx = Math.min(x, Math.max(L, w - estW));
+      if (lx >= lastLabelEnd + 4) {
+        countLabels.push({ i, label: c.kLabel, x: lx, y: top - 5, w: estW });
+        lastLabelEnd = lx + estW;
+      }
+    }
+    prevLabel = c.k !== null ? c.kLabel : null;
+  });
+
+  return { L, top, ch, gap, cw, y50, axisY, keyX, keyY, keyBox, countLabels };
+}
 
 export default function ProvidersChart({ chart, w, h, selected = null, onPick }: {
   chart: ProviderChart; w: number; h: number;
@@ -128,8 +197,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
 
   const n = chart.columns.length;
   if (!n || w < PROVIDERS_CHART_MIN_W || h < PROVIDERS_CHART_MIN_H) return null;
-  const L = 30, gap = n > 60 ? 1 : 2, top = 16, ch = h - top - 20;
-  const cw = Math.max(1, (w - L - gap * (n - 1)) / n);
+  const { L, top, ch, gap, cw, y50, axisY, keyX, keyY, countLabels } = layoutProvidersChart(chart.columns, w, h);
   // one hatch pattern per fill: the fill with thin card-coloured diagonal lines
   const patterns = new Map<string, string>();
   const hatch = (fill: string) => {
@@ -140,8 +208,6 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
   // under the pointer (lib/svgBands.ts)
   const fills: { key: string; box: Box }[] = [];
   const segBoxes: Box[][] = []; // per column, per segment: where it's drawn (the hovered one gets an outline)
-  const counts: React.ReactNode[] = [];
-  let prevK: number | null = null;
   let selX: number | null = null;
   chart.columns.forEach((c, i) => {
     const x = L + i * (cw + gap);
@@ -158,16 +224,13 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
       fills.push({ key: seg.notCollected ? hatch(fill) : fill, box });
     }
     segBoxes.push(boxes);
-    if (c.k !== null && c.k !== prevK) {
-      counts.push(
-        <text key={`k${i}`} x={x} y={top - 5} className={s.chartDim}
-          {...svgTipAttrs(`${c.title}\nthe fewest template providers that built more than half of these blocks: ${c.k}`)}>
-          {c.k}
-        </text>,
-      );
-    }
-    prevK = c.k;
   });
+  const counts = countLabels.map(cl => (
+    <text key={`k${cl.i}`} x={cl.x} y={cl.y} className={s.chartDim}
+      {...svgTipAttrs(coalitionTipText(chart.columns[cl.i]))}>
+      {cl.label}
+    </text>
+  ));
   const paths = pathsByKey(fills);
   const at = (e: React.PointerEvent<SVGRectElement> | React.MouseEvent<SVGRectElement>) => {
     const r = e.currentTarget.ownerSVGElement!.getBoundingClientRect();
@@ -231,10 +294,6 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
         }} />
     </g>
   );
-  const y50 = top + ch / 2, ky = h - 4;
-  // the key between the axis labels; on a narrow chart, at the top right instead (the labels would overlap it)
-  const narrow = w < 480;
-  const kx = narrow ? w - 140 : L + (w - L) / 2 - 70, kyy = narrow ? top - 5 : ky;
   const first = chart.columns[0].label;
   const key = hatch("var(--sw-muted)");
   const fill = info && hover && hover.j >= 0 ? (() => { const sg = chart.columns[hover.i].segments[hover.j]; return bandFill(sg.kind, sg.band); })() : "";
@@ -255,15 +314,15 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
           <rect x={selX - 2.5} y={top - 2.5} width={cw + 5} height={ch + 5} fill="none" stroke="var(--sw-text)" strokeWidth={1} pointerEvents="none" />
         )}
         {counts}
-        <text x={0} y={top - 5} className={s.chartDim} {...svgTipAttrs("Fewest template providers needed to reach 50% of blocks in each epoch")}>
-          ≥50%
+        <text x={0} y={top - 5} className={s.chartDim} {...svgTipAttrs("Fewest modelled operators needed for > 50% of blocks per epoch (range shows unplaced blocks and partially sharing pairs); hover or tap a count for > 1/3, margin, and coverage")}>
+          &gt;50%
         </text>
         <line x1={L} x2={w} y1={y50} y2={y50} className={s.half} pointerEvents="none" />
         <text x={0} y={y50 + 4} className={s.halfText}>50%</text>
-        <text x={L} y={ky} className={s.chartDim}>since {first}</text>
-        <text x={w} y={ky} textAnchor="end" className={s.chartDim}>now</text>
-        <rect x={kx} y={kyy - 8} width={9} height={9} style={{ fill: key }} />
-        <text x={kx + 14} y={kyy} className={s.chartDim}>template not collected</text>
+        <text x={L} y={axisY} className={s.chartDim}>since {first}</text>
+        <text x={w} y={axisY} textAnchor="end" className={s.chartDim}>now</text>
+        <rect x={keyX} y={keyY - 8} width={9} height={9} style={{ fill: key }} />
+        <text x={keyX + 14} y={keyY} className={s.chartDim}>template not collected</text>
       </svg>
       {info && hover && (
         <ChartTip
@@ -339,7 +398,25 @@ function ChartTip({ tipRef, info, fill, x, y, w, h, pick, pinned, onOpenEpoch }:
       )}
       <div className={s.tipFoot}>
         Epoch {info.epoch ?? "–"}{info.dates ? ` · ${info.dates}` : ""}
-        {info.k !== null && <><br />fewest providers above half: {info.k}</>}
+        {info.coalition.k50.k !== null && (
+          <>
+            <br />
+            &gt;50%: {countText(info.coalition.k50)} · &gt;⅓: {countText(info.coalition.k33)} operators
+            {(() => {
+              const m50 = marginText(info.coalition.k50, info.coalition.tot, "50%");
+              return m50 ? <><br />{m50}</> : null;
+            })()}
+          </>
+        )}
+        {info.coalition.proven !== null && info.coalition.tot > 0 && (() => {
+          const c = info.coalition;
+          const unplaced = c.notCollected + c.several + c.unidentified;
+          const parts = [`${((c.proven! / c.tot) * 100).toFixed(1)}% proven by exact match`];
+          if (c.tiebreak && c.tiebreak > 0) parts.push(`${((c.tiebreak / c.tot) * 100).toFixed(1)}% tiebreak`);
+          if (c.byName && c.byName > 0) parts.push(`${((c.byName / c.tot) * 100).toFixed(1)}% by name`);
+          if (unplaced > 0) parts.push(`${((unplaced / c.tot) * 100).toFixed(1)}% unplaced`);
+          return <><br />{parts.join(" · ")}</>;
+        })()}
         {pick && (
           <>
             <br />

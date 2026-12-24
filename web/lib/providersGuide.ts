@@ -11,7 +11,7 @@
  */
 import { DOCS_RAW_URL } from "./agentGuide";
 import { answerHeader } from "./llmsAnswer";
-import type { EvidenceNode, EvidencePair, ProvidersEvidence } from "./providersEvidence";
+import type { EvidenceNode, EvidencePair, EvidenceThreshold, ProvidersEvidence } from "./providersEvidence";
 
 /** The partial overlaps shown per epoch (the strongest), and the pairs shown per provider (the weakest). */
 export const PARTIAL_MAX = 8;
@@ -55,6 +55,27 @@ export function sameName(feed: string, pool: string, feeds: readonly string[]): 
   return !feeds.some(o => o !== feed && norm(o) === p);
 }
 
+const fmtRange = (t: EvidenceThreshold): string => {
+  if (t.k === null) return "–";
+  const lo = t.lo ?? t.k, hi = t.hi ?? t.k;
+  return lo === hi ? String(t.k) : `${lo}–${hi}`;
+};
+const fmtSharePct = (n: number, tot: number): string => {
+  if (tot <= 0 || n <= 0) return "0%";
+  const p = (n / tot) * 100;
+  return p < 0.05 ? "<0.1%" : `${p >= 99.95 ? "100" : p.toFixed(1)}%`;
+};
+const fmtThresholdBrief = (t: EvidenceThreshold, tot: number, showMargin: boolean): string => {
+  if (t.k === null) return "–";
+  const range = fmtRange(t);
+  if (!showMargin || t.k <= 1 || tot <= 0) return range;
+  const share = ((t.top_minus_one / tot) * 100).toFixed(1);
+  const gap = t.margin_pct !== null && t.margin_pct >= 0.05
+    ? `−${t.margin_pct.toFixed(1)}%`
+    : `${t.margin_blocks} blk`;
+  return `${range} (top ${t.k - 1}: ${share}%, ${gap})`;
+};
+
 function epochSection(e: ProvidersEvidence, role: "last" | "current"): string {
   const { nodes, providers, sets_min } = e;
   const bar = `${Math.round(e.share_min * 100)}%`;
@@ -67,6 +88,15 @@ function epochSection(e: ProvidersEvidence, role: "last" | "current"): string {
   out.push(e.complete
     ? `Final: all ${num(e.heights_counted)} heights are counted and all ${num(e.blocks)} blocks are in.${dates}`
     : `Provisional: ${num(e.heights_counted)} of 2,016 heights are counted and ${num(e.blocks)} of its blocks are in so far. A height is counted two hours after its block, so the rows below can still change.${dates}`, "");
+
+  if (e.coalition && e.blocks > 0) {
+    const c = e.coalition;
+    const part = c.partial_pairs > 0 ? `, ${c.partial_pairs} partial-sharing` : "";
+    out.push(
+      `Coalition (modelled): >1/2 ${fmtThresholdBrief(c.k50, e.blocks, true)}, >1/3 ${fmtThresholdBrief(c.k33, e.blocks, false)}; proven ${fmtSharePct(c.proven, e.blocks)}, unplaced ${fmtSharePct(c.unplaced, e.blocks)}${part}.`,
+      "",
+    );
+  }
 
   // providers that serve a feed or have blocks; the rest are single nodes (a feed's smaller node, or under sets_min)
   const shown = providers.map((p, i) => ({ p, i })).filter(x => x.p.feeds.length > 0 || x.p.blocks > 0)
@@ -81,7 +111,7 @@ function epochSection(e: ProvidersEvidence, role: "last" | "current"): string {
   const node = (n: EvidenceNode) => `${text(n.feed)} (${n.pool === null ? "unidentified payer" : `pays ${text(n.pool)}`})`;
 
   out.push("### Template providers", "");
-  out.push(`Each row is one template provider: **one template provider serves the feeds in a row** (modelled, from observed sets). Blocks follow the exact transaction-set match, or the pool's largest node when unmatched.`, "");
+  out.push(`Each row is one template provider: **one template provider serves the feeds in a row** (modelled, from observed sets). Blocks use exact set matches, else the pool's largest node.`, "");
   out.push("| # | Feeds it serves | Pool its templates pay | Blocks counted for it |", "|---|---|---|---|");
   for (const { p, i, main, rest } of shown) {
     const one = new Set(p.nodes.map(k => nodes[k].pool)).size === 1;
@@ -206,7 +236,7 @@ ${head}
 ## Read this first
 
 - **Three words.** A **feed** is the templates we collect from one pool endpoint, under our own label. A **pool** is who a template or a block pays or names. A **template provider** is whatever chooses a template's transactions; several feeds can have one.
-- **What to write.** "One template provider serves these feeds." A row with several feeds shows exactly that: feeds that received the same transaction sets (the counts are in the evidence table). The data has no direction between feeds, no agreement and no operator in it, so add none.
+- **What to write.** "One template provider serves these feeds." A row with several feeds shows feeds receiving the same transaction sets, with no direction, agreement or named company/operator (add none); the modelled coalition count joins providers paying the same pool into one unit and names no one.
 - **What this page does not show.** Who runs a template provider, which pool a provider belongs to, or why feeds share one. A feed alone in its row has a provider of its own *on our feeds*: it can still have sets in common with other feeds (partial overlap), and a pool can have feeds we don't collect.
 - **The kind of each statement.** *Observed*: the counts (sets, templates, blocks, the sets two nodes both received) and the pool a template or block pays or names, read from its coinbase against the public pool list. *Modelled*: the template providers (a rule applied to those counts; the rule is a choice) and which provider a pool's blocks are counted for. *Verified*: nothing here; ${base}/api/block-template-matches?height=<height> has verified matches between a mined block and stored templates.
 - **Terms.** A *node* is a feed together with the pool its templates pay; a feed can have several. *Sets* are distinct non-empty transaction sets, counted per height. *Both received* is the number of sets two nodes both received; a *share* is that over the smaller node's sets. A difficulty *epoch* is 2,016 blocks; epoch N starts at height N × 2,016. Say which epoch a statement is from; the current one is provisional.

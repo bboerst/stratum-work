@@ -6,6 +6,8 @@ stratum.work connects to mining pools as a miner would and records every block t
 `mining.notify` messages). People draw conclusions about how pools build blocks from this data, so this page explains
 what each value is, how it was taken, and where its limits are.
 
+Every measure here serves one question: how many independent block producers would have to cooperate, and how sure we can be of that number.
+
 It describes the current code: the collector (`collector-go/`), the backend, the mempool recorder
 and the web app. Changes to how something is recorded, stored or shown update this page in the same change. Field-level
 details are in the other files in [`docs/`](./).
@@ -375,38 +377,61 @@ providers](#template-providers) columns (the current epoch counts its blocks so 
   every column (most blocks over the whole history first, at the bottom); the rest is one "others" band. A pool's
   colour is fixed by its name (never orange or red, which mark the winning block and invalid work in the Forks tile)
   and the live table's share bars use the same colours.
-- **Half.** A dashed line at 50%; above a column, where it changes, the fewest providers above half ([Who would have
-  to cooperate](#who-would-have-to-cooperate)). Heights on the axis, dates only in the hovers.
+- **Half.** A dashed line at 50%; above a column, where it changes, the fewest operators above half with its error
+  band ([Who would have to cooperate](#who-would-have-to-cooperate)). Hover or tap a count for > 1/3, the top `k − 1`
+  margin to 50%, and the share of blocks proven by an exact template match. Heights on the axis, dates only in the
+  hovers.
 
 ### Who would have to cooperate
 
-The count written above the Template providers columns (on Home and on the Template providers page): per difficulty
-epoch, the fewest units that together built **more than half** of the epoch's blocks (1,008 of 2,016 is not enough;
-the current epoch counts its blocks so far). It reads the [Template providers](#template-providers) columns, so it
-agrees with that page:
+The coalition count written above the Template providers columns (on Home and on the Template providers page) and
+summarised per epoch on `/providers` and `/llms/providers`: per difficulty epoch, the fewest units that together built
+strictly **more than 1/3** (`k33`: `sum × 3 > tot`) and strictly **more than 1/2** (`k50`: `sum × 2 > tot`) of the
+epoch's blocks (1,008 of 2,016 is not enough; the current epoch counts its blocks so far). It reads the [Template
+providers](#template-providers) columns (`web/lib/cooperate.ts`), so every view agrees:
 
-- **Units.** Each template provider. Miner-built blocks one unit per template creator. Blocks "not on our feeds" one
-  unit per pool (we didn't collect its templates, so its provider is unknown), and every unidentified block and every
-  ambiguous "several providers" block a unit of its own.
-- **The count** (**inferred**): providers credited by the [Template providers rule](#template-providers) ("Which blocks
-  count for a provider": exact transaction-set match where available, falling back to the pool's largest node when
-  unmatched), largest first.
-- **The range** (**modelled**, on the Template providers page). The blocks we can't place (pools none of our feeds
-  pay, ambiguous "several providers" matches, unidentified pools) are moved to the least concentrated place they could
-  belong (each its own unit) and to the most concentrated (all with the largest unit, or all one hidden unit). When
-  that changes the count the page shows the range, "2–3"; otherwise one number. In a pre-registered check over epochs
-  472–483, blocks not on our feeds and unidentified blocks never moved the count at one half.
-- **What the range does not cover.** While matched blocks are credited by their exact transaction set, unmatched,
-  empty, and not-yet-re-counted blocks still fall back to the provider of the pool's largest node, and multi-group
-  matches where one or more matched providers pay the block's pool use a matched-payer tiebreak rather than a unique
-  exact match. In an earlier check over epochs 478–483 under pool-largest-node crediting, 39–43% of blocks matched the
-  credited provider's feeds, and moving unproven blocks could give anything from 1 to over 100, so the count rests on
-  the crediting rule ([A block's template provider](#a-blocks-template-provider) leaves multi-group matches and
-  unmatched blocks unpicked instead). Providers that share part of their work are
-  counted apart. In a pre-registered check (epoch 485, heights 977,760–979,775), every tested pair shared some mined
-  transaction sets above the control ceiling while none reached the bar for one builder; counting any shared sets as
-  one decision-maker would make that epoch's count 2 instead of 3 (a range of 2–3). A provider is never an operator: it is feeds
-  receiving identical transaction sets.
+- **Units (operator grouping, modelled).** Each template provider, with template providers whose nodes pay the same
+  identified pool joined into one operator unit (transitively across every node in the epoch, excluding unidentified
+  payers and renter-chosen marketplaces where the renter chooses the coinbase). Splitting one pool's feeds across two
+  template providers would otherwise inflate the count. Miner-built blocks stay one unit per template creator (blocks
+  past the per-epoch creator cap count one each). Blocks "not on our feeds" count as one unit per pool in the point
+  count (we didn't collect their templates, so their provider is unknown), and every unidentified block and every
+  ambiguous "several providers" block is a unit of its own. Joining by shared transaction sets and shared pool payouts
+  is a conservative modelled unit for coalition counting; the site still never names a real-world company or owner from
+  template data alone.
+- **The counts and top `k − 1` margin** (**modelled**): operator units credited by the [Template providers
+  rule](#template-providers) ("Which blocks count for a provider": exact transaction-set match where available, falling
+  back to the pool's largest node when unmatched), largest first, at both > 1/3 (`k33`) and > 1/2 (`k50`). Whenever
+  `k > 1`, the hover also reports the share of blocks held by the `k − 1` largest units and their margin below the
+  threshold (in percentage points and blocks needed to strictly cross it), so a flat integer shows how close an epoch
+  is to dropping by one.
+- **The error band (`lo–hi`, modelled).** Two sources of uncertainty widen a point count `k` into a displayed range
+  `lo–hi` (always `lo <= k <= hi`; shown as one number when `lo = hi`):
+  - **Unplaced blocks.** Blocks we can't place ("not on our feeds", "several providers", "unidentified") are moved to
+    the least concentrated placement (`unplacedHi`: each block its own unit) and the most concentrated (`unplacedLo`:
+    all joining the largest unit, or all forming one hidden unit, whichever gives the smaller count). In a
+    pre-registered check over epochs 472–483, blocks not on our feeds and unidentified blocks never moved the count at
+    one half.
+  - **Partially sharing operator pairs.** Distinct operators can share part of their mined work below the 80%
+    template-provider bar. In a pre-registered check (epoch 485, heights 977,760–979,775), every tested pair shared
+    mined transaction sets above the control ceiling (at most 2.4% across measured independent pairs in epochs 483–485)
+    while none reached the bar for one builder; counting any shared sets as one decision-maker lowered that epoch's
+    `k50` from 3 to 2 (a range of `2–3`). Per epoch, `web/lib/templateProviders.ts` flags any unordered pair of distinct
+    operators `{X, Y}` where an operator with at least 20 credited blocks (`PARTIAL_N_MIN = 20`) had at least 5 of its
+    blocks (`PARTIAL_MATCHES_MIN = 5`) whose exact non-empty transaction set was also carried by a qualifying node (≥ 5
+    sets) of the other operator, with a one-sided 95% Wilson lower bound of `a / n` above 5% (`PARTIAL_SHARE_MIN =
+    0.05`). Merging connected components of those pairs into one decision unit gives `partialLo`, and combining
+    partially sharing merges with worst-case unplaced blocks gives `lo`. Older epochs without exact-match rows have no
+    mined-block cross-matches yet (`partial_pairs` empty) and show `0%` proven coverage.
+- **Proven-block coverage and proven-only sensitivity.** Every epoch column tracks how its blocks were credited:
+  uniquely **proven** by an exact transaction-set match (`proven`: matching one provider group), **multi-match
+  tiebreak** (`tiebreak`: matching several provider groups, resolved by the matched provider paying the block's pool),
+  **pool-name fallback** (`by_name`: unmatched, empty, or not-yet-re-counted blocks credited to the pool's largest node),
+  **miner-built**, and **unplaced**. Moving every non-miner block not uniquely proven (`tiebreak + by_name + unplaced`)
+  to the largest unit / one hidden unit (with partially sharing pairs merged) or splitting each into its own unit gives
+  the proven-only sensitivity range (`provenLo–provenHi`), reported in the hover details alongside the proven share.
+  Because unmatched and tiebreak blocks can still be large, the headline range `[lo, hi]` reflects unplaced blocks and
+  partially sharing pairs while every display carries the proven share right beside it.
 
 ### Forks on Home
 
@@ -1006,12 +1031,12 @@ Bitcoin block at h − 1 that we know. Templates for other chains and work on pa
 **How the page shows it** (**modelled**, like the providers themselves). The page draws the chart of [Template
 providers on Home](#template-providers-on-home), larger: one stacked column per difficulty epoch over all counted
 history (the current epoch's column is its blocks so far and is provisional), with the same bands, colours and
-hatching, the 50% line and the fewest providers above half where it changes. Clicking a column (or ‹ ›, or the arrow
+hatching, the 50% line and the fewest modelled operators above half where it changes. Clicking a column (or ‹ ›, or the arrow
 keys) selects its epoch; unless another is picked, it opens on the current epoch once it has 144 blocks, else the last
 full one (a day's blocks are too few for shares to mean much; `/providers/<height>` is the epoch holding that height).
 Below the chart, that epoch's providers are listed in the chart's colours, most blocks first, with the blocks, the
-feeds each serves, the pools its templates pay, and the number of template providers needed for 50% of that epoch's
-blocks and its range ([Who would have to cooperate](#who-would-have-to-cooperate)). "Not on our feeds" stays one row
+feeds each serves, the pools its templates pay, and the operator coalition counts for > 1/2 and > 1/3 of that epoch's
+blocks with their error band and exact-match proven coverage ([Who would have to cooperate](#who-would-have-to-cooperate)). "Not on our feeds" stays one row
 there, listing the pools it paid; the chart draws those blocks hatched in the band of the provider whose templates pay
 each pool. A provider's name is a label — the pool with the most blocks among the pools its templates pay (falling
 back to its paid pool, another identified pool, or its first feed, never "unidentified") — never an operator; a

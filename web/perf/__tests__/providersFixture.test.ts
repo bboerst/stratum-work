@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { DEFAULT_FIXTURE, Fixture } from "../fixture";
+import { coalition } from "../../lib/cooperate";
 import { chartLegend, columnSegments, epochColumns, epochDetail, lastFullEpoch, poolColours } from "../../lib/providersPage";
 import type { TemplateProviders } from "../../lib/templateProviders";
 
@@ -44,5 +45,20 @@ describe("the template providers fixture", () => {
     expect(d.rows.filter((r) => r.kind === "uncollected")).toHaveLength(1);
     expect(d.rows.reduce((s, r) => s + r.blocks, 0)).toBe(2016);
     expect(chartLegend(epochColumns(data), data.legend).map((l) => l.kind)).toContain("uncollected");
+  });
+
+  it("carries consistent coalition coverage and error bands on every epoch column", () => {
+    const data = answer("6e");
+    for (const raw of data.columns) {
+      const c = coalition(raw);
+      expect(c.proven).not.toBeNull();
+      expect(c.k50.k).not.toBeNull();
+      expect(c.k33.k).not.toBeNull();
+      expect(c.k50.provenLo!).toBeLessThanOrEqual(c.k50.lo!);
+      expect(c.k50.lo!).toBeLessThanOrEqual(c.k50.k!);
+      expect(c.k50.k!).toBeLessThanOrEqual(c.k50.hi!);
+      expect(c.k50.hi!).toBeLessThanOrEqual(c.k50.provenHi!);
+      expect(c.proven! + c.tiebreak! + c.byName! + c.minerBuilt + c.notCollected + c.several + c.unidentified).toBe(c.tot);
+    }
   });
 });

@@ -12,7 +12,7 @@ import s from "./Home.module.css";
 
 // The Template providers tile on the redesign's Home (#478): one stacked bar per difficulty epoch since the data
 // starts (lib/homeProviders.ts), each provider in its own fixed colour, blocks whose template we didn't collect
-// hatched in the colour of the pool they paid, a dashed 50% line, and the fewest providers above half written where
+// hatched in the colour of the pool they paid, a dashed 50% line, and the fewest modelled operators above half written where
 // it changes. Details in the hover; a click opens that epoch on the Template providers page. The chart is ../ProvidersChart.tsx, which the Template providers page draws too.
 
 function ProvidersTile({ columns, error }: { columns: readonly GroupColumn[] | null; error: string | null }) {

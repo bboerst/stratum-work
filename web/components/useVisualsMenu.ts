@@ -2,14 +2,12 @@
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { entryForPath, entryHref, groupByCategory, searchCatalog, type CatalogEntry } from "@/visuals/catalog";
-import { useRedesign } from "@/lib/RedesignContext";
+import { entryForPath, groupByCategory, searchCatalog, type CatalogEntry } from "@/visuals/catalog";
 
-// The Visuals menu's state and keyboard handling (#338, #386), shared by the current top bar's view switcher and the
-// redesign's Visuals menu (#438), which only draw it differently. `/` opens it from any page; arrow keys move, Enter
-// opens, Esc closes.
+// The Visuals menu's state and keyboard handling (#338, #386, #438). `/` opens it from any page; arrow keys move,
+// Enter opens, Esc closes.
 
-/** A window event that opens the menu, e.g. from the redesign's "Visuals" breadcrumb. */
+/** A window event that opens the menu, e.g. from the "Visuals" breadcrumb. */
 export const OPEN_VISUALS_EVENT = "stratum:open-visuals";
 
 function typingIn(target: EventTarget | null): boolean {
@@ -19,10 +17,9 @@ function typingIn(target: EventTarget | null): boolean {
 }
 
 /** `anchor`: the selector of the bar the menu opens under (its bottom edge is where the panel starts). */
-export function useVisualsMenu(anchor = "nav") {
+export function useVisualsMenu(anchor = "[data-topbar]") {
   const pathname = usePathname();
   const router = useRouter();
-  const redesign = useRedesign();
   // The path the menu was opened on: following a link changes the path, which closes it.
   const [openOn, setOpenOn] = useState<string | null>(null);
   const open = openOn === pathname;
@@ -38,8 +35,7 @@ export function useVisualsMenu(anchor = "nav") {
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
 
-  // with the redesign on, `/` is its Home (no catalog entry) and the Table is at /table
-  const current = redesign && pathname === "/" ? undefined : entryForPath(pathname);
+  const current = entryForPath(pathname);
 
   const groups = useMemo(() => groupByCategory(searchCatalog(query)), [query]);
   const flat = useMemo(() => groups.flatMap((g) => g.entries), [groups]);
@@ -92,7 +88,7 @@ export function useVisualsMenu(anchor = "nav") {
 
   const go = (entry: CatalogEntry) => {
     close(false);
-    router.push(entryHref(entry, redesign));
+    router.push(entry.href);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {

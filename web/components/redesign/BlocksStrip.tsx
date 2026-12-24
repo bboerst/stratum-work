@@ -6,16 +6,14 @@ import type { Block } from "@/types/blockTypes";
 import type { BlockCredit } from "@/lib/blockProviders";
 import { ageLabel, knownPoolName, stripScrollFor, stripTileMax, unattributedStatus } from "@/lib/stripBlocks";
 import { useBlockCredits, useRecentBlocks, useTipPools, type BlockCreditsView, type TipPoolsView } from "@/visuals/framework/data";
-import type { BlocksStripProps } from "../BlocksStrip";
 import s from "./BlocksStrip.module.css";
 
-// The redesign's compact blocks strip (#441; mockup docs/design/redesign, "Blocks" style B), shown instead of
-// components/Blocks.tsx with ENABLE_REDESIGN on. One tile per block of our active chain: height, age, the pool's dot
-// (what its coinbase pays or names) and the template provider that built it, inferred from the block's own transaction
-// set (lib/blockProviders.ts, docs/methodology.md "A block's template provider"), never from its pool. A block without
-// a provider says why (not matched, pool not collected, …) and its top is hatched. First, an amber "live" tile for the
-// next height: the live templates, and how many feeds build on the tip. Details on hover, and on a first tap on
-// a touch screen (#349); a click (a second tap) opens the block's page.
+// The compact blocks strip (#441; mockup docs/design/redesign, "Blocks" style B). One tile per block of our active
+// chain: height, age, the pool's dot (what its coinbase pays or names) and the template provider that built it,
+// inferred from the block's own transaction set (lib/blockProviders.ts, docs/methodology.md "A block's template
+// provider"), never from its pool. A block without a provider says why (not matched, pool not collected, …) and its top
+// is hatched. First, an amber "live" tile (or a custom slot, e.g. latest changes) for the next height. Details on
+// hover, and on a first tap on a touch screen (#349); a click (a second tap) opens the block's page.
 
 const METHODOLOGY = "https://github.com/bboerst/stratum-work/blob/main/docs/methodology.md#a-blocks-template-provider";
 
@@ -182,8 +180,12 @@ function placeUnder(el: HTMLElement): { left: number; top: number } {
   return { left, top: below + 220 > window.innerHeight && r.top > 240 ? r.top - 230 : below };
 }
 
-export interface CompactStripProps extends BlocksStripProps {
-  /** Shown in front of the blocks instead of the live tile (the redesign's Home: latest changes, #478). */
+export interface CompactStripProps {
+  /** A block was chosen: its height, or -1 for the height being mined. */
+  onBlockClick?: (height: number) => void;
+  /** The height the page shows: -1 for the height being mined (live), null for none. */
+  selectedBlockHeight?: number | null;
+  /** Shown in front of the blocks instead of the live tile (Home / Table: latest changes, #478). */
   slot?: React.ReactNode;
   /** Taller cubes (Home, #478): height, provider and age on three lines. */
   tall?: boolean;

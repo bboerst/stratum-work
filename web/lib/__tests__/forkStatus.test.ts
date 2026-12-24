@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { classifyPrevHashes, neverAppeared, NEVER_APPEARED_HEAD_START_MS, unknownParentKinds, wentBack } from '../forkStatus';
-import { prevHashStatusOf } from '../../components/ForkTimeline';
-import { reverseHex } from '../../utils/formatters';
 
 const A = '00000000000000000001' + 'a'.repeat(44); // canonical parent
 const B = '00000000000000000001' + 'b'.repeat(44); // a known non-best block (stale)
@@ -24,27 +22,6 @@ describe('classifyPrevHashes (#212)', () => {
     const known = new Set([A, B]);
     expect(classifyPrevHashes([A, B], A, known)).toEqual({ [A]: 'canonical', [B]: 'stale' });
     expect(classifyPrevHashes([A, B], B, known)).toEqual({ [A]: 'stale', [B]: 'canonical' });
-  });
-});
-
-describe('prevHashStatusOf (ForkTimeline)', () => {
-  // The timeline works in template order: reverseHex of the block hash.
-  const rawA = reverseHex(A), rawB = reverseHex(B), rawC = reverseHex(C);
-  const server = { [A]: 'canonical', [B]: 'stale', [C]: 'unknown' } as const;
-
-  it('uses the server statuses', () => {
-    expect(prevHashStatusOf(rawA, rawA, server)).toBe('canonical');
-    expect(prevHashStatusOf(rawB, rawA, server)).toBe('stale');
-    expect(prevHashStatusOf(rawC, rawA, server)).toBe('unknown');
-  });
-
-  it('never calls a non-canonical parent stale without the server saying so', () => {
-    expect(prevHashStatusOf(rawB, rawA, null)).toBe('unknown');
-    expect(prevHashStatusOf(rawB, rawA, {})).toBe('unknown');
-  });
-
-  it('has no status without a canonical parent', () => {
-    expect(prevHashStatusOf(rawB, null, server)).toBeNull();
   });
 });
 

@@ -6,16 +6,20 @@ import { usePathname } from "next/navigation";
 import ModeToggle from "../ModeToggle";
 import { GitHubLink, HeaderOverflowMenu } from "../HeaderOverflowMenu";
 import { PoolFilterDropdown } from "../PoolFilterDropdown";
-import { usesPoolFilter } from "../Navigation";
 import { breadcrumbFor } from "@/lib/breadcrumb";
 import { Breadcrumb } from "./Breadcrumb";
 import { ConnectionDot } from "./ConnectionDot";
 import { RedesignVisualsMenu } from "./VisualsMenu";
 
-// The redesign's top bar (#438), shown instead of components/Navigation.tsx when ENABLE_REDESIGN is on: the name, Home,
-// the Visuals menu, the connection dot and, off Home, a breadcrumb. At the right, as in today's header: the Feeds
-// filter (on pages that read it), the theme switch and the source link; on a phone the name alone links Home, the
-// theme switch folds into "…" and the breadcrumb moves to a second line. A page's own controls (pause, settings) stay on the page (#386).
+// The top bar (#438): the name, Home, the Visuals menu, the connection dot and, off Home, a breadcrumb. At the right:
+// the Feeds filter (on pages that read it), the theme switch and the source link; on a phone the name alone links
+// Home, the theme switch folds into "…" and the breadcrumb moves to a second line. A page's own controls (pause,
+// settings) stay on the page (#386).
+
+/** Pages that don't read the pool filter, so the Feeds button would do nothing there. */
+export function usesPoolFilter(pathname: string): boolean {
+  return !["/forks", "/providers"].some(p => pathname === p || pathname.startsWith(`${p}/`)) && pathname !== "/v";
+}
 
 export default function TopBar({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();

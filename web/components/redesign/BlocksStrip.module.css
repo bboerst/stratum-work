@@ -1,6 +1,5 @@
-/* The redesign's compact blocks strip (#441), mockup style B: a slim cube per block (face, a lit top, a darker side).
-   Loaded only with ENABLE_REDESIGN on (components/BlocksStrip.tsx). No looping animation: an endless one costs every
-   page streaming CPU (#440). */
+/* The compact blocks strip (#441), mockup style B: a slim cube per block (face, a lit top, a darker side).
+   No looping animation: an endless one costs every page streaming CPU (#440). */
 .strip {
   --face: #1a1a1a;
   --top: #363636;

@@ -1,24 +1,16 @@
 "use client";
 import { useCallback, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import dynamic from "next/dynamic";
-import BlocksStrip from "./BlocksStrip";
+import TableChain from "./redesign/home/TableChain";
 import { useBlocks } from "@/lib/BlocksContext";
-import { useRedesign } from "@/lib/RedesignContext";
-
-// With ENABLE_REDESIGN on: the redesign's chain, as on Home and /table (latest changes in front of the tall cubes, #478),
-// loaded only where it renders.
-const RedesignChain = dynamic(() => import("./redesign/home/TableChain"));
 
 /**
- * The Table's block strip on a live view that has no past heights of its own (Timing, Sankey) (#389): the height being
- * mined, then recent blocks. It reads the same shared stream and block list as the Table, so it opens no connection.
- * The live view is the being-mined tile, so clicking it does nothing; a past block opens its height page (/height/N),
- * whose table and panels show that height.
+ * The chain strip on a live view that has no past heights of its own (Timing, Sankey) (#389, #478): latest changes in
+ * front of the tall block cubes. It reads the same shared stream and block list as Home and /table, so it opens no
+ * connection. Clicking a past block opens its Block page (/height/N).
  */
 export default function LiveBlocksStrip() {
   const router = useRouter();
-  const redesign = useRedesign();
   const { resetBlocksState } = useBlocks();
 
   // The block list and its scroll position live in a shared context, so arriving from a past height would show that
@@ -35,5 +27,5 @@ export default function LiveBlocksStrip() {
     if (height > 0) router.push(`/height/${height}`);
   }, [router]);
 
-  return redesign ? <RedesignChain onBlockClick={onBlockClick} /> : <BlocksStrip onBlockClick={onBlockClick} selectedBlockHeight={-1} />;
+  return <TableChain onBlockClick={onBlockClick} />;
 }

@@ -1,5 +1,5 @@
-/* The redesign's Block page (#478; mockup docs/design/redesign/block-simple.html). Cards, the chain and the ⋯ menu are
-   Home's (home/Home.module.css); this is what the Block page adds. Loaded only with ENABLE_REDESIGN on. */
+/* The Block page (#478; mockup docs/design/redesign/block-simple.html). Cards, the chain and the ⋯ menu are
+   Home's (home/Home.module.css); this is what the Block page adds. */
 
 /* --- heading ------------------------------------------------------------------------------------------------------ */
 .head {

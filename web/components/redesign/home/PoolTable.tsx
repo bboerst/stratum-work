@@ -253,7 +253,8 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, cha
   }, [order]);
 
   const maxShare = Math.max(1, ...pools.map(p => p.share ?? 0));
-  const window_ = shares ? `blocks ${fmt(shares.from_height)}–${fmt(shares.to_height)}` : "the last 2,016 blocks";
+  const hasWindow = shares !== null && shares.blocks > 0 && shares.from_height !== null && shares.to_height !== null;
+  const window_ = hasWindow ? `blocks ${fmt(shares.from_height!)}–${fmt(shares.to_height!)}` : "the last 2,016 blocks";
   const shareTitle = (p: PoolRow) => (p.share === null
     ? `${p.pool}: no share of blocks known (its feeds' templates pay no identified pool, or none counted yet)`
     : `${p.pool} mined ${p.share.toFixed(1)}% of ${window_}. Inferred: feeds are joined to the pool by what their templates pay.`);
@@ -286,7 +287,7 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, cha
         <thead>
           <tr>
             <th>pays · coinbase tag</th>
-            <th title={`The pool's share of ${window_}${shares ? `: ${fmt(shares.not_collected)} by pools none of our feeds pay, ${fmt(shares.unidentified)} by unidentified pools` : ""}`}>share of blocks</th>
+            <th title={`The pool's share of ${window_}${hasWindow ? `: ${fmt(shares.not_collected)} by pools none of our feeds pay, ${fmt(shares.unidentified)} by unidentified pools` : ""}`}>share of blocks</th>
             <th className={s.hr} title="Hashrate as each pool reports it (miningpoolstats), last 7 days; not measured here">reported eh/s</th>
             <th>feeds · transaction set</th>
             <th className={s.num}>fees btc</th>

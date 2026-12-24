@@ -1,5 +1,5 @@
 /**
- * Share of blocks per feed, for the redesign's live templates table (#446; docs/methodology.md, "Share of blocks"). Pure, unit-tested in lib/__tests__/feedShares.test.ts; read by /api/feed-shares.
+ * Share of blocks per feed, for the live templates table (#446; docs/methodology.md, "Share of blocks"). Pure, unit-tested in lib/__tests__/feedShares.test.ts; read by /api/feed-shares.
  *
  * A row of the live table is a feed, and blocks are credited to pools, so the share joins the two by what the feed's
  * templates pay: per feed, the pool its templates paid in most transaction sets over the window (template_set_feeds,
@@ -25,8 +25,8 @@ export interface FeedShare {
 }
 
 export interface FeedShares {
-  from_height: number;
-  to_height: number;
+  from_height: number | null;
+  to_height: number | null;
   /** Blocks in the window (fewer than SHARE_WINDOW only near genesis or with gaps). */
   blocks: number;
   feeds: FeedShare[];

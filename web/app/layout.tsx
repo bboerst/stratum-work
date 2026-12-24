@@ -3,19 +3,17 @@ import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 import { DataStreamProvider } from "@/lib/DataStreamContext";
 import { BlocksProvider } from "@/lib/BlocksContext";
-import { VisualizationProvider } from "@/components/VisualizationContext";
 import { TimingDisplayProvider } from "@/components/TimingDisplayContext";
 import { HistoricalDataProvider } from "@/lib/HistoricalDataContext";
 import { SelectedTemplateProvider } from "@/lib/SelectedTemplateContext";
 import { PoolFilterProvider } from "@/components/PoolFilterContext";
-import SiteBar from "@/components/SiteBar";
-import { redesignEnabled } from "@/lib/redesign";
+import TopBar from "@/components/redesign/TopBar";
 
 // Prerendered pages (home, /timing, /sankey, /infra, /v/…) are shells: the data arrives over the stream and the API.
 // A short revalidate makes Next send `s-maxage=60, stale-while-revalidate=…` (see expireTime in next.config.mjs)
 // instead of its year-long default, so a shared cache in front of the app may hold a shell for a minute, and a new
-// deploy's shell replaces it within a minute or so. Request-dependent pages (force-dynamic) stay uncached. A server
-// doesn't serve the build's prerendered shells (cache-handler.mjs): they were rendered with ENABLE_REDESIGN off.
+// deploy's shell replaces it within a minute or so. Request-dependent pages (force-dynamic) stay uncached. Rendered
+// pages are cached in memory only (cache-handler.mjs), so the server never writes into .next.
 export const revalidate = 60;
 
 export const metadata: Metadata = {
@@ -28,10 +26,8 @@ export const metadata: Metadata = {
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  // The redesign (#437), off by default: with it off, the page is exactly today's (lib/redesign.ts)
-  const redesign = redesignEnabled();
   return (
-    <html lang="en" suppressHydrationWarning {...(redesign ? { "data-redesign": "" } : {})}>
+    <html lang="en" suppressHydrationWarning>
       <head>
         {/* For clients that don't run JavaScript (AI agents, scripts): where the data and its rules are described. */}
         <link rel="alternate" type="text/plain" href="/llms.txt" title="stratum.work for AI agents and scripts" />
@@ -51,13 +47,11 @@ export default function RootLayout({
             <BlocksProvider>
               <HistoricalDataProvider>
                 <SelectedTemplateProvider>
-                    <VisualizationProvider>
                     <TimingDisplayProvider>
-                      <SiteBar redesign={redesign}>
+                      <TopBar>
                         {children}
-                      </SiteBar>
+                      </TopBar>
                     </TimingDisplayProvider>
-                    </VisualizationProvider>
                 </SelectedTemplateProvider>
               </HistoricalDataProvider>
             </BlocksProvider>

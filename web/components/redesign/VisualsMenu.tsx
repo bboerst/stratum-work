@@ -7,12 +7,10 @@ import { usePathname } from "next/navigation";
 import { Search, X } from "lucide-react";
 import type { VisualStatus } from "@/visuals/framework/types";
 import { STATUS_HELP } from "@/visuals/framework/StatusBadge";
-import { entryHref } from "@/visuals/catalog";
 import { useVisualsMenu } from "../useVisualsMenu";
 
-// The redesign's Visuals menu (#438): the same catalog, search and keys as the current view switcher
-// (useVisualsMenu), drawn in the new style. A grid of entries, each with its icon as a small glyph; on a phone, a
-// full-screen sheet under the top bar.
+// The Visuals menu (#438): a grid of catalog entries, each with its icon as a small glyph; on a phone, a full-screen
+// sheet under the top bar. State and keyboard handling live in useVisualsMenu.
 
 export function SwBadge({ status }: { status: VisualStatus }) {
   if (status === "stable") return null;
@@ -111,7 +109,7 @@ export function RedesignVisualsMenu() {
                         <Link
                           key={e.id}
                           id={`${listId}-${i}`}
-                          href={entryHref(e, true)}
+                          href={e.href}
                           role="option"
                           aria-selected={i === active}
                           aria-current={here ? "page" : undefined}

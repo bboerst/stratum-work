@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import nextConfig from '../../next.config.mjs';
 import MemoryCacheHandler from '../../cache-handler.mjs';
 
-// A server never serves the pages prerendered at build time, when ENABLE_REDESIGN is off (#443): Next's cache is
-// cache-handler.mjs, which starts empty, so each page is rendered on its first request with the server's settings.
+// Next's cache is cache-handler.mjs, in memory and starting empty, so each page is rendered on first request and
+// nothing writes into .next on a read-only filesystem (#443).
 describe('cache handler', () => {
   it('is the in-memory handler, with Next\'s own memory cache off', () => {
     expect(nextConfig.cacheHandler).toMatch(/cache-handler\.mjs$/);

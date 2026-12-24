@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import ProvidersSwitch from "../ProvidersSwitch";
+import ProvidersView from "@/components/redesign/ProvidersPage";
 import { siteOrigin } from "@/lib/forksShare";
 import { epochMetadata, resolveEpochCached } from "@/lib/providersShare";
 
@@ -22,5 +22,5 @@ export default async function ProvidersEpochPage({ params }: Props) {
   const { height } = await params;
   const r = await resolveEpochCached(height);
   if (r.status === "invalid" || r.status === "none") notFound();
-  return <ProvidersSwitch initial={{ first: r.status === "found" ? r.column.first : r.first, range: null }} />;
+  return <ProvidersView first={r.status === "found" ? r.column.first : r.first} />;
 }

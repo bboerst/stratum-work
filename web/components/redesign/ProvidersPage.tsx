@@ -14,8 +14,7 @@ import h from "./home/Home.module.css";
 import f from "./ForksPage.module.css";
 import p from "./ProvidersPage.module.css";
 
-// The redesign's Template providers page (#467, #478), shown instead of today's page with ENABLE_REDESIGN on
-// (app/providers/ProvidersSwitch.tsx):
+// The Template providers page (#467, #478; app/providers/page.tsx):
 //
 //   the chart       the Home tile's chart (./ProvidersChart.tsx, one component for both), drawn larger: block share
 //                   per template provider, one stacked column per difficulty epoch over all counted history; a column

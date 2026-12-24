@@ -1,6 +1,6 @@
-/* The redesign's Forks page (#462, #478): a list of the Home Forks tile's episodes. Loaded only with ENABLE_REDESIGN on
-   (app/forks/ForksSwitch.tsx). The page frame and the episode rows come from home/Home.module.css; square corners,
-   terminal look for text (#448), no animation. The Template providers page reuses the heading and message styles. */
+/* The Forks page (#462, #478): a list of the Home Forks tile's episodes. The page frame and the episode rows come
+   from home/Home.module.css; square corners, terminal look for text (#448), no animation. The Template providers page
+   reuses the heading and message styles. */
 
 .page {
   display: flex;

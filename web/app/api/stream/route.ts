@@ -8,6 +8,7 @@ import {
 } from '../../../lib/streamHub';
 import type { PoolDivergenceMessage } from '../../../lib/streamDivergence';
 import { HEARTBEAT, HEARTBEAT_MS } from '../../../lib/streamHeartbeat';
+import { streamModeFromParam, webMetrics } from '../../../lib/webMetrics';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -25,9 +26,9 @@ export const runtime = 'nodejs';
 //
 // Any other value, or none, is the default stream (byte-pinned for third-party consumers).
 export async function GET(request: NextRequest) {
-  const connectionsParam = request.nextUrl.searchParams.get('connections');
-  const allConnections = connectionsParam === 'all';
-  const summaryConnections = connectionsParam === 'summary';
+  const mode = streamModeFromParam(request.nextUrl.searchParams.get('connections'));
+  const allConnections = mode === 'all';
+  const summaryConnections = mode === 'summary';
   const encoder = new TextEncoder();
   let closed = false;
   // Ends this viewer's stream: set in start(), also run by cancel().
@@ -35,6 +36,16 @@ export async function GET(request: NextRequest) {
 
   const stream = new ReadableStream({
     async start(controller) {
+      if (request.signal.aborted) {
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          // already closed
+        }
+        return;
+      }
+
       const hub = streamHub();
       // Per-pool rate limit for templates (#105): a pool flooding templates can't freeze the browser. Normal traffic
       // passes untouched; held templates are flushed by this timer, newest first, with a burst marker.
@@ -47,6 +58,7 @@ export async function GET(request: NextRequest) {
       let throttleTimer: ReturnType<typeof setInterval> | undefined;
       let heartbeatTimer: ReturnType<typeof setInterval> | undefined = undefined;
       let unsubscribe: (() => void) | undefined;
+      const closeMetric = webMetrics().openStream(mode);
 
       const send = (data: string) => {
         if (closed) return;
@@ -83,13 +95,18 @@ export async function GET(request: NextRequest) {
       const close = () => {
         if (closed) return;
         closed = true;
+        request.signal.removeEventListener('abort', close);
         if (throttleTimer) clearInterval(throttleTimer);
         if (heartbeatTimer) clearInterval(heartbeatTimer);
-        unsubscribe?.();
         try {
-          controller.close();
-        } catch {
-          // already closed
+          unsubscribe?.();
+        } finally {
+          closeMetric();
+          try {
+            controller.close();
+          } catch {
+            // already closed
+          }
         }
       };
 

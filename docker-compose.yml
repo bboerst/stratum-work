@@ -154,6 +154,9 @@ services:
       # auto = this deployment's /api/tx.
       TX_API_SOURCE: ${TX_API_SOURCE:-mempool.space}
       TX_API_MEMPOOL_SPACE_FALLBACK: ${TX_API_MEMPOOL_SPACE_FALLBACK:-false}
+      # Standalone Prometheus /metrics port (#444); 0 disables (kept off port 3000).
+      WEB_METRICS_PORT: ${WEB_METRICS_PORT:-0}
+      WEB_METRICS_HOST: ${WEB_METRICS_HOST:-0.0.0.0}
     volumes:
       - ./web:/app
       - /app/node_modules

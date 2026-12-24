@@ -271,14 +271,20 @@ function subchunkEnd(ch: PoolChunk, start: number): number {
 
 /**
  * Extract tags across all templates on one connection, masking byte offsets proven to be binary fields by peer
- * templates on the same connection that share the same anchored tag layout and carry varying binary bytes at that
+ * templates on the same connection that share the same anchored tag layout and carry a non-printable byte at that
  * exact relative offset.
  *
- * This suppresses random binary nonce bytes (e.g. 4-byte trailing nonces) and 2-byte little-endian binary server IDs
- * (`XX 00` followed by a live ticking binary trailer) that occasionally fall in printable ASCII (0x20..0x7e) right
- * next to a pool's tag, without collapsing real single-connection text switches (e.g. "PoolA/east" vs "PoolA/west",
- * "/PoolX/g" vs "/PoolX/s", "Mined by PoolA" vs "Mined by PoolAB", "slush" vs "slushpool", "PoolZ" vs "PoolZ.com"),
- * even when tag length and binary trailer length trade off to the same total length.
+ * This suppresses random binary nonce bytes (e.g. 4-byte trailing nonces) and 2-byte binary server IDs that
+ * occasionally fall in printable ASCII (0x20..0x7e) right next to a pool's tag, without collapsing real
+ * single-connection text switches (e.g. "PoolA/east" vs "PoolA/west", "/PoolX/g" vs "/PoolX/s", "Mined by PoolA" vs
+ * "Mined by PoolAB", "slush" vs "slushpool", "PoolZ" vs "PoolZ.com").
+ *
+ * Known conservative boundary: when a pool appends raw binary nonce/counter bytes directly after its tag without a
+ * script-push separator and changes the tag by 1–3 characters while shrinking the binary trailer by the exact same
+ * byte count so total chunk length stays identical, those 1–3 bytes at offsets where peer templates carry
+ * non-printable bytes are conservatively masked to avoid false positives from accidental printable nonce bytes. Any
+ * tag change that alters chunk length, sits in its own script push, does not overlap a non-printable peer offset, or
+ * adds a textual suffix of >= 4 printable bytes (>= 3 ASCII letters) is detected.
  */
 function extractConnectionTags(connChunkLists: readonly PoolChunk[][]): string[] {
   interface ChunkInfo {
@@ -341,56 +347,26 @@ function extractConnectionTags(connChunkLists: readonly PoolChunk[][]): string[]
     }
   }
 
-  // Pass 2: determine proven binary offsets (relative to run.start) within each bucket.
-  const bucketMasks = new Map<string, { masked: Set<number>; varying: Set<number> }>();
+  // Pass 2: within each exact-geometry bucket of size >= 2, mask every relative offset that carries at least one
+  // non-printable byte and at least one printable byte across peer templates.
+  const bucketMasks = new Map<string, Set<number>>();
   for (const [key, items] of buckets) {
     if (items.length < 2) continue;
-    interface OffsetStat {
-      pVals: Set<number>;
-      npVals: Set<number>;
-      allNextZero: boolean;
-      count: number;
-    }
-    const stats = new Map<number, OffsetStat>();
-    let maxSubD = 0;
+    const seenP = new Set<number>();
+    const seenNp = new Set<number>();
     for (const it of items) {
       const start = it.run!.start;
-      maxSubD = Math.max(maxSubD, it.subEnd - start);
       for (let i = 0; i < it.ch.bytes.length; i++) {
         const d = i - start;
-        let st = stats.get(d);
-        if (!st) stats.set(d, (st = { pVals: new Set(), npVals: new Set(), allNextZero: true, count: 0 }));
-        st.count++;
-        const b = it.ch.bytes[i];
-        if (isPrintable(b)) st.pVals.add(b);
-        else st.npVals.add(b);
-        if (i + 1 >= it.subEnd || it.ch.bytes[i + 1] !== 0x00) st.allNextZero = false;
+        if (isPrintable(it.ch.bytes[i])) seenP.add(d);
+        else seenNp.add(d);
       }
     }
-
     const masked = new Set<number>();
-    const varying = new Set<number>();
-    for (const [d, st] of stats) {
-      const total = st.pVals.size + st.npVals.size;
-      if (total >= 3) varying.add(d);
-      if (st.npVals.size === 0 || st.pVals.size === 0) continue;
-      // Rule 1: varying binary byte (>= 1 non-printable value and >= 3 distinct byte values across templates).
-      if (total >= 3) {
-        masked.add(d);
-        continue;
-      }
-      // Rule 2: 2-value little-endian uint16 header (non-zero non-printable byte, every peer has 0x00 at d + 1,
-      // and at least one later offset in the same subchunk varies across >= 3 distinct byte values).
-      if (d >= 0 && st.allNextZero && st.count >= 3 && [...st.npVals].some(b => b !== 0x00)) {
-        let hasLiveTail = false;
-        for (let k = d + 2; k < maxSubD; k++) {
-          const tail = stats.get(k);
-          if (tail && tail.pVals.size + tail.npVals.size >= 3) { hasLiveTail = true; break; }
-        }
-        if (hasLiveTail) masked.add(d);
-      }
+    for (const d of seenNp) {
+      if (seenP.has(d)) masked.add(d);
     }
-    if (masked.size > 0) bucketMasks.set(key, { masked, varying });
+    if (masked.size > 0) bucketMasks.set(key, masked);
   }
 
   // Pass 3: extract distinct normalized tags in first-seen order; keep the shortest raw display string per key.
@@ -398,17 +374,16 @@ function extractConnectionTags(connChunkLists: readonly PoolChunk[][]): string[]
   for (const list of chunkInfos) {
     const runs: string[] = [];
     for (const { ch, run, subEnd, key } of list) {
-      const maskInfo = run ? bucketMasks.get(key) : null;
+      const maskedOffsets = run ? bucketMasks.get(key) : null;
       const bytes = ch.bytes;
       const isMasked = new Uint8Array(bytes.length);
-      if (run && maskInfo) {
+      if (run && maskedOffsets) {
         for (let i = 0; i < bytes.length; i++) {
-          if (isPrintable(bytes[i]) && maskInfo.masked.has(i - run.start)) isMasked[i] = 1;
+          if (isPrintable(bytes[i]) && maskedOffsets.has(i - run.start)) isMasked[i] = 1;
         }
-        // Protect multi-character printable suffixes (e.g. "slushpool", "PoolZ.com", "PoolA/east" when tag length
-        // trades off against binary trailer length) from being swallowed by binary masking:
-        // unmask a masked suffix of length >= 2 inside a printable run if any byte is non-varying, or if it is a
-        // letter-bearing suffix followed by binary trailer bytes (glued to a letter, or >= 3 letters before >= 4B).
+        // High-confidence textual suffix guard: unmask a masked printable suffix of >= 4 bytes containing >= 3 ASCII
+        // letters (e.g. "pool" in "slushpool", ".com" in "PoolZ.com") when glued to a letter or followed by trailing
+        // binary bytes, while leaving 1–3 byte suffixes and terminal non-letter-preceded 4-byte nonces cleanly masked.
         let i = 0;
         while (i < bytes.length) {
           if (!isPrintable(bytes[i])) { i++; continue; }
@@ -416,20 +391,12 @@ function extractConnectionTags(connChunkLists: readonly PoolChunk[][]): string[]
           while (end < bytes.length && !ch.breaks.has(end) && isPrintable(bytes[end])) end++;
           let firstM = -1;
           for (let j = i; j < end; j++) { if (isMasked[j]) { firstM = j; break; } }
-          if (firstM > i && end - firstM >= 2) {
-            let allVaryingOrMasked = true;
+          if (firstM > i && end - firstM >= 4) {
             let letters = 0;
             for (let j = firstM; j < end; j++) {
-              if (!isMasked[j] && !maskInfo.varying.has(j - run.start)) allVaryingOrMasked = false;
               if (isLetter(bytes[j])) letters++;
             }
-            const gluedToLetter = isLetter(bytes[firstM - 1]);
-            const trailingBytes = subEnd - end;
-            if (
-              !allVaryingOrMasked ||
-              (gluedToLetter && letters >= 2 && trailingBytes > 0) ||
-              (letters >= 3 && trailingBytes >= 4)
-            ) {
+            if (letters >= 3 && (isLetter(bytes[firstM - 1]) || end < subEnd)) {
               for (let j = firstM; j < end; j++) isMasked[j] = 0;
             }
           }

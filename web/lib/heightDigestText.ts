@@ -251,7 +251,7 @@ function renderDigestParts(d: HeightDigest, base: string, limits: TextLimits, no
     p('- Tpl/Sets: exact copies across a feed\'s connections count once; distinct non-empty sets; sets/m over the block interval; "usual" is that feed\'s median over the heights before.',
       `- Empty: from the feed's first template, if empty, to its first with transactions (\`none\`: started non-empty; \`all\`: no non-empty set). ${int(started)} of ${plural(d.feeds.length, 'feed')} began with an empty template here`
         + (b.empty_start_feeds ? `; at ${before} a median of ${dec(b.empty_start_feeds.median)} did.` : '.') + ' That is routine.',
-      '- First: after the earliest feed\'s, by collector receive time (not adjusted for network delay; clocks differ by up to ~36 ms, so small differences are not an order; `n/a`: absent at height - 1).');
+      '- First: after the earliest feed\'s, by collector receive time (not adjusted for network delay; combined clock bound ~13–16 ms steady state, up to ~77 ms during rare steps, so small differences are not an order; `n/a`: absent at height - 1).');
   }
   if (d.absent_feeds.length > 0) {
     p(`- No template here${d.state === 'mined' ? '' : ' yet'} from: ${list(d.absent_feeds.map(a => `${a.feed} (at ${int(a.prev)} of the ${b.heights} heights before with templates)`), limits.maxListItems)}.`);

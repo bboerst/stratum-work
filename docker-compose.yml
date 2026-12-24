@@ -147,6 +147,9 @@ services:
       HEIGHT_RATE_LIMIT_WINDOW_S: ${HEIGHT_RATE_LIMIT_WINDOW_S:-}
       HEIGHT_RATE_LIMIT_BURST: ${HEIGHT_RATE_LIMIT_BURST:-}
       CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
+      # Per-process concurrency limit for full-height template loads (#366); defaults 2 and 16, 0 disables.
+      HEIGHT_CONCURRENCY_LIMIT: ${HEIGHT_CONCURRENCY_LIMIT:-}
+      HEIGHT_CONCURRENCY_QUEUE_MAX: ${HEIGHT_CONCURRENCY_QUEUE_MAX:-}
       # Fee rates for the table (#198). This stack runs no mempool recorder, so the browser asks mempool.space;
       # auto = this deployment's /api/tx.
       TX_API_SOURCE: ${TX_API_SOURCE:-mempool.space}

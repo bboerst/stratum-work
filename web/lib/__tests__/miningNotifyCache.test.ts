@@ -45,6 +45,43 @@ describe('getMiningNotifyByHeight cache', () => {
     expect(fetchHeight).toHaveBeenCalledTimes(1);
     expect(set.mock.calls[0][2]).toEqual({ ttl: mod.UNFINISHED_TTL_MS });
   });
+
+  it('coalesces concurrent uncached reads of the same height and does not keep a failed read', async () => {
+    vi.resetModules();
+    let release!: (rows: { id: string; height: number }[]) => void;
+    let failNext = true;
+    const fetchHeight = vi.fn(() => new Promise<{ id: string; height: number }[]>((resolve, reject) => {
+      if (failNext) {
+        failNext = false;
+        setTimeout(() => reject(new Error('transient db error')), 0);
+        return;
+      }
+      release = resolve;
+    }));
+    vi.doMock('../db/postgres', () => ({
+      isHeightFinal: vi.fn(async () => true),
+      templatesAtHeight: fetchHeight,
+    }));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const mod = await import('../db/mining-notify');
+
+    expect(mod.getCachedMiningNotifyByHeight(777)).toBeUndefined();
+
+    // Two concurrent requests share one failing read, and the failure is cleared so the next read succeeds.
+    const [r1, r2] = await Promise.allSettled([mod.getMiningNotifyByHeight(777), mod.getMiningNotifyByHeight(777)]);
+    expect(r1.status).toBe('rejected');
+    expect(r2.status).toBe('rejected');
+    expect(fetchHeight).toHaveBeenCalledTimes(1);
+
+    const p1 = mod.getMiningNotifyByHeight(777);
+    const p2 = mod.getMiningNotifyByHeight(777);
+    await new Promise(r => setTimeout(r, 0));
+    expect(fetchHeight).toHaveBeenCalledTimes(2);
+    release([{ id: '777-ok', height: 777 }]);
+    const [a, b] = await Promise.all([p1, p2]);
+    expect(a).toBe(b);
+    expect(mod.getCachedMiningNotifyByHeight(777)).toBe(a);
+  });
 });
 
 describe('getMiningNotifyByHeight cache budget', () => {

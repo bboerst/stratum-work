@@ -8,6 +8,8 @@ import { blockCoinbase, btc8, extranonceLayout, leadingText, type CoinbaseOutput
 import { poolForAddress, poolLine } from "@/lib/poolAddresses";
 import { usePoolAddresses, type StoredCoinbase } from "@/visuals/framework/data";
 import { ScriptMap } from "./CoinbaseScriptMap";
+import { InfoTip } from "@/components/TouchTooltip";
+import { tipAttrs } from "@/lib/touchTooltip";
 import h from "./home/Home.module.css";
 import b from "./BlockPage.module.css";
 
@@ -48,10 +50,10 @@ function OutputData({ o }: { o: CoinbaseOutput }) {
     <div className={b.opr}>
       <div>
         <b>{d.protocol}</b>{d.chain && d.chain !== d.protocol ? <span className={h.dim}> · {d.chain}</span> : null}
-        <span className={h.dim} title={`How it was identified: ${d.confidence}`}> · {d.confidence}</span>
+        <InfoTip text={`How it was identified: ${d.confidence}`} className={h.dim}> · {d.confidence}</InfoTip>
       </div>
       {d.fields.filter(f => d.id !== "unknown" || f.label !== "Leading text").map((f, i) => (
-        <div key={i} className={b.brk} title={f.hint}><span className={h.dim}>{f.label}</span> {f.value}</div>
+        <div key={i} className={b.brk} {...tipAttrs(f.hint)}><span className={h.dim}>{f.label}</span> {f.value}</div>
       ))}
       {lead && <div className={b.brk}><span className={h.dim}>text</span> &quot;{lead}&quot;</div>}
       {d.error && <div className={h.dim}>{d.error}</div>}
@@ -104,17 +106,19 @@ function One({ stored, height, rows, match, ntime }: {
   return (
     <div className={b.cb}>
       <div className={b.cbLine}>
-        <span title={cb.txidMatches ? `txid ${cb.txid}: hashed from the bytes; equals the stored txid` : `txid ${cb.txid ?? stored.txid ?? "–"}`}>
-          <span className={h.dim}>txid</span> <span className={b.mono}>{(cb.txid ?? stored.txid ?? "–").slice(0, 16)}…</span>
+        <span>
+          <InfoTip text={cb.txidMatches ? `txid ${cb.txid}: hashed from the bytes; equals the stored txid` : `txid ${cb.txid ?? stored.txid ?? "–"}`}>
+            <span className={h.dim}>txid</span> <span className={b.mono}>{(cb.txid ?? stored.txid ?? "–").slice(0, 16)}…</span>
+          </InfoTip>
           {cb.txid && <Copy text={cb.txid} label="the txid" />}
         </span>
-        {items.map(([k, v, title]) => <span key={k} title={title}>{v}</span>)}
+        {items.map(([k, v, title]) => <InfoTip key={k} text={title}>{v}</InfoTip>)}
       </div>
       {odd.length > 0 && <p className={`${h.note} ${b.cbOdd}`}>Unusual: {odd.join(" · ")}</p>}
 
       <div className={b.cbSub}>
         scriptSig <span className={h.dim}>{fmt(sigBytes)} B{sigBytes > 100 ? " (over the 100-byte limit)" : ""} · </span>
-        <span className={h.dim} title={enTitle}>{enText}</span>
+        <InfoTip text={enTitle} className={h.dim}>{enText}</InfoTip>
       </div>
       <ScriptMap hex={cb.hex} parsed={cb.parsed} segments={cb.segments} ntimeSec={ntime} mined compact />
 
@@ -136,7 +140,7 @@ function One({ stored, height, rows, match, ntime }: {
             </div>
           );
         })}
-        <div className={b.sums} title="Total output minus the block subsidy (50 BTC halved every 210,000 blocks): the fees the coinbase claims (a coinbase may claim less than the block's fees, never more)">
+        <div className={b.sums} {...tipAttrs("Total output minus the block subsidy (50 BTC halved every 210,000 blocks): the fees the coinbase claims (a coinbase may claim less than the block's fees, never more)")}>
           <span className={b.num}>{btc8(cb.totalSats)}</span>
           <span><span className={h.dim}>total = subsidy</span> {btc8(cb.subsidySats)} <span className={h.dim}>+ fees</span> {btc8(cb.feesSats)}</span>
         </div>
@@ -164,7 +168,7 @@ export default function BlockCoinbase({ height, blocks, error, activeHash, rows,
       <div className={h.cardHead}><h2>Coinbase</h2></div>
       {!list ? <p className={h.note}>{error ?? "Loading…"}</p> : list.map(x => (
         <div key={x.hash}>
-          {list.length > 1 && <p className={`${h.note} ${b.mono}`} title={x.hash}>block …{x.hash.slice(-12)}{x.hash === activeHash ? "" : " (not on our best chain)"}</p>}
+          {list.length > 1 && <p className={`${h.note} ${b.mono}`} {...tipAttrs(x.hash)}>block …{x.hash.slice(-12)}{x.hash === activeHash ? "" : " (not on our best chain)"}</p>}
           {x.coinbase ? <One stored={x} height={height} rows={rows} match={matches?.find(m => m.hash === x.hash)} ntime={x.hash === activeHash ? ntime : undefined} />
             : <p className={h.note}>This block&apos;s coinbase isn&apos;t stored yet.</p>}
         </div>

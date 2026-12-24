@@ -1,5 +1,6 @@
 import React from 'react';
 import { TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { InfoTip } from "@/components/TouchTooltip";
 import { SortedRow, SortConfig } from '@/types/tableTypes';
 
 interface RealtimeTableHeaderProps {
@@ -77,9 +78,16 @@ export default function RealtimeTableHeader({
               }}
               className="relative p-1 border-r-2 text-xs cursor-pointer select-none"
               style={{ width: columnWidths[key] }}
-              title={key === "coinbaseRaw" ? "The extranonce1 bytes are masked per connection (same length, not the real value)" : undefined}
             >
-              {label}{renderSortIndicator(key)}
+              {label}
+              {key === "coinbaseRaw" && (
+                <InfoTip
+                  iconOnly
+                  label="About Coinbase RAW"
+                  text="The extranonce1 bytes are masked per connection (same length, not the real value)"
+                />
+              )}
+              {renderSortIndicator(key)}
               <div
                 onMouseDown={(e) => {
                   e.stopPropagation();
@@ -168,9 +176,14 @@ export default function RealtimeTableHeader({
             }}
             className="relative p-1 border-r-2 text-xs cursor-pointer select-none"
             style={{ width: columnWidths.mergeMining }}
-            title="Other chains this template commits to: AuxPoW (with its tree size) and OP_RETURN protocols"
           >
-            Merge Mining{renderSortIndicator("mergeMining")}
+            Merge Mining
+            <InfoTip
+              iconOnly
+              label="About Merge Mining"
+              text="Other chains this template commits to: AuxPoW (with its tree size) and OP_RETURN protocols"
+            />
+            {renderSortIndicator("mergeMining")}
             <div
               onMouseDown={(e) => {
                 e.stopPropagation();
@@ -195,9 +208,14 @@ export default function RealtimeTableHeader({
             }}
             className="relative p-1 border-r-2 text-xs cursor-pointer select-none"
             style={{ width: columnWidths.mergeMiningChange }}
-            title="What changed vs this pool's previous template: +added, −removed, or chains whose commitment changed"
           >
-            MM Change{renderSortIndicator("mergeMiningChange")}
+            MM Change
+            <InfoTip
+              iconOnly
+              label="About MM Change"
+              text="What changed vs this pool's previous template: +added, −removed, or chains whose commitment changed"
+            />
+            {renderSortIndicator("mergeMiningChange")}
             <div
               onMouseDown={(e) => {
                 e.stopPropagation();

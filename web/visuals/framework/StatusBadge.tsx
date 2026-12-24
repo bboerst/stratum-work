@@ -1,4 +1,5 @@
 import type { VisualStatus } from "./types";
+import { InfoTip } from "@/components/TouchTooltip";
 
 // lab: early, not yet verified; beta: verified, still changing; stable: no badge (#338).
 const STYLE: Record<Exclude<VisualStatus, "stable">, string> = {
@@ -11,14 +12,28 @@ export const STATUS_HELP: Record<Exclude<VisualStatus, "stable">, string> = {
   beta: "Verified, still changing",
 };
 
-export function StatusBadge({ status, className = "" }: { status: VisualStatus; className?: string }) {
+export function StatusBadge({
+  status,
+  className = "",
+  interactive = true,
+}: {
+  status: VisualStatus;
+  className?: string;
+  /** Set false when placed inside an interactive element (e.g. a card link) so no button is nested inside <a>. */
+  interactive?: boolean;
+}) {
   if (status === "stable") return null;
+  const cls = `border border-current px-1.5 text-[10px] font-medium uppercase leading-[15px] tracking-wide ${STYLE[status]} ${className}`;
+  if (!interactive) {
+    return (
+      <span title={STATUS_HELP[status]} className={cls}>
+        {status}
+      </span>
+    );
+  }
   return (
-    <span
-      title={STATUS_HELP[status]}
-      className={`border border-current px-1.5 text-[10px] font-medium uppercase leading-[15px] tracking-wide ${STYLE[status]} ${className}`}
-    >
+    <InfoTip text={STATUS_HELP[status]} underline={false} className={cls}>
       {status}
-    </span>
+    </InfoTip>
   );
 }

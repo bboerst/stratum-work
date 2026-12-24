@@ -44,7 +44,7 @@ export function VisualsIndex({ heading = "Visuals" }: { heading?: string | null 
                 >
                   <div className="flex items-center gap-2 font-medium">
                     <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    {e.title} <StatusBadge status={e.status} />
+                    {e.title} <StatusBadge status={e.status} interactive={false} />
                   </div>
                   <div className="text-xs leading-relaxed text-muted-foreground">{e.description}</div>
                 </Link>
@@ -53,6 +53,15 @@ export function VisualsIndex({ heading = "Visuals" }: { heading?: string | null 
           </div>
         </section>
       ))}
+      <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-dashed border-border pt-3 text-xs text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <StatusBadge status="lab" interactive={false} /> early, not yet verified
+        </span>
+        <span aria-hidden="true">·</span>
+        <span className="inline-flex items-center gap-1.5">
+          <StatusBadge status="beta" interactive={false} /> verified, still changing
+        </span>
+      </div>
     </div>
   );
 }

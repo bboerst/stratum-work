@@ -300,3 +300,95 @@ button.pause-button {
 }
 button.pause-button:hover { background-color: var(--sw-raise) !important; }
 button.pause-button svg { fill: currentColor; color: currentColor; }
+
+/* Shared touch-accessible tooltips (#349): square-corner terminal styling in both themes. */
+.sw-tip-pop {
+  position: fixed;
+  z-index: 1000;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 7px 10px;
+  background: var(--sw-raise);
+  color: var(--sw-text);
+  border: 1px solid var(--sw-line-2);
+  border-radius: 0;
+  box-shadow: var(--sw-shadow);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  text-align: left;
+  pointer-events: auto;
+}
+.sw-tip-trigger,
+.sw-tip-trigger-plain {
+  display: inline;
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: inherit;
+  line-height: inherit;
+  cursor: help;
+}
+.sw-tip-trigger,
+.sw-tip-span {
+  text-decoration: underline dotted color-mix(in srgb, currentColor 42%, transparent);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.sw-tip-span-plain {
+  cursor: help;
+}
+.sw-tip-trigger:hover,
+.sw-tip-trigger[data-tip-open="true"],
+.sw-tip-span:hover,
+.sw-tip-span[data-tip-open="true"] {
+  text-decoration-color: currentColor;
+}
+.sw-tip-trigger:focus-visible,
+.sw-tip-trigger-plain:focus-visible,
+.sw-tip-icon:focus-visible {
+  outline: 1px solid var(--sw-text);
+  outline-offset: 2px;
+}
+.sw-tip-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 5px;
+  padding: 0 4px;
+  min-width: 15px;
+  height: 15px;
+  vertical-align: middle;
+  appearance: none;
+  background: transparent;
+  border: 1px solid var(--sw-line-2);
+  border-radius: 0;
+  color: var(--sw-muted);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1;
+  text-transform: lowercase;
+  cursor: help;
+}
+.sw-tip-icon:hover,
+.sw-tip-icon[data-tip-open="true"] {
+  color: var(--sw-text);
+  border-color: var(--sw-text-2);
+}
+[data-tip] {
+  cursor: help;
+}
+[data-tip]:focus-visible {
+  outline: 1px solid var(--sw-text);
+  outline-offset: -1px;
+}

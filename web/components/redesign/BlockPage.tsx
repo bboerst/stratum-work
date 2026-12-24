@@ -17,6 +17,8 @@ import { connectionDetailLine, matchesByPool, type BlockMatches, type CoinbaseFi
 import type { BlockBuilderCredit, BlockCredit } from "@/lib/blockProviders";
 import { creditText } from "@/lib/creditWords";
 import type { HeightDigest } from "@/lib/heightDigest";
+import { InfoTip } from "@/components/TouchTooltip";
+import { tipAttrs } from "@/lib/touchTooltip";
 import h from "./home/Home.module.css";
 import b from "./BlockPage.module.css";
 
@@ -52,15 +54,15 @@ function Heading({ height, digest, credit }: { height: number; digest: HeightDig
       <h1>Block {fmt(height)}</h1>
       <span className={b.facts}>
         {blk ? (
-          <span title={blk.pool ? `Identified by ${identified(blk.identified_by)} in its coinbase: inferred.` : "The coinbase names no pool we know."}>
+          <InfoTip text={blk.pool ? `Identified by ${identified(blk.identified_by)} in its coinbase: inferred.` : "The coinbase names no pool we know."}>
             <b>{blk.pool ?? "an unidentified pool"}</b>
-          </span>
+          </InfoTip>
         ) : digest && <span>{digest.state === "mined" ? "No block stored at this height" : "Not mined yet"}</span>}
-        {prov && <span title={prov.title}>built by <b>{prov.text}</b></span>}
+        {prov && <InfoTip text={prov.title}>built by <b>{prov.text}</b></InfoTip>}
         {blk?.transactions != null && <span>{fmt(blk.transactions)} transactions</span>}
         {blk?.size != null && <span>{mb(blk.size)}</span>}
         {digest?.duration_ms != null && blk && (
-          <span title="Between blocks reaching our node (one machine's clock)"><b>{compactSpan(digest.duration_ms)}</b> after {fmt(height - 1)}</span>
+          <InfoTip text="Between blocks reaching our node (one machine's clock)"><b>{compactSpan(digest.duration_ms)}</b> after {fmt(height - 1)}</InfoTip>
         )}
         <span>epoch {fmt(ep.epoch)}, block {fmt(ep.block)} of 2,016</span>
         {stale.length > 0 && digest?.links.forks && (
@@ -87,9 +89,12 @@ function BlockFacts({ height, digest, error }: { height: number; digest: HeightD
     [`after ${fmt(height - 1)}`, digest?.duration_ms != null ? compactSpan(digest.duration_ms) : "–", "between blocks reaching our node (one machine's clock)"],
     ["epoch", `${fmt(ep.epoch)} · ${fmt(ep.block)} of 2,016`],
     ["hash", (
-      <button key="hash" type="button" className={b.hash} onClick={() => copy(blk.hash)} title={`${blk.hash} (click to copy)`}>
-        {copied ? "copied" : `…${blk.hash.slice(-8)}`}
-      </button>
+      <span key="hash" className="inline-flex items-center">
+        <button type="button" className={b.hash} onClick={() => copy(blk.hash)} title={`Copy full block hash ${blk.hash}`}>
+          {copied ? "copied" : `…${blk.hash.slice(-8)}`}
+        </button>
+        <InfoTip iconOnly label="Full block hash" text={blk.hash} />
+      </span>
     )],
   ] : [];
   return (
@@ -97,7 +102,7 @@ function BlockFacts({ height, digest, error }: { height: number; digest: HeightD
       <div className={h.cardHead}><h2>Block</h2></div>
       {blk ? (
         <div className={b.kv}>
-          {rows.map(([k, v, t]) => <div key={k} className={b.kvr} title={t}><span>{k}</span><span>{v}</span></div>)}
+          {rows.map(([k, v, t]) => <div key={k} className={b.kvr}><span>{t ? <InfoTip text={t}>{k}</InfoTip> : k}</span><span>{v}</span></div>)}
         </div>
       ) : <p className={h.note}>{!digest ? error ?? "Loading…" : digest.state === "mined" ? "No block stored at this height." : "Not mined yet."}</p>}
     </section>
@@ -123,7 +128,7 @@ function Matched({ block, credit, accent = BTC }: {
   });
   return (
     <div className={b.match}>
-      <div className={b.leadRow} title={`When the block's transaction set first reached one of our collectors, before the block reached our node. ${CLOCKS}`}>
+      <div className={b.leadRow} {...tipAttrs(`When the block's transaction set first reached one of our collectors, before the block reached our node. ${CLOCKS}`)}>
         <span className={b.big} style={{ color: accent }}>{lead === null ? "–" : lead >= 0 ? `−${shortSpan(lead)}` : "after"}</span>
         <span className={h.dim}>{lead === null ? "no arrival time" : lead >= 0 ? "before the block reached us" : "the block reached us first"}</span>
       </div>
@@ -155,10 +160,12 @@ function Matched({ block, credit, accent = BTC }: {
           </div>
         );
       })}
-      <div className={b.sub} title="A matching set identifies the template's transactions, not who mined the block: unrelated feeds can carry the same set.">
-        the block&apos;s transactions match {rows.length === 1 ? `${first.pool}'s template` : `templates of ${rows.length} feeds`} exactly (verified)
+      <div className={b.sub}>
+        <InfoTip text="A matching set identifies the template's transactions, not who mined the block: unrelated feeds can carry the same set.">
+          the block&apos;s transactions match {rows.length === 1 ? `${first.pool}'s template` : `templates of ${rows.length} feeds`} exactly (verified)
+        </InfoTip>
         {best?.coinbase ? `; ${FIT_LINE[best.coinbase](best.pool)}` : "; the block's coinbase bytes aren't stored"}
-        {prov && <><br /><span title={prov.title}>template provider: {prov.text}</span></>}
+        {prov && <><br /><InfoTip text={prov.title}>template provider: {prov.text}</InfoTip></>}
       </div>
     </div>
   );
@@ -175,12 +182,12 @@ function Winner({ height, blocks, staleBlocks, error, credit }: {
         : blocks.length === 0 ? <p className={h.note}>No block stored at this height.</p>
         : blocks.map(blk => (
           <div key={blk.hash}>
-            {blocks.length > 1 && <p className={`${h.note} ${b.mono}`} title={blk.hash}>block …{blk.hash.slice(-12)}</p>}
+            {blocks.length > 1 && <p className={`${h.note} ${b.mono}`} {...tipAttrs(blk.hash)}>block …{blk.hash.slice(-12)}</p>}
             {blk.state === "verified" ? <Matched block={blk} credit={credit} />
               : blk.state === "unknown" ? <p className={h.note}>Not checked yet: this block&apos;s merkle path isn&apos;t stored.</p>
               : blk.state === "empty_block" ? <p className={h.note}>Empty block: any empty template has its transactions, so nothing is proven.</p>
               : (
-                <p className={h.note} title="the pool isn't one we collect, the job was never sent to our connections, or our collection had a gap">
+                <p className={h.note} {...tipAttrs("the pool isn't one we collect, the job was never sent to our connections, or our collection had a gap")}>
                   No stored template has this block&apos;s transactions.
                   {blk.closest && <><br /><span className={h.dim}>Closest: the first {fmt(blk.closest.transactions)} transactions agree, in templates from {blk.closest.pools.join(", ")}.</span></>}
                 </p>
@@ -199,8 +206,8 @@ function Winner({ height, blocks, staleBlocks, error, credit }: {
                 <div className={b.staleHead}>
                   <i style={{ background: "var(--sw-muted)" }} />
                   <span>{sb.pool ?? (sb.full_block ? "unidentified pool" : "header only")}</span>
-                  <span className={`${h.dim} ${b.mono}`} title={sb.hash}>…{sb.hash.slice(-8)}</span>
-                  {prov && <span className={h.dim} title={prov.title}>· {prov.text}</span>}
+                  <span className={`${h.dim} ${b.mono}`} {...tipAttrs(sb.hash)}>…{sb.hash.slice(-8)}</span>
+                  {prov && <InfoTip text={prov.title} className={h.dim}>· {prov.text}</InfoTip>}
                 </div>
                 {sb.state === "verified" ? <Matched block={sb} credit={sb.credit} accent="var(--sw-muted)" />
                   : !sb.full_block && !sb.transactions_known ? (
@@ -209,7 +216,7 @@ function Winner({ height, blocks, staleBlocks, error, credit }: {
                   : sb.state === "unknown" ? <p className={h.note}>Not checked yet: this stale block&apos;s merkle path isn&apos;t stored.</p>
                   : sb.state === "empty_block" ? <p className={h.note}>Empty block: any empty template has its transactions, so nothing is proven.</p>
                   : (
-                    <p className={h.note} title="the pool isn't one we collect, the job was never sent to our connections, or our collection had a gap">
+                    <p className={h.note} {...tipAttrs("the pool isn't one we collect, the job was never sent to our connections, or our collection had a gap")}>
                       No stored template has this stale block&apos;s transactions.
                       {sb.closest && <><br /><span className={h.dim}>Closest: the first {fmt(sb.closest.transactions)} transactions agree, in templates from {sb.closest.pools.join(", ")}.</span></>}
                     </p>
@@ -228,8 +235,11 @@ function Findings({ digest }: { digest: HeightDigest }) {
   if (lines.length === 0) return null;
   return (
     <section className={`${h.card} ${b.findings}`} aria-label="Findings">
-      <div className={h.cardHead}><h2>Findings</h2></div>
-      <div className={b.flist} title="Compared with the heights before; the thresholds are ours (modelled), the numbers observed">
+      <div className={h.cardHead}>
+        <h2>Findings</h2>
+        <InfoTip iconOnly label="About findings" text="Compared with the heights before; the thresholds are ours (modelled), the numbers observed" />
+      </div>
+      <div className={b.flist}>
         {lines.map((l, i) => (
           <div key={i} className={b.fitem}>
             <div><span className={b.fdot}>●</span> {l.text}</div>

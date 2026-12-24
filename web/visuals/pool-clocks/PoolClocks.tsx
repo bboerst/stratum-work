@@ -9,6 +9,7 @@ import { useElementWidth } from "../framework/useElementWidth";
 import { VisualMessage } from "../framework/VisualFrame";
 import { clockGroups, poolClocks } from "./selectors";
 import type { poolClocksSettings } from "./settings";
+import { svgTipAttrs } from "@/lib/touchTooltip";
 
 type Settings = SettingsOf<typeof poolClocksSettings>;
 
@@ -87,11 +88,11 @@ export default function PoolClocks({ settings, instanceKey }: VisualProps<typeof
             const color = poolColor(p.pool);
             const g = groupOf.get(p.pool);
             return (
-              <g key={p.pool}>
-                <title>
-                  {`${p.pool}: median ${fmtOffset(p.median)} (min ${fmtOffset(p.min)}, max ${fmtOffset(p.max)}), ${p.samples.length} templates, ` +
-                    `${Math.round(p.coverage * 100)}% carried a time${g !== undefined ? `; similar offset to ${groups[g].filter((n) => n !== p.pool).join(", ")}` : ""}`}
-                </title>
+              <g key={p.pool}
+                {...svgTipAttrs(
+                  `${p.pool}: median ${fmtOffset(p.median)} (min ${fmtOffset(p.min)}, max ${fmtOffset(p.max)}), ${p.samples.length} templates, ` +
+                    `${Math.round(p.coverage * 100)}% carried a time${g !== undefined ? `; similar offset to ${groups[g].filter((n) => n !== p.pool).join(", ")}` : ""}`,
+                )}>
                 {g !== undefined && (
                   <rect x={-MARGIN.left + 4} y={y(p.pool)} width={4} height={y.bandwidth()} fill={d3.schemeTableau10[g % 10]} rx={1} />
                 )}

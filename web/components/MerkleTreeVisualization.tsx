@@ -1,5 +1,6 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { getMerkleColor } from '@/utils/colorUtils';
+import { tipAttrs } from '@/lib/touchTooltip';
 
 interface MerkleTreeVisualizationProps {
   coinbaseTxHash?: string;
@@ -319,7 +320,7 @@ const MerkleTreeVisualization: React.FC<MerkleTreeVisualizationProps> = ({
                style={inlineStyle}
                // Use dynamic border style class
                className={`h-full px-1 py-0.5 ${bgColorClass} rounded-sm flex items-center justify-center ${textColorClass} ${node.type === 'branch' ? 'text-sm' : 'text-xs'} whitespace-nowrap overflow-hidden text-ellipsis ${borderStyleClass}`}
-               title={showTitle ? node.hash : undefined}
+               {...tipAttrs(showTitle ? node.hash : undefined)}
              >
                {/* Custom content based on node type */}
                {node.type === 'branch' ? (

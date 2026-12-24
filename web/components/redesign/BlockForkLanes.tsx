@@ -11,6 +11,8 @@ import { logX } from "@/lib/homeForks";
 import { useForkLanes } from "@/visuals/framework/data";
 import { useElementWidth } from "@/visuals/framework/useElementWidth";
 import { GridLines, TimeTicks } from "./BlockTimeline";
+import { InfoTip } from "@/components/TouchTooltip";
+import { svgTipAttrs, tipAttrs } from "@/lib/touchTooltip";
 import h from "./home/Home.module.css";
 import b from "./BlockPage.module.css";
 
@@ -84,9 +86,9 @@ function BlockForkLanes({ height, digest, zeroMs, forksHref }: {
         <div className={b.forkKey}>
           {view.v.colours.map(c => <span key={c}><i style={{ background: COLOUR[c] }} />{WORD[c]}</span>)}
           {view.v.anyEmpty && (
-            <span title="A run of empty templates (the coinbase alone) is drawn soft in its parent's colour; with transactions, solid">
+            <InfoTip text="A run of empty templates (the coinbase alone) is drawn soft in its parent's colour; with transactions, solid">
               <i style={{ background: BTC, opacity: EMPTY_OPACITY }} />empty (soft)
-            </span>
+            </InfoTip>
           )}
         </div>
       )}
@@ -97,11 +99,11 @@ function BlockForkLanes({ height, digest, zeroMs, forksHref }: {
             const ct = creditText(bk.credit);
             if (!ct) return null;
             return (
-              <span key={bk.hash} className={b.forkBuilderItem} title={ct.title}>
+              <InfoTip key={bk.hash} text={ct.title} className={b.forkBuilderItem}>
                 <i style={{ background: bk.best ? BTC : COLOUR.stale }} />
                 <span>{bk.miner ?? "unidentified"}</span>
                 <span className={h.dim}>· template: {ct.text}</span>
-              </span>
+              </InfoTip>
             );
           })}
         </div>
@@ -112,7 +114,7 @@ function BlockForkLanes({ height, digest, zeroMs, forksHref }: {
         {view && rows.length === 0 && <p className={h.note}>No runs to draw at this height.</p>}
         <div className={b.rows} style={{ alignItems: "start" }}>
           <div style={{ paddingTop: TOP }}>
-            {rows.map(r => <div key={r.feed} className={b.name} title={r.feed}>{r.feed}</div>)}
+            {rows.map(r => <div key={r.feed} className={b.name} {...tipAttrs(r.feed)}>{r.feed}</div>)}
           </div>
           <div ref={ref}>
             {view && W > 0 && rows.length > 0 && (
@@ -125,9 +127,8 @@ function BlockForkLanes({ height, digest, zeroMs, forksHref }: {
                       const xa = X(s.from), wd = Math.max(1.5, X(s.to) - xa);
                       return (
                         <rect key={j} x={xa} y={TOP + i * ROW + (ROW - BAR) / 2} width={wd} height={BAR}
-                          fill={COLOUR[s.colour]} fillOpacity={s.empty ? EMPTY_OPACITY : 1}>
-                          <title>{segTitle(r.feed, s, height)}</title>
-                        </rect>
+                          fill={COLOUR[s.colour]} fillOpacity={s.empty ? EMPTY_OPACITY : 1}
+                          {...svgTipAttrs(segTitle(r.feed, s, height))} />
                       );
                     })}
                   </g>
@@ -136,8 +137,7 @@ function BlockForkLanes({ height, digest, zeroMs, forksHref }: {
                   const x = X(m.t), { line, left } = labels[i];
                   const y0 = line === 0 ? 2 : line === 1 ? 14 : TOP - 4;
                   return (
-                    <g key={`${m.height}${i}`}>
-                      <title>{markTitle(m)}</title>
+                    <g key={`${m.height}${i}`} {...svgTipAttrs(markTitle(m))}>
                       {m.next
                         ? <rect x={x} y={y0} width={1.5} height={H - y0} className={b.blockLine} />
                         : <line x1={x + 0.5} x2={x + 0.5} y1={y0} y2={H} className={b.forkMark} />}

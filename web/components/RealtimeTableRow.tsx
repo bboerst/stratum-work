@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { SortedRow } from '@/types/tableTypes';
@@ -10,6 +10,81 @@ import type { PoolBurst } from '@/lib/useDataStream';
 import { childTitle, feeRateChildOf } from '@/lib/txFeeRates';
 import { outputsLabel, poolForAddress, poolLine, type PoolAddressMap } from '@/lib/poolAddresses';
 import { describeDivergenceEntry, type DivergenceConnection } from '@/lib/streamDivergence';
+import { InfoTip } from "@/components/TouchTooltip";
+import { tipAttrs } from "@/lib/touchTooltip";
+
+/**
+ * Click decision for the `/table` `+N` divergence badge (#356, #349): desktop mouse click switches immediately to
+ * "Connections: All", whereas a touch tap yields to `TooltipTrigger` so the divergence summary popover pins open
+ * (with an explicit "Switch to Connections: All" button inside).
+ */
+export function handleDivergenceBadgeClick(
+  isTouch: boolean,
+  onExpandConnections?: () => void,
+): "pin_tooltip" | "expand" {
+  if (isTouch) return "pin_tooltip";
+  onExpandConnections?.();
+  return "expand";
+}
+
+function DivergenceBadge({
+  divergence,
+  onExpandConnections,
+}: {
+  divergence: DivergenceConnection[];
+  onExpandConnections?: () => void;
+}) {
+  const touchRef = useRef(false);
+  return (
+    <TooltipProvider delayDuration={150}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              touchRef.current = e.pointerType === "touch" || e.pointerType === "pen";
+            }}
+            onClick={(e) => {
+              e.stopPropagation();
+              const isTouch = touchRef.current;
+              touchRef.current = false;
+              handleDivergenceBadgeClick(isTouch, onExpandConnections);
+            }}
+            className="ml-1 shrink-0 border border-sw-line-2 bg-sw-raise px-1 text-[10px] leading-[14px] font-medium text-sw-text-2 hover:border-sw-info hover:bg-sw-info-bg hover:text-sw-info transition-colors cursor-pointer"
+            aria-label={`${divergence.length} other connection${divergence.length > 1 ? "s" : ""} on different work; tap for details or click to show all connections`}
+            data-connection-divergence={divergence.length}
+          >
+            +{divergence.length}
+          </button>
+        </TooltipTrigger>
+        <TooltipContent className="bg-sw-card text-sw-text border border-sw-line-2 shadow-[var(--sw-shadow)] p-2 max-w-xs font-ui">
+          <div className="text-sw-label font-medium text-sw-text mb-1">
+            {divergence.length === 1
+              ? "1 other connection on different work"
+              : `${divergence.length} other connections on different work`}
+          </div>
+          {divergence.map((entry) => (
+            <div key={entry.connection} className="text-sw-label text-sw-text-2">
+              {describeDivergenceEntry(entry)}
+            </div>
+          ))}
+          <div className="mt-1 pt-1 border-t border-sw-line text-[10px] text-sw-muted">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onExpandConnections?.();
+              }}
+              className="text-sw-info hover:underline cursor-pointer"
+            >
+              Switch to Connections: All ›
+            </button>
+          </div>
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  );
+}
 
 interface RealtimeTableRowProps {
   row: SortedRow;
@@ -57,6 +132,9 @@ function RealtimeTableRowComponent({
   const baseOf = (k: string) => JSON.stringify(k === 'fee_rate' ? base?.feeRateComputed : (base as unknown as Record<string, unknown> | undefined)?.[k]);
   const show = (k: string) => !base || k === 'timestamp' || valueOf(k) !== baseOf(k);
   const blank = (k: string) => <TableCell style={{ width: columnWidths[k] }} className="p-1" />;
+  const poolTip = extra
+    ? `${row.pool_name}, connection ${row.connection}: its latest work matches no other connection's`
+    : connectionLetter ? `${row.pool_name}, connection ${connectionLetter}` : undefined;
   return (
     <TableRow
       // relative z-0: each row is its own stacking context, so the browser repaints only the rows that changed instead
@@ -69,9 +147,7 @@ function RealtimeTableRowComponent({
         <TableCell
           style={{ width: columnWidths.pool_name }}
           className="p-1 truncate"
-          title={extra
-            ? `${row.pool_name}, connection ${row.connection}: its latest work matches no other connection's`
-            : connectionLetter ? `${row.pool_name}, connection ${connectionLetter}` : row.pool_name}
+          {...tipAttrs(poolTip)}
         >
           <div className="flex items-center justify-between gap-1">
             <span className={`inline-flex min-w-0 items-center ${extra ? "pl-3 text-muted-foreground" : ""}`}>
@@ -82,50 +158,19 @@ function RealtimeTableRowComponent({
                 </span>
               )}
               {!extra && divergence && divergence.length > 0 && (
-                <TooltipProvider delayDuration={150}>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onExpandConnections?.();
-                        }}
-                        className="ml-1 shrink-0 border border-sw-line-2 bg-sw-raise px-1 text-[10px] leading-[14px] font-medium text-sw-text-2 hover:border-sw-info hover:bg-sw-info-bg hover:text-sw-info transition-colors cursor-pointer"
-                        aria-label={`${divergence.length} other connection${divergence.length > 1 ? "s" : ""} on different work; click to show all connections`}
-                        data-connection-divergence={divergence.length}
-                      >
-                        +{divergence.length}
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent className="bg-sw-card text-sw-text border border-sw-line-2 shadow-[var(--sw-shadow)] p-2 max-w-xs font-ui">
-                      <div className="text-sw-label font-medium text-sw-text mb-1">
-                        {divergence.length === 1
-                          ? "1 other connection on different work"
-                          : `${divergence.length} other connections on different work`}
-                      </div>
-                      {divergence.map((entry) => (
-                        <div key={entry.connection} className="text-sw-label text-sw-text-2">
-                          {describeDivergenceEntry(entry)}
-                        </div>
-                      ))}
-                      <div className="mt-1 pt-1 border-t border-sw-line text-[10px] text-sw-muted">
-                        Click to switch to Connections: All
-                      </div>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+                <DivergenceBadge divergence={divergence} onExpandConnections={onExpandConnections} />
               )}
             </span>
             {burst && (
-              <span
+              <InfoTip
+                underline={false}
                 className="ml-1 shrink-0 text-amber-600 dark:text-amber-400"
-                title={`Burst: this pool sent templates faster than the live display shows them. ${burst.suppressed.toLocaleString()} weren't shown live since ${new Date(burst.firstMs).toLocaleTimeString()}; all of them are stored.`}
-                aria-label="Burst of templates"
-                data-burst={burst.suppressed}
+                text={`Burst: this pool sent templates faster than the live display shows them. ${burst.suppressed.toLocaleString()} weren't shown live since ${new Date(burst.firstMs).toLocaleTimeString()}; all of them are stored.`}
               >
-                <Zap className="h-3 w-3" aria-hidden="true" />
-              </span>
+                <span aria-label="Burst of templates" data-burst={burst.suppressed}>
+                  <Zap className="h-3 w-3" aria-hidden="true" />
+                </span>
+              </InfoTip>
             )}
           </div>
         </TableCell>
@@ -144,7 +189,7 @@ function RealtimeTableRowComponent({
         <TableCell
           style={{ width: columnWidths.prev_hash }}
           className="p-1"
-          title={formatPrevBlockHash(row.prev_hash)}
+          {...tipAttrs(formatPrevBlockHash(row.prev_hash))}
         >
           <div className="w-full overflow-hidden text-ellipsis whitespace-nowrap" style={{ direction: 'rtl' }}>
             {formatPrevBlockHash(row.prev_hash)}
@@ -156,7 +201,7 @@ function RealtimeTableRowComponent({
         <TableCell
           style={{ width: columnWidths.coinbaseScriptASCII }}
           className="p-1 truncate"
-          title={row.coinbaseScriptASCII}
+          {...tipAttrs(row.coinbaseScriptASCII || undefined)}
         >
           {row.coinbaseScriptASCII}
         </TableCell>
@@ -177,20 +222,23 @@ function RealtimeTableRowComponent({
           className="p-1 truncate"
         >
           {row.first_transaction === EMPTY_TEMPLATE ? (
-            <span className="text-muted-foreground" title="No transactions besides the coinbase">
+            <InfoTip className="text-muted-foreground" text="No transactions besides the coinbase">
               {EMPTY_TEMPLATE}
-            </span>
+            </InfoTip>
           ) : row.first_transaction ? (
-            <a
-              href={`https://mempool.space/tx/${row.first_transaction}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-blue-700 dark:text-blue-400 underline"
-              title={row.first_transaction}
-              onClick={(e) => e.stopPropagation()}
-            >
-              {row.first_transaction}
-            </a>
+            <span className="inline-flex max-w-full items-center gap-1">
+              <a
+                href={`https://mempool.space/tx/${row.first_transaction}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="truncate text-blue-700 dark:text-blue-400 underline"
+                title={row.first_transaction}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {row.first_transaction}
+              </a>
+              <InfoTip iconOnly label="Full first transaction ID" text={row.first_transaction} className="shrink-0" />
+            </span>
           ) : (
             "N/A"
           )}
@@ -208,7 +256,7 @@ function RealtimeTableRowComponent({
           {typeof row.feeRateComputed === "number" && (() => {
             const child = feeRateChildOf(row.first_transaction);
             return child ? (
-              <span className="ml-1 text-xs text-muted-foreground cursor-help" title={childTitle(child)}>+child</span>
+              <InfoTip className="ml-1 text-xs text-muted-foreground" text={childTitle(child)}>+child</InfoTip>
             ) : null;
           })()}
         </TableCell>
@@ -218,7 +266,7 @@ function RealtimeTableRowComponent({
         <TableCell
           style={{ width: columnWidths.conns }}
           className="p-1 truncate"
-          title={row.conns?.length ? `received on connection${row.conns.length > 1 ? "s" : ""} ${row.conns.join(", ")} (first one first)${row.vpn ? "; only VPN connections received it: its time includes the tunnel and is never compared" : ""}` : undefined}
+          {...tipAttrs(row.conns?.length ? `received on connection${row.conns.length > 1 ? "s" : ""} ${row.conns.join(", ")} (first one first)${row.vpn ? "; only VPN connections received it: its time includes the tunnel and is never compared" : ""}` : undefined)}
         >
           {row.conns?.length ? (
             <>
@@ -261,7 +309,7 @@ function RealtimeTableRowComponent({
         <TableCell
           style={{ width: columnWidths.timestamp }}
           className="p-1 truncate"
-          title={formatTimeReceived(row.timestamp)}
+          {...tipAttrs(formatTimeReceived(row.timestamp))}
         >
           {formatTimeReceived(row.timestamp)}
         </TableCell>
@@ -297,7 +345,7 @@ function RealtimeTableRowComponent({
             key={i}
             className="p-1 truncate text-sm text-black"
             style={{ backgroundColor: bg, border: `1px solid ${bg}` }}
-            title={branchValue}
+            {...tipAttrs(branchValue || undefined)}
           >
             {branchValue}
           </TableCell>
@@ -364,7 +412,7 @@ function RealtimeTableRowComponent({
         <TableCell
           style={{ width: columnWidths.mergeMining }}
           className="p-1 truncate"
-          title={row.mergeMining || "No merge-mining commitments"}
+          {...tipAttrs(row.mergeMining || "No merge-mining commitments")}
         >
           {row.mergeMining || "–"}
         </TableCell>
@@ -374,11 +422,11 @@ function RealtimeTableRowComponent({
         <TableCell
           style={{ width: columnWidths.mergeMiningChange }}
           className={`p-1 truncate ${row.mergeMiningSetChanged ? "text-amber-600 dark:text-amber-400 font-semibold" : ""}`}
-          title={
+          {...tipAttrs(
             row.mergeMiningChange
               ? `${row.mergeMiningChange} (vs this pool's previous template${row.mergeMiningSetChanged ? "; the set of chains changed" : ""})`
               : "First template seen from this pool"
-          }
+          )}
           data-mm-set-changed={row.mergeMiningSetChanged ? "true" : undefined}
         >
           {row.mergeMiningChange || ""}

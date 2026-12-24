@@ -13,6 +13,7 @@ import { SET_COLOURS, setKey, slotColour, txRange, txUpperBound } from "@/lib/li
 import type { PoolBurst } from "@/lib/useDataStream";
 import CoinbaseScriptMap from "./CoinbaseScriptMap";
 import { pct, paysOther, shareTitle, txBoundTitle, type ParentKind } from "./LiveTableRow";
+import { tipAttrs } from "@/lib/touchTooltip";
 import s from "./LiveTable.module.css";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -64,7 +65,7 @@ function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, set
       </div>
 
       <div className={s.stats}>
-        <div className={s.stat} title={txBoundTitle(branches)}>
+        <div className={s.stat} {...tipAttrs(txBoundTitle(branches))}>
           <div className={s.k}>Transactions</div>
           <div className={s.v}>{branches ? `≤ ${fmt(txUpperBound(branches))}` : "1"}</div>
           <div className={s.s}>{branches ? `${fmt(txRange(branches)[0])}–${fmt(txRange(branches)[1])}, from ${branches} branches` : "coinbase only"}</div>
@@ -73,7 +74,7 @@ function TemplateDetail({ row, height, parent, share, shareWindow, setFeeds, set
           <div className={s.k}>Output</div>
           <div className={s.v}>{isNaN(row.coinbaseOutputValue) ? "–" : (row.coinbaseOutputValue / 1e8).toFixed(4)}<small>BTC</small></div>
         </div>
-        {live && <div className={s.stat} title={shareTitle(row.pool_name, share, shareWindow)}>
+        {live && <div className={s.stat} {...tipAttrs(shareTitle(row.pool_name, share, shareWindow))}>
           <div className={s.k}>Share</div>
           <div className={s.v}>{share?.pool && shareWindow ? pct(share.blocks ?? 0, shareWindow.blocks) : "–"}</div>
           <div className={s.s}>

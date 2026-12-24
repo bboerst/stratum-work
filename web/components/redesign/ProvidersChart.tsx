@@ -4,16 +4,65 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "reac
 import { columnStart, placeTip, segmentInfo, type ProviderChart, type Segment, type SegmentInfo } from "@/lib/homeProviders";
 import { MINER_BUILT_COLOUR, poolColour, poolFill } from "@/lib/poolPalette";
 import { columnAt, pathsByKey, type Box } from "@/lib/svgBands";
+import { svgTipAttrs } from "@/lib/touchTooltip";
 import s from "./home/Home.module.css";
 
 // The Template providers chart (lib/homeProviders.ts), one component for the Home tile (./home/ProvidersTile.tsx) and
 // the Template providers page (./ProvidersPage.tsx): one stacked bar per difficulty epoch since the data starts, each
 // provider in its own fixed colour (lib/poolPalette.ts), blocks whose template we didn't collect hatched in the colour
-// of the pool they paid, a dashed 50% line, and the fewest providers above half written where it changes. Details in
-// the hovers. The page passes `selected` and `onPick`: a column is then clickable and the selected one outlined.
+// of the pool they paid, a dashed 50% line, and the fewest providers above half written where it changes. Details on
+// hover, and tap-to-pin on touch (#349); a click (or second tap / button inside the pinned tip) opens that epoch.
 // Colours come from the --home-* variables of home/Home.module.css's .page.
 
 const fmt = (n: number) => n.toLocaleString("en-US");
+
+export interface ChartHoverState {
+  i: number;
+  j: number;
+  pick: number;
+  x: number;
+  y: number;
+  pinned: boolean;
+}
+
+export type ChartTipAction =
+  | { type: "hover_move"; i: number; j: number; pick: number; x: number; y: number }
+  | { type: "hover_leave" }
+  | { type: "touch_tap"; i: number; j: number; pick: number; x: number; y: number; canPick: boolean }
+  | { type: "dismiss" };
+
+/**
+ * Pure state machine for ProvidersChart's ChartTip: desktop hover follows pointer and leaves cleanly; touch taps pin
+ * the tapped segment open, switch when another segment is tapped, and dismiss (plus open epoch when `canPick`) on a
+ * second tap of the same segment or on outside tap / Escape / scroll.
+ */
+export function providersChartTipTransition(
+  state: ChartHoverState | null,
+  action: ChartTipAction,
+): { next: ChartHoverState | null; openEpoch: boolean } {
+  switch (action.type) {
+    case "hover_move":
+      if (state?.pinned) return { next: state, openEpoch: false };
+      return {
+        next: { i: action.i, j: action.j, pick: action.pick, x: action.x, y: action.y, pinned: false },
+        openEpoch: false,
+      };
+    case "hover_leave":
+      if (state?.pinned) return { next: state, openEpoch: false };
+      return { next: null, openEpoch: false };
+    case "touch_tap":
+      if (action.i < 0 || action.j < 0) return { next: null, openEpoch: false };
+      if (state?.pinned && state.i === action.i && state.j === action.j) {
+        return { next: null, openEpoch: action.canPick };
+      }
+      return {
+        next: { i: action.i, j: action.j, pick: action.pick, x: action.x, y: action.y, pinned: true },
+        openEpoch: false,
+      };
+    case "dismiss":
+      return { next: null, openEpoch: false };
+  }
+}
 
 /** An element's size, followed with a ResizeObserver (a callback ref: the element may mount after the first render). */
 export function useBox<T extends HTMLElement>() {
@@ -42,7 +91,37 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
   selected?: number | null; onPick?: (first: number) => void;
 }) {
   const uid = useId().replace(/:/g, "");
-  const [hover, setHover] = useState<{ i: number; j: number; pick: number; x: number; y: number } | null>(null);
+  const [hover, setHover] = useState<ChartHoverState | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const tipRef = useRef<HTMLDivElement>(null);
+  const lastPointerType = useRef<string>("mouse");
+
+  // Dismiss a touch-pinned chart tooltip on outside tap, Escape, or page scroll.
+  const isPinned = Boolean(hover?.pinned);
+  useEffect(() => {
+    if (!isPinned) return;
+    const dismiss = () => setHover(null);
+    const onDown = (e: PointerEvent) => {
+      const node = e.target as Node | null;
+      if (node && wrapRef.current?.contains(node)) return;
+      dismiss();
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") dismiss(); };
+    const onScroll = (e: Event) => {
+      const node = e.target as Node | null;
+      if (node && tipRef.current?.contains(node)) return;
+      dismiss();
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, { capture: true });
+    };
+  }, [isPinned]);
+
   const n = chart.columns.length;
   if (!n || w < 120 || h < 80) return null;
   const L = 30, gap = n > 60 ? 1 : 2, top = 16, ch = h - top - 20;
@@ -76,7 +155,12 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
     }
     segBoxes.push(boxes);
     if (c.k !== null && c.k !== prevK) {
-      counts.push(<text key={`k${i}`} x={x} y={top - 5} className={s.chartDim}><title>{`${c.title}\nthe fewest template providers that built more than half of these blocks: ${c.k}`}</title>{c.k}</text>);
+      counts.push(
+        <text key={`k${i}`} x={x} y={top - 5} className={s.chartDim}
+          {...svgTipAttrs(`${c.title}\nthe fewest template providers that built more than half of these blocks: ${c.k}`)}>
+          {c.k}
+        </text>,
+      );
     }
     prevK = c.k;
   });
@@ -100,6 +184,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
   };
   const info = hover && hover.i >= 0 && hover.i < n && hover.j >= 0 ? segmentInfo(chart, hover.i, hover.j) : null;
   const hoverPick = hover && hover.pick >= 0 && pickable(hover.pick) !== null ? hover.pick : -1;
+  const pickedFirst = hover ? pickable(hover.pick) : null;
   const cols = (
     <g key="cols">
       {[...paths].map(([fill, d]) => <path key={fill} d={d} style={{ fill }} />)}
@@ -113,15 +198,31 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
           style={{ stroke: "var(--sw-text)" }} strokeWidth={1} pointerEvents="none" />; })()}
       <rect x={L - gap / 2} y={top} width={Math.max(0, w - L + gap / 2)} height={ch} fill="transparent"
         className={hoverPick >= 0 ? s.pickCol : undefined}
+        onPointerDown={e => { lastPointerType.current = e.pointerType || "mouse"; }}
         onPointerMove={e => {
+          if (e.pointerType === "touch" || e.pointerType === "pen") return;
           const p = at(e);
           const i = columnAt(p.x, L, cw, gap, n), j = segAt(i, p.y);
           const pick = columnAt(p.x, L, cw, gap, n, true);
-          setHover({ i, j, pick, x: p.x, y: p.y });
+          setHover(cur => providersChartTipTransition(cur, { type: "hover_move", i, j, pick, x: p.x, y: p.y }).next);
         }}
-        onPointerLeave={() => setHover(null)}
+        onPointerLeave={e => {
+          if (e.pointerType === "touch" || e.pointerType === "pen") return;
+          setHover(cur => providersChartTipTransition(cur, { type: "hover_leave" }).next);
+        }}
         onClick={e => {
-          const first = pickable(columnAt(at(e).x, L, cw, gap, n, true));
+          const p = at(e);
+          const i = columnAt(p.x, L, cw, gap, n), j = segAt(i, p.y);
+          const pick = columnAt(p.x, L, cw, gap, n, true);
+          const first = pickable(pick);
+          if (lastPointerType.current === "touch" || lastPointerType.current === "pen") {
+            const { next, openEpoch } = providersChartTipTransition(hover, {
+              type: "touch_tap", i, j, pick, x: p.x, y: p.y, canPick: first !== null && !!onPick,
+            });
+            setHover(next);
+            if (openEpoch && first !== null && onPick) onPick(first);
+            return;
+          }
           if (first !== null && onPick) onPick(first);
         }} />
     </g>
@@ -134,7 +235,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
   const key = hatch("var(--sw-muted)");
   const fill = info && hover && hover.j >= 0 ? (() => { const sg = chart.columns[hover.i].segments[hover.j]; return bandFill(sg.kind, sg.band); })() : "";
   return (
-    <div className={s.chartWrap} style={{ width: w, height: h }}>
+    <div ref={wrapRef} className={s.chartWrap} style={{ width: w, height: h }}>
       <svg width={w} height={h} shapeRendering="crispEdges" className={s.chart} role="img"
         aria-label={`Template providers' share of blocks per difficulty epoch since ${first}`}>
         <defs>
@@ -150,8 +251,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
           <rect x={selX - 2.5} y={top - 2.5} width={cw + 5} height={ch + 5} fill="none" stroke="var(--sw-text)" strokeWidth={1} pointerEvents="none" />
         )}
         {counts}
-        <text x={0} y={top - 5} className={s.chartDim}>
-          <title>Fewest template providers needed to reach 50% of blocks in each epoch</title>
+        <text x={0} y={top - 5} className={s.chartDim} {...svgTipAttrs("Fewest template providers needed to reach 50% of blocks in each epoch")}>
           ≥50%
         </text>
         <line x1={L} x2={w} y1={y50} y2={y50} className={s.half} pointerEvents="none" />
@@ -161,7 +261,20 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
         <rect x={kx} y={kyy - 8} width={9} height={9} style={{ fill: key }} />
         <text x={kx + 14} y={kyy} className={s.chartDim}>template not collected</text>
       </svg>
-      {info && hover && <ChartTip info={info} fill={fill} x={hover.x} y={hover.y} w={w} h={h} pick={!!onPick} />}
+      {info && hover && (
+        <ChartTip
+          tipRef={tipRef}
+          info={info}
+          fill={fill}
+          x={hover.x}
+          y={hover.y}
+          w={w}
+          h={h}
+          pick={!!onPick}
+          pinned={hover.pinned}
+          onOpenEpoch={pickedFirst !== null && onPick ? () => { setHover(null); onPick(pickedFirst); } : undefined}
+        />
+      )}
     </div>
   );
 }
@@ -172,21 +285,28 @@ const list = (xs: [string, number][], max: number) => {
   return xs.length > max ? `${shown} · +${xs.length - max} more` : shown;
 };
 
-/** The hover: the provider and its share of the epoch, how that moved, who is in it, and the epoch. */
-function ChartTip({ info, fill, x, y, w, h, pick }: { info: SegmentInfo; fill: string; x: number; y: number; w: number; h: number; pick: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
+/** The hover (or touch-pinned popover): the provider and its share of the epoch, how that moved, who is in it, and the epoch. */
+function ChartTip({ tipRef, info, fill, x, y, w, h, pick, pinned, onOpenEpoch }: {
+  tipRef: React.RefObject<HTMLDivElement | null>; info: SegmentInfo; fill: string;
+  x: number; y: number; w: number; h: number; pick: boolean; pinned: boolean; onOpenEpoch?: () => void;
+}) {
   // initial estimate before paint, refined with the tooltip's real box in useLayoutEffect so it stays strictly inside [0, w] × [0, h]
   const init = placeTip(x, y, Math.min(320, w), Math.min(180, h), w, h);
   useLayoutEffect(() => {
-    const el = ref.current;
+    const el = tipRef.current;
     if (!el) return;
     const pos = placeTip(x, y, el.offsetWidth, el.offsetHeight, w, h);
     el.style.left = `${pos.left}px`;
     el.style.top = `${pos.top}px`;
-  }, [x, y, w, h, info]);
+  }, [x, y, w, h, info, tipRef]);
   const grouped = info.kind === "provider" && !info.notCollected && info.pools.length > 1;
   return (
-    <div ref={ref} className={s.tip} style={{ left: init.left, top: init.top }} role="tooltip">
+    <div
+      ref={tipRef}
+      className={s.tip}
+      style={{ left: init.left, top: init.top, pointerEvents: pinned ? "auto" : "none" }}
+      role="tooltip"
+    >
       <div className={s.tipHead}>
         <i style={{ background: fill }} className={info.notCollected ? s.tipHatch : undefined} />
         <b>{info.name}</b>
@@ -215,7 +335,23 @@ function ChartTip({ info, fill, x, y, w, h, pick }: { info: SegmentInfo; fill: s
       <div className={s.tipFoot}>
         Epoch {info.epoch ?? "–"}{info.dates ? ` · ${info.dates}` : ""}
         {info.k !== null && <><br />fewest providers above half: {info.k}</>}
-        {pick && <><br /><span className={s.tipAct}>click to open this epoch</span></>}
+        {pick && (
+          <>
+            <br />
+            {pinned && onOpenEpoch ? (
+              <button
+                type="button"
+                className={s.tipAct}
+                style={{ background: "none", border: 0, padding: 0, font: "inherit", cursor: "pointer", textDecoration: "underline" }}
+                onClick={onOpenEpoch}
+              >
+                open this epoch ›
+              </button>
+            ) : (
+              <span className={s.tipAct}>click to open this epoch</span>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

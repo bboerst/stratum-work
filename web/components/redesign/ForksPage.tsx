@@ -9,6 +9,7 @@ import type { FeedShare } from "@/lib/feedShares";
 import { useFeedShares, useForksSummary, useTemplateProviders } from "@/visuals/framework/data";
 import { useElementWidth } from "@/visuals/framework/useElementWidth";
 import { ForkAxis, ForkEpisode, ForkEpisodePending, otherColour, useForkViews } from "./ForkEpisode";
+import { InfoTip } from "@/components/TouchTooltip";
 import h from "./home/Home.module.css";
 import f from "./ForksPage.module.css";
 
@@ -143,14 +144,14 @@ export default function ForksPage({ initial = null }: { initial?: { range: "6e" 
         <h1>
           Forks
           {summary?.episodes && (
-            <span className={f.count} title={headCountTitle}>{plural(rows.length, "height")}</span>
+            <InfoTip text={headCountTitle} className={f.count}>{plural(rows.length, "height")}</InfoTip>
           )}
         </h1>
         <div className={f.meta}>
           {summary?.tip_height != null && (
             <span>all history{summary.from_height != null ? ` · ${fmt(summary.from_height)}–${fmt(summary.tip_height)}` : ""}</span>
           )}
-          <span title="An episode shows only when one of our feeds sent templates on that parent: pools we don't collect can fork unseen.">only pools we collect</span>
+          <InfoTip text="An episode shows only when one of our feeds sent templates on that parent: pools we don't collect can fork unseen.">only pools we collect</InfoTip>
           <a href={METHODOLOGY} target="_blank" rel="noreferrer">methodology</a>
         </div>
       </div>
@@ -164,18 +165,27 @@ export default function ForksPage({ initial = null }: { initial?: { range: "6e" 
   else body = (
     <>
       <div className={f.chips} role="group" aria-label="Kinds shown">
-        {bitcoinGroups.map(g => (
-          <button key={g} type="button" className={f.chip} aria-pressed={on.has(g)} onClick={() => toggle(g)} title={chipTitle(g)}>
-            <i style={{ background: otherColour(GROUP_KIND[g]) }} />
-            {GROUP_LABEL[g]} <b>{fmt(counts[g]!)}</b>
-          </button>
-        ))}
+        {bitcoinGroups.map(g => {
+          const hasInfo = Boolean(GROUP_HINT[g]) || (episodeCounts[g] ?? 0) > (counts[g] ?? 0);
+          return (
+            <React.Fragment key={g}>
+              <button type="button" className={f.chip} aria-pressed={on.has(g)} onClick={() => toggle(g)}>
+                <i style={{ background: otherColour(GROUP_KIND[g]) }} />
+                {GROUP_LABEL[g]} <b>{fmt(counts[g]!)}</b>
+              </button>
+              {hasInfo && <InfoTip iconOnly label={`About ${GROUP_LABEL[g]}`} text={chipTitle(g)} />}
+            </React.Fragment>
+          );
+        })}
         {bitcoinGroups.length > 0 && others.length > 0 && <span className={f.chipSep} aria-hidden="true" />}
         {others.length > 0 && (
-          <button type="button" className={f.chip} aria-pressed={otherOn} onClick={() => toggle("other_chain")} title={chipTitle("other_chain")}>
-            <i className={f.otherKey} />
-            {GROUP_LABEL.other_chain} <b>{plural(others.length, "episode")}</b>
-          </button>
+          <>
+            <button type="button" className={f.chip} aria-pressed={otherOn} onClick={() => toggle("other_chain")}>
+              <i className={f.otherKey} />
+              {GROUP_LABEL.other_chain} <b>{plural(others.length, "episode")}</b>
+            </button>
+            <InfoTip iconOnly label={`About ${GROUP_LABEL.other_chain}`} text={chipTitle("other_chain")} />
+          </>
         )}
       </div>
       {hit === null && <p className={f.fact}>That episode isn&apos;t in the list.</p>}

@@ -10,6 +10,8 @@ import {
   type EpochColumn, type ProviderRow,
 } from "@/lib/providersPage";
 import ProvidersChart, { bandFill, useBox } from "./ProvidersChart";
+import { InfoTip } from "@/components/TouchTooltip";
+import { tipAttrs } from "@/lib/touchTooltip";
 import h from "./home/Home.module.css";
 import f from "./ForksPage.module.css";
 import p from "./ProvidersPage.module.css";
@@ -61,10 +63,10 @@ function Row({ r, fill }: { r: ProviderRow; fill: string }) {
   const hatched = r.kind === "other" && r.name === NOT_ON_FEEDS;
   return (
     <tr>
-      <td className={`${h.pool} ${p.name}`} title={r.kind === "producer" ? PROVIDER_HINT : OTHER_TEXT[r.name]}>
+      <td className={`${h.pool} ${p.name}`} {...tipAttrs(r.kind === "producer" ? PROVIDER_HINT : OTHER_TEXT[r.name])}>
         <i className={`${p.sq} ${hatched ? p.hatch : ""}`} style={{ background: hatched ? undefined : fill, color: fill }} />{r.name}
       </td>
-      <td className={h.sh} title={`${plural(r.blocks, "block")}, ${r.share} of the epoch's blocks`}>
+      <td className={h.sh} {...tipAttrs(`${plural(r.blocks, "block")}, ${r.share} of the epoch's blocks`)}>
         <span className={h.share}>
           <span className={h.bar} style={{ width: `${Math.max(1, r.width * 60)}px`, background: fill }} />
           <span className={p.pc}>{r.share}</span><span className={`${h.dim} ${p.cnt}`}>{plural(r.blocks, "block")}</span>
@@ -73,7 +75,7 @@ function Row({ r, fill }: { r: ProviderRow; fill: string }) {
       {r.kind === "producer" ? (
         <>
           <td className={`${h.feeds} ${p.feeds}`}>
-            {r.feeds.length === 0 ? <span className={h.dim} title={NO_FEED_HINT}>—</span> : r.feeds.join(", ")}
+            {r.feeds.length === 0 ? <InfoTip text={NO_FEED_HINT} className={h.dim}>—</InfoTip> : r.feeds.join(", ")}
           </td>
           <td className={`${h.fee} ${p.pays}`}>{r.pays.join(", ") || "—"}</td>
         </>
@@ -85,7 +87,7 @@ function Row({ r, fill }: { r: ProviderRow; fill: string }) {
           </details>
         </td>
       ) : (
-        <td className={`${h.feeds} ${p.feeds} ${p.pays}`} colSpan={2} title={OTHER_TEXT[r.name]}>{r.others ?? ""}</td>
+        <td className={`${h.feeds} ${p.feeds} ${p.pays}`} colSpan={2} {...tipAttrs(OTHER_TEXT[r.name])}>{r.others ?? ""}</td>
       )}
     </tr>
   );
@@ -103,15 +105,15 @@ function EpochCard({ col, prev, next, bands, onPick }: {
   return (
     <section className={`${h.card} ${h.tableCard}`} aria-label="One epoch's template providers">
       <div className={h.cardHead}>
-        <h2 title={epochDates(col.title)}>Epoch {epochNo(col)} · {epochHeights(col).replace(/^blocks /, "")}</h2>
+        <h2><InfoTip text={epochDates(col.title)}>Epoch {epochNo(col)} · {epochHeights(col).replace(/^blocks /, "")}</InfoTip></h2>
         <span className={p.steps}>{step(prev, "The epoch before", "‹")}{step(next, "The next epoch", "›")}</span>
       </div>
       <p className={p.summary}>
-        <span title={`${rangeNote(c)} Inferred: blocks count for the provider whose feeds' templates pay the block's pool.`}>{needText(c)}</span>
+        <InfoTip text={`${rangeNote(c)} Inferred: blocks count for the provider whose feeds' templates pay the block's pool.`}>{needText(c)}</InfoTip>
         {" "}for 50%{c.k !== null ? ` (${pct(c.top, c.tot)})` : ""} ·{" "}
-        <span title="Blocks whose template provider we can't see: pools none of our feeds pay, and unidentified pools.">
+        <InfoTip text="Blocks whose template provider we can't see: pools none of our feeds pay, and unidentified pools.">
           can&apos;t place {pct(c.notCollected + c.unidentified, c.tot)}
-        </span>
+        </InfoTip>
       </p>
       <table className={`${h.tbl} ${p.tbl}`}>
         <thead>
@@ -168,8 +170,8 @@ export default function ProvidersPage({ first = null }: { first?: number | null 
         <h1>Template providers</h1>
         <div className={f.meta}>
           {cols.length > 0 && <span>{plural(cols.length, "epoch")} since {fmt(cols[0].first)}</span>}
-          <span title="A provider is modelled from the templates of the pools we collect; blocks of other pools can't be placed.">only pools we collect</span>
-          <a href={METHODOLOGY} target="_blank" rel="noreferrer" title={PROVIDER_HINT}>methodology</a>
+          <InfoTip text="A provider is modelled from the templates of the pools we collect; blocks of other pools can't be placed.">only pools we collect</InfoTip>
+          <a href={METHODOLOGY} target="_blank" rel="noreferrer">methodology</a>
         </div>
       </div>
     </header>

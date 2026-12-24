@@ -6,7 +6,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Search, X } from "lucide-react";
 import type { VisualStatus } from "@/visuals/framework/types";
-import { STATUS_HELP } from "@/visuals/framework/StatusBadge";
 import { useVisualsMenu } from "../useVisualsMenu";
 
 // The Visuals menu (#438): a grid of catalog entries, each with its icon as a small glyph; on a phone, a full-screen
@@ -16,7 +15,7 @@ export function SwBadge({ status }: { status: VisualStatus }) {
   if (status === "stable") return null;
   const tone = status === "beta" ? "text-sw-warn" : "text-sw-info";
   return (
-    <span title={STATUS_HELP[status]} className={`border border-current px-1.5 text-[10.5px] font-semibold uppercase leading-[15px] ${tone}`}>
+    <span className={`border border-current px-1.5 text-[10.5px] font-semibold uppercase leading-[15px] ${tone}`}>
       {status}
     </span>
   );

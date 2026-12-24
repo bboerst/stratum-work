@@ -9,6 +9,8 @@ import { VisualMessage } from "../framework/VisualFrame";
 import { END_LABELS, hostLabel, poolRows, retransPer1k, type PoolRow, type Sort } from "./selectors";
 import type { connectionsSettings } from "./settings";
 import type { Ends } from "@/lib/connections";
+import { InfoTip } from "@/components/TouchTooltip";
+import { svgTipAttrs, tipAttrs } from "@/lib/touchTooltip";
 
 type Settings = SettingsOf<typeof connectionsSettings>;
 
@@ -31,9 +33,8 @@ function RttStrip({ row, sites }: { row: PoolRow; sites: string[] }) {
       ))}
       {row.rtts.map(r => r.min === null ? null : (
         <circle key={r.site} cx={rttX(r.min)} cy={STRIP_H / 2} r={4.5} fill={SITE_COLORS[sites.indexOf(r.site) % SITE_COLORS.length]}
-          fillOpacity={0.85} stroke="var(--background, white)" strokeWidth={1}>
-          <title>{`From ${r.site}: minimum ${fmtMs(r.min)}, median ${fmtMs(r.p50)}, jitter (RTT variance) ${fmtMs(r.jitter)}`}</title>
-        </circle>
+          fillOpacity={0.85} stroke="var(--background, white)" strokeWidth={1}
+          {...svgTipAttrs(`From ${r.site}: minimum ${fmtMs(r.min)}, median ${fmtMs(r.p50)}, jitter (RTT variance) ${fmtMs(r.jitter)}`)} />
       ))}
     </svg>
   );
@@ -75,9 +76,17 @@ export default function Connections({ settings }: VisualProps<typeof connections
               <tr className="border-b border-border">
                 <th className={th}>Pool</th>
                 <th className={th}>Host</th>
-                {show.wscale && <th className={th} title="The TCP window scale the pool's side announced: set by its server's (or front end's) operating system and buffers">Window scale</th>}
-                <th className={th} title={`Minimum round trip from each collection site (${sites.join(", ")}), log scale; ticks at 1, 10 and 100 ms`}>
-                  Round trip <span className="text-[10px] opacity-75">(1–100 ms)</span>
+                {show.wscale && (
+                  <th className={th}>
+                    <InfoTip text="The TCP window scale the pool's side announced: set by its server's (or front end's) operating system and buffers">
+                      Window scale
+                    </InfoTip>
+                  </th>
+                )}
+                <th className={th}>
+                  <InfoTip text={`Minimum round trip from each collection site (${sites.join(", ")}), log scale; ticks at 1, 10 and 100 ms`}>
+                    Round trip <span className="text-[10px] opacity-75">(1–100 ms)</span>
+                  </InfoTip>
                   <span className="ml-2 inline-flex gap-2 align-middle">
                     {sites.map((site, i) => (
                       <span key={site} className="inline-flex items-center gap-1 text-xs">
@@ -87,9 +96,9 @@ export default function Connections({ settings }: VisualProps<typeof connections
                     ))}
                   </span>
                 </th>
-                {show.shared && <th className={th} title="Other pools whose feeds reached one of the same addresses">Same address as</th>}
-                {show.ended && <th className={th} title="Connections that ended in the window, other than our own restarts">Ended</th>}
-                {show.retrans && <th className={th} title="Retransmitted segments per 1,000 sent">Retrans / 1k</th>}
+                {show.shared && <th className={th}><InfoTip text="Other pools whose feeds reached one of the same addresses">Same address as</InfoTip></th>}
+                {show.ended && <th className={th}><InfoTip text="Connections that ended in the window, other than our own restarts">Ended</InfoTip></th>}
+                {show.retrans && <th className={th}><InfoTip text="Retransmitted segments per 1,000 sent">Retrans / 1k</InfoTip></th>}
               </tr>
             </thead>
             <tbody>
@@ -97,11 +106,11 @@ export default function Connections({ settings }: VisualProps<typeof connections
                 const rt = retransPer1k(r);
                 return (
                   <tr key={r.pool} className="border-b border-border/40">
-                    <td className={td} title={feedHover(r)}>
+                    <td className={td} {...tipAttrs(feedHover(r))}>
                       <span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ background: poolColor(r.pool) }} />
                       {r.pool}
                     </td>
-                    <td className={td} title={r.addresses > 1 ? `Its feeds reached ${r.addresses} different addresses` : undefined}>
+                    <td className={td} {...tipAttrs(r.addresses > 1 ? `Its feeds reached ${r.addresses} different addresses` : undefined)}>
                       {r.hosts.join(" · ")}
                     </td>
                     {show.wscale && (
@@ -117,7 +126,7 @@ export default function Connections({ settings }: VisualProps<typeof connections
                     )}
                     <td className={td}><RttStrip row={r} sites={sites} /></td>
                     {show.shared && <td className={td}>{r.shared_with.join(", ")}</td>}
-                    {show.ended && <td className={td} title={endsText(r.ends) || undefined}>{r.ended > 0 ? `${r.ended} of ${r.connections}` : ""}</td>}
+                    {show.ended && <td className={td} {...tipAttrs(endsText(r.ends) || undefined)}>{r.ended > 0 ? `${r.ended} of ${r.connections}` : ""}</td>}
                     {show.retrans && <td className={td}>{rt !== null && r.retrans > 0 ? rt.toFixed(1) : ""}</td>}
                   </tr>
                 );
@@ -128,7 +137,7 @@ export default function Connections({ settings }: VisualProps<typeof connections
         <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-linear-to-l from-card to-transparent md:hidden" aria-hidden="true" />
       </div>
       <p className="mt-2 text-xs text-muted-foreground"
-        title="Feeds collecting through a VPN or a relay: the TCP connection we hold is to the tunnel or the miner, not the pool">
+        {...tipAttrs("Feeds collecting through a VPN or a relay: the TCP connection we hold is to the tunnel or the miner, not the pool")}>
         Heights {data.from_height.toLocaleString("en-US")}–{data.to_height.toLocaleString("en-US")}: {data.feeds.length} feeds
         {data.not_measured > 0 ? `, ${data.not_measured} not measured` : ""}.
       </p>

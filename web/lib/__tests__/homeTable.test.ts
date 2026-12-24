@@ -27,10 +27,10 @@ describe("pool rows", () => {
       row("F3"), row("F4"),
       row("F1", { connection: "b" }),
     ], f => pay[f], 2016);
-    expect(rows.map(r => [r.pool, r.share, r.feeds.map(f => f.pool_name), r.tags, r.fees, r.latest])).toEqual([
-      ["PA", 25, ["F1", "F2"], ["/a/", "/b/"], 3_000_000, 5000],
-      ["F3", null, ["F3"], [], 1_000_000, 1000],
-      ["F4", null, ["F4"], [], 1_000_000, 1000],
+    expect(rows.map(r => [r.pool, r.share, r.feeds.map(f => f.pool_name), r.tags, r.fees, r.latest, r.oldest])).toEqual([
+      ["PA", 25, ["F1", "F2"], ["/a/", "/b/"], 3_000_000, 5000, 1000],
+      ["F3", null, ["F3"], [], 1_000_000, 1000, 1000],
+      ["F4", null, ["F4"], [], 1_000_000, 1000, 1000],
     ]);
     expect(sortPoolRows(rows, "share").map(r => r.pool)).toEqual(["PA", "F3", "F4"]);
     rows[2].latest = 9000;

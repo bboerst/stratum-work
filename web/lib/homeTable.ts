@@ -28,6 +28,8 @@ export interface PoolRow {
   tags: string[];
   fees: number | null;
   latest: number;
+  /** Oldest positive receive time among this row's feeds (equals `latest` for a single-feed row; 0 if none). */
+  oldest: number;
 }
 
 export type PoolSort = "share" | "latest";
@@ -49,7 +51,7 @@ export function poolRows(
     let row = by.get(key);
     if (!row) {
       const share = p?.pool && p.blocks !== null && windowBlocks ? (p.blocks / windowBlocks) * 100 : null;
-      by.set(key, (row = { pool: key, share, feeds: [], tags: [], fees: null, latest: 0 }));
+      by.set(key, (row = { pool: key, share, feeds: [], tags: [], fees: null, latest: 0, oldest: 0 }));
     }
     row.feeds.push(r);
   }
@@ -60,7 +62,11 @@ export function poolRows(
       if (tag && !row.tags.includes(tag)) row.tags.push(tag);
       const fee = feesOf(f);
       if (fee !== null && (row.fees === null || fee > row.fees)) row.fees = fee;
-      row.latest = Math.max(row.latest, receivedMs(f));
+      const t = receivedMs(f);
+      if (t > 0) {
+        if (t > row.latest) row.latest = t;
+        if (row.oldest === 0 || t < row.oldest) row.oldest = t;
+      }
     }
   }
   return [...by.values()];

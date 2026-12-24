@@ -10,6 +10,8 @@ import { poolColour, poolFill } from "@/lib/poolPalette";
 import { ehText, sumSeries, POINTS, SERIES_DAYS } from "@/lib/reportedHashrate";
 import { useReportedHashrate } from "@/visuals/framework/data";
 import type { ChangeEvent } from "@/lib/changeFeed";
+import { ageCellState } from "@/lib/relativeAge";
+import { useNow } from "@/lib/useNow";
 import s from "./Home.module.css";
 
 // The live template table on the redesign's Home (#478): one row per pool paid (lib/homeTable.ts), its coinbase tags,
@@ -103,6 +105,27 @@ const FeeCell = memo(function FeeCell({ fees, ev }: { fees: number | null; ev: C
   );
 });
 
+/** Time since this row's newest template arrived (#324). Subscribes to the shared 1s clock only while live, so the
+ * rest of the table never re-renders on the tick, and freezes when paused. */
+const AgeCell = memo(function AgeCell({ latest, oldest, feedCount, paused, pausedAt }: {
+  latest: number; oldest: number; feedCount: number; paused: boolean; pausedAt: number | null;
+}) {
+  const liveNow = useNow(1000, !paused && latest > 0);
+  const { text, title, ariaLabel, quiet, partialQuiet, paused: isPaused } = ageCellState({
+    latest, oldest, feedCount, liveNow, pausedAt, paused,
+  });
+  return (
+    <td
+      className={`${s.num} ${s.ageCol} ${quiet ? s.ageQuiet : ""} ${isPaused ? s.agePaused : ""}`}
+      title={title}
+      aria-label={ariaLabel}
+    >
+      {partialQuiet && <span className={s.quietDot} aria-hidden="true" />}
+      {text}
+    </td>
+  );
+});
+
 function hashrateInfo(feeds: string[], data: ReturnType<typeof useReportedHashrate>) {
   const r = sumSeries(feeds, data);
   if (!r) return { pts: null, last: null, title: data ? `No reported hashrate for ${feeds.join(", ")}` : "Loading the reported hashrate" };
@@ -180,12 +203,14 @@ interface Props {
   shares: FeedShares | null;
   byFeed: ReadonlyMap<string, FeedShare> | null;
   paused: boolean;
+  /** Wall-clock ms when pause was engaged, so relative ages freeze instead of ticking while paused. */
+  pausedAt?: number | null;
   onPause: () => void;
   /** "Latest changes" events, newest first: each row's newest one flashes as tiles. */
   changes: readonly ChangeEvent[];
 }
 
-function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, changes }: Props) {
+function PoolTable({ rows, height, loading, shares, byFeed, paused, pausedAt = null, onPause, changes }: Props) {
   const [sort, setSort] = useState<PoolSort>("share");
   const [showHr, setShowHr] = useState(false);
   const [expandedHr, setExpandedHr] = useState<string | null>(null);
@@ -275,6 +300,7 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, cha
           <span className={s.more} aria-hidden="true">›</span>
         </Link>
         <span className={s.hd}>
+          {paused && <span className={s.pausedBadge} role="status">paused</span>}
           <TableMenu sort={sort} showHr={showHr} onSort={chooseSort} onToggleHr={toggleHr} />
           <button type="button" className={s.freeze} aria-pressed={paused} onClick={onPause}
             aria-label={paused ? "Resume table updates" : "Freeze table updates"}
@@ -291,6 +317,7 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, cha
             <th className={s.hr} title="Hashrate as each pool reports it (miningpoolstats), last 7 days; not measured here">reported eh/s</th>
             <th>feeds · transaction set</th>
             <th className={s.num}>fees btc</th>
+            <th className={`${s.num} ${s.ageCol}`} title="Time since this pool's newest template arrived; turns amber after 2 minutes without an update">updated</th>
           </tr>
         </thead>
         <tbody ref={body}>
@@ -318,10 +345,11 @@ function PoolTable({ rows, height, loading, shares, byFeed, paused, onPause, cha
                     })}
                   </td>
                   <FeeCell fees={p.fees} ev={newestFor(p)} />
+                  <AgeCell latest={p.latest} oldest={p.oldest} feedCount={p.feeds.length} paused={paused} pausedAt={pausedAt} />
                 </tr>
                 {hrDetail && (
                   <tr className={s.hrDetailRow}>
-                    <td colSpan={5}>{hrDetail}</td>
+                    <td colSpan={6}>{hrDetail}</td>
                   </tr>
                 )}
               </React.Fragment>

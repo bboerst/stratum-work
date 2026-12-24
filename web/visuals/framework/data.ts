@@ -249,6 +249,8 @@ export interface TipPoolsView {
   height: number | null;
   /** The viewer's selected pools, each with whether its latest template is for that height. */
   pools: { pool: string; onTip: boolean }[];
+  /** When the newest template from the selected pools arrived (ms), null before any. */
+  latestAt: number | null;
 }
 
 /** Which pools are already building on the tip: per pool, its latest buffered template's height. */
@@ -256,11 +258,13 @@ export function useTipPools(): TipPoolsView {
   const { templates, currentHeight } = useTemplates();
   return useMemo(() => {
     const latest = new Map<string, number>();
+    let latestAt: number | null = null;
     for (const t of templates) {
       const h = t.data.height;
       if ((latest.get(t.data.pool_name) ?? -1) < h) latest.set(t.data.pool_name, h);
+      if (t.recvMs > 0 && (latestAt === null || t.recvMs > latestAt)) latestAt = t.recvMs;
     }
-    return { height: currentHeight, pools: tipPools(latest, currentHeight) };
+    return { height: currentHeight, pools: tipPools(latest, currentHeight), latestAt };
   }, [templates, currentHeight]);
 }
 
@@ -277,6 +281,8 @@ export interface LiveTemplateRowsView {
   /** When we received the first template for `height` from the selected pools (ms; latency adjusted when the
    *  viewer chose that, like the rows' times); null before any. */
   firstAtHeight: number | null;
+  /** When the newest live template from the selected pools arrived (ms, independent of pause); null before any. */
+  latestAt: number | null;
   /** A connection's letter (#321), for a pool's own row while another connection's row is below it. */
   letterOf: (pool: string, site?: string, replica?: string) => string | undefined;
 }
@@ -291,8 +297,14 @@ export function useLiveTemplateRows({ paused }: { paused: boolean }): LiveTempla
   const { isPoolVisible } = usePoolFilter();
   const connectionRows = useConnectionRows();
   const [extraData] = useState(() => new WeakMap<ConnectionRow, StratumV1Data>());
+  const latestMain = useMemo(() => latestPerPool(entries, { isPoolVisible }), [entries, isPoolVisible]);
+  const latestAt = useMemo(() => {
+    let best: number | null = null;
+    for (const e of latestMain) if (e.recvMs > 0 && (best === null || e.recvMs > best)) best = e.recvMs;
+    return best;
+  }, [latestMain]);
   const input = useMemo(() => {
-    const main = latestPerPool(entries, { isPoolVisible }).map(e => e.data);
+    const main = latestMain.map(e => e.data);
     const extra: StratumV1Data[] = [];
     for (const [pool, list] of connectionRows.byPool) {
       if (!isPoolVisible(pool)) continue;
@@ -303,7 +315,7 @@ export function useLiveTemplateRows({ paused }: { paused: boolean }): LiveTempla
       }
     }
     return extra.length ? [...main, ...extra] : main;
-  }, [entries, isPoolVisible, connectionRows, extraData]);
+  }, [latestMain, isPoolVisible, connectionRows, extraData]);
   const { rows } = useTableData(input, paused, undefined, "table");
   const [latencyAdjusted] = useLatencyAdjusted("table");
   const visible = useMemo(() => rows.filter(r => isPoolVisible(r.pool_name)), [rows, isPoolVisible]);
@@ -327,7 +339,7 @@ export function useLiveTemplateRows({ paused }: { paused: boolean }): LiveTempla
     (pool: string, site?: string, replica?: string) => connectionRows.letterOf(pool, site, replica) ?? undefined,
     [connectionRows],
   );
-  return { rows: visible, height, loading: prefill.status === "pending" || prefill.status === "loading", firstAtHeight, letterOf };
+  return { rows: visible, height, loading: prefill.status === "pending" || prefill.status === "loading", firstAtHeight, latestAt, letterOf };
 }
 
 /** Re-read the shares this often: a new block moves a share by at most one block in 2,016. */

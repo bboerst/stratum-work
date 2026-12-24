@@ -29,12 +29,11 @@ node smoke/run.mjs --base-url https://dev.example.org [--out smoke.json]
 ## In CI (and locally the same way)
 `ci.sh` runs everything in throwaway containers (needs Docker): TimescaleDB with the migrations and a synthetic seed
 (`seed.ts`, built from `web/perf/fixture.ts`: made-up pools, 24 blocks with templates, a stale block, an unknown parent,
-another chain, template-set counts), RabbitMQ, then the production build started three ways and crawled:
+another chain, template-set counts), RabbitMQ, then the production build started two ways and crawled:
 
 | Run | Database | Setting |
 |---|---|---|
 | seeded | seeded | (defaults) |
-| redesign | seeded | `ENABLE_REDESIGN=true` |
 | empty | migrated, no rows | (defaults) |
 
 ```bash

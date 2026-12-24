@@ -1,5 +1,5 @@
-/* The redesign's Home (#478; mockup docs/design/redesign/home-simple-2.html). Loaded only with ENABLE_REDESIGN on.
-   Square corners, monospace (font-ui), no looping animation (#440): one-shot fades and glides only. */
+/* Home (#478; mockup docs/design/redesign/home-simple-2.html). Square corners, monospace (font-ui), no looping
+   animation (#440): one-shot fades and glides only. */
 .page {
   /* pool colours drawn this much of their own hue over the blend colour (lib/poolPalette.ts poolFill) */
   --home-pool-mix: 85%;

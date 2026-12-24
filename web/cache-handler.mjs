@@ -1,10 +1,6 @@
-// Next's cache for rendered pages (next.config.mjs cacheHandler): in memory, starting empty. Next's default cache
-// also serves the pages prerendered at build time, which were rendered with ENABLE_REDESIGN off (the setting is read
-// at runtime, lib/redesign.ts). A server started within expireTime of its build therefore served today's Home for up
-// to a minute with the setting on (#443). Here a page's first request after a start renders it with this server's
-// settings; after that it is served from memory and revalidated as before (revalidate in app/layout.tsx). A server
-// started later than expireTime after its build already rendered on the first request, so this costs no more than
-// that: the pages are shells.
+// Next's cache for rendered pages (next.config.mjs cacheHandler): in memory, starting empty, so a server never writes
+// into .next (the filesystem may be read-only) and renders each page fresh on first request with its runtime settings.
+// After that it is served from memory and revalidated as usual (revalidate in app/layout.tsx).
 
 /** At most this many entries (pages, plus any cached fetches); the least recently used goes first. */
 const MAX_ENTRIES = 1000;

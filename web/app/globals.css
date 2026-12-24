@@ -2,9 +2,8 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Redesign (#437) design tokens: Tailwind names for the --sw-* variables defined further down (bg-sw-card,
-   border-sw-line, text-sw-muted, font-ui, text-sw-label, rounded-chip …). The values switch with the theme; they
-   are used only by the redesign's components, which render only with ENABLE_REDESIGN on (lib/redesign.ts). */
+/* Design tokens (#437): Tailwind names for the --sw-* variables defined further down (bg-sw-card,
+   border-sw-line, text-sw-muted, font-ui, text-sw-label, rounded-chip …). The values switch with the theme. */
 @theme inline {
   --color-sw-bg: var(--sw-bg);
   --color-sw-card: var(--sw-card);
@@ -28,8 +27,7 @@
 }
 
 @theme {
-  /* The terminal look (#448): monospace for everything, the raw, ruled feel of today's table. System fonts: no web
-     font to load. Only the redesign's components use font-ui and the text-sw-* sizes. */
+  /* The terminal look (#448): monospace for everything, system fonts with no web font to load. */
   --font-ui:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   /* Square corners: 0 everywhere (rounded-none), chips included. */
@@ -67,18 +65,6 @@
   --font-mono:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono,
     Courier New, monospace;
-
-  --animate-block-pulse: block-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-
-  @keyframes block-pulse {
-    0%,
-    100% {
-      opacity: 1;
-    }
-    50% {
-      opacity: 0.5;
-    }
-  }
 }
 
 /*
@@ -124,190 +110,10 @@
   }
 }
 
+/* Token values: light by default and dark under .dark. Also maps the shared shadcn tokens onto the same palette and
+   squares corners so every page shares one visual style. */
 @layer base {
   :root {
-    /* Core colors */
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --table-row-border-color: #e0e0e0;
-
-    /* Component colors */
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    
-    /* UI elements */
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-    --radius: 0.5rem;
-    
-    /* Pause button */
-    --pause-bg: rgb(240,240,240);
-    --pause-border: rgb(200,200,200);
-    --pause-color: #000;
-    
-    /* Navigation */
-    --nav-active-bg: rgb(66, 66, 66);
-    --nav-active-color: rgb(240, 240, 240);
-  }
-
-  .dark {
-    /* Core colors */
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --table-row-border-color: #333;
-
-    /* Component colors */
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    
-    /* UI elements */
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
-    
-    /* Pause button */
-    --pause-bg: rgb(40,40,40);
-    --pause-border: rgb(94,94,94);
-    --pause-color: #fff;
-    
-    /* Navigation */
-    --nav-active-bg: rgb(66, 66, 66);
-    --nav-active-color: rgb(240, 240, 240);
-  }
-
-  .light {
-    --background: 0,0%,100%;
-    --foreground: 0,0%,3.9%;
-    --card: 0,0%,100%;
-    --card-foreground: 0,0%,3.9%;
-    --popover: 0,0%,100%;
-    --popover-foreground: 0,0%,3.9%;
-    --table-row-border-color: #e0e0e0;
-  }
-
-  body {
-    background-color: hsl(var(--background));
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, Courier New, monospace
-  }
-
-  /* Visualization column styling */
-  .viz-column-wrapper {
-    color: #9d9d9d;
-  }
-
-  /* Component-specific styles */
-  /* Table styles */
-  table, th, td, tr {
-    border-color: var(--table-row-border-color);
-  }
-  
-  /* Button styles */
-  button.pause-button {
-    background-color: var(--pause-bg);
-    border: 1px solid var(--pause-border);
-    color: var(--pause-color);
-    border-radius: 0.25rem;
-  }
-  
-  button.pause-button svg {
-    fill: var(--pause-color);
-    color: var(--pause-color);
-  }
-  
-  /* Dropdown styles */
-  .light .settings-dropdown {
-    background-color: #fff !important;
-    border-color: var(--table-row-border-color) !important;
-  }
-  
-  /* Sort arrow styles */
-  .dark .sort-arrow {
-    color: #000;
-    background-color: #fff;
-  }
-}
-
-/* Component-specific styles */
-@layer components {
-  /* Table styles */
-  table, th, td, tr {
-    border-color: var(--table-row-border-color);
-  }
-
-  /* Button styles */
-  button.pause-button {
-    background-color: var(--pause-bg);
-    border: 1px solid var(--pause-border);
-    color: var(--pause-color);
-    border-radius: 0.25rem;
-  }
-
-  button.pause-button svg {
-    fill: var(--pause-color);
-    color: var(--pause-color);
-  }
-
-  /* Dropdown styles */
-  .light .settings-dropdown {
-    background-color: #fff !important;
-    border-color: var(--table-row-border-color) !important;
-  }
-
-  /* Sort arrow styles */
-  .dark .sort-arrow {
-    color: #000;
-    background-color: #fff;
-  }
-
-  /* Flash animation application */
-  .flash-update {
-    animation: flash 1s ease-out;
-  }
-
-  .dark .flash-update {
-    animation-name: flash-dark;
-  }
-
-  /* Navigation active state */
-  .nav-active {
-    background-color: var(--nav-active-bg);
-    color: var(--nav-active-color);
-    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
-  }
-}
-/* ---------------------------------------------------------------------------------------------------------------
-   Redesign (#437): token values, light by default and dark under .dark, on html[data-redesign] only (set by
-   app/layout.tsx when ENABLE_REDESIGN is on), so with the setting off no element inherits them. The same selector
-   maps today's shared tokens onto them and squares every corner, so the existing pages sit in the new style until
-   their own slices restyle them.
-   --------------------------------------------------------------------------------------------------------------- */
-@layer base {
-  html[data-redesign] {
     --sw-bg: #f6f6f6;
     --sw-card: #ffffff;
     --sw-card-2: #f9f9f9;
@@ -338,9 +144,43 @@
     --sw-set-4: #c6b900;
     --sw-set-5: #009e73;
     --sw-set-6: #cc79a7;
+
+    /* Shared tokens (hsl triplets, read as hsl(var(--x))) */
+    --background: 0 0% 96.5%;
+    --foreground: 0 0% 7.8%;
+    --table-row-border-color: #e3e3e3;
+    --card: 0 0% 100%;
+    --card-foreground: 0 0% 7.8%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 0 0% 7.8%;
+    --primary: 222.2 47.4% 11.2%;
+    --primary-foreground: 210 40% 98%;
+    --secondary: 0 0% 92.9%;
+    --secondary-foreground: 0 0% 7.8%;
+    --muted: 0 0% 92.9%;
+    --muted-foreground: 0 0% 41.2%;
+    --accent: 0 0% 92.9%;
+    --accent-foreground: 0 0% 7.8%;
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+    --border: 0 0% 89%;
+    --input: 0 0% 82.4%;
+    --ring: 0 0% 41.2%;
+
+    /* Square corners: every rounded-* (sm … 4xl, and the shadcn --radius) is 0, xs keeps 2px for chips.
+       rounded-full (dots, pills drawn as circles) is untouched. */
+    --radius: 0;
+    --radius-xs: 2px;
+    --radius-sm: 0;
+    --radius-md: 0;
+    --radius-lg: 0;
+    --radius-xl: 0;
+    --radius-2xl: 0;
+    --radius-3xl: 0;
+    --radius-4xl: 0;
   }
 
-  html[data-redesign].dark {
+  .dark {
     --sw-bg: #080808;
     --sw-card: #0c0c0c;
     --sw-card-2: #101010;
@@ -368,70 +208,66 @@
     --sw-set-4: #ada000;
     --sw-set-5: #009e73;
     --sw-set-6: #cc79a7;
-  }
 
-  /* Today's shared tokens (hsl triplets, read as hsl(var(--x))) on the redesign's palette */
-  html[data-redesign] {
-    --background: 0 0% 96.5%;
-    --foreground: 0 0% 7.8%;
-    --card: 0 0% 100%;
-    --card-foreground: 0 0% 7.8%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 7.8%;
-    --muted: 0 0% 92.9%;
-    --muted-foreground: 0 0% 41.2%;
-    --accent: 0 0% 92.9%;
-    --accent-foreground: 0 0% 7.8%;
-    --secondary: 0 0% 92.9%;
-    --secondary-foreground: 0 0% 7.8%;
-    --border: 0 0% 89%;
-    --input: 0 0% 82.4%;
-    --ring: 0 0% 41.2%;
-    --table-row-border-color: #e3e3e3;
-    --nav-active-bg: #e6e6e6;
-    --nav-active-color: #141414;
-
-    /* Square corners: every rounded-* (sm … 4xl, and the shadcn --radius) is 0, xs keeps 2px for chips.
-       rounded-full (dots, pills drawn as circles) is untouched. */
-    --radius: 0;
-    --radius-xs: 2px;
-    --radius-sm: 0;
-    --radius-md: 0;
-    --radius-lg: 0;
-    --radius-xl: 0;
-    --radius-2xl: 0;
-    --radius-3xl: 0;
-    --radius-4xl: 0;
-  }
-
-  html[data-redesign].dark {
+    /* Shared tokens (hsl triplets, read as hsl(var(--x))) */
     --background: 0 0% 3.1%;
     --foreground: 0 0% 95.3%;
+    --table-row-border-color: #1e1e1e;
     --card: 0 0% 4.7%;
     --card-foreground: 0 0% 95.3%;
     --popover: 0 0% 6.3%;
     --popover-foreground: 0 0% 95.3%;
+    --primary: 210 40% 98%;
+    --primary-foreground: 222.2 47.4% 11.2%;
+    --secondary: 0 0% 8.6%;
+    --secondary-foreground: 0 0% 95.3%;
     --muted: 0 0% 8.6%;
     --muted-foreground: 0 0% 55.7%;
     --accent: 0 0% 8.6%;
     --accent-foreground: 0 0% 95.3%;
-    --secondary: 0 0% 8.6%;
-    --secondary-foreground: 0 0% 95.3%;
+    --destructive: 0 62.8% 30.6%;
+    --destructive-foreground: 210 40% 98%;
     --border: 0 0% 11.8%;
     --input: 0 0% 16.5%;
     --ring: 0 0% 55.7%;
-    --table-row-border-color: #1e1e1e;
-    --nav-active-bg: #1e1e1e;
-    --nav-active-color: #f3f3f3;
   }
 
-  html[data-redesign] body {
+  body {
+    background-color: hsl(var(--background));
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, Courier New, monospace;
     -webkit-font-smoothing: antialiased;
+  }
+
+  /* Table styles */
+  table, th, td, tr {
+    border-color: var(--table-row-border-color);
+  }
+
+  /* Dropdown styles */
+  .light .settings-dropdown {
+    background-color: #fff !important;
+    border-color: var(--table-row-border-color) !important;
+  }
+
+  /* Sort arrow styles */
+  .dark .sort-arrow {
+    color: #000;
+    background-color: #fff;
   }
 }
 
-/* Redesign helpers for the slices: hatched marks for "waiting / empty / not collected", and the connection dot. */
+/* Component-specific styles */
 @layer components {
+  /* Flash animation application */
+  .flash-update {
+    animation: flash 1s ease-out;
+  }
+
+  .dark .flash-update {
+    animation-name: flash-dark;
+  }
+
+  /* Hatched marks for "waiting / empty / not collected", and the connection dot. */
   .sw-hatch {
     background-image: repeating-linear-gradient(135deg, var(--sw-hatch) 0 1.2px, transparent 1.2px 4px);
   }
@@ -454,20 +290,19 @@
   50% { opacity: 0.35; }
 }
 
-/* Sankey with the redesign on (#478): its panels on the redesign's card colour and lines, square corners */
-html[data-redesign] [data-sankey-panel] {
+/* Sankey panels on the card colour and lines, square corners */
+[data-sankey-panel] {
   background-color: var(--sw-card) !important;
   border-color: var(--sw-line-2) !important;
   border-radius: 0 !important;
 }
 
-/* The shared Pause button (Sankey, the bare table) with the redesign on (#478): the card colour and lines like the
-   other controls, not the light grey fill its utility classes give it */
-html[data-redesign] button.pause-button {
+/* The shared Pause button (Sankey, Table): the card colour and lines like the other controls */
+button.pause-button {
   background-color: var(--sw-card) !important;
   border: 1px solid var(--sw-line-2) !important;
   color: var(--sw-text) !important;
   border-radius: 0 !important;
 }
-html[data-redesign] button.pause-button:hover { background-color: var(--sw-raise) !important; }
-html[data-redesign] button.pause-button svg { fill: currentColor; color: currentColor; }
+button.pause-button:hover { background-color: var(--sw-raise) !important; }
+button.pause-button svg { fill: currentColor; color: currentColor; }

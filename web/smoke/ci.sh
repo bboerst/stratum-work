@@ -2,8 +2,8 @@
 # shellcheck disable=SC2016  # the scripts passed to web() expand inside the container, not here
 # Smoke test of the web's production build (web/smoke/README.md), everything in throwaway containers on one Docker
 # network: TimescaleDB with two migrated databases (one seeded with synthetic data by web/smoke/seed.ts, one empty),
-# RabbitMQ with the live stream's exchanges, and the build started three times (seeded, seeded with ENABLE_REDESIGN,
-# empty) and crawled by web/smoke/run.mjs. Throwaway passwords only (db/dev-users.sql). Run from anywhere:
+# RabbitMQ with the live stream's exchanges, and the build started twice (seeded and empty) and crawled by
+# web/smoke/run.mjs. Throwaway passwords only (db/dev-users.sql). Run from anywhere:
 #
 #   web/smoke/ci.sh                      # results, server logs and the seed in ./smoke-out (SMOKE_OUT to change)
 #
@@ -65,20 +65,19 @@ for exchange in mining_notify_exchange blocks; do   # declared by the collectors
 done
 echo "::endgroup::"
 
-# Three servers from the one build; each crawl's result in $OUT/smoke-<name>.json, its server's log beside it.
+# Two servers from the one build; each crawl's result in $OUT/smoke-<name>.json, its server's log beside it.
 web 'trap "chown -R $OWNER /out .next 2>/dev/null || true" EXIT
      echo "::group::Chromium (this container: its system packages too)"
      npx playwright install --with-deps --only-shell chromium >/dev/null
      echo "::endgroup::"
      start() { (PORT=$1; shift; env "$@" npx next start -p "$PORT" -H 127.0.0.1 > "/out/server-$NAME.log" 2>&1 &); }
      NAME=seeded start 3000
-     NAME=redesign start 3001 ENABLE_REDESIGN=true
-     NAME=empty start 3002 PG_DATABASE=empty
-     for port in 3000 3001 3002; do
+     NAME=empty start 3001 PG_DATABASE=empty
+     for port in 3000 3001; do
        for _ in $(seq 60); do node -e "fetch(\"http://127.0.0.1:$port/\").then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" && break; sleep 1; done
      done
      rc=0
-     for run in seeded:3000 redesign:3001 empty:3002; do
+     for run in seeded:3000 empty:3001; do
        echo "::group::smoke: ${run%%:*}"
        node smoke/run.mjs --base-url "http://127.0.0.1:${run##*:}" --out "/out/smoke-${run%%:*}.json" || rc=1
        echo "::endgroup::"

@@ -20,7 +20,8 @@ details are in the other files in [`docs/`](./).
 - [Several connections per pool](#several-connections-per-pool)
 - [What changed between templates](#what-changed-between-templates)
 - [Who a template pays](#who-a-template-pays)
-- [The redesigned Home](#the-redesigned-home)
+- [Home](#home)
+- [The Block page](#the-block-page)
 - [Blocks](#blocks)
 - [Forks](#forks)
 - [Template providers](#template-providers)
@@ -329,9 +330,9 @@ address and value.
 The server rebuilds the list at most every 10 minutes; the browser fetches it once per page load (`/api/pool-addresses`) and labels outputs from it in memory
 (`web/lib/poolAddresses.ts`).
 
-## The redesigned Home
+## Home
 
-With the redesign on, Home shows, top to bottom: the chain of recent blocks with the [latest
+Home shows, top to bottom: the chain of recent blocks with the [latest
 changes](#latest-changes) in front of it; the [Template providers tile](#template-providers-on-home) above the [live
 templates table](#the-live-templates-table); and beside both the [Forks tile](#forks-on-home). Nothing on it is
 measured anew: each part reads what the sections named here describe.
@@ -479,9 +480,9 @@ the ones without). Feeds are matched to the statistics site's pools by the pool'
 checked-in map (`web/lib/reportedHashrate.ts`); a feed not in it has no report. It is its own column and never mixed
 into shares (`/api/reported-hashrate`, read once an hour on the server).
 
-## The Block page (redesigned)
+## The Block page
 
-With the redesign on, `/height/H` shows one block height. Its numbers are the [height digest](#height-digest)'s,
+`/height/H` shows one block height. Its numbers are the [height digest](#height-digest)'s,
 counted over every connection of each feed from the templates received inside the height's window, and the height's
 stored templates; nothing new is measured. Top to bottom: the chain around H (the selected block outlined), the block's
 heading, the timeline beside the block's facts and the template that became it, findings, the block's coinbase, and every
@@ -619,12 +620,12 @@ compares them with the stored templates at read time:
   stored path is unknown, and one whose path no stored template shares had its job never sent to our connections (or
   sent after the last one we stored).
 
-The height page's **Winning template** (`/api/block-template-matches`) shows this per block. **Verified** lists every
-connection that received a job with exactly the block's transaction set, with its first receive time (adjusted by
-that template's own latency estimate when "Latency adjusted" is on) and how its coinbase fits: *coinbase* (both
-brackets), *layout* (only the length between them) or *set only*. Next to it is the block's own identification,
-since a match doesn't say who mined it. Without a match, the page says so, and gives how many leading transactions
-the closest stored set shared. An empty block, or one without a stored path, is shown as such, never as a match.
+The Block page's **Template that became the block** (`/api/block-template-matches`) shows this per block. **Verified** lists every
+connection that received a job with exactly the block's transaction set, with its first receive time and how its
+coinbase fits: *coinbase* (both brackets), *layout* (only the length between them) or *set only*. Next to it is the
+block's own identification, since a match doesn't say who mined it. Without a match, the page says so, and gives how
+many leading transactions the closest stored set shared. An empty block, or one without a stored path, is shown as
+such, never as a match.
 
 Stale blocks (blocks that lost a race, `stale_blocks`) are known two ways, and each row records which
 (`header_source`):
@@ -669,8 +670,9 @@ judgement corrects itself when the stored facts improve, for example when a miss
 ([design](design/one-templates-table.md)). A judgement made at receipt, against our node's tip at that moment, would
 be wrong whenever that tip was stale, and would stay wrong.
 
-The "Forks" page shows every template built on a parent other than the active chain's block, over the last 6 or 26 difficulty
-epochs (12,096 or 52,416 blocks) or all history, grouped by that parent into **episodes**: one parent, the height its
+The Forks summary (`/api/forks`) groups every template built on a parent other than the active chain's block — over
+the last 6 or 26 difficulty epochs (12,096 or 52,416 blocks) or all history — by that parent into **episodes**: one
+parent, the height its
 templates build, the pools that built on it and on which of their connections (labelled a, b, … in each pool's (site,
 replica) order, so a letter always names the same connection), when the first and last template arrived, and how many
 templates (a template seen on several of a pool's connections counts once, and only as an exact copy). A parent is
@@ -756,35 +758,26 @@ The rules, in order:
 An episode that began before our first stored block (collection started part-way through that height) has no tip and
 no stored block to compare with. It is left out of the page and counted in the API response (`before_first_block`).
 
-**Rows and races.** The page lists **races** rather than episodes: a race is counted once per fork point, not once per
-block, so a branch two blocks deep is one row. Episodes are joined into one race only on a recorded fact: a recorded
+**Races** (`/api/forks?view=strip`, `/llms/forks`). A race is counted once per fork point, not once per
+block, so a branch two blocks deep is one race. Episodes are joined into one race only on a recorded fact: a recorded
 stale block whose parent is another episode's recorded stale block, or two recorded stale blocks at one height with
 the same parent. Nothing is joined on heights or times alone, so the next block of a branch we never recorded (its
-parent unknown to us) stays a row of its own. Every other episode is a row of its own. The page counts only races our
-feeds built on: a stale block that no feed of ours built on isn't in it (see [Blocks](#blocks) for the public list).
-Above the list, every row of all history is a square in the column of the difficulty epoch it began in; the list
-below follows the chosen range.
+parent unknown to us) stays a race of its own. Every other episode is a race of its own. Only races our
+feeds built on are counted: a stale block that no feed of ours built on isn't in it (see [Blocks](#blocks) for the public list).
 
-**A row's timeline** (`/api/forks/timeline`, `web/lib/forkLanes.ts`) is the fork chart of its height, the same chart
-as the height page's: every feed's templates at that height, coloured by the parent each built on, with a line where
-each block at height − 1 and at the height reached our node. Where that wasn't recorded (blocks from before the
-node's arrival times were, and a stale block known only from the stale-block records, whose time is when it was first
-recorded), the line is dashed and drawn where our feeds first built on the block: its first template as a parent, at
-the height for a block at height − 1 and at the next height for a block at the height. Not the header time: the miner
-sets it, and it can be minutes off (at 971,187 it was 89 s after our feeds were already building on the block). The
-compressed axis never folds over a block's line.
-The row reads it thin: one stream per pool (the de-duplicated templates), as runs, each starting where a pool's
+**A height's fork timeline** (`/api/forks/timeline`, `web/lib/forkLanes.ts`) returns every feed's templates at that
+height as runs on each parent, with the arrival time of each block at height − 1 and at the height. Where no live
+arrival was recorded (blocks from before the node's arrival times were, and a stale block known only from the
+stale-block records, whose time is when it was first recorded), timelines fall back to where our feeds first built on
+the block: its first template as a parent, at the height for a block at height − 1 and at the next height for a block
+at the height. Not the header time: the miner sets it, and it can be minutes off (at 971,187 it was 89 s after our
+feeds were already building on the block).
+The read is thin: one stream per pool (the de-duplicated templates), as runs, each starting where a pool's
 parent changes, its work turns invalid or valid, or its templates turn empty or full. An **empty template** (no
-merkle branches: the coinbase only) is drawn as a thin bar; it is a fact about the template, not about the block it
-builds on, so it says nothing about why the pool sent it (invalid work keeps its full rose bar even when empty). The
-read covers the height's time window widened to the row's episodes, since a feed can stay on a losing parent for
-hours. Each pool's last run ends when that pool first worked on the next height, or at its own last template when we
-saw none there: silence isn't drawn as work. These ends, like the switches, are what the chart's compressed time axis
-keeps in view. Each block of the race is listed with the pools whose first work at that height was on it, and an
-arrow on a pool that also built on another block; a block no pool started on is still listed, with the pools that
-built on it for a while, and so is one none of our feeds sent a template on, marked as such (often the active chain's block, mined
-on first by its own pool, whose feed we may not collect). Pools that share a template provider in the row's epoch
-(the rule of the template providers page) are grouped together.
+merkle branches: the coinbase only) is a fact about the template, not about the block it builds on, so it says
+nothing about why the pool sent it. The read covers the height's time window widened to the height's episodes, since
+a feed can stay on a losing parent for hours. Each pool's last run ends when that pool first worked on the next
+height, or at its own last template when we saw none there: silence isn't drawn as work.
 
 **Going back to the block before.** A pool's run on a parent at the height normally lasts until its next template
 at the height, so a pool that builds on a block at height − 1 and then returns to work at height − 1 itself, on the
@@ -808,9 +801,6 @@ parent is a block at height − 1 inside the window, the active chain's block th
 parent signals. All three are recorded facts; nothing about the parent block itself needs to be known (at 961,634 it's
 a block we never recorded).
 
-Opening a row shows the chart at full size; a row's evidence (the checks its kind rests on and the templates around its minutes, each
-labelled by the parent it built on) is behind a toggle there.
-
 **Invalid coinbase**: the backend's analysis flags a block whose height had templates paying more than the subsidy
 with no transactions to pay fees from, or any template (empty or non-empty) whose coinbase has an output below 0
 (signed 64-bit) or above 21 million BTC (`MAX_MONEY`), or whose outputs total more than 21 million BTC
@@ -826,7 +816,7 @@ output below 0 (signed 64-bit) or above 21 million BTC (`MAX_MONEY`) or outputs 
 reassembled with the stored extranonce2 length or the one other length that parses. So the marks agree with the
 finding, on whichever block the work was (it can be the block that stayed).
 
-**Providers per episode** (**modelled**; in the API's `providers`; the redesigned page counts them per parent from the
+**Providers per episode** (**modelled**; in the API's `providers`; the Forks page counts them per parent from the
 same epoch grouping). Several pools on one parent can be one template provider sending the same
 work under different names, or several independent ones reacting to the same thing at once. Each episode counts the
 [template providers](#template-providers) among its pools, with the template providers of the difficulty epoch our tip was in
@@ -843,7 +833,7 @@ next height's, while a race at the tip is still open). Forks fails closed in one
 left out of another chain's work, whose heights aren't Bitcoin's. The tip used is the one the summary was read at (at
 most five minutes old): never ahead of ours, so it can only leave out more.
 
-**The Forks page (redesigned).** With the redesign on, `/forks` lists every fork episode of Bitcoin's chain we hold
+**The Forks page.** `/forks` lists every fork episode of Bitcoin's chain we hold
 (all history), newest first, one row per height, each drawn exactly as on Home ([Forks on Home](#forks-on-home): the
 two competing blocks, the share of blocks building on each over time, the next block), on one time axis shared by
 the rows; nothing new is measured or inferred. Rows are shown twenty at a time, and a row's runs are read when it is
@@ -932,28 +922,19 @@ Bitcoin block at h − 1 that we know. Templates for other chains and work on pa
 - **Pools excluded from the live site** are counted like any other ([the rule](#pools-excluded-from-the-live-site)): the
   counts are per height once its receive window has closed, so they are history.
 
-**How the page shows it** (**modelled**, like the providers themselves). One column per difficulty epoch, as each
-provider's block share of that epoch; the current epoch's column is its blocks so far and is provisional. A provider
-has the same colour in every column and on the link-preview image; providers without a colour are drawn as one grey
-band, and blocks that are not on our feeds or unidentified as one band. A pool with a colour whose templates we didn't
-collect in an epoch ("templates not collected", as when one of our feeds was missing) is drawn outlined in its colour
-where its colour sits in the stack, so a gap in our collection reads as a gap and doesn't move the other bands; it is
-that pool's blocks, not a template provider, and is listed by its blocks, marked "templates not collected". The same rule holds for every pool
-with a colour; the other pools stay in "not on our feeds". A provider whose templates pay more than one
-pool is hatched. The chart opens on all counted history. Below it, one epoch (unless another is picked, the current
-epoch once it has 144 blocks, else the last full one: a day's blocks are too few for shares to mean much;
-`/providers/<height>` is the epoch holding that height) lists, most blocks first, each provider that had a block with
-its blocks, the feeds it serves and the pools its templates pay. A provider's name is a label, its pool with the most blocks, never an operator. A provider with no
-block in the epoch isn't listed. A template creator whose name is a Bitcoin address is counted but not named: the
-page and the image show no payout address or script.
-
-With the redesign on (`ENABLE_REDESIGN`), the page draws the chart of [Template providers on
-Home](#template-providers-on-home), larger: the same bands, colours and hatching, the 50% line and the fewest providers
-above half where it changes. There is no range to choose: all counted history is one read. Clicking a column (or ‹ ›,
-or the arrow keys) selects its epoch; below the chart its rows are listed in the chart's colours, with the number of
-template providers needed for 50% of that epoch's blocks and its range ([Who would have to
-cooperate](#who-would-have-to-cooperate)). "Not on our feeds" stays one row there, listing the pools it paid; the chart
-draws those blocks hatched in the band of the provider whose templates pay each pool.
+**How the page shows it** (**modelled**, like the providers themselves). The page draws the chart of [Template
+providers on Home](#template-providers-on-home), larger: one stacked column per difficulty epoch over all counted
+history (the current epoch's column is its blocks so far and is provisional), with the same bands, colours and
+hatching, the 50% line and the fewest providers above half where it changes. Clicking a column (or ‹ ›, or the arrow
+keys) selects its epoch; unless another is picked, it opens on the current epoch once it has 144 blocks, else the last
+full one (a day's blocks are too few for shares to mean much; `/providers/<height>` is the epoch holding that height).
+Below the chart, that epoch's providers are listed in the chart's colours, most blocks first, with the blocks, the
+feeds each serves, the pools its templates pay, and the number of template providers needed for 50% of that epoch's
+blocks and its range ([Who would have to cooperate](#who-would-have-to-cooperate)). "Not on our feeds" stays one row
+there, listing the pools it paid; the chart draws those blocks hatched in the band of the provider whose templates pay
+each pool. A provider's name is a label, its pool with the most blocks, never an operator; a provider with no block in
+the epoch isn't listed. A template creator whose name is a Bitcoin address is counted but not named: the page and its
+link-preview image show no payout address or script.
 
 **What it does not claim:**
 
@@ -975,7 +956,7 @@ draws those blocks hatched in the band of the provider whose templates pay each 
 
 ### A block's template provider
 
-The redesign's blocks strip (behind `ENABLE_REDESIGN`) shows, per block, the template provider that built it, from
+The blocks strip shows, per block, the template provider that built it, from
 the block's own transaction set (`/api/block-providers`, `web/lib/blockProviders.ts`):
 
 - **Matched templates** (**observed**). A stored template matched a block when it was received at that height inside

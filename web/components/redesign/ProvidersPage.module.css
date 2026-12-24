@@ -1,7 +1,6 @@
-/* The redesign's Template providers page (#467, #478). Loaded only with ENABLE_REDESIGN on
-   (app/providers/ProvidersSwitch.tsx). The page frame, cards, table and chart come from home/Home.module.css (the chart
-   is the Home tile's, components/redesign/ProvidersChart.tsx), the page head from ForksPage.module.css. Square corners,
-   no animation. */
+/* The Template providers page (#467, #478). The page frame, cards, table and chart come from home/Home.module.css
+   (the chart is the Home tile's, components/redesign/ProvidersChart.tsx), the page head from ForksPage.module.css.
+   Square corners, no animation. */
 
 .chartCard {
   padding: 18px 18px 12px;

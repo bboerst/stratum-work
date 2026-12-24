@@ -496,7 +496,7 @@ node web/smoke/run.mjs --base-url <url>           # the crawl alone, against a r
 | `mempool-recorder.yml` | Changes to `mempool-recorder/` or migrations | gofmt, go vet, go test, each fuzz target for 20 s, e2e |
 | `fuzz-nightly.yml` | Nightly, manual | Each Go fuzz target for 5 minutes and the Hypothesis properties with 50,000 examples; a crash fails the run (Actions only, Go crashers as an artifact) |
 | `perf.yml` | PRs touching `web/` | Measures the PR against its base with `web/perf` and posts the table as a PR comment |
-| `smoke.yml` | Changes to `web/` or `db/` | `web/smoke/ci.sh`: the production build against a seeded and an empty database (and with `ENABLE_REDESIGN`), every page opened in Chromium and every route handler called; fails on 5xx, page, console and hydration errors, broken in-app links |
+| `smoke.yml` | Changes to `web/` or `db/` | `web/smoke/ci.sh`: the production build against a seeded and an empty database, every page opened in Chromium and every route handler called; fails on 5xx, page, console and hydration errors, broken in-app links |
 | `vuln.yml` | PRs touching `collector-go/`, `mempool-recorder/`, or `web/package*.json` | `govulncheck ./...` (reachable Go vulnerabilities) and `npm audit --package-lock-only --audit-level=high` (including dev dependencies); fails on findings new relative to the PR's base |
 
 

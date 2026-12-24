@@ -5,7 +5,7 @@ import { catalog, entryForPath } from '../catalog';
 describe('catalog', () => {
   test('names the view for each page, its sub-paths, and the table\'s other pages', () => {
     const title = (p: string) => entryForPath(p)?.title;
-    expect(title('/')).toBe('Table');
+    expect(title('/table')).toBe('Table');
     expect(title('/height/978529')).toBe('Table');
     expect(title('/template/Some%20Pool')).toBe('Table');
     expect(title('/timing')).toBe('Timing');
@@ -15,9 +15,8 @@ describe('catalog', () => {
     expect(title('/v/pool-clocks')).toBe('Pool clocks');
   });
 
-  test('names nothing for unlisted pages and lookalike paths', () => {
-    for (const p of ['/infra', '/v', '/heights', '/forksx', '/tablex']) expect(entryForPath(p)).toBeUndefined();
-    // /table is the Table (today's Home under the redesign, #478)
+  test('names nothing for Home, unlisted pages and lookalike paths', () => {
+    for (const p of ['/', '/infra', '/v', '/heights', '/forksx', '/tablex']) expect(entryForPath(p)).toBeUndefined();
     expect(entryForPath('/table')?.id).toBe('table');
   });
 
@@ -32,16 +31,5 @@ describe('catalog', () => {
       expect(catalog.some(e => e.href === href)).toBe(false);
     }
     expect(catalog.some(e => e.title === 'Servers' || e.title === 'Latency')).toBe(false);
-  });
-});
-
-describe("entryHref (#478)", () => {
-  test("opens the Table at /table with the redesign on, at its own href otherwise", async () => {
-    const { catalog, entryHref } = await import("../catalog");
-    const table = catalog.find(e => e.id === "table")!;
-    const timing = catalog.find(e => e.id === "timing")!;
-    expect(entryHref(table, true)).toBe("/table");
-    expect(entryHref(table, false)).toBe("/");
-    expect(entryHref(timing, true)).toBe("/timing");
   });
 });

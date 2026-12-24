@@ -4,7 +4,7 @@
  * witness stripped; /api/block-coinbase), so nothing here is masked: they are on chain. Built on the one coinbase parser
  * (utils/coinbaseParser.ts) and its decoders (utils/mergeMining.ts, utils/addressFromScript.ts). Pure and total: a
  * coinbase that doesn't parse gives what parsed, with the reason. Unit-tested in lib/__tests__/blockCoinbase.test.ts;
- * docs/methodology.md, "The Block page (redesigned)".
+ * docs/methodology.md, "The Block page".
  *
  *   witness       the stored bytes are witness-stripped. A block with a witness commitment output must give its
  *                 coinbase exactly one 32-byte witness item (BIP141), so its full size is the stripped size + 36

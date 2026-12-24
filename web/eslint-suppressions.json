@@ -1,22 +1,4 @@
 {
-  "components/Blocks.tsx": {
-    "react-hooks/purity": {
-      "count": 1
-    },
-    "react-hooks/set-state-in-effect": {
-      "count": 3
-    }
-  },
-  "components/Forks.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "components/HistoricalPoolTiming.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
   "components/PoolFilterContext.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
@@ -28,11 +10,6 @@
     }
   },
   "components/TimingDisplayContext.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "components/VisualizationContext.tsx": {
     "react-hooks/set-state-in-effect": {
       "count": 1
     }

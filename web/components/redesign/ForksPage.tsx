@@ -12,13 +12,12 @@ import { ForkAxis, ForkEpisode, ForkEpisodePending, otherColour, useForkViews } 
 import h from "./home/Home.module.css";
 import f from "./ForksPage.module.css";
 
-// The redesign's Forks page (#462, #478), shown instead of today's page with ENABLE_REDESIGN on
-// (app/forks/ForksSwitch.tsx): every fork episode of Bitcoin's chain we hold, newest first, each drawn as the Home Forks
-// tile draws it (./ForkEpisode.tsx, one component for both), on one shared time axis. Rows are shown a page at a time
-// and each row's runs are read only once it is shown. Another chain's episodes, which have no bands to draw, are one
-// line each, off by default. A short link (/forks/<height>[/<kind>], lib/forksPath.ts) or an older ?parent= link
-// opens the page at its episode, marked. Data only through visuals/framework/data.ts; the kinds are the server's
-// (docs/methodology.md, "Forks").
+// The Forks page (#462, #478; app/forks/page.tsx): every fork episode of Bitcoin's chain we hold, newest first, each
+// drawn as the Home Forks tile draws it (./ForkEpisode.tsx, one component for both), on one shared time axis. Rows are
+// shown a page at a time and each row's runs are read only once it is shown. Another chain's episodes, which have no
+// bands to draw, are one line each, off by default. A short link (/forks/<height>[/<kind>], lib/forksPath.ts) or an
+// older ?parent= link opens the page at its episode, marked. Data only through visuals/framework/data.ts; the kinds
+// are the server's (docs/methodology.md, "Forks").
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const METHODOLOGY = "https://github.com/bboerst/stratum-work/blob/main/docs/methodology.md#forks";

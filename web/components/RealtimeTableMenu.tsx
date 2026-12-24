@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef } from "react";
 import { useStreamStatus } from "@/lib/DataStreamContext";
-import VisualizationToggle from "./VisualizationToggle";
 import PauseButton from "./PauseButton";
 import SettingsButton from "./SettingsButton";
 
@@ -64,9 +63,6 @@ export default function RealtimeTableMenu({
 
   return (
     <>
-      {/* Analytics Panel Toggle */}
-      <VisualizationToggle blockHeight={selectedBlockHeight} />
-      
       {/* Only show Pause/Resume button when viewing the being-mined block */}
       {selectedBlockHeight === -1 && (
         <PauseButton

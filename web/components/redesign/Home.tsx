@@ -10,11 +10,10 @@ import PoolTable from "./home/PoolTable";
 import { useFeedShares, useLiveTemplateRows, useTemplateChanges, useTemplateProviders } from "@/visuals/framework/data";
 import s from "./home/Home.module.css";
 
-// The redesign's Home (#478; mockup docs/design/redesign/home-simple-2.html), shown instead of today's with
-// ENABLE_REDESIGN on (app/page.tsx). Top to bottom: the chain (taller cubes) with "latest changes" in front of it; then
-// the Template providers tile above the live table on the left, and the Forks tile, as tall as both, on the right. On
-// a phone: the latest changes above the chain, then providers, the table as two-line rows, forks last. Data only
-// through visuals/framework/data.ts.
+// Home (#478; mockup docs/design/redesign/home-simple-2.html). Top to bottom: the chain (taller cubes) with "latest
+// changes" in front of it; then the Template providers tile above the live table on the left, and the Forks tile, as
+// tall as both, on the right. On a phone: the latest changes above the chain, then providers, the table as two-line
+// rows, forks last. Data only through visuals/framework/data.ts.
 
 export default function RedesignHome() {
   const router = useRouter();

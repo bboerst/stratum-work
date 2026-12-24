@@ -20,12 +20,11 @@ import type { HeightDigest } from "@/lib/heightDigest";
 import h from "./home/Home.module.css";
 import b from "./BlockPage.module.css";
 
-// The redesign's Block page (#459, #478; mockup docs/design/redesign/block-simple.html), shown instead of today's
-// height page with ENABLE_REDESIGN on (app/height/[height]/page.tsx). Top to bottom: the chain around this height; the
-// block's heading; the timeline of the height's templates beside the block's facts and the template that became it;
-// findings (only when there are some); the block's own coinbase, decoded; the fork's timeline (only at a fork); every
-// template, raw. Data only through
-// visuals/framework/data.ts; docs/methodology.md, "The Block page".
+// The Block page (#459, #478; mockup docs/design/redesign/block-simple.html, app/height/[height]/page.tsx). Top to
+// bottom: the chain around this height; the block's heading; the timeline of the height's templates beside the block's
+// facts and the template that became it; findings (only when there are some); the block's own coinbase, decoded; the
+// fork's timeline (only at a fork); every template, raw. Data only through visuals/framework/data.ts;
+// docs/methodology.md, "The Block page".
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const BTC = "#f7931a";

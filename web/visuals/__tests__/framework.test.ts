@@ -69,7 +69,8 @@ describe("catalog", () => {
   });
 
   it("finds the entry for a path and its sub-paths, without matching everything under /", () => {
-    expect(entryForPath("/")?.id).toBe("table");
+    expect(entryForPath("/")).toBeUndefined();
+    expect(entryForPath("/table")?.id).toBe("table");
     expect(entryForPath("/forks/123")?.id).toBe("forks");
     expect(entryForPath("/v/pool-clocks")?.id).toBe("pool-clocks");
     expect(entryForPath("/infra")).toBeUndefined();

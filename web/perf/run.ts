@@ -11,7 +11,6 @@ import type { AddressInfo } from "node:net";
 import { chromium, type Browser, type Page } from "playwright";
 import { BASE_HEIGHT, Fixture } from "./fixture";
 import { addressFromScript } from "../utils/addressFromScript";
-import { redesignEnabled } from "../lib/redesign";
 import { aggregate, schedule, type Side } from "./interleave";
 import { markdown, type PageMetrics, type Results } from "./report";
 
@@ -35,8 +34,6 @@ export interface Options {
   profile?: string;
   /** Turn the realtime table's "Connections: All" setting on (#321) before each page loads. */
   connectionsAll: boolean;
-  /** Require the target server(s) to serve the redesigned DOM (defaults from ENABLE_REDESIGN). */
-  redesign: boolean;
 }
 
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = process.env): Options {
@@ -49,7 +46,6 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     rate: 10,
     cpu: 4,
     connectionsAll: false,
-    redesign: redesignEnabled(env),
     out: "perf-results.json",
     compareOut: "perf-compare.json",
   };
@@ -67,8 +63,6 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     else if (k === "--rate") o.rate = Number(take());
     else if (k === "--cpu") o.cpu = Number(take());
     else if (k === "--connections-all") o.connectionsAll = true;
-    else if (k === "--redesign") o.redesign = true;
-    else if (k === "--no-redesign") o.redesign = false;
     else if (k === "--out") o.out = take();
     else if (k === "--markdown") o.markdown = take();
     else if (k === "--compare") o.compare = take();
@@ -96,22 +90,6 @@ export const PREFILL_ANCHOR_OFFSET_S = 5;
 
 export function createRunFixture(nowS = Date.now() / 1000): Fixture {
   return new Fixture(undefined, nowS - PREFILL_ANCHOR_OFFSET_S);
-}
-
-/** True when a served HTML document has the redesign root marker (`<html ... data-redesign>` from app/layout.tsx). */
-export function hasRedesignHtml(html: string): boolean {
-  return /<html\b[^>]*\bdata-redesign\b/i.test(html);
-}
-
-/** Verify `/` on `baseUrl` serves the redesigned HTML before spending minutes measuring (#455). */
-export async function verifyRedesign(baseUrl: string, fetchFn: typeof fetch = fetch): Promise<void> {
-  const url = `${baseUrl.replace(/\/+$/, "")}/`;
-  const res = await fetchFn(url, { cache: "no-store" });
-  if (!res.ok) throw new Error(`redesign check failed: GET ${url} returned ${res.status}`);
-  const html = await res.text();
-  if (!hasRedesignHtml(html)) {
-    throw new Error(`${url} did not serve the redesigned DOM (missing data-redesign on <html>); start the server with ENABLE_REDESIGN=true`);
-  }
 }
 
 /** Warm a server's SSR/route cache for `path` so neither side pays a cold first-request penalty during timed runs. */
@@ -347,13 +325,9 @@ async function measure(
     }
     await page.goto(t.baseUrl + path, { waitUntil: "load" });
     await page.waitForTimeout(o.settleSeconds * 1000);
-    if (o.redesign) {
-      const ok = await page.evaluate(() =>
-        document.documentElement.hasAttribute("data-redesign") && Boolean(document.querySelector("header[data-topbar]"))
-      );
-      if (!ok) {
-        throw new Error(`${t.baseUrl}${path} did not render the redesigned DOM (missing data-redesign / header[data-topbar])`);
-      }
+    const hasTopBar = await page.evaluate(() => Boolean(document.querySelector("header[data-topbar]")));
+    if (!hasTopBar) {
+      throw new Error(`${t.baseUrl}${path} did not render header[data-topbar]`);
     }
     if (t.profile) {
       const { profile } = (await cdp.send("Profiler.stop")) as { profile: unknown };
@@ -407,9 +381,6 @@ async function main() {
   for (const side of sides) {
     const baseUrl = side === "primary" ? o.baseUrl : o.compareUrl!;
     targets[side] = { baseUrl, profile: profileDir(side), lookups: { tx: 0, mempoolSpace: 0 } };
-  }
-  if (o.redesign) {
-    for (const side of sides) await verifyRedesign(targets[side].baseUrl);
   }
   const browser = await chromium.launch();
   const pages = { primary: {}, compare: {} } as Record<Side, Record<string, PageMetrics>>;

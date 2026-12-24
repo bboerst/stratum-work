@@ -29,6 +29,7 @@ import { changeEvent, pushEvents, type ChangeEvent } from "@/lib/changeFeed";
 import type { ReportedHashrate } from "@/lib/reportedHashrate";
 import type { FeeRevenue } from "@/lib/feeRevenue";
 import type { Connections } from "@/lib/connections";
+import type { OffMempoolRange, OffRow } from "@/lib/offMempool";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -821,4 +822,150 @@ export function useConnections(n: number): ConnectionsView {
   }, [n]);
   const current = state?.n === n ? state : null;
   return { data: current?.data ?? null, loading: current === null, error: current?.error ?? null };
+}
+
+// --- off-mempool share per block (/api/off-mempool; lib/offMempool.ts) ----------------------------------------------
+
+const OFF_MEMPOOL_REFRESH_MS = 5 * 60_000;
+const OFF_MEMPOOL_TIMEOUT_MS = 20_000;
+
+export interface OffMempoolProvider {
+  name: string;
+  kind: "producer" | "miner" | "other";
+  pools: string[];
+}
+
+export interface OffMempoolView {
+  /** Per active-chain block from fromHeight (or recordFrom if higher), oldest first (lib/offMempool.ts). */
+  rows: OffRow[];
+  tipHeight: number | null;
+  fromHeight: number | null;
+  /** The first block the mempool recorder wrote: blocks below it have no data. */
+  recordFrom: number | null;
+  afterGapBlocks: number;
+  /** False while per-transaction Bitcoin Core default-relay-policy classification is not yet stored in the DB. */
+  policySplit: boolean;
+  /** Template providers as the Template providers "All" pie groups them, and each row's index (null: uncounted). */
+  providers: OffMempoolProvider[];
+  rowProvider: (number | null)[];
+  loading: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+interface OffMempoolPayload {
+  enabled?: boolean;
+  rows?: OffRow[];
+  tip_height?: number | null;
+  from_height?: number | null;
+  record_from?: number | null;
+  after_gap_blocks?: number;
+  policy_split?: boolean;
+  providers?: OffMempoolProvider[];
+  row_provider?: (number | null)[];
+  error?: string;
+}
+
+/** Share of each block's transactions our node never had in its mempool before the block connected. */
+export function useOffMempool(range: OffMempoolRange): OffMempoolView {
+  const [state, setState] = useState<{
+    range: OffMempoolRange;
+    attempt: number;
+    data: Omit<OffMempoolView, "loading" | "error" | "retry"> | null;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+
+  useEffect(() => {
+    let live = true;
+    let activeCtl: AbortController | null = null;
+    const read = () => {
+      activeCtl?.abort();
+      const ctl = new AbortController();
+      activeCtl = ctl;
+      const timer = setTimeout(() => ctl.abort(), OFF_MEMPOOL_TIMEOUT_MS);
+      fetchWithRetry(`/api/off-mempool?range=${range}`, { signal: ctl.signal })
+        .then(async (r) => {
+          const limited = rateLimitedMessage(r);
+          if (limited) throw new Error(limited);
+          const b = (await r.json()) as OffMempoolPayload;
+          if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
+          return b;
+        })
+        .then((b) => {
+          if (!live) return;
+          if (b.enabled === false) {
+            setState({ range, attempt, data: null, error: "Historical data is disabled on this deployment." });
+            return;
+          }
+          setState({
+            range,
+            attempt,
+            data: {
+              rows: Array.isArray(b.rows) ? b.rows : [],
+              tipHeight: b.tip_height ?? null,
+              fromHeight: b.from_height ?? null,
+              recordFrom: b.record_from ?? null,
+              afterGapBlocks: b.after_gap_blocks ?? 6,
+              policySplit: Boolean(b.policy_split),
+              providers: Array.isArray(b.providers) ? b.providers : [],
+              rowProvider: Array.isArray(b.row_provider) ? b.row_provider : [],
+            },
+            error: null,
+          });
+        })
+        .catch((e) => {
+          if (!live) return;
+          const msg = ctl.signal.aborted
+            ? "Request timed out while loading off-mempool blocks."
+            : `Couldn't load off-mempool blocks (${e instanceof Error ? e.message : String(e)})`;
+          setState((s) => ({ range, attempt, data: s?.range === range ? s.data : null, error: msg }));
+        })
+        .finally(() => clearTimeout(timer));
+    };
+    read();
+    const t = setInterval(read, OFF_MEMPOOL_REFRESH_MS);
+    return () => { live = false; activeCtl?.abort(); clearInterval(t); };
+  }, [range, attempt]);
+
+  const current = state?.range === range && state.attempt === attempt ? state : null;
+  const d = current?.data;
+  return {
+    rows: d?.rows ?? [],
+    tipHeight: d?.tipHeight ?? null,
+    fromHeight: d?.fromHeight ?? null,
+    recordFrom: d?.recordFrom ?? null,
+    afterGapBlocks: d?.afterGapBlocks ?? 6,
+    policySplit: d?.policySplit ?? false,
+    providers: d?.providers ?? [],
+    rowProvider: d?.rowProvider ?? [],
+    loading: current === null,
+    error: current?.error ?? null,
+    retry,
+  };
+}
+
+const offPositionsCache = new Map<number, [number, number][]>();
+
+/** The off-mempool transaction positions (as runs, 1 = first after the coinbase) of one block; cached per height. */
+export function useOffPositions(height: number | null): { height: number; runs: [number, number][] } | null {
+  const [got, setGot] = useState<{ height: number; runs: [number, number][] } | null>(null);
+  useEffect(() => {
+    if (height === null || offPositionsCache.has(height)) return;
+    const ctl = new AbortController();
+    fetchWithRetry(`/api/off-mempool?height=${height}`, { signal: ctl.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((b: { runs?: [number, number][] }) => {
+        const runs = Array.isArray(b.runs) ? b.runs : [];
+        offPositionsCache.set(height, runs);
+        setGot({ height, runs });
+      })
+      .catch(() => { /* optional detail on hover */ });
+    return () => ctl.abort();
+  }, [height]);
+  if (height === null) return null;
+  const cached = offPositionsCache.get(height);
+  if (cached !== undefined) return { height, runs: cached };
+  return got?.height === height ? got : null;
 }

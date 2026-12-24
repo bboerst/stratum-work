@@ -417,6 +417,11 @@ async function measure(
           return json(fixture.forkLanes(nowS, Number(url.searchParams.get("height"))));
         case "/api/template-providers":
           return json(fixture.templateProviders(nowS, url.searchParams.get("range") ?? "all"));
+        case "/api/off-mempool": {
+          const height = url.searchParams.get("height");
+          if (height !== null) return json({ height: Number(height), runs: [[1, 3], [14, 14]] });
+          return json(fixture.offMempool(nowS, url.searchParams.get("range") ?? "1e"));
+        }
         case "/api/pool-addresses":
           return json(poolAddresses);
         case "/api/stream":

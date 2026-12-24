@@ -5,10 +5,12 @@ import Link from "next/link";
 import { Search } from "lucide-react";
 import { catalog, groupByCategory, searchCatalog } from "@/visuals/catalog";
 import { StatusBadge } from "@/visuals/framework/StatusBadge";
+import { usePerfGate } from "@/lib/perfReady";
 
 // Every catalog entry as a card grid, grouped by category, with search (#338). Self-contained, so the /v page and a
 // future home page can both render it.
 export function VisualsIndex({ heading = "Visuals" }: { heading?: string | null }) {
+  usePerfGate("visuals-index", true, { page: true });
   const [query, setQuery] = useState("");
   const groups = useMemo(() => groupByCategory(searchCatalog(query)), [query]);
 

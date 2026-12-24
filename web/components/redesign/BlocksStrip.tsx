@@ -8,6 +8,7 @@ import { ageLabel, knownPoolName, stripScrollFor, stripTileMax, unattributedStat
 import { formatUpdatedAge, formatUpdatedTitle, isQuietFeed } from "@/lib/relativeAge";
 import { useNow } from "@/lib/useNow";
 import { useBlockCredits, useRecentBlocks, useTipPools, type BlockCreditsView, type TipPoolsView } from "@/visuals/framework/data";
+import { usePerfGate } from "@/lib/perfReady";
 import s from "./BlocksStrip.module.css";
 
 // The compact blocks strip (#441; mockup docs/design/redesign, "Blocks" style B). One tile per block of our active
@@ -219,8 +220,9 @@ export default function CompactBlocksStrip({ onBlockClick, selectedBlockHeight, 
   const around = selectedBlockHeight !== null && selectedBlockHeight !== undefined && selectedBlockHeight > 0 ? selectedBlockHeight : null;
   const { blocks, error, loading, retry, hasOlder, loadOlder, hasNewer, loadNewer } = useRecentBlocks({ around });
   const heights = useMemo(() => blocks.map(b => b.height), [blocks]);
-  const { credits, coverage } = useBlockCredits(heights);
+  const { credits, coverage, loading: creditsLoading } = useBlockCredits(heights);
   const tip = useTipPools();
+  usePerfGate("blocks-strip", !loading && !creditsLoading);
 
   // one clock for every age label, ticking once a minute
   const [now, setNow] = useState(() => Date.now());

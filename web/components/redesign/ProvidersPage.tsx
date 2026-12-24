@@ -9,9 +9,10 @@ import {
   defaultEpoch, epochColumns, epochDates, epochDetail, epochHeights, epochPath, pct, plural,
   type EpochColumn, type ProviderRow,
 } from "@/lib/providersPage";
-import ProvidersChart, { bandFill, useBox } from "./ProvidersChart";
+import ProvidersChart, { bandFill, PROVIDERS_CHART_MIN_H, PROVIDERS_CHART_MIN_W, useBox } from "./ProvidersChart";
 import { InfoTip } from "@/components/TouchTooltip";
 import { tipAttrs } from "@/lib/touchTooltip";
+import { usePerfGate } from "@/lib/perfReady";
 import h from "./home/Home.module.css";
 import f from "./ForksPage.module.css";
 import p from "./ProvidersPage.module.css";
@@ -178,6 +179,9 @@ export default function ProvidersPage({ first = null }: { first?: number | null 
   );
 
   const ready = !!data && !!chart && !!shown && cols.length > 0;
+  const chartMeasured = !chart || chart.columns.length === 0 || (boxW >= PROVIDERS_CHART_MIN_W && boxH >= PROVIDERS_CHART_MIN_H);
+  const providersSettled = (ready && chartMeasured) || missing || (error !== null && !data) || (data !== null && !ready);
+  usePerfGate("providers-page", providersSettled, { page: true });
   let msg: string | null = null;
   if (error && !data) msg = error;
   else if (missing || (data && !ready)) msg = "No transaction sets are counted on this deployment yet, so there are no template providers to show.";

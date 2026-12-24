@@ -8,6 +8,7 @@ import ProvidersTile from "./home/ProvidersTile";
 import ForksTile from "./home/ForksTile";
 import PoolTable from "./home/PoolTable";
 import { useFeedShares, useLiveTemplateRows, useTemplateChanges, useTemplateProviders } from "@/visuals/framework/data";
+import { usePerfGate } from "@/lib/perfReady";
 import s from "./home/Home.module.css";
 
 // Home (#478; mockup docs/design/redesign/home-simple-2.html). Top to bottom: the chain (taller cubes) with "latest
@@ -19,10 +20,13 @@ export default function RedesignHome() {
   const router = useRouter();
   const [pausedAt, setPausedAt] = useState<number | null>(null);
   const paused = pausedAt !== null;
-  const { rows, height, loading, latestAt } = useLiveTemplateRows({ paused });
-  const { shares, byFeed } = useFeedShares();
+  const { rows, height, loading, settled, latestAt } = useLiveTemplateRows({ paused });
+  const { shares, byFeed, error: sharesError } = useFeedShares();
   const providers = useTemplateProviders();
   const changes = useTemplateChanges();
+  const providersSettled = providers.data !== null || providers.missing || providers.error !== null;
+  const sharesSettled = shares !== null || sharesError !== null;
+  usePerfGate("home", settled && providersSettled && sharesSettled, { page: true });
   const left = useRef<HTMLDivElement>(null);
   const onBlockClick = useCallback((h: number) => { if (h > 0) router.push(`/height/${h}`); }, [router]);
   const onPause = useCallback(() => {

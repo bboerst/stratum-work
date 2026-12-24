@@ -46,4 +46,20 @@ describe("markdown", () => {
   it("says so when nothing is worse", () => {
     expect(markdown(res({ "/": m() }), res({ "/": m() }, "main"))).toContain("No metric worse than main beyond noise.");
   });
+
+  it("describes the page-ready signal and notes when the base fell back to fixed settle (#362)", () => {
+    const pr: Results = {
+      label: "this PR",
+      options: { runs: 3, cpu: 4, settleSeconds: 5, readyTimeoutSeconds: 30, streamSeconds: 30, rate: 10, interleaved: true },
+      pages: { "/": m({ readyMs: 2400 }) },
+    };
+    const base: Results = {
+      label: "base (5d90a5d)",
+      options: { runs: 3, cpu: 4, settleSeconds: 5, readyTimeoutSeconds: 30, readyFallback: true, streamSeconds: 30, rate: 10, interleaved: true },
+      pages: { "/": m({ readyMs: 5020 }) },
+    };
+    const text = markdown(pr, base);
+    expect(text).toContain("page-ready signal (≤30 s timeout)");
+    expect(text).toContain("base fell back to 5 s settle");
+  });
 });

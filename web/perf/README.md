@@ -17,11 +17,18 @@ pull request that touches `web/` (`.github/workflows/perf.yml`).
 - Answers history (`/api/realtime-prefill`) as a database fed by the same collectors would: the same rows on every
   read, and every template the stream has sent, a second after sending it. So a history re-read after a gap
   (lib/gapBackfill.ts) finds what the page already has, as on the real site.
+- Splits each run into **load** and **streaming** on the page's own readiness signal (`lib/perfReady.ts`, #362): each
+  page and data provider registers gates (`data-perf-ready="true"` and `window.__perf.ready` after two paint frames
+  once history pre-fill and initial page data are drawn), bounded by `--ready-timeout` (30 s default; fails loudly with
+  pending-gate diagnostics on timeout). Older builds without `header[data-topbar][data-perf-signal]` fall back to the
+  fixed `--settle` wait (5 s default) so comparisons across pre-#362 commits still work. The replay server's halfway
+  block burst starts relative to the streaming window start, so it always lands halfway through streaming regardless of
+  load duration.
 - Per page, median of several runs:
 
 | Metric | Meaning |
 |---|---|
-| Load script (s) | Script time from navigation until settled (history pre-fill drawn) |
+| Load script (s) | Script time from navigation until page-ready (history pre-fill and initial view drawn) |
 | Load longest task (ms) | Longest main-thread block while loading: a frozen page |
 | Streaming CPU (%) | Main-thread busy share while the stream runs |
 | Streaming long tasks / longest (ms) | Blocks > 50 ms while streaming: jank |
@@ -39,7 +46,7 @@ npm run perf -- --base-url http://127.0.0.1:3100 --pages /,/timing --runs 5 --st
 Playwright needs Chromium: `npx playwright install --with-deps chromium` (or run inside the
 `mcr.microsoft.com/playwright` image of the same version).
 
-Options: `--pages` (comma-separated paths), `--runs`, `--connections-all` (the realtime table's "Connections: All" setting on; the replayed stream then sends second-connection work), `--settle` / `--stream` (seconds), `--rate` (templates/s),
+Options: `--pages` (comma-separated paths), `--runs`, `--connections-all` (the realtime table's "Connections: All" setting on; the replayed stream then sends second-connection work), `--ready-timeout` (seconds, bounded timeout for the page-ready signal, default 30), `--settle` (seconds, legacy fallback wait for pre-#362 builds without `data-perf-signal`, default 5), `--stream` (seconds), `--rate` (templates/s),
 `--cpu` (throttling factor, 1 = off), `--out` (JSON), `--markdown`, `--label`, `--compare-url <url>` with
 `--compare-label` / `--compare-out` (measure a second build alternately and compare, below), `--compare <base.json>`
 (compare with an earlier results file; changes beyond noise are marked ⚠️ / ✅), `--profile <dir>` (CPU profiles of the load and stream phases; open them in Chrome DevTools,
@@ -76,5 +83,7 @@ npm run perf -- --base-url http://127.0.0.1:3100 --label primary \
 indicates harness-side state leaking across runs.
 
 ## When adding a page or visual
-Add its path to the default `--pages` in `run.ts` if it's a primary view. If it needs another API, answer it in
-`run.ts`'s route handler from the fixture. Follow the performance rules in `web/visuals/AGENTS.md`.
+Add its path to the default `--pages` in `run.ts` if it's a primary view, and register its readiness gate with
+`usePerfGate` (`{ page: true }` on the route's page component; `lib/perfReady.ts`) so `run.ts` knows when its initial
+data is drawn. If it needs another API, answer it in `run.ts`'s route handler from the fixture. Follow the performance
+rules in `web/visuals/AGENTS.md`.

@@ -41,6 +41,9 @@ export const median = (xs: number[]) => {
 export function aggregate(runs: PageMetrics[]): PageMetrics {
   if (!runs.length) throw new Error("no runs to aggregate");
   return Object.fromEntries(
-    (Object.keys(runs[0]) as (keyof PageMetrics)[]).map((k) => [k, median(runs.map((r) => r[k]))])
+    (Object.keys(runs[0]) as (keyof PageMetrics)[]).flatMap((k) => {
+      const xs = runs.map((r) => r[k]).filter((v): v is number => typeof v === "number");
+      return xs.length ? [[k, median(xs)]] : [];
+    })
   ) as unknown as PageMetrics;
 }

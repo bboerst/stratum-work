@@ -21,6 +21,7 @@ import {
 import { getFormattedCoinbaseAsciiTag } from "@/utils/bitcoinUtils";
 import { Info } from "lucide-react";
 import { blockMarkers, formatUtcMillis, type BlockMarker } from "@/lib/blockMarkers";
+import { usePerfGateHandle } from "@/lib/perfReady";
 
 // Convert HSL color to RGB format for better canvas compatibility
 const hslToRgb = (hslString: string): string => {
@@ -302,7 +303,13 @@ function RealtimeChartBase({
     entries: bufferedTemplates,
     epoch: bufferEpoch,
     tipHeight: bufferTipHeight,
+    prefill,
   } = useTemplateBuffer();
+  const prefillSettled = prefill.status !== "pending" && prefill.status !== "loading";
+  const setChartPerfReady = usePerfGateHandle("timing-chart");
+  // Marks chartData arrays produced after prefill settled so drawChart() can signal ready without extra React state (#362).
+  const postPrefillDataRef = useRef<WeakSet<ChartDataPoint[]>>(new WeakSet());
+  const postPrefillEmptyRef = useRef(false);
   
   // Get historical data from context
   const { historicalData, isHistoricalDataLoaded } = useHistoricalData();
@@ -891,7 +898,13 @@ function RealtimeChartBase({
   // Draw the chart whenever dependencies change
   useEffect(() => {
     drawChart();
-  }, [drawChart]);
+    if (dimensions.width <= 0) return;
+    if (isHistoricalBlock) {
+      if (isHistoricalDataLoaded) setChartPerfReady(true);
+    } else if (postPrefillEmptyRef.current || postPrefillDataRef.current.has(chartData)) {
+      setChartPerfReady(true);
+    }
+  }, [drawChart, dimensions.width, isHistoricalBlock, isHistoricalDataLoaded, chartData, setChartPerfReady]);
 
   // Update dimensions when container size changes
   useEffect(() => {
@@ -1581,12 +1594,25 @@ function RealtimeChartBase({
     }
 
     if (batch.length === 0) {
+      if (prefillSettled) {
+        postPrefillEmptyRef.current = true;
+        if (dimensionsRef.current.width > 0) setChartPerfReady(true);
+      }
       return;
     }
 
     // Process the data to get the points within time window
     gapBeforeRef.current = new WeakSet(batch.filter(entry => entry.gapBefore).map(entry => entry.data));
     const result = processData(batch.map(entry => entry.data));
+
+    if (prefillSettled) {
+      if (result.points.length > 0) {
+        postPrefillDataRef.current.add(result.points);
+      } else {
+        postPrefillEmptyRef.current = true;
+        if (dimensionsRef.current.width > 0) setChartPerfReady(true);
+      }
+    }
 
     // Update time domain if we have valid data
     if (result.domainInfo.hasValidDomain) {
@@ -1605,7 +1631,7 @@ function RealtimeChartBase({
       if (result.domainInfo.hasValidDomain) setTimeDomain(timeDomainRef.current);
       if (result.points.length > 0) setChartData(result.points);
     });
-  }, [bufferedTemplates, bufferEpoch, paused, isHistoricalBlock, processData, timeWindow, localTimeWindow]);
+  }, [bufferedTemplates, bufferEpoch, paused, isHistoricalBlock, processData, timeWindow, localTimeWindow, prefillSettled, setChartPerfReady]);
 
   
   return (

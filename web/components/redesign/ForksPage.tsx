@@ -10,6 +10,7 @@ import { useFeedShares, useForksSummary, useTemplateProviders } from "@/visuals/
 import { useElementWidth } from "@/visuals/framework/useElementWidth";
 import { ForkAxis, ForkEpisode, ForkEpisodePending, otherColour, useForkViews } from "./ForkEpisode";
 import { InfoTip } from "@/components/TouchTooltip";
+import { usePerfGate } from "@/lib/perfReady";
 import h from "./home/Home.module.css";
 import f from "./ForksPage.module.css";
 
@@ -50,8 +51,9 @@ function ForkList({ rows, shown, columns, byFeed, hit, now, emptyText, onMore }:
   rows: readonly HeightRow<Episode>[]; shown: readonly HeightRow<Episode>[]; columns: readonly GroupColumn[] | null;
   byFeed: ReadonlyMap<string, FeedShare> | null; hit: number | null; now: number; emptyText: string; onMore: () => void;
 }) {
-  const { views, max, failed } = useForkViews(shown, columns, byFeed);
+  const { views, max, pending, failed } = useForkViews(shown, columns, byFeed);
   const { ref: axisRef, width } = useElementWidth<HTMLDivElement>(0);
+  usePerfGate("forks-list", !pending && (shown.length === 0 || width > 0));
   return (
     <section className={`${h.card} ${f.list}`} aria-label="Forks of Bitcoin's chain">
       <ForkAxis max={max} width={width} axisRef={axisRef} className={f.axisTop} />
@@ -79,9 +81,14 @@ function ForkList({ rows, shown, columns, byFeed, hit, now, emptyText, onMore }:
 export default function ForksPage({ initial = null }: { initial?: { range: "6e" | "26e" | "all"; parent: string } | null }) {
   // every episode we hold (a short link's range only says where the server found it)
   const { summary } = useForksSummary("all");
-  const { byFeed } = useFeedShares();
+  const { shares, byFeed, error: sharesError } = useFeedShares();
   const providers = useTemplateProviders();
   const columns = providers.data?.columns ?? null;
+  usePerfGate(
+    "forks-page",
+    summary !== null && (shares !== null || sharesError !== null) && (providers.data !== null || providers.missing || providers.error !== null),
+    { page: true },
+  );
   const [on, setOn] = useState<Set<ForkGroup>>(() => new Set(GROUPS.filter(g => g !== "other_chain")));
   const [pages, setPages] = useState(1);
   const [otherPages, setOtherPages] = useState(1);

@@ -10,6 +10,7 @@ import { bandSteps, blockTimeline, compactSpan, coverage, offChainFeeds, shortSp
 import { useElementWidth } from "@/visuals/framework/useElementWidth";
 import { InfoTip } from "@/components/TouchTooltip";
 import { svgTipAttrs, tipAttrs } from "@/lib/touchTooltip";
+import { usePerfGate } from "@/lib/perfReady";
 import h from "./home/Home.module.css";
 import b from "./BlockPage.module.css";
 
@@ -106,6 +107,8 @@ function BlockTimeline({ height, digest, error, zeroMs, byFeed, columns }: Props
   }, [tl, digest, byFeed, columns, height]);
 
   const W = Math.max(0, width - 6);
+  const timelineSettled = (digest !== null || error !== null) && (!tl || tl.rows.length === 0 || W > 0);
+  usePerfGate("block-timeline", timelineSettled);
   const X = tl ? logX(tl.endMs, W) : () => 0;
   const end = tl ? tl.blockMs ?? tl.endMs : 0;
   const endLabel = tl?.blockMs != null ? `${fmt(height)} · ${compactSpan(tl.blockMs)}` : tl ? "no block arrival" : "";

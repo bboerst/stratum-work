@@ -103,6 +103,8 @@ export function useTableData(
   // Raw records fetched for a historical block; SortedRows are derived from
   // these separately so toggling latency adjustment never refetches
   const [historicalRawItems, setHistoricalRawItems] = useState<StratumV1Data[]>([]);
+  const [historicalFetchedHeight, setHistoricalFetchedHeight] = useState<number | null>(null);
+  const [historicalSettledHeight, setHistoricalSettledHeight] = useState<number | null>(null);
 
   // Cached fee rates: txid -> (fee rate or "not found"/"error")
   const [feeRateMap, setFeeRateMap] = useState<{ [txid: string]: number | string }>({});
@@ -348,6 +350,7 @@ export function useTableData(
 
     // Regular case for historical blocks
     if (filterBlockHeight && filterBlockHeight > 0) {
+      let cancelled = false;
       fetchInProgress.current = true;
       setIsFiltering(true);
       setIsLoading(true);
@@ -357,21 +360,26 @@ export function useTableData(
       fetch(`/api/mining-notify?height=${filterBlockHeight}${allConnections ? '&connections=all' : ''}`)
         .then(res => {
           const limited = rateLimitedMessage(res);
-          if (limited) setLoadError(limited);
+          if (limited && !cancelled) setLoadError(limited);
           return res.json();
         })
         .then(data => {
+          if (cancelled) return;
           if (Array.isArray(data)) {
             setHistoricalRawItems(data);
           }
+          setHistoricalFetchedHeight(filterBlockHeight);
           setIsLoading(false);
           fetchInProgress.current = false;
         })
         .catch(error => {
+          if (cancelled) return;
           console.error("Error fetching historical data:", error);
+          setHistoricalFetchedHeight(filterBlockHeight);
           setIsLoading(false);
           fetchInProgress.current = false;
         });
+      return () => { cancelled = true; };
     } else {
       // Reset to realtime data if no filterBlockHeight
       setIsFiltering(false);
@@ -469,6 +477,9 @@ export function useTableData(
 
     // Also update filteredData for compatibility with existing code
     setFilteredData(sortedData);
+    if (filterBlockHeight && filterBlockHeight > 0 && historicalFetchedHeight === filterBlockHeight) {
+      setHistoricalSettledHeight(filterBlockHeight);
+    }
 
     // Trigger fee rate fetching for all transactions in the historical data
     // by updating the feeRateMap with "fetching..." for each transaction
@@ -487,7 +498,7 @@ export function useTableData(
       // Only update the feeRateMap if we have new transactions
       return hasNewTxids ? newFeeRateMap : prev;
     });
-  }, [historicalRawItems, latencyAdjusted, isFiltering]);
+  }, [historicalRawItems, latencyAdjusted, isFiltering, filterBlockHeight, historicalFetchedHeight]);
 
   // Separate effect to fetch fee rates for filtered data: one batched lookup per run for every txid still missing
   useEffect(() => {
@@ -650,6 +661,7 @@ export function useTableData(
     rows: isFiltering ? filteredData : computedRows,
     visibleRows: isFiltering ? visibleData : computedRows,
     isLoading,
+    historicalSettled: !filterBlockHeight || filterBlockHeight <= 0 || historicalSettledHeight === filterBlockHeight,
     loadError,
     isFiltering,
     feeRateMap,

@@ -11,6 +11,7 @@ import SankeyTooltip, { TooltipData } from './sankey/SankeyTooltip';
 import SankeyStates from './sankey/SankeyStates';
 
 import { useSankeyControls } from '@/hooks/useSankeyControls';
+import { usePerfGateHandle } from '@/lib/perfReady';
 
 /** Minimum time between two full re-renders of the diagram. */
 const RENDER_INTERVAL_MS = 500;
@@ -22,6 +23,8 @@ interface SankeyDiagramProps {
   data?: StreamData[]; // StreamData array (will extract StratumV1Data internally)
   showLabels?: boolean;
   onDataRendered?: (nodeCount: number, linkCount: number) => void;
+  /** True once history prefill has settled so the perf readiness gate waits for the post-prefill SVG draw (#362). */
+  prefillReady?: boolean;
 }
 
 export default function SankeyDiagram({ 
@@ -29,6 +32,7 @@ export default function SankeyDiagram({
   data = [], 
   showLabels = false,
   onDataRendered,
+  prefillReady = true,
 }: SankeyDiagramProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -117,12 +121,16 @@ export default function SankeyDiagram({
     [actualStratumV1Data]
   );
 
+  const setSankeyPerfReady = usePerfGateHandle("sankey-diagram");
   // Each render rebuilds the whole SVG, so when the structure changes in quick succession (a new block: every pool
   // sends new work within a second) renders are coalesced: at most one per RENDER_INTERVAL_MS, always the latest.
   const lastRenderRef = useRef(0);
   const pendingRenderRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (structureKey === "") return;
+    if (structureKey === "") {
+      if (prefillReady) setSankeyPerfReady(true);
+      return;
+    }
     const run = () => {
       pendingRenderRef.current = null;
       lastRenderRef.current = performance.now();
@@ -130,12 +138,13 @@ export default function SankeyDiagram({
       setTooltipData(null);
       setTooltipPosition(null);
       renderDiagram();
+      if (prefillReady) setSankeyPerfReady(true);
     };
     if (pendingRenderRef.current) clearTimeout(pendingRenderRef.current);
     const wait = RENDER_INTERVAL_MS - (performance.now() - lastRenderRef.current);
     if (wait <= 0) run();
     else pendingRenderRef.current = setTimeout(run, wait);
-  }, [structureKey, paused, showLabels, colors, renderDiagram]);
+  }, [structureKey, paused, showLabels, colors, renderDiagram, prefillReady, setSankeyPerfReady]);
   useEffect(() => () => {
     if (pendingRenderRef.current) clearTimeout(pendingRenderRef.current);
   }, []);

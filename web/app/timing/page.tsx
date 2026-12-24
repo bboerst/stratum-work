@@ -4,8 +4,10 @@ import { useState } from "react";
 import RealtimeChart from "@/components/RealtimeChart";
 import TimingPageControls from "@/components/TimingPageControls";
 import LiveBlocksStrip from "@/components/LiveBlocksStrip";
+import { usePerfGate } from "@/lib/perfReady";
 
 export default function TimingPage() {
+  usePerfGate("timing-page", true, { page: true });
   const [paused, setPaused] = useState(false);
   const [timeWindow, setTimeWindow] = useState(90);
   const [showLabels, setShowLabels] = useState(false);

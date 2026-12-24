@@ -10,6 +10,7 @@ import { VisualMessage } from "../framework/VisualFrame";
 import { clockGroups, poolClocks } from "./selectors";
 import type { poolClocksSettings } from "./settings";
 import { svgTipAttrs } from "@/lib/touchTooltip";
+import { usePerfGate } from "@/lib/perfReady";
 
 type Settings = SettingsOf<typeof poolClocksSettings>;
 
@@ -28,6 +29,7 @@ export default function PoolClocks({ settings, instanceKey }: VisualProps<typeof
   const { ref, width } = useElementWidth<HTMLDivElement>();
 
   const result = useMemo(() => poolClocks(templates, s.reference, s.sortBy), [templates, s.reference, s.sortBy]);
+  usePerfGate("pool-clocks", !loading && (result.pools.length === 0 || width > 0));
   const groups = useMemo(() => clockGroups(result.pools, s.groupTolerance), [result.pools, s.groupTolerance]);
   const groupOf = useMemo(() => {
     const m = new Map<string, number>();

@@ -13,6 +13,7 @@ import { useElementWidth } from "@/visuals/framework/useElementWidth";
 import { GridLines, TimeTicks } from "./BlockTimeline";
 import { InfoTip } from "@/components/TouchTooltip";
 import { svgTipAttrs, tipAttrs } from "@/lib/touchTooltip";
+import { usePerfGate } from "@/lib/perfReady";
 import h from "./home/Home.module.css";
 import b from "./BlockPage.module.css";
 
@@ -65,6 +66,7 @@ function BlockForkLanes({ height, digest, zeroMs, forksHref }: {
   const W = Math.max(0, width - 6);
   const X = view ? logX(view.axisEnd, W) : () => 0;
   const rows = view?.v.rows ?? [];
+  usePerfGate("block-fork-lanes", got !== null && (!view || rows.length === 0 || W > 0));
   const marks = view?.v.marks ?? [];
   const labels = placeLabels(marks.map(m => ({ x: X(m.t), w: m.label.length * 5.6 + 8, next: m.next })), W);
   const endLabel = zeroMs !== null && tl.blockMs !== null ? `${fmt(height)} · ${compactSpan(tl.blockMs)}` : view ? compactSpan(view.end) : "";

@@ -6,11 +6,13 @@ import RealtimeTable from "./RealtimeTable";
 import RealtimeTableMenu from "./RealtimeTableMenu";
 import { useBlocks } from "../lib/BlocksContext";
 import { useSelectedTemplate } from "../lib/SelectedTemplateContext";
+import { usePerfGate } from "../lib/perfReady";
 
 /**
  * The Table visual (/table): the chain strip with latest changes, the realtime templates table and its controls (#478).
  */
 export default function ClassicHome() {
+  usePerfGate("table-page", true, { page: true });
   const router = useRouter();
   const [paused, setPaused] = useState(false);
   const [showSettings, setShowSettings] = useState(false);

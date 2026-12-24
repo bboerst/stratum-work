@@ -7,6 +7,7 @@ import { Table, TableBody } from "@/components/ui/table";
 import { StratumV1Data } from "@/lib/types";
 import { useConnectionRows, useStreamStatus, useTemplateBuffer } from "@/lib/DataStreamContext";
 import { compareLetters, type ConnectionRow } from "@/lib/connectionRows";
+import { visibleDivergence, type DivergenceConnection } from "@/lib/streamDivergence";
 import { latestPerPool } from "@/lib/templateBuffer";
 import { useHistoricalData } from "@/lib/HistoricalDataContext";
 import { useSelectedTemplate } from "@/lib/SelectedTemplateContext";
@@ -33,7 +34,8 @@ export default function RealtimeTable({
   
   // Pools that recently sent templates faster than the live display shows them (#105); expired by the stream hook.
   // Read from the status context, which doesn't change on every stream flush.
-  const { burstsByPool, allConnections } = useStreamStatus();
+  const { burstsByPool, allConnections, setAllConnections } = useStreamStatus();
+  const handleExpandConnections = useCallback(() => setAllConnections(true), [setAllConnections]);
 
   // Shared template buffer: pre-filled from history, then fed by the stream; survives switching views (#130)
   const { entries: bufferedTemplates } = useTemplateBuffer();
@@ -214,6 +216,17 @@ export default function RealtimeTable({
     }
     return out;
   }, [displayedRows, connectionRows]);
+  // Lightweight divergence marker entries in "Connections: One" mode (#356): only at or above the row's height.
+  const poolDivergence = useMemo(() => {
+    const out = new Map<string, DivergenceConnection[]>();
+    if (isFiltering || allConnections || connectionRows.divergenceByPool.size === 0) return out;
+    for (const r of displayedRows) {
+      if (r.connection) continue;
+      const entries = visibleDivergence(connectionRows.divergenceByPool.get(r.pool_name), r.height);
+      if (entries) out.set(r.pool_name, entries);
+    }
+    return out;
+  }, [displayedRows, connectionRows, allConnections, isFiltering]);
   // Stable keys (a duplicate gets a suffix), so a re-sort moves rows instead of re-rendering them all. Realtime shows
   // one row per pool, keyed by pool: a pool's new template updates its row in place instead of unmounting it and
   // mounting a new one. A historical block lists many templates per pool, keyed by template.
@@ -342,6 +355,8 @@ export default function RealtimeTable({
               row={row}
               burst={row.connection ? undefined : burstsByPool?.[row.pool_name]}
               connectionLetter={row.connection ?? (isFiltering ? undefined : poolLetters.get(row.pool_name))}
+              divergence={row.connection ? undefined : poolDivergence.get(row.pool_name)}
+              onExpandConnections={handleExpandConnections}
               base={row.connection ? baseRows.get(row.pool_name) : undefined}
               poolAddresses={poolAddresses}
               columnsVisible={shownColumns}

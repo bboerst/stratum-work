@@ -272,4 +272,55 @@ describe('StreamHub connection messages', () => {
     await vi.advanceTimersByTimeAsync(3 * H);
     expect(all).toEqual([]);
   });
+
+  it('/api/stream?connections=all emits connection_letters without pre-fill and when a new (site, replica) appears mid-session (#357)', async () => {
+    let sourceRows = [
+      { name: 'P', site: 's1', replica: 'a', conn: 1 },
+      { name: 'P', site: 's1', replica: 'b', conn: 2 },
+      { name: 'Hidden', site: 's1', replica: 'a', conn: 1 },
+    ];
+    vi.doMock('../db/sources', () => ({ getSourceRanks: vi.fn(async () => sourceRows) }));
+    const { NextRequest } = await import('next/server');
+    const { GET } = await import('../../app/api/stream/route');
+    const abort = new AbortController();
+    const res = await GET(new NextRequest('http://test/api/stream?connections=all', { signal: abort.signal }));
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let text = '';
+    const pump = (async () => {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) return;
+        text += decoder.decode(value);
+      }
+    })();
+    await vi.advanceTimersByTimeAsync(0); // let initial getSourceRanks() resolve
+
+    // Shown template on s1/a emits connection_letters for s1/a even with no pre-fill
+    send(tpl('a', { ntime: '01' }));
+    send(tpl('a', { pool: 'Hidden', ntime: '01' }));
+    await vi.advanceTimersByTimeAsync(0);
+    const parseLetters = () => text.split('\n\n')
+      .filter(l => l.startsWith('data: '))
+      .map(l => JSON.parse(l.slice(6)))
+      .filter(m => m.type === 'connection_letters')
+      .flatMap(m => m.letters as { pool_name: string; site: string; replica: string; connection: string }[]);
+
+    expect(parseLetters()).toEqual([{ pool_name: 'P', site: 's1', replica: 'a', connection: 'a' }]);
+    expect(text).not.toContain('Hidden');
+
+    // Mid-session failover to a brand-new (site, replica) s2/a after primary silence + ranking refresh
+    sourceRows = [...sourceRows, { name: 'P', site: 's2', replica: 'a', conn: 3 }];
+    await vi.advanceTimersByTimeAsync(95_000); // > silenceMs (90s) and > retryMs (30s)
+    send(tpl('a', { site: 's2', ntime: '02' })); // triggers background refresh; onRefresh pushes letter
+    await vi.advanceTimersByTimeAsync(0);
+    expect(parseLetters()).toEqual([
+      { pool_name: 'P', site: 's1', replica: 'a', connection: 'a' },
+      { pool_name: 'P', site: 's2', replica: 'a', connection: 'c' },
+    ]);
+
+    abort.abort();
+    await pump;
+    vi.doUnmock('../db/sources');
+  });
 });

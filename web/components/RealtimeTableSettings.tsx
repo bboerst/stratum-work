@@ -67,63 +67,77 @@ export default function RealtimeTableSettings({
 
   if (!showSettings) return null;
 
+  const toggleBtnClass = (active: boolean) =>
+    `w-12 shrink-0 border py-0.5 text-center text-sw-label font-medium transition-colors cursor-pointer ${
+      active
+        ? 'border-sw-info bg-sw-info-bg text-sw-info'
+        : 'border-sw-line-2 bg-sw-raise text-sw-muted hover:text-sw-text'
+    }`;
+
   return (
     <div
       ref={settingsRef}
-      className="settings-dropdown fixed bg-background text-foreground border shadow-md rounded-sm p-2 z-50"
-      style={{ 
+      className="settings-dropdown fixed bg-sw-card text-sw-text border border-sw-line-2 shadow-[var(--sw-shadow)] p-2 z-50 min-w-[236px] font-ui"
+      style={{
         top: '60px', // Position below the header
-        right: '20px' // Position from the right edge
+        right: '20px', // Position from the right edge
       }}
     >
-      <div className="flex items-center justify-between px-2 py-1 border-b border-gray-200 dark:border-gray-700 mb-1">
-        <span
-          className="text-sm font-medium"
-          title="Subtract each pool's measured network latency (RTT/2) from Time Received"
-        >
-          Latency adjusted
-        </span>
-        <button
-          onClick={() => setLatencyAdjusted(!latencyAdjusted)}
-          className={`px-2 py-1 text-sm rounded ${
-            latencyAdjusted ? 'bg-blue-500 text-white' : 'bg-gray-200 dark:bg-gray-700'
-          }`}
-        >
-          {latencyAdjusted ? "On" : "Off"}
-        </button>
-      </div>
-      {connectionsSetting && (
-        <div className="flex items-center justify-between px-2 py-1 border-b border-gray-200 dark:border-gray-700 mb-1">
+      <div className="space-y-1 pb-2 mb-2 border-b border-sw-line-2">
+        <div className="flex items-center justify-between gap-4 px-2 py-1">
           <span
-            className="text-sm font-medium"
-            title="All: live, a row below a pool's row for each of its other connections while that connection's latest work matches no other connection's (only the cells that differ); at a block height, every connection's templates, with the connections that received each (Conns)"
+            className="text-sw-meta font-medium text-sw-text"
+            title="Subtract each pool's measured network latency (RTT/2) from Time Received"
           >
-            Connections
+            Latency adjusted
           </span>
           <button
-            onClick={() => setAllConnections(!allConnections)}
-            className={`px-2 py-1 text-sm rounded ${
-              allConnections ? 'bg-blue-500 text-white' : 'bg-gray-200 dark:bg-gray-700'
-            }`}
+            type="button"
+            aria-pressed={latencyAdjusted}
+            onClick={() => setLatencyAdjusted(!latencyAdjusted)}
+            className={toggleBtnClass(latencyAdjusted)}
           >
-            {allConnections ? "All" : "One"}
+            {latencyAdjusted ? "On" : "Off"}
           </button>
         </div>
-      )}
-      <div className="font-bold text-sm px-2 py-1">
+        {connectionsSetting && (
+          <div className="flex items-center justify-between gap-4 px-2 py-1">
+            <span
+              className="text-sw-meta font-medium text-sw-text"
+              title="All: live, a row below a pool's row for each of its other connections while that connection's latest work matches no other connection's (only the cells that differ); at a block height, every connection's templates, with the connections that received each (Conns)"
+            >
+              Connections
+            </span>
+            <button
+              type="button"
+              aria-pressed={allConnections}
+              onClick={() => setAllConnections(!allConnections)}
+              className={toggleBtnClass(allConnections)}
+            >
+              {allConnections ? "All" : "One"}
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="px-2 pb-1 text-sw-label font-semibold uppercase tracking-wide text-sw-muted">
         Toggle Columns
       </div>
-      {mainColumns.map((col) => (
-        <label key={col.key} className="block text-sm">
-          <input
-            type="checkbox"
-            className="mr-1"
-            checked={columnsVisible[col.key]}
-            onChange={() => toggleColumn(col.key.toString())}
-          />
-          {col.label}
-        </label>
-      ))}
+      <div className="space-y-0.5">
+        {mainColumns.map((col) => (
+          <label
+            key={col.key}
+            className="flex items-center gap-2 px-2 py-0.5 text-sw-meta text-sw-text-2 hover:bg-sw-raise hover:text-sw-text cursor-pointer select-none"
+          >
+            <input
+              type="checkbox"
+              className="accent-[var(--sw-info)]"
+              checked={columnsVisible[col.key]}
+              onChange={() => toggleColumn(col.key.toString())}
+            />
+            <span>{col.label}</span>
+          </label>
+        ))}
+      </div>
     </div>
   );
 } 

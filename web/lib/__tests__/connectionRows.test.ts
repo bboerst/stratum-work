@@ -67,6 +67,38 @@ describe('ConnectionRows', () => {
   it('orders letters as connectionLabel does', () => {
     expect(['c27', 'b', 'z', 'a'].sort(compareLetters)).toEqual(['a', 'b', 'z', 'c27']);
   });
+
+  it('learns shown connection letters from connection_letters without pre-fill and updates on new (site, replica) (#357)', () => {
+    const r = new ConnectionRows();
+    // Without any pre-fill call, stream delivers connection_letters for the shown connection
+    const v0 = r.version;
+    r.applyStream({
+      type: 'connection_letters',
+      letters: [
+        { pool_name: 'P', site: 's1', replica: 'a', connection: 'a' },
+        { pool_name: 'P', site: 's1', replica: 'b', connection: 'b' },
+      ],
+    }, 0);
+    expect(r.letterOf('P', 's1', 'a')).toBe('a');
+    expect(r.letterOf('P', 's1', 'b')).toBe('b');
+    expect(r.version).toBeGreaterThan(v0);
+
+    // Identical letter update does not bump version
+    const v1 = r.version;
+    r.applyStream({
+      type: 'connection_letters',
+      letters: [{ pool_name: 'P', site: 's1', replica: 'a', connection: 'a' }],
+    }, 10);
+    expect(r.version).toBe(v1);
+
+    // Mid-session new (site, replica) arrives and updates letter map
+    r.applyStream({
+      type: 'connection_letters',
+      letters: [{ pool_name: 'P', site: 's2', replica: 'a', connection: 'c' }],
+    }, 20);
+    expect(r.letterOf('P', 's2', 'a')).toBe('c');
+    expect(r.version).toBeGreaterThan(v1);
+  });
 });
 
 describe('distinctConnections (the pre-fill replay)', () => {

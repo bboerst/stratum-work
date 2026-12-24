@@ -240,10 +240,13 @@ connection receives an exact copy again, when it becomes the connection the pool
 without news (`template_stream_silence()`). The 10 seconds are a wait, not a tolerance: one template reaches a pool's
 connections in no fixed order, seconds apart in the tails, so a template can only be called distinct once the others
 had the same moment to receive it. Without the wait, rows would appear and vanish as copies arrived. The decision is
-made once on the server, as templates arrive at it (`/api/stream?connections=all`). The table starts from the same
+made once on the server, as templates arrive at it (`/api/stream?connections=all`, which also sends the shown
+connections' letters so the table does not depend on pre-fill to label the pool's row). The table starts from the same
 decision replayed over the last few minutes of stored templates (`/api/realtime-prefill?connections=all`). Exact copies
 are never shown twice. A template that matches another hidden connection's, but not the shown one's, gets no row of
-its own.
+its own. With Connections set to One (the default), the same server-side judgement drives a compact `+N` marker beside
+the pool name via lightweight change-only summaries (`/api/stream?connections=summary`), listing which merkle steps
+differ on hover and switching to Connections: All on click without streaming full extra templates by default.
 
 ## What changed between templates
 

@@ -56,6 +56,9 @@ export interface ConnectionEvent {
   /** When the template the event is about arrived (ms). */
   at: number;
   data?: string;
+  /** Parsed parent hash and merkle branches (template events only, for lightweight divergence summaries). */
+  prevHash?: string;
+  merkleBranches?: string[];
 }
 
 interface Entry { at: number; source: string; hk: string }
@@ -70,6 +73,8 @@ interface Pending {
   /** Forwarded in the pool's shown stream, or a copy of a template it forwarded (never distinct: it is shown already). */
   shown: boolean;
   data: string;
+  prevHash?: string;
+  merkleBranches?: string[];
 }
 
 interface PoolState {
@@ -121,7 +126,13 @@ export class StreamConnections {
     list.push(e);
     while (pool.entries.length - pool.head > this.opts.maxEntriesPerPool) this.dropEntry(pool);
     if (now < this.startedAt + this.opts.holdMs) return;
-    pool.pending.push({ at: now, source, site: t.site, replica: t.replica, height: t.height, hk, shown: shown || copyOfShown, data });
+    const prevHash = typeof t.prev_hash === 'string' ? t.prev_hash : undefined;
+    const merkleBranches = Array.isArray(t.merkle_branches) && t.merkle_branches.every((b): b is string => typeof b === 'string')
+      ? t.merkle_branches : undefined;
+    pool.pending.push({
+      at: now, source, site: t.site, replica: t.replica, height: t.height, hk, shown: shown || copyOfShown, data,
+      prevHash, merkleBranches,
+    });
     while (pool.pending.length - pool.pendingHead > this.opts.maxPendingPerPool) {
       pool.pendingHead += 1;
       this.droppedPending += 1;
@@ -143,7 +154,10 @@ export class StreamConnections {
           distinct = !same?.some(e => e.source !== p.source && Math.abs(e.at - p.at) <= hold);
         }
         if (distinct) {
-          out.push({ kind: 'template', pool: name, site: p.site, replica: p.replica, height: p.height, at: p.at, data: p.data });
+          out.push({
+            kind: 'template', pool: name, site: p.site, replica: p.replica, height: p.height, at: p.at, data: p.data,
+            prevHash: p.prevHash, merkleBranches: p.merkleBranches,
+          });
         } else if (was) {
           out.push({ kind: 'copy', pool: name, site: p.site, replica: p.replica, height: p.height, at: p.at });
         }

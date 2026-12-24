@@ -27,8 +27,14 @@ interface UseDataStreamOptions {
    */
   onGap?: (poolName?: string) => void;
   /**
-   * Ask the stream for every connection's distinct work (`?connections=all`, #321) and receive those messages here,
-   * parsed. They never enter the data, the per-pool latest or onMessage.
+   * Ask the stream for connection metadata: `'all'` (`?connections=all`, #321/#357) sends other connections' distinct
+   * templates, copy notices and shown letters; `'summary'` (`?connections=summary`, #356) sends only lightweight
+   * change-only divergence summaries. When omitted, defaults to `'all'` if `onConnectionMessage` is set, else none.
+   */
+  connectionsMode?: 'all' | 'summary';
+  /**
+   * Receive parsed connection messages (`connection_template`, `connection_copy`, `connection_burst`,
+   * `connection_letters`, `connection_divergence`). They never enter the data, the per-pool latest or onMessage.
    */
   onConnectionMessage?: (message: Record<string, unknown>) => void;
 }
@@ -65,7 +71,13 @@ export const RESUME_STALE_MS = 20_000;
  * data, the per-pool latest, onMessage (the template buffer) or the burst state: views that don't ask for them ignore
  * them even when a shared connection carries them.
  */
-export const CONNECTION_MESSAGE_TYPES: ReadonlySet<string> = new Set(['connection_template', 'connection_copy', 'connection_burst']);
+export const CONNECTION_MESSAGE_TYPES: ReadonlySet<string> = new Set([
+  'connection_template',
+  'connection_copy',
+  'connection_burst',
+  'connection_letters',
+  'connection_divergence',
+]);
 
 export function isConnectionMessage(parsed: unknown): boolean {
   return typeof parsed === 'object' && parsed !== null && CONNECTION_MESSAGE_TYPES.has(String((parsed as { type?: unknown }).type));
@@ -126,6 +138,7 @@ export function useDataStream({
   coalesceMs = 0,
   onFlush,
   onGap,
+  connectionsMode,
   onConnectionMessage,
 }: UseDataStreamOptions = {}): UseDataStreamResult {
   const [data, setData] = useState<StreamData[]>([]);
@@ -151,8 +164,8 @@ export function useDataStream({
   const onFlushRef = useRef(onFlush);
   const onGapRef = useRef(onGap);
   const onConnectionMessageRef = useRef(onConnectionMessage);
-  // Whether the stream asks for connection messages: fixed per connection (a change reconnects).
-  const wantsConnections = onConnectionMessage !== undefined;
+  // Which connections query mode the stream asks for: fixed per connection (a change reconnects).
+  const resolvedConnectionsMode = connectionsMode ?? (onConnectionMessage !== undefined ? 'all' : undefined);
   const coalesceMsRef = useRef(coalesceMs);
   // Messages received since the last flush, and the pending flush
   const batchRef = useRef(new StreamBatch());
@@ -311,7 +324,7 @@ export function useDataStream({
           url.searchParams.append('types', type);
         });
       }
-      if (wantsConnections) url.searchParams.set('connections', 'all');
+      if (resolvedConnectionsMode) url.searchParams.set('connections', resolvedConnectionsMode);
 
       // Connect to the SSE endpoint. A new connection is a new live run (the template buffer's onGap), whatever led to
       // it; its replay (app/api/stream) belongs to it.
@@ -371,7 +384,7 @@ export function useDataStream({
         reconnectTimeoutRef.current = null;
       }
     };
-  }, [enabled, endpoint, initialReconnectFrequency, maxReconnectFrequency, processMessage, wantsConnections]);
+  }, [enabled, endpoint, initialReconnectFrequency, maxReconnectFrequency, processMessage, resolvedConnectionsMode]);
 
   return { data, isConnected, clearData, filterByType, latestMessagesByPool, burstsByPool };
 }

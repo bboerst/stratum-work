@@ -265,6 +265,10 @@ function cases(): Record<string, Case[]> {
       { qs: 'connections=all', allow: [{ path: '$[*].data.mining_pool.name', why: 'a block event names the pool that mined it, like /api/blocks' }],
         aboveTip: (b: { type?: string; data?: { pool_name?: string } }[]) =>
           b.filter(m => m.type === 'connection_template' && m.data?.pool_name === EXCLUDED) },
+      // lightweight divergence summary (#356): never mentions the excluded pool
+      { qs: 'connections=summary', allow: [{ path: '$[*].data.mining_pool.name', why: 'a block event names the pool that mined it, like /api/blocks' }],
+        aboveTip: (b: { type?: string; pool_name?: string }[]) =>
+          b.filter(m => m.type === 'connection_divergence' && m.pool_name === EXCLUDED) },
     ],
     'template-providers': [{ qs: 'range=all', allow: ['columns', 'pies'].flatMap(k => ['pools', 'payers', 'feeds'].map(f => (
       { path: `$.${k}[*].groups[*].${f}[*]`, why: PROVIDERS_HISTORY }))) }],

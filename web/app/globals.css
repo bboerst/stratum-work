@@ -243,12 +243,6 @@
     border-color: var(--table-row-border-color);
   }
 
-  /* Dropdown styles */
-  .light .settings-dropdown {
-    background-color: #fff !important;
-    border-color: var(--table-row-border-color) !important;
-  }
-
   /* Sort arrow styles */
   .dark .sort-arrow {
     color: #000;

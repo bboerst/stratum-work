@@ -5,13 +5,13 @@ import { useConnectionRows, useGlobalDataStream, useTemplateBuffer } from "@/lib
 import { StreamDataType, type StratumV1Data } from "@/lib/types";
 import { fetchWithRetry } from "@/lib/fetchRetry";
 import type { Block } from "@/types/blockTypes";
-import { creditCoverage, type BlockCredit } from "@/lib/blockProviders";
+import { bucketOf, creditCoverage, type BlockCredit } from "@/lib/blockProviders";
 import { bucketsToFetch, mergeBlocks, tipPools, type BucketState } from "@/lib/stripBlocks";
 import { usePoolFilter } from "@/components/PoolFilterContext";
 import { latestPerPool, type BufferedTemplate } from "@/lib/templateBuffer";
 import type { ConnectionRow } from "@/lib/connectionRows";
 import type { SortedRow } from "@/types/tableTypes";
-import { useTableData } from "@/hooks/useTableData";
+import { realtimeRowKey, useTableData } from "@/hooks/useTableData";
 import { useLatencyAdjusted } from "@/components/TimingDisplayContext";
 import { effectiveTimestamp } from "@/utils/latency";
 import { templateTimeMs } from "@/lib/txFeeRates";
@@ -205,6 +205,8 @@ export interface BlockCreditsView {
   credits: ReadonlyMap<number, BlockCredit>;
   /** Over the heights asked for that have a credit: how many blocks are in each state (coverage, on hover). */
   coverage: ReturnType<typeof creditCoverage>;
+  /** True while at least one requested height's credit bucket has never finished loading yet. */
+  loading: boolean;
 }
 
 /**
@@ -239,7 +241,8 @@ export function useBlockCredits(heights: readonly number[]): BlockCreditsView {
     const credits = new Map<number, BlockCredit>();
     for (const s of buckets.values()) for (const c of s.credits) credits.set(c.height, c);
     const asked = heights.map(h => credits.get(h)).filter((c): c is BlockCredit => !!c);
-    return { credits, coverage: creditCoverage(asked) };
+    const loading = heights.some(h => h >= 0 && !buckets.has(bucketOf(h)));
+    return { credits, coverage: creditCoverage(asked), loading };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [buckets, key]);
 }
@@ -278,6 +281,8 @@ export interface LiveTemplateRowsView {
   height: number | null;
   /** True until the history prefill has finished: "no rows yet" isn't "no templates". */
   loading: boolean;
+  /** True once history prefill has finished and its templates have been folded into `rows` (#362). */
+  settled: boolean;
   /** When we received the first template for `height` from the selected pools (ms; latency adjusted when the
    *  viewer chose that, like the rows' times); null before any. */
   firstAtHeight: number | null;
@@ -339,7 +344,14 @@ export function useLiveTemplateRows({ paused }: { paused: boolean }): LiveTempla
     (pool: string, site?: string, replica?: string) => connectionRows.letterOf(pool, site, replica) ?? undefined,
     [connectionRows],
   );
-  return { rows: visible, height, loading: prefill.status === "pending" || prefill.status === "loading", firstAtHeight, latestAt, letterOf };
+  const loading = prefill.status === "pending" || prefill.status === "loading";
+  const settled = useMemo(() => {
+    if (loading) return false;
+    if (input.length === 0) return true;
+    const keys = new Set(rows.map(realtimeRowKey));
+    return input.every(d => keys.has(realtimeRowKey(d)));
+  }, [loading, input, rows]);
+  return { rows: visible, height, loading, settled, firstAtHeight, latestAt, letterOf };
 }
 
 /** Re-read the shares this often: a new block moves a share by at most one block in 2,016. */
@@ -550,15 +562,17 @@ export interface HeightTemplateRowsView {
    *  connection on), with the same derived fields as the live table, oldest first. */
   rows: SortedRow[];
   loading: boolean;
+  /** True once this height's templates have finished fetching and deriving into `rows` (#362). */
+  settled: boolean;
   error: string | null;
 }
 
 /** A past height's templates, as today's height table reads them (useTableData). The Feeds filter is applied. */
 export function useHeightTemplateRows(height: number): HeightTemplateRowsView {
-  const { rows, isLoading, loadError } = useTableData([], true, height, tableLatencySettingKey(height));
+  const { rows, isLoading, historicalSettled, loadError } = useTableData([], true, height, tableLatencySettingKey(height));
   const { isPoolVisible } = usePoolFilter();
   const visible = useMemo(() => rows.filter(r => isPoolVisible(r.pool_name)), [rows, isPoolVisible]);
-  return { rows: visible, loading: isLoading, error: loadError };
+  return { rows: visible, loading: isLoading, settled: historicalSettled, error: loadError };
 }
 
 // --- Forks (#462): the summary per range, a height's runs, an episode's templates -------------------------------

@@ -14,6 +14,7 @@ import { configureTxApi } from "./txFeeRates";
 import type { TxApiConfig } from "./txApiConfig";
 import { ConnectionRow, ConnectionRows } from "./connectionRows";
 import { ClientDivergenceStore, type DivergenceConnection } from "./streamDivergence";
+import { usePerfGate, usePerfGateHandle } from "./perfReady";
 
 interface DataStreamContextType {
   data: StreamData[];
@@ -288,16 +289,29 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
     };
   }, [historicalDataEnabled, buffer, publishBuffer, scheduleBackfill]);
 
+  // Perf readiness (#362): the global history pre-fill runs on every page, so wait for it before ending load.
+  usePerfGate("prefill", prefill.status !== "pending" && prefill.status !== "loading");
+  const setConnectionsPrefillReady = usePerfGateHandle("connections-prefill");
+
   // The setting turned on: read the connections' state once (the stream reconnects with ?connections=all, below);
   // turned off: drop the rows (the stream reconnects with ?connections=summary for lightweight divergence markers).
   useEffect(() => {
     allConnectionsRef.current = allConnections;
     if (!allConnections) {
       connectionRows.clear();
+      setConnectionsPrefillReady(true);
       return;
     }
     divergenceStore.clear();
-    if (!historicalDataEnabled) return;
+    if (historicalDataEnabled === null) {
+      setConnectionsPrefillReady(false);
+      return;
+    }
+    if (!historicalDataEnabled) {
+      setConnectionsPrefillReady(true);
+      return;
+    }
+    setConnectionsPrefillReady(false);
     let cancelled = false;
     prefillTemplateBuffer(buffer, {
       historicalDataEnabled, onConnections: body => { if (!cancelled) onPrefillConnections(body); },
@@ -308,11 +322,14 @@ export function DataStreamProvider({ children }: { children: ReactNode }) {
           publishConnections();
         }
       })
-      .catch(error => console.error("Error pre-filling the connections' state", error));
+      .catch(error => console.error("Error pre-filling the connections' state", error))
+      .finally(() => {
+        if (!cancelled) setConnectionsPrefillReady(true);
+      });
     return () => {
       cancelled = true;
     };
-  }, [allConnections, historicalDataEnabled, buffer, connectionRows, divergenceStore, onPrefillConnections, publishBuffer, publishConnections]);
+  }, [allConnections, historicalDataEnabled, buffer, connectionRows, divergenceStore, onPrefillConnections, publishBuffer, publishConnections, setConnectionsPrefillReady]);
 
   // Auto-resume (unpause) on page navigation: reset while rendering the new route (React's "adjust state when a
   // prop changes" pattern), so no frame of the new page renders paused

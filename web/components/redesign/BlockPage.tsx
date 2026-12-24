@@ -19,6 +19,7 @@ import { creditText } from "@/lib/creditWords";
 import type { HeightDigest } from "@/lib/heightDigest";
 import { InfoTip } from "@/components/TouchTooltip";
 import { tipAttrs } from "@/lib/touchTooltip";
+import { usePerfGate } from "@/lib/perfReady";
 import h from "./home/Home.module.css";
 import b from "./BlockPage.module.css";
 
@@ -255,13 +256,24 @@ export default function BlockPage({ height }: { height: number }) {
   const router = useRouter();
   const { digest, error } = useHeightDigest(height);
   const heights = useMemo(() => [height], [height]);
-  const { credits } = useBlockCredits(heights);
+  const { credits, loading: creditsLoading } = useBlockCredits(heights);
   const credit = credits.get(height);
-  const { byFeed } = useFeedShares();
+  const { shares, byFeed, error: sharesError } = useFeedShares();
   const providers = useTemplateProviders();
-  const { rows, loading, error: rowsError } = useHeightTemplateRows(height);
+  const { rows, loading, settled: rowsSettled, error: rowsError } = useHeightTemplateRows(height);
   const { blocks, staleBlocks, error: matchError } = useBlockTemplateMatches(height);
   const coinbase = useBlockCoinbase(height);
+  usePerfGate(
+    "block-page",
+    (digest !== null || error !== null) &&
+      !creditsLoading &&
+      (shares !== null || sharesError !== null) &&
+      (providers.data !== null || providers.missing || providers.error !== null) &&
+      rowsSettled &&
+      (blocks !== null || matchError !== null) &&
+      (coinbase.blocks !== null || coinbase.error !== null),
+    { page: true },
+  );
   const onBlockClick = useCallback((x: number) => router.push(x > 0 ? `/height/${x}` : "/"), [router]);
   const blockSeenMs = blockArrivalMs(digest?.block);
   // the timeline's zero as received; an API without it: from the height's templates

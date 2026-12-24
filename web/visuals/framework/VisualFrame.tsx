@@ -6,6 +6,7 @@ import type { SettingsSchema, VisualDefinition } from "./types";
 import { SettingsPanel } from "./SettingsPanel";
 import { StatusBadge } from "./StatusBadge";
 import { useVisualSettings } from "./useVisualSettings";
+import { usePerfGate } from "@/lib/perfReady";
 
 // Everything around a visual: title, description, status badge, settings, fullscreen, the "about" text. The same
 // frame renders a visual on its own page (standalone) or next to others (queryPrefix set, so settings don't clash).
@@ -25,6 +26,7 @@ export function VisualFrame<S extends SettingsSchema>({ visual, standalone = tru
   const Icon = visual.icon;
   const Component = visual.component;
   const hasSettings = Object.keys(visual.settings).length > 0;
+  usePerfGate(`visual:${visual.id}`, true, { page: standalone });
 
   const toggleFullscreen = async () => {
     try {

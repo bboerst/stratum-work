@@ -35,8 +35,8 @@ export default function TopBar({ children }: { children: React.ReactNode }) {
         Skip to content
       </a>
       {/* z-40: above the page (sticky block strip, panel tab, chart legend at z-10..30) so the header's dropdowns open
-          over it; below the z-50 dialogs. */}
-      <header data-topbar className="relative z-40 w-full border-b border-dashed border-sw-line-2 bg-sw-bg font-ui text-sw-body text-sw-text">
+          over it; below the z-50 dialogs. data-perf-signal tells perf/run.ts this build emits data-perf-ready (#362). */}
+      <header data-topbar data-perf-signal="1" className="relative z-40 w-full border-b border-dashed border-sw-line-2 bg-sw-bg font-ui text-sw-body text-sw-text">
         <div className="flex h-14 items-center gap-2 px-3 sm:gap-3 sm:px-5">
           <nav aria-label="Main" className="flex min-w-0 items-center gap-1.5 sm:gap-2">
             <Link href="/" aria-label="stratum.work home" className="flex shrink-0 items-center gap-2.5 pr-1 text-[14px] font-bold">

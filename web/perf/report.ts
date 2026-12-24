@@ -1,9 +1,9 @@
 // Reporting for the perf harness (run.ts): the results table, and the base comparison with noise thresholds.
 
 export interface PageMetrics {
-  loadScriptS: number; // script time until settled
+  loadScriptS: number; // script time until page-ready
   loadLongestTaskMs: number;
-  loadLongTasksMs: number; // total long-task time until settled
+  loadLongTasksMs: number; // total long-task time until page-ready
   streamCpuPct: number; // main-thread busy share while streaming
   streamLongTasks: number;
   streamLongestTaskMs: number;
@@ -11,6 +11,8 @@ export interface PageMetrics {
   heapMB: number; // after GC, end of the stream window
   heapGrowthMB: number; // over the stream window, after GC (leak signal)
   domNodes: number;
+  /** Elapsed ms from navigation until the page-ready signal (or legacy settle fallback) ended the load phase (#362). */
+  readyMs?: number;
 }
 
 
@@ -20,6 +22,10 @@ export type Results = {
     runs: number;
     cpu: number;
     settleSeconds: number;
+    /** Bounded timeout (s) for the page-ready signal (#362); absent in legacy pre-#362 result files. */
+    readyTimeoutSeconds?: number;
+    /** True when this build did not emit `data-perf-signal` and fell back to the fixed `settleSeconds` wait. */
+    readyFallback?: boolean;
     streamSeconds: number;
     rate: number;
     /** Measured in one process alternating run by run with the build it's compared with (run.ts --compare-url). */
@@ -56,8 +62,16 @@ export function compareMetric(c: (typeof COLUMNS)[number], value: number, base: 
 
 export function markdown(r: Results, base?: Results): string {
   const o = r.options;
+  const loadDesc =
+    o.readyTimeoutSeconds !== undefined && !o.readyFallback
+      ? `page-ready signal (≤${o.readyTimeoutSeconds} s timeout)`
+      : `${o.settleSeconds} s settle${o.readyFallback ? " (fallback)" : ""}`;
+  const baseFallbackNote =
+    base?.options.readyFallback && !o.readyFallback
+      ? ` (base fell back to ${base.options.settleSeconds} s settle)`
+      : "";
   const lines = [
-    `**Client performance** (median of ${o.runs} runs; Chromium, CPU ×${o.cpu}; ${o.settleSeconds} s settle, then ${o.streamSeconds} s of stream at ${o.rate} templates/s with a new block halfway${base ? `; compared with ${base.label ?? "base"}${o.interleaved ? ", measured alternately in the same browser" : ""}` : ""})`,
+    `**Client performance** (median of ${o.runs} runs; Chromium, CPU ×${o.cpu}; ${loadDesc}, then ${o.streamSeconds} s of stream at ${o.rate} templates/s with a new block halfway${base ? `; compared with ${base.label ?? "base"}${o.interleaved ? ", measured alternately in the same browser" : ""}${baseFallbackNote}` : ""})`,
     "",
     `| Page | ${COLUMNS.map((c) => c.title).join(" | ")} |`,
     `|---|${COLUMNS.map(() => "---:").join("|")}|`,
@@ -65,7 +79,7 @@ export function markdown(r: Results, base?: Results): string {
   let worse = 0;
   for (const [path, m] of Object.entries(r.pages)) {
     const cells = COLUMNS.map((c) => {
-      const v = m[c.key];
+      const v = m[c.key] ?? 0;
       let cell = v.toFixed(c.digits);
       const b = base?.pages[path]?.[c.key];
       if (b !== undefined) {

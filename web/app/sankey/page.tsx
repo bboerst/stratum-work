@@ -8,6 +8,7 @@ import SankeyDiagram from "@/components/SankeyDiagram";
 import { usePoolFilter } from "@/components/PoolFilterContext";
 import SankeyMenu from "@/components/SankeyMenu";
 import LiveBlocksStrip from "@/components/LiveBlocksStrip";
+import { usePerfGate } from "@/lib/perfReady";
 
 export default function SankeyPage() {
   // Local state
@@ -29,8 +30,10 @@ export default function SankeyPage() {
   
   // Global state
   const { paused, setPaused } = useStreamStatus();
-  const { entries: bufferedTemplates, currentHeight } = useTemplateBuffer();
+  const { entries: bufferedTemplates, currentHeight, prefill } = useTemplateBuffer();
   const { isPoolVisible } = usePoolFilter();
+  const prefillReady = prefill.status !== "pending" && prefill.status !== "loading";
+  usePerfGate("sankey-page", true, { page: true });
   
   // Each visible pool's latest template from the shared buffer (#130): at the height being mined, or, for a pool
   // that hasn't moved to it yet, at the previous height (so the diagram doesn't collapse right after a block).
@@ -118,6 +121,7 @@ export default function SankeyPage() {
             data={stratumV1Data}
             showLabels={showLabels}
             onDataRendered={handleDataRendered}
+            prefillReady={prefillReady}
           />
 
 {/* Data status below diagram */}

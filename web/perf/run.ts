@@ -14,11 +14,16 @@ import { addressFromScript } from "../utils/addressFromScript";
 import { aggregate, schedule, type Side } from "./interleave";
 import { markdown, type PageMetrics, type Results } from "./report";
 
+export const DEFAULT_READY_TIMEOUT_S = 30;
+
 export interface Options {
   baseUrl: string;
   pages: string[];
   runs: number;
+  /** Legacy fixed settle (s), used only as a fallback when measuring a pre-#362 build without `data-perf-signal`. */
   settleSeconds: number;
+  /** Bounded timeout (s) waiting for a page's `data-perf-ready="true"` signal (#362). */
+  readyTimeoutSeconds: number;
   streamSeconds: number;
   rate: number; // templates per second on the replayed stream
   cpu: number; // CPU throttling factor
@@ -42,6 +47,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     pages: ["/", "/timing", "/sankey", "/v/pool-clocks", "/forks", "/providers", "/v", `/height/${BASE_HEIGHT}`],
     runs: 3,
     settleSeconds: 5,
+    readyTimeoutSeconds: DEFAULT_READY_TIMEOUT_S,
     streamSeconds: 30,
     rate: 10,
     cpu: 4,
@@ -59,6 +65,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     else if (k === "--pages") o.pages = take().split(",").map((s) => s.trim()).filter(Boolean);
     else if (k === "--runs") o.runs = Number(take());
     else if (k === "--settle") o.settleSeconds = Number(take());
+    else if (k === "--ready-timeout") o.readyTimeoutSeconds = Number(take());
     else if (k === "--stream") o.streamSeconds = Number(take());
     else if (k === "--rate") o.rate = Number(take());
     else if (k === "--cpu") o.cpu = Number(take());
@@ -75,6 +82,8 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
   }
   if (o.compare && o.compareUrl) throw new Error("--compare (a results file) and --compare-url (a running build) are exclusive");
   if (!Number.isInteger(o.runs) || o.runs < 1) throw new Error("--runs must be a positive integer");
+  if (!Number.isFinite(o.settleSeconds) || o.settleSeconds < 0) throw new Error("--settle must be a non-negative number");
+  if (!Number.isFinite(o.readyTimeoutSeconds) || o.readyTimeoutSeconds <= 0) throw new Error("--ready-timeout must be a positive number");
   return o;
 }
 
@@ -112,16 +121,23 @@ async function warmupRoute(baseUrl: string, path: string, fetchFn: typeof fetch 
  * an exact copy notice instead, about the extra messages the real stream adds. History then holds each such
  * connection's last word too, so a re-read agrees with what the stream said.
  */
-export function startReplay(fixture: Fixture, rate: number, blockAfterS: number) {
+export function startReplay(
+  fixture: Fixture,
+  rate: number,
+  blockAfterS: number,
+  opts: { waitForStreamStart?: boolean } = {},
+) {
   const clients = new Set<http.ServerResponse>();
   const timers = new Set<ReturnType<typeof setInterval>>();
   // One page is measured at a time: the open connection's start and what it has sent.
   let connectedAt: number | null = null;
+  let streamWindowStartedAt: number | null = null;
   let sentLog: { at: number; t: ReturnType<Fixture["template"]> }[] = [];
   // Each second connection's last word: its own template (and when), or null after a copy notice.
   let connectionLog = new Map<string, { at: number; t: ReturnType<Fixture["template"]> | null }>();
   const clearState = () => {
     connectedAt = null;
+    streamWindowStartedAt = null;
     sentLog = [];
     connectionLog = new Map();
   };
@@ -168,8 +184,11 @@ export function startReplay(fixture: Fixture, rate: number, blockAfterS: number)
     const timer = setInterval(() => {
       const now = Date.now() / 1000;
       const elapsed = now - started;
-      const height = fixture.tipAt(now) + 1 + (elapsed >= blockAfterS ? 1 : 0);
-      if (elapsed >= blockAfterS && !blockDone) {
+      const blockDue = opts.waitForStreamStart
+        ? streamWindowStartedAt !== null && now - streamWindowStartedAt >= blockAfterS
+        : elapsed >= blockAfterS;
+      const height = fixture.tipAt(now) + 1 + (blockDue ? 1 : 0);
+      if (blockDue && !blockDone) {
         blockDone = true;
         for (let i = 0; i < fixture.opts.pools; i++) send({ ...fixture.template(i, height, now), clean_jobs: true }, i);
       }
@@ -185,12 +204,20 @@ export function startReplay(fixture: Fixture, rate: number, blockAfterS: number)
       if (clients.size === 0) clearState();
     });
   });
-  return new Promise<{ url: string; close: () => void; history: (nowS: number, connections: boolean) => ReturnType<typeof history> }>((resolve) =>
+  return new Promise<{
+    url: string;
+    close: () => void;
+    startStreamWindow: (nowS?: number) => void;
+    history: (nowS: number, connections: boolean) => ReturnType<typeof history>;
+  }>((resolve) =>
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address() as AddressInfo;
       resolve({
         url: `http://127.0.0.1:${port}/stream`,
         history,
+        startStreamWindow: (nowS = Date.now() / 1000) => {
+          streamWindowStartedAt = nowS;
+        },
         close: () => {
           for (const t of timers) clearInterval(t);
           timers.clear();
@@ -208,7 +235,7 @@ export function startReplay(fixture: Fixture, rate: number, blockAfterS: number)
 
 
 const INIT = `
-  window.__perf = { lt: [], frames: 0 };
+  window.__perf = { lt: [], frames: 0, ready: null, pending: [] };
   try {
     new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__perf.lt.push([e.startTime, e.duration]); })
       .observe({ type: "longtask", buffered: true });
@@ -216,6 +243,94 @@ const INIT = `
   const tick = () => { window.__perf.frames++; requestAnimationFrame(tick); };
   requestAnimationFrame(tick);
 `;
+
+export type ReadyMode = "signal" | "settle-fallback";
+
+export interface ReadyResult {
+  mode: ReadyMode;
+  readyMs: number;
+}
+
+/** Minimal Playwright Page surface needed by `waitForPageReady` (purely typed so unit tests can mock it cleanly). */
+export interface ReadyPage {
+  waitForSelector(selector: string, options?: { timeout?: number }): Promise<unknown>;
+  evaluate<R>(pageFunction: () => R): Promise<R>;
+  waitForFunction(pageFunction: () => unknown, arg?: unknown, options?: { timeout?: number }): Promise<unknown>;
+  waitForTimeout(timeout: number): Promise<void>;
+}
+
+/**
+ * Wait for the page's initial load and pre-fill to finish drawing (#362).
+ *
+ * Builds that declare `header[data-topbar][data-perf-signal]` are waited on until `data-perf-ready="true"` and
+ * `window.__perf.ready` are set (bounded by `readyTimeoutSeconds`, failing with pending-gate diagnostics on timeout).
+ * Older pre-#362 builds without `data-perf-signal` fall back cleanly to the legacy fixed `settleSeconds` wait so
+ * alternating base-vs-head comparisons during the transition PR keep running cleanly.
+ */
+export async function waitForPageReady(
+  page: ReadyPage,
+  url: string,
+  { settleSeconds, readyTimeoutSeconds }: Pick<Options, "settleSeconds" | "readyTimeoutSeconds">,
+): Promise<ReadyResult> {
+  const topBarTimeoutMs = Math.min(readyTimeoutSeconds, 10) * 1000;
+  try {
+    await page.waitForSelector("header[data-topbar]", { timeout: topBarTimeoutMs });
+  } catch {
+    throw new Error(`${url} did not render header[data-topbar]`);
+  }
+
+  const hasSignal = await page.evaluate(() =>
+    Boolean(document.querySelector("header[data-topbar][data-perf-signal]")),
+  );
+
+  if (!hasSignal) {
+    await page.waitForTimeout(settleSeconds * 1000);
+    const readyMs = await page.evaluate(() => performance.now());
+    return { mode: "settle-fallback", readyMs };
+  }
+
+  try {
+    await page.waitForFunction(
+      () => {
+        const p = (window as unknown as { __perf?: { ready?: number | null } }).__perf;
+        return document.documentElement.dataset.perfReady === "true" && typeof p?.ready === "number";
+      },
+      undefined,
+      { timeout: readyTimeoutSeconds * 1000 },
+    );
+  } catch {
+    const diag = await page
+      .evaluate(() => {
+        const p = (window as unknown as { __perf?: { ready?: number | null; pending?: string[] } }).__perf;
+        return {
+          attr: document.documentElement.dataset.perfReady ?? null,
+          pending: Array.isArray(p?.pending) ? p.pending : null,
+          elapsedMs: Math.round(performance.now()),
+        };
+      })
+      .catch(() => null);
+    const detail = diag
+      ? `data-perf-ready=${JSON.stringify(diag.attr)}, pending=[${diag.pending ? diag.pending.join(", ") : "unregistered"}], elapsed=${diag.elapsedMs}ms`
+      : "page diagnostics unavailable";
+    throw new Error(`${url} did not reach page-ready within ${readyTimeoutSeconds}s (${detail})`);
+  }
+
+  const readyMs = await page.evaluate(
+    () => (window as unknown as { __perf: { ready: number } }).__perf.ready,
+  );
+  return { mode: "signal", readyMs };
+}
+
+/** Split PerformanceLongTaskTiming entries `[startTime, duration]` around the load/streaming boundary `loadEndMs`. */
+export function splitLongTasks(lt: readonly [number, number][], loadEndMs: number): { loadLt: number[]; streamLt: number[] } {
+  const loadLt: number[] = [];
+  const streamLt: number[] = [];
+  for (const [start, duration] of lt) {
+    if (start < loadEndMs) loadLt.push(duration);
+    else streamLt.push(duration);
+  }
+  return { loadLt, streamLt };
+}
 
 // /api/tx answers for any txid: in the mempool, with a fee rate derived from the txid (deterministic, synthetic)
 function syntheticTxs(txids: string) {
@@ -238,15 +353,17 @@ interface Target {
   baseUrl: string;
   profile?: string;
   lookups: FeeLookups;
+  usedFallback: boolean;
 }
 
 async function measure(
   browser: Browser, o: Options, t: Target, path: string,
 ): Promise<PageMetrics> {
   // Fresh Fixture and replay server per measurement so no stream sentLog, PRNG state or wall-clock prefill step can
-  // leak from one run into the next (#442).
+  // leak from one run into the next (#442). Hold the halfway block burst until the streaming window actually begins
+  // so it always lands at streamSeconds / 2 regardless of how long the page took to reach ready (#362).
   const fixture = createRunFixture();
-  const replay = await startReplay(fixture, o.rate, o.settleSeconds + o.streamSeconds / 2);
+  const replay = await startReplay(fixture, o.rate, o.streamSeconds / 2, { waitForStreamStart: true });
   let ctx: Awaited<ReturnType<Browser["newContext"]>> | null = null;
   try {
     const { url: streamUrl, history } = replay;
@@ -324,11 +441,8 @@ async function measure(
       await cdp.send("Profiler.start");
     }
     await page.goto(t.baseUrl + path, { waitUntil: "load" });
-    await page.waitForTimeout(o.settleSeconds * 1000);
-    const hasTopBar = await page.evaluate(() => Boolean(document.querySelector("header[data-topbar]")));
-    if (!hasTopBar) {
-      throw new Error(`${t.baseUrl}${path} did not render header[data-topbar]`);
-    }
+    const ready = await waitForPageReady(page, t.baseUrl + path, o);
+    if (ready.mode === "settle-fallback") t.usedFallback = true;
     if (t.profile) {
       const { profile } = (await cdp.send("Profiler.stop")) as { profile: unknown };
       mkdirSync(t.profile, { recursive: true });
@@ -339,6 +453,7 @@ async function measure(
     const loadEndMs = await page.evaluate(() => performance.now());
     const heap1 = await heap();
     const frames0 = await page.evaluate(() => (window as unknown as { __perf: { frames: number } }).__perf.frames);
+    replay.startStreamWindow();
     await page.waitForTimeout(o.streamSeconds * 1000);
     const frames1 = await page.evaluate(() => (window as unknown as { __perf: { frames: number } }).__perf.frames);
     if (t.profile) {
@@ -349,8 +464,7 @@ async function measure(
     const m2 = await metrics();
     const lt = await page.evaluate(() => (window as unknown as { __perf: { lt: [number, number][] } }).__perf.lt);
 
-    const loadLt = lt.filter(([s]) => s < loadEndMs).map(([, d]) => d);
-    const streamLt = lt.filter(([s]) => s >= loadEndMs).map(([, d]) => d);
+    const { loadLt, streamLt } = splitLongTasks(lt, loadEndMs);
     const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
     return {
       loadScriptS: m1.ScriptDuration,
@@ -363,6 +477,7 @@ async function measure(
       heapMB: heap2,
       heapGrowthMB: heap2 - heap1,
       domNodes: m2.Nodes,
+      readyMs: ready.readyMs,
     };
   } finally {
     await ctx?.close();
@@ -380,7 +495,7 @@ async function main() {
   const targets = {} as Record<Side, Target>;
   for (const side of sides) {
     const baseUrl = side === "primary" ? o.baseUrl : o.compareUrl!;
-    targets[side] = { baseUrl, profile: profileDir(side), lookups: { tx: 0, mempoolSpace: 0 } };
+    targets[side] = { baseUrl, profile: profileDir(side), lookups: { tx: 0, mempoolSpace: 0 }, usedFallback: false };
   }
   const browser = await chromium.launch();
   const pages = { primary: {}, compare: {} } as Record<Side, Record<string, PageMetrics>>;
@@ -395,27 +510,51 @@ async function main() {
       for (const step of steps.filter((s) => s.path === path)) {
         runs[step.side].push(await measure(browser, o, targets[step.side], path));
       }
+      const readySummary: string[] = [];
       for (const side of sides) {
         const { tx, mempoolSpace } = targets[side].lookups;
+        const sideLabel = side === "primary" ? o.label ?? "primary" : o.compareLabel ?? "compare";
         // Fee-rate lookups the page made (not a metric: base and branch builds may use different sources)
         if (tx || mempoolSpace) {
-          const who = o.compareUrl ? ` (${side === "primary" ? o.label ?? "primary" : o.compareLabel ?? "compare"})` : "";
+          const who = o.compareUrl ? ` (${sideLabel})` : "";
           console.error(`${path}${who}: fee-rate requests per run: /api/tx ${tx / o.runs}, mempool.space ${mempoolSpace / o.runs}`);
         }
         pages[side][path] = aggregate(runs[side]);
+        const readyMs = pages[side][path].readyMs;
+        if (readyMs !== undefined) {
+          const tag = targets[side].usedFallback ? "settle-fallback" : "ready";
+          readySummary.push(o.compareUrl ? `${sideLabel} ${tag} ${(readyMs / 1000).toFixed(2)}s` : `${tag} ${(readyMs / 1000).toFixed(2)}s`);
+        }
       }
-      console.error(`measured ${path}`);
+      console.error(`measured ${path}${readySummary.length ? ` (${readySummary.join("; ")})` : ""}`);
     }
   } finally {
     await browser.close();
   }
   const { out, markdown: md, compare, compareUrl, compareLabel, compareOut, ...options } = o;
-  const results: Results = { label: o.label, options: { ...options, ...(compareUrl ? { interleaved: true } : {}) }, pages: pages.primary };
+  const results: Results = {
+    label: o.label,
+    options: {
+      ...options,
+      ...(compareUrl ? { interleaved: true } : {}),
+      ...(targets.primary.usedFallback ? { readyFallback: true } : {}),
+    },
+    pages: pages.primary,
+  };
   writeFileSync(out, JSON.stringify(results, null, 2));
   let base: Results | undefined;
   if (compareUrl) {
     // The compare side's own results, in the same format as a separate run, so it can be fed to --compare later
-    base = { label: compareLabel, options: { ...results.options, baseUrl: compareUrl }, pages: pages.compare };
+    base = {
+      label: compareLabel,
+      options: {
+        ...options,
+        interleaved: true,
+        baseUrl: compareUrl,
+        ...(targets.compare.usedFallback ? { readyFallback: true } : {}),
+      },
+      pages: pages.compare,
+    };
     writeFileSync(compareOut, JSON.stringify(base, null, 2));
   } else if (compare) {
     base = JSON.parse(readFileSync(compare, "utf8")) as Results;

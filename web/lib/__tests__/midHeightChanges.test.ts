@@ -154,6 +154,70 @@ describe('detectMidHeightChanges: true positives', () => {
     }
   });
 
+  it('detects tag switches with 0x00-leading trailers and equal-length tag/trailer trade-offs (raw and pushed)', () => {
+    const pushPayload = (tag: string, trailerHex: string) => {
+      const payload = `${hexAscii(tag)}${trailerHex}`;
+      return `${le(payload.length / 2, 1)}${payload}`;
+    };
+    const rawPayload = (tag: string, trailerHex: string) => `${hexAscii(tag)}${trailerHex}`;
+
+    // 1. Shorter tag + 0x00-leading (or 0xa200-leading) trailer vs longer tag + 0x0000-leading trailer (raw & pushed)
+    for (const [label, sigA, sigB] of [
+      ['0000 raw', rawPayload('Mined by PoolA', '000073070de575c8'), rawPayload('Mined by PoolAB', '000013020de5c9d3')],
+      ['0000 pushed', pushPayload('Mined by PoolA', '000073070de575c8'), pushPayload('Mined by PoolAB', '000013020de5c9d3')],
+      ['a200 raw', rawPayload('Mined by PoolA', 'a20073070de575c8'), rawPayload('Mined by PoolAB', '000013020de5c9d3')],
+      ['a200 pushed', pushPayload('Mined by PoolA', 'a20073070de575c8'), pushPayload('Mined by PoolAB', '000013020de5c9d3')],
+    ] as const) {
+      const res = detectMidHeightChanges([
+        makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: sigA }),
+        makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: sigB }),
+      ]);
+      expect(res, label).toEqual([
+        { feed: 'Alpha', what: 'tag', values: ['Mined by PoolA', 'Mined by PoolAB'], distinct: 2, connections: 1 },
+      ]);
+    }
+
+    // 2. Equal-length trade-offs where shorter tag + longer trailer has the same total chunk length as longer tag + shorter trailer
+    for (const [label, first, second, sigA, sigB] of [
+      ['slush+12B vs slushpool+8B raw', 'slush', 'slushpool', rawPayload('slush', 'a2b3c4d5e6f708090a0b0c0d'), rawPayload('slushpool', '918293a4b5c6d7e8')],
+      ['slush+12B vs slushpool+8B pushed', 'slush', 'slushpool', pushPayload('slush', 'a2b3c4d5e6f708090a0b0c0d'), pushPayload('slushpool', '918293a4b5c6d7e8')],
+      ['PoolZ+8B vs PoolZ.com+4B raw', 'PoolZ', 'PoolZ.com', rawPayload('PoolZ', 'a2b3c4d5e6f70809'), rawPayload('PoolZ.com', '918293a4')],
+      ['PoolZ+8B vs PoolZ.com+4B pushed', 'PoolZ', 'PoolZ.com', pushPayload('PoolZ', 'a2b3c4d5e6f70809'), pushPayload('PoolZ.com', '918293a4')],
+      ['PoolA+9B vs PoolAB+8B raw', 'Mined by PoolA', 'Mined by PoolAB', rawPayload('Mined by PoolA', 'a20073070de575c801'), rawPayload('Mined by PoolAB', '000013020de5c9d3')],
+      ['PoolA+9B vs PoolAB+8B pushed', 'Mined by PoolA', 'Mined by PoolAB', pushPayload('Mined by PoolA', 'a20073070de575c801'), pushPayload('Mined by PoolAB', '000013020de5c9d3')],
+    ] as const) {
+      const res = detectMidHeightChanges([
+        makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: sigA }),
+        makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: sigB }),
+      ]);
+      expect(res, label).toEqual([
+        { feed: 'Alpha', what: 'tag', values: [first, second], distinct: 2, connections: 1 },
+      ]);
+    }
+
+    // 3. Multi-template equal-length trade-offs: several random-trailer templates of the shorter tag still do not mask
+    //    a multi-character suffix ("slushpool", "PoolZ.com")
+    const multiSlush = detectMidHeightChanges([
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushPayload('slush', 'a2b3c4d5e6f708090a0b0c0d') }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushPayload('slush', 'b2c3d4e5f60718191a1b1c1d') }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushPayload('slush', 'c2d3e4f5061728292a2b2c2d') }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: pushPayload('slushpool', '918293a4b5c6d7e8') }),
+    ]);
+    expect(multiSlush).toEqual([
+      { feed: 'Alpha', what: 'tag', values: ['slush', 'slushpool'], distinct: 2, connections: 1 },
+    ]);
+
+    const multiDomain = detectMidHeightChanges([
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('PoolZ', 'a2b3c4d5e6f70809') }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('PoolZ', 'b2c3d4e5f6071819') }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('PoolZ', 'c2d3e4f506172829') }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: rawPayload('PoolZ.com', '918293a4') }),
+    ]);
+    expect(multiDomain).toEqual([
+      { feed: 'Alpha', what: 'tag', values: ['PoolZ', 'PoolZ.com'], distinct: 2, connections: 1 },
+    ]);
+  });
+
   it('detects a coinbase tag being dropped or added mid-height', () => {
     const dropped = detectMidHeightChanges([
       makeRow({ feed: 'Alpha', source_id: 1, tag: '/PoolOne/' }),
@@ -304,11 +368,11 @@ describe('detectMidHeightChanges: normal non-change controls (zero false positiv
     const betaTag2 = hexAscii('PoolBeta/639/');
     const secTag = hexAscii('Mined by AlphaPool');
     const changes = detectMidHeightChanges([
-      // Non-push-only script: tag + binary nonce whose first byte is sometimes non-printable (0xa2) and sometimes 'v' (0x76),
-      // including when a trailing variable-length counter grows by 1 byte while keeping the aligned 0x00 sentinel at d + 1
+      // Non-push-only script: tag + uint16_le binary server ID (0xa200 vs 0x7600='v') + ticking 6-byte binary tail,
+      // including an empty-block template that appends a trailing 0x01 flag byte
       makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `18${secTag}a20073070de575c8` }),
       makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `18${secTag}760013020de5c9d3` }),
-      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `19${secTag}760013020de5c9d301` }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `19${secTag}760013020de5f1a401` }),
       makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by AlphaPool959', trailingSigHex: '3c00' }),
       makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by AlphaPool971', trailingSigHex: '3e00' }),
       // Empty template omits AuxPoW so the 4 random bytes sit right after the tag; non-empty templates include AuxPoW before the 4 random bytes

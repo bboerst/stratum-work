@@ -261,73 +261,189 @@ export function normalizeCoinbaseTag(raw: string): string {
   return stripped.length >= 3 ? stripped : base;
 }
 
+function subchunkEnd(ch: PoolChunk, start: number): number {
+  let end = ch.bytes.length;
+  for (const br of ch.breaks) {
+    if (br > start && br < end) end = br;
+  }
+  return end;
+}
+
 /**
  * Extract tags across all templates on one connection, masking byte offsets proven to be binary fields by peer
- * templates on the same connection that share the same anchored tag prefix and carry a non-printable byte at that
+ * templates on the same connection that share the same anchored tag layout and carry varying binary bytes at that
  * exact relative offset.
  *
- * This suppresses random binary nonce bytes that occasionally fall in printable ASCII (0x20..0x7e) right next to a
- * pool's tag, without collapsing real single-connection text switches (e.g. "PoolA/east" vs "PoolA/west",
- * "/PoolX/g" vs "/PoolX/s", "Mined by PoolA" vs "Mined by PoolAB", "slush" vs "slushpool", "PoolZ" vs "PoolZ.com").
+ * This suppresses random binary nonce bytes (e.g. 4-byte trailing nonces) and 2-byte little-endian binary server IDs
+ * (`XX 00` followed by a live ticking binary trailer) that occasionally fall in printable ASCII (0x20..0x7e) right
+ * next to a pool's tag, without collapsing real single-connection text switches (e.g. "PoolA/east" vs "PoolA/west",
+ * "/PoolX/g" vs "/PoolX/s", "Mined by PoolA" vs "Mined by PoolAB", "slush" vs "slushpool", "PoolZ" vs "PoolZ.com"),
+ * even when tag length and binary trailer length trade off to the same total length.
  */
 function extractConnectionTags(connChunkLists: readonly PoolChunk[][]): string[] {
-  const chunkInfos = connChunkLists.map(chunks => chunks.map(ch => ({ ch, run: firstRunAnchor(ch) })));
-  // Collect peer binary-offset evidence on the same connection:
-  // 1. Exact geometry match: (anchor, remaining chunk bytes from anchor start) — AuxPoW bytes are already excised
-  //    from ch.bytes, so empty and AuxPoW templates of the same pool layout share the exact same key, while a shorter
-  //    tag + binary nonce (e.g. "slush" + 0xa2...) never masks the extra letters of a longer tag ("slushpool").
-  // 2. Aligned non-printable sentinel match: when a trailing variable-length counter changes the chunk's tail length,
-  //    a peer with the same anchor having a non-printable byte at relative offset `d` AND the exact same non-printable
-  //    byte value at `d + 1` proves `d` is a binary byte in place (not a tag shifted right by an extra letter).
-  const peerKey = (ch: PoolChunk, run: { start: number; anchor: string }) => `${run.anchor}:${ch.bytes.length - run.start}`;
-  const exactBinOffsets = new Map<string, Set<number>>();
-  const sentinelBinOffsets = new Map<string, Map<number, Set<number>>>();   // anchor -> (d -> set of non-printable bytes at d + 1)
+  interface ChunkInfo {
+    ch: PoolChunk;
+    run: { start: number; anchor: string } | null;
+    subEnd: number;
+    tailLen: number;
+    key: string;
+  }
+
+  const chunkInfos: ChunkInfo[][] = connChunkLists.map(chunks =>
+    chunks.map(ch => {
+      const run = firstRunAnchor(ch);
+      const subEnd = run ? subchunkEnd(ch, run.start) : ch.bytes.length;
+      const tailLen = run ? ch.bytes.length - run.start : 0;
+      return { ch, run, subEnd, tailLen, key: run ? `${run.anchor}:${tailLen}` : '' };
+    }),
+  );
+
+  // Pass 1: group by exact geometry (anchor, remaining chunk bytes from anchor start; AuxPoW is already excised).
+  const buckets = new Map<string, ChunkInfo[]>();
   for (const list of chunkInfos) {
-    for (const { ch, run } of list) {
-      if (!run) continue;
-      const key = peerKey(ch, run);
-      let exact = exactBinOffsets.get(key);
-      if (!exact) exactBinOffsets.set(key, (exact = new Set()));
-      let byOffset = sentinelBinOffsets.get(run.anchor);
-      if (!byOffset) sentinelBinOffsets.set(run.anchor, (byOffset = new Map()));
-      for (let i = 0; i < ch.bytes.length; i++) {
-        if (!isPrintable(ch.bytes[i])) {
-          const d = i - run.start;
-          exact.add(d);
-          if (i + 1 < ch.bytes.length && !isPrintable(ch.bytes[i + 1])) {
-            let nextBytes = byOffset.get(d);
-            if (!nextBytes) byOffset.set(d, (nextBytes = new Set()));
-            nextBytes.add(ch.bytes[i + 1]);
-          }
+    for (const info of list) {
+      if (!info.run) continue;
+      let arr = buckets.get(info.key);
+      if (!arr) buckets.set(info.key, (arr = []));
+      arr.push(info);
+    }
+  }
+
+  // Merge +1 trailing-0x01 empty-block flag chunks into their (anchor, tailLen - 1) bucket ONLY when the shorter
+  // bucket already has both the exact same printable byte and a non-printable peer at the same relative offset.
+  for (const list of chunkInfos) {
+    for (const info of list) {
+      if (!info.run) continue;
+      if (info.subEnd <= info.run.start || info.ch.bytes[info.subEnd - 1] !== 0x01) continue;
+      const shortKey = `${info.run.anchor}:${info.tailLen - 1}`;
+      const shortBucket = buckets.get(shortKey);
+      if (!shortBucket || shortBucket.length < 2) continue;
+      let matchesMixed = false;
+      const maxD = info.subEnd - 1 - info.run.start;
+      for (let d = 0; d < maxD; d++) {
+        const bInfo = info.ch.bytes[info.run.start + d];
+        if (!isPrintable(bInfo)) continue;
+        let sawSameP = false;
+        let sawNp = false;
+        for (const peer of shortBucket) {
+          const idx = peer.run!.start + d;
+          if (idx >= peer.subEnd) continue;
+          const b = peer.ch.bytes[idx];
+          if (b === bInfo) sawSameP = true;
+          else if (!isPrintable(b)) sawNp = true;
         }
+        if (sawSameP && sawNp) { matchesMixed = true; break; }
+      }
+      if (matchesMixed) {
+        info.key = shortKey;
+        shortBucket.push(info);
       }
     }
   }
 
-  // Track distinct normalized tags in first-seen order; keep the shortest raw display string per normalized key.
+  // Pass 2: determine proven binary offsets (relative to run.start) within each bucket.
+  const bucketMasks = new Map<string, { masked: Set<number>; varying: Set<number> }>();
+  for (const [key, items] of buckets) {
+    if (items.length < 2) continue;
+    interface OffsetStat {
+      pVals: Set<number>;
+      npVals: Set<number>;
+      allNextZero: boolean;
+      count: number;
+    }
+    const stats = new Map<number, OffsetStat>();
+    let maxSubD = 0;
+    for (const it of items) {
+      const start = it.run!.start;
+      maxSubD = Math.max(maxSubD, it.subEnd - start);
+      for (let i = 0; i < it.ch.bytes.length; i++) {
+        const d = i - start;
+        let st = stats.get(d);
+        if (!st) stats.set(d, (st = { pVals: new Set(), npVals: new Set(), allNextZero: true, count: 0 }));
+        st.count++;
+        const b = it.ch.bytes[i];
+        if (isPrintable(b)) st.pVals.add(b);
+        else st.npVals.add(b);
+        if (i + 1 >= it.subEnd || it.ch.bytes[i + 1] !== 0x00) st.allNextZero = false;
+      }
+    }
+
+    const masked = new Set<number>();
+    const varying = new Set<number>();
+    for (const [d, st] of stats) {
+      const total = st.pVals.size + st.npVals.size;
+      if (total >= 3) varying.add(d);
+      if (st.npVals.size === 0 || st.pVals.size === 0) continue;
+      // Rule 1: varying binary byte (>= 1 non-printable value and >= 3 distinct byte values across templates).
+      if (total >= 3) {
+        masked.add(d);
+        continue;
+      }
+      // Rule 2: 2-value little-endian uint16 header (non-zero non-printable byte, every peer has 0x00 at d + 1,
+      // and at least one later offset in the same subchunk varies across >= 3 distinct byte values).
+      if (d >= 0 && st.allNextZero && st.count >= 3 && [...st.npVals].some(b => b !== 0x00)) {
+        let hasLiveTail = false;
+        for (let k = d + 2; k < maxSubD; k++) {
+          const tail = stats.get(k);
+          if (tail && tail.pVals.size + tail.npVals.size >= 3) { hasLiveTail = true; break; }
+        }
+        if (hasLiveTail) masked.add(d);
+      }
+    }
+    if (masked.size > 0) bucketMasks.set(key, { masked, varying });
+  }
+
+  // Pass 3: extract distinct normalized tags in first-seen order; keep the shortest raw display string per key.
   const distinct = new Map<string, string>();
   for (const list of chunkInfos) {
     const runs: string[] = [];
-    for (const { ch, run } of list) {
-      const exact = run ? exactBinOffsets.get(peerKey(ch, run)) : null;
-      const sentinel = run ? sentinelBinOffsets.get(run.anchor) : null;
+    for (const { ch, run, subEnd, key } of list) {
+      const maskInfo = run ? bucketMasks.get(key) : null;
+      const bytes = ch.bytes;
+      const isMasked = new Uint8Array(bytes.length);
+      if (run && maskInfo) {
+        for (let i = 0; i < bytes.length; i++) {
+          if (isPrintable(bytes[i]) && maskInfo.masked.has(i - run.start)) isMasked[i] = 1;
+        }
+        // Protect multi-character printable suffixes (e.g. "slushpool", "PoolZ.com", "PoolA/east" when tag length
+        // trades off against binary trailer length) from being swallowed by binary masking:
+        // unmask a masked suffix of length >= 2 inside a printable run if any byte is non-varying, or if it is a
+        // letter-bearing suffix followed by binary trailer bytes (glued to a letter, or >= 3 letters before >= 4B).
+        let i = 0;
+        while (i < bytes.length) {
+          if (!isPrintable(bytes[i])) { i++; continue; }
+          let end = i;
+          while (end < bytes.length && !ch.breaks.has(end) && isPrintable(bytes[end])) end++;
+          let firstM = -1;
+          for (let j = i; j < end; j++) { if (isMasked[j]) { firstM = j; break; } }
+          if (firstM > i && end - firstM >= 2) {
+            let allVaryingOrMasked = true;
+            let letters = 0;
+            for (let j = firstM; j < end; j++) {
+              if (!isMasked[j] && !maskInfo.varying.has(j - run.start)) allVaryingOrMasked = false;
+              if (isLetter(bytes[j])) letters++;
+            }
+            const gluedToLetter = isLetter(bytes[firstM - 1]);
+            const trailingBytes = subEnd - end;
+            if (
+              !allVaryingOrMasked ||
+              (gluedToLetter && letters >= 2 && trailingBytes > 0) ||
+              (letters >= 3 && trailingBytes >= 4)
+            ) {
+              for (let j = firstM; j < end; j++) isMasked[j] = 0;
+            }
+          }
+          i = end === i ? i + 1 : end;
+        }
+      }
       let cur = '';
-      for (let i = 0; i < ch.bytes.length; i++) {
+      for (let i = 0; i < bytes.length; i++) {
         if (ch.breaks.has(i)) {
           if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());
           cur = '';
         }
-        let masked = false;
-        if (run) {
-          const d = i - run.start;
-          if (exact?.has(d)) {
-            masked = true;
-          } else if (i + 1 < ch.bytes.length && !isPrintable(ch.bytes[i + 1]) && sentinel?.get(d)?.has(ch.bytes[i + 1])) {
-            masked = true;
-          }
-        }
-        if (!masked && isPrintable(ch.bytes[i])) {
-          cur += String.fromCharCode(ch.bytes[i]);
+        if (!isMasked[i] && isPrintable(bytes[i])) {
+          cur += String.fromCharCode(bytes[i]);
         } else {
           if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());
           cur = '';

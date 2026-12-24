@@ -308,6 +308,33 @@ describe('withHeightConcurrency', () => {
     const results = await Promise.all(runs);
     expect(results.map(r => r.status)).toEqual([200, 200, 200]);
   });
+
+  it('matches cross-chunk busy and aborted errors by Error.name when globalThis holds another bundle instance', async () => {
+    vi.stubEnv('HEIGHT_CONCURRENCY_LIMIT', '2');
+    vi.stubEnv('HEIGHT_CONCURRENCY_QUEUE_MAX', '16');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // Simulate another Next.js route bundle owning globalThis.__heightConcurrency and throwing its own Error class.
+    const foreignBusy = Object.assign(new Error('foreign busy'), {
+      name: 'HeightConcurrencyBusyError',
+      retryAfterSeconds: 7,
+    });
+    const foreignAborted = Object.assign(new Error('foreign aborted'), {
+      name: 'HeightConcurrencyAbortedError',
+    });
+    const g = globalThis as { __heightConcurrency?: { key: string; limiter: { run: () => Promise<never> } } };
+
+    g.__heightConcurrency = { key: '2/16', limiter: { run: async () => { throw foreignBusy; } } };
+    const busyRes = await withHeightConcurrency(undefined, async () => NextResponse.json({ ok: true }));
+    expect(busyRes.status).toBe(503);
+    expect(busyRes.headers.get('retry-after')).toBe('7');
+    expect(busyRes.headers.get('cache-control')).toBe('no-store');
+
+    g.__heightConcurrency = { key: '2/16', limiter: { run: async () => { throw foreignAborted; } } };
+    const abortRes = await withHeightConcurrency(undefined, async () => NextResponse.json({ ok: true }));
+    expect(abortRes.status).toBe(499);
+    expect(abortRes.headers.get('cache-control')).toBe('no-store');
+  });
 });
 
 describe('route concurrency integration', () => {
@@ -323,7 +350,7 @@ describe('route concurrency integration', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
-    for (const m of ['../db/blocks', '../db/mining-notify', '../db/unknown-parents', '../db/postgres', '../db/template-providers', '../forkLanes']) {
+    for (const m of ['../db/blocks', '../db/mining-notify', '../db/unknown-parents', '../db/postgres', '../db/template-providers', '../forkLanes', '../forksShare']) {
       vi.doUnmock(m);
     }
     resetHeightConcurrencyForTests();
@@ -561,5 +588,179 @@ describe('route concurrency integration', () => {
     p2Gate.resolve();
     expect((await p2Req).status).toBe(200);
     expect(maxActive).toBe(1);
+  });
+
+  it('/api/forks?parent= sends concurrent requests for the same in-flight drill through the gate (coalescing DB reads) and bypasses only once settled', async () => {
+    vi.stubEnv('HEIGHT_CONCURRENCY_LIMIT', '2');
+    vi.stubEnv('HEIGHT_CONCURRENCY_QUEUE_MAX', '1');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const P1 = '00'.repeat(10) + '12'.repeat(22);
+    const P2 = '00'.repeat(10) + '34'.repeat(22);
+    const P3 = '00'.repeat(10) + '56'.repeat(22);
+    const BITS = 0x17034219;
+    const gates = new Map<string, ReturnType<typeof deferred<void>>>();
+
+    const getDrillRows = vi.fn(async (q: { parent: string }) => {
+      const g = gates.get(q.parent);
+      if (g) await g.promise;
+      return { truncated: false, blocks: [], templates: [] };
+    });
+
+    vi.doMock('../db/blocks', () => ({ enableHistoricalData: true }));
+    vi.doMock('../forkLanes', () => ({ getForkLanes: vi.fn(async () => ({ parents: [] })) }));
+    vi.doMock('../db/template-providers', () => ({
+      getEpochGroupInputs: vi.fn(async () => ({ nodes: [], pairs: [], counted: [] })),
+    }));
+    vi.doMock('../db/unknown-parents', async importOriginal => ({
+      ...(await importOriginal<object>()),
+      getBestTipHeight: vi.fn(async () => 900_010),
+      getStaleEpisodePoolRows: vi.fn(async () => []),
+      getInvalidCoinbaseFlags: vi.fn(async () => []),
+      getParentVersions: vi.fn(async () => []),
+      getEpisodePoolRows: vi.fn(async () => [
+        { parent: P1, pool: 'P', n: '1', first_ms: '1000', last_ms: '2000', from_ms: '1000', to_ms: '2000', auxpow: '0', conns: [1], heights: { 900001: 1 }, nbits: { [BITS]: 1 } },
+        { parent: P2, pool: 'P', n: '1', first_ms: '3000', last_ms: '4000', from_ms: '3000', to_ms: '4000', auxpow: '0', conns: [1], heights: { 900002: 1 }, nbits: { [BITS]: 1 } },
+        { parent: P3, pool: 'P', n: '1', first_ms: '5000', last_ms: '6000', from_ms: '5000', to_ms: '6000', auxpow: '0', conns: [1], heights: { 900003: 1 }, nbits: { [BITS]: 1 } },
+      ]),
+      getEpisodeFacts: vi.fn(async (qs: unknown[]) => qs.map((_, i) => ({
+        i: i + 1, tip: 900_000, tip_last: 900_001, bits_prev: String(BITS), bits_at: String(BITS),
+        in_stale: false, stale_height: null, stale_header_source: null, stale_miner: null,
+      }))),
+      getDrillRows,
+    }));
+
+    const { GET } = await import('../../app/api/forks/route');
+    // Warm the summary cache first so all drill-in requests hit the drill path simultaneously.
+    expect((await GET(new Request('http://test/api/forks'))).status).toBe(200);
+
+    const p1Gate = deferred<void>();
+    gates.set(P1, p1Gate);
+
+    // Fire 4 overlapping requests for the SAME uncached parent P1 with limit=2, maxQueue=1:
+    // - 2 active in the gate (coalescing onto one getDrillRows call),
+    // - 1 queued in the gate,
+    // - 4th overflows the queue and gets 503 (proving in-flight drills do NOT bypass the gate).
+    const r1 = GET(new Request(`http://test/api/forks?parent=${P1}`));
+    await tick();
+    const r2 = GET(new Request(`http://test/api/forks?parent=${P1}`));
+    const r3 = GET(new Request(`http://test/api/forks?parent=${P1}`));
+    await tick();
+    const r4 = await GET(new Request(`http://test/api/forks?parent=${P1}`));
+
+    const state = (globalThis as { __heightConcurrency?: { limiter: HeightConcurrencyLimiter } }).__heightConcurrency!.limiter;
+    expect(r4.status).toBe(503);
+    expect(r4.headers.get('retry-after')).toBe(String(CONCURRENCY_RETRY_AFTER_S));
+    expect(state.activeCount).toBe(2);
+    expect(state.queuedCount).toBe(1);
+    expect(getDrillRows).toHaveBeenCalledTimes(1);
+
+    p1Gate.resolve();
+    const settled = await Promise.all([r1, r2, r3]);
+    expect(settled.map(r => r.status)).toEqual([200, 200, 200]);
+    expect(getDrillRows).toHaveBeenCalledTimes(1);
+    expect(state.activeCount).toBe(0);
+    expect(state.queuedCount).toBe(0);
+
+    // Now occupy both slots with uncached P2 and P3; settled P1 must bypass the gate immediately.
+    const p2Gate = deferred<void>();
+    const p3Gate = deferred<void>();
+    gates.set(P2, p2Gate);
+    gates.set(P3, p3Gate);
+    const rP2 = GET(new Request(`http://test/api/forks?parent=${P2}`));
+    const rP3 = GET(new Request(`http://test/api/forks?parent=${P3}`));
+    await tick();
+    expect(state.activeCount).toBe(2);
+
+    const cachedP1 = await GET(new Request(`http://test/api/forks?parent=${P1}`));
+    expect(cachedP1.status).toBe(200);
+    expect(getDrillRows).toHaveBeenCalledTimes(3); // P1 once + P2 + P3
+
+    p2Gate.resolve();
+    p3Gate.resolve();
+    expect((await Promise.all([rP2, rP3])).map(r => r.status)).toEqual([200, 200]);
+  });
+
+  it('/llms/forks/<height> gates uncached/in-flight drill-ins with plain-text 503 on overflow and bypasses settled cache hits', async () => {
+    vi.stubEnv('HEIGHT_CONCURRENCY_LIMIT', '1');
+    vi.stubEnv('HEIGHT_CONCURRENCY_QUEUE_MAX', '1');
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const P1 = '00'.repeat(10) + '12'.repeat(22);
+    const P2 = '00'.repeat(10) + '34'.repeat(22);
+    const BITS = 0x17034219;
+    const gates = new Map<string, ReturnType<typeof deferred<void>>>();
+
+    const getDrillRows = vi.fn(async (q: { parent: string }) => {
+      const g = gates.get(q.parent);
+      if (g) await g.promise;
+      return { truncated: false, blocks: [], templates: [] };
+    });
+
+    vi.doMock('../db/blocks', () => ({ enableHistoricalData: true }));
+    vi.doMock('../forkLanes', async importOriginal => ({
+      ...(await importOriginal<object>()),
+      getForkLanes: vi.fn(async () => ({ parents: [] })),
+    }));
+    vi.doMock('../forksShare', () => ({ siteOrigin: async () => new URL('https://example.org') }));
+    vi.doMock('../db/template-providers', () => ({
+      getEpochGroupInputs: vi.fn(async () => ({ nodes: [], pairs: [], counted: [] })),
+    }));
+    vi.doMock('../db/unknown-parents', async importOriginal => ({
+      ...(await importOriginal<object>()),
+      getBestTipHeight: vi.fn(async () => 900_010),
+      getStaleEpisodePoolRows: vi.fn(async () => []),
+      getInvalidCoinbaseFlags: vi.fn(async () => []),
+      getParentVersions: vi.fn(async () => []),
+      getEpisodePoolRows: vi.fn(async () => [
+        { parent: P1, pool: 'P', n: '1', first_ms: '1000', last_ms: '2000', from_ms: '1000', to_ms: '2000', auxpow: '0', conns: [1], heights: { 900001: 1 }, nbits: { [BITS]: 1 } },
+        { parent: P2, pool: 'P', n: '1', first_ms: '3000', last_ms: '4000', from_ms: '3000', to_ms: '4000', auxpow: '0', conns: [1], heights: { 900002: 1 }, nbits: { [BITS]: 1 } },
+      ]),
+      getEpisodeFacts: vi.fn(async (qs: unknown[]) => qs.map((_, i) => ({
+        i: i + 1, tip: 900_000, tip_last: 900_001, bits_prev: String(BITS), bits_at: String(BITS),
+        in_stale: false, stale_height: null, stale_header_source: null, stale_miner: null,
+      }))),
+      getDrillRows,
+    }));
+
+    const { GET } = await import('../../app/llms/forks/[...path]/route');
+    const call = (height: number) => GET(
+      new Request(`http://test/llms/forks/${height}`),
+      { params: Promise.resolve({ path: [String(height)] }) },
+    );
+
+    // Warm summary + start uncached height 900001.
+    const p1Gate = deferred<void>();
+    gates.set(P1, p1Gate);
+    const r1 = call(900_001);
+    await tick();
+
+    // Second request for the same in-flight height queues (does not bypass); third overflows with plain-text 503.
+    const r2 = call(900_001);
+    await tick();
+    const r3 = await call(900_001);
+    expect(r3.status).toBe(503);
+    expect(r3.headers.get('content-type')).toContain('text/plain');
+    expect(r3.headers.get('retry-after')).toBe(String(CONCURRENCY_RETRY_AFTER_S));
+    expect(r3.headers.get('cache-control')).toBe('no-store');
+    expect(await r3.text()).toContain('try again in');
+
+    p1Gate.resolve();
+    expect((await Promise.all([r1, r2])).map(r => r.status)).toEqual([200, 200]);
+    expect(getDrillRows).toHaveBeenCalledTimes(1);
+
+    // Block the single slot with uncached 900002; settled 900001 must bypass the gate immediately.
+    const p2Gate = deferred<void>();
+    gates.set(P2, p2Gate);
+    const rP2 = call(900_002);
+    await tick();
+
+    const cached = await call(900_001);
+    expect(cached.status).toBe(200);
+    expect(cached.headers.get('content-type')).toContain('text/plain');
+    expect(getDrillRows).toHaveBeenCalledTimes(2);
+
+    p2Gate.resolve();
+    expect((await rP2).status).toBe(200);
   });
 });

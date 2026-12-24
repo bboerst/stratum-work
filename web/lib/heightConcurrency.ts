@@ -1,6 +1,7 @@
 /**
  * Per-process concurrency limit for routes that load and decode a full height's templates into memory
- * (/api/analysis-data, uncached /api/mining-notify, and uncached /api/forks?parent=<hash> drill-ins; #366).
+ * (/api/analysis-data, uncached /api/mining-notify, and uncached /api/forks?parent=<hash> & /llms/forks/<height>
+ * drill-ins; #366).
  *
  * A single largest height (~7,400 templates) holds ~80–110 MB of transient heap while decoded and serialized in
  * /api/analysis-data (measured in #363/#366: 5 concurrent requests reached ~200 MB above baseline, on top of the
@@ -184,16 +185,32 @@ export function resetHeightConcurrencyForTests(): void {
 }
 
 /**
+ * Match busy/aborted errors by `instanceof` or `Error.name` so separate Next.js route bundles sharing one
+ * globalThis limiter never mismatch constructors across chunks.
+ */
+function isBusyError(error: unknown): error is Error & { retryAfterSeconds?: unknown } {
+  return error instanceof HeightConcurrencyBusyError
+    || (error instanceof Error && error.name === 'HeightConcurrencyBusyError');
+}
+
+function isAbortedError(error: unknown): error is Error {
+  return error instanceof HeightConcurrencyAbortedError
+    || (error instanceof Error && error.name === 'HeightConcurrencyAbortedError');
+}
+
+/**
  * Run a heavy per-height route handler under the process-wide concurrency limit.
  * - When disabled (`HEIGHT_CONCURRENCY_LIMIT=0`), runs `fn` directly (still honoring an already-aborted signal).
- * - When the queue is full, logs a throttled warning and returns 503 with Retry-After and Cache-Control: no-store.
+ * - When the queue is full, logs a throttled warning and returns 503 with Retry-After and Cache-Control: no-store
+ *   (or calls `options.onBusy` for non-JSON routes such as text/plain `/llms/forks/<height>`).
  * - When the client aborts while queued, returns 499 (Client Closed Request) without starting the read.
  * - Errors thrown by `fn` release the slot and propagate to the caller.
  */
-export async function withHeightConcurrency(
+export async function withHeightConcurrency<T extends Response = NextResponse>(
   signal: AbortSignal | undefined,
-  fn: () => Promise<NextResponse>,
-): Promise<NextResponse> {
+  fn: () => Promise<T>,
+  options?: { onBusy?: (retryAfterSeconds: number) => T },
+): Promise<T | NextResponse> {
   const config = heightConcurrencyConfig();
   if (!config) {
     if (signal?.aborted) return new NextResponse(null, { status: 499, headers: { 'Cache-Control': 'no-store' } });
@@ -203,7 +220,10 @@ export async function withHeightConcurrency(
   try {
     return await limiter.run(fn, signal);
   } catch (error) {
-    if (error instanceof HeightConcurrencyBusyError) {
+    if (isBusyError(error)) {
+      const retryAfter = typeof error.retryAfterSeconds === 'number' && Number.isFinite(error.retryAfterSeconds)
+        ? error.retryAfterSeconds
+        : CONCURRENCY_RETRY_AFTER_S;
       const now = Date.now();
       if (!store.__heightConcurrencyBusyLoggedAt || now - store.__heightConcurrencyBusyLoggedAt >= BUSY_LOG_INTERVAL_MS) {
         store.__heightConcurrencyBusyLoggedAt = now;
@@ -211,18 +231,19 @@ export async function withHeightConcurrency(
           `[height-concurrency] busy (${config.limit} active, ${config.maxQueue} queued): returning 503`,
         );
       }
+      if (options?.onBusy) return options.onBusy(retryAfter);
       return NextResponse.json(
-        { error: error.message, retry_after_s: error.retryAfterSeconds },
+        { error: error.message, retry_after_s: retryAfter },
         {
           status: 503,
           headers: {
-            'Retry-After': String(error.retryAfterSeconds),
+            'Retry-After': String(retryAfter),
             'Cache-Control': 'no-store',
           },
         },
       );
     }
-    if (error instanceof HeightConcurrencyAbortedError) {
+    if (isAbortedError(error)) {
       return new NextResponse(null, { status: 499, headers: { 'Cache-Control': 'no-store' } });
     }
     throw error;

@@ -13,6 +13,7 @@ import { forkStoryText } from "@/lib/forkStoryText";
 import { pagePath, parseForksPath, rankAtHeight, selectEpisode } from "@/lib/forksPath";
 import { siteOrigin } from "@/lib/forksShare";
 import { getSummary } from "@/lib/forksSummary";
+import { withHeightConcurrency } from "@/lib/heightConcurrency";
 import { realtimeExclusion } from "@/lib/poolBlacklist";
 import { getDrill, type Drill } from "@/lib/unknownParents";
 
@@ -20,11 +21,16 @@ export const dynamic = "force-dynamic";
 
 const DRILL_MS = 60_000;
 const DRILL_ENTRIES = 20;
-const drills = new Map<string, { at: number; promise: Promise<Drill> }>();
+interface DrillEntry {
+  at: number;
+  promise: Promise<Drill>;
+  value?: Drill;
+}
+const drills = new Map<string, DrillEntry>();
 
-const text = (body: string, status: number, maxAge = 0) => new Response(body, {
+const text = (body: string, status: number, maxAge = 0, extra: Record<string, string> = {}) => new Response(body, {
   status,
-  headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": maxAge > 0 ? `public, max-age=${maxAge}` : "no-store" },
+  headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": maxAge > 0 ? `public, max-age=${maxAge}` : "no-store", ...extra },
 });
 
 export async function GET(request: Request, context: { params: Promise<{ path: string[] }> }) {
@@ -39,21 +45,49 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
     const picked = selectEpisode(all, path);
     if (!picked) return text(`No fork episode is recorded at height ${path.height.toLocaleString("en-US")}: an ordinary height, or one before our records. ${origin}/llms/forks lists every episode.\n`, 404, 60);
     const e = picked.episode;
+    const render = (drill: Drill, generatedAt: number) => {
+      const others = rankAtHeight(all, e.height).filter(x => x.parent !== e.parent)
+        .map(x => ({ kind: x.kind, pools: x.pools.length, pagePath: pagePath(x, all, "all") }));
+      const body = forkStoryText({ origin, episode: e, drill, pagePath: pagePath(e, all, "all"), others, tipHeight: s.tip_height ?? null, generatedAt });
+      return text(body, 200, 60);
+    };
+
     const now = Date.now();
-    let entry = drills.get(e.parent);
-    if (!entry || now - entry.at > DRILL_MS) {
-      const promise = getDrill(e, realtimeExclusion(s.tip_height));
-      entry = { at: now, promise };
-      drills.delete(e.parent);
-      drills.set(e.parent, entry);
-      while (drills.size > DRILL_ENTRIES) drills.delete(drills.keys().next().value as string);
-      promise.catch(() => { if (drills.get(e.parent)?.promise === promise) drills.delete(e.parent); });
+    const cached = drills.get(e.parent);
+    // Only a settled cache hit bypasses the concurrency gate; an in-flight miss still goes through the gate (#366).
+    if (cached && cached.value !== undefined && now - cached.at <= DRILL_MS) {
+      return render(cached.value, now);
     }
-    const drill = await entry.promise;
-    const others = rankAtHeight(all, e.height).filter(x => x.parent !== e.parent)
-      .map(x => ({ kind: x.kind, pools: x.pools.length, pagePath: pagePath(x, all, "all") }));
-    const body = forkStoryText({ origin, episode: e, drill, pagePath: pagePath(e, all, "all"), others, tipHeight: s.tip_height ?? null, generatedAt: now });
-    return text(body, 200, 60);
+
+    return await withHeightConcurrency(
+      request.signal,
+      async () => {
+        const at = Date.now();
+        let entry = drills.get(e.parent);
+        if (!entry || at - entry.at > DRILL_MS) {
+          const promise = getDrill(e, realtimeExclusion(s.tip_height));
+          const fresh: DrillEntry = { at, promise };
+          entry = fresh;
+          drills.delete(e.parent);
+          drills.set(e.parent, fresh);
+          while (drills.size > DRILL_ENTRIES) drills.delete(drills.keys().next().value as string);
+          promise.then(
+            value => { if (drills.get(e.parent) === fresh) fresh.value = value; },
+            () => { if (drills.get(e.parent) === fresh) drills.delete(e.parent); },
+          );
+        }
+        const drill = entry.value ?? await entry.promise;
+        return render(drill, at);
+      },
+      {
+        onBusy: wait => text(
+          `This server is busy loading block templates; try again in ${wait} s. Don't answer from memory.\n`,
+          503,
+          0,
+          { "Retry-After": String(wait) },
+        ),
+      },
+    );
   } catch (error: unknown) {
     console.error("llms/forks/<height>: reading the episode failed:", error);
     return text("This page could not be computed just now. Say that you could not read it, and try again in a few minutes; don't answer from memory.\n", 503);

@@ -501,9 +501,20 @@ export function buildDigest(i: DigestInputs): HeightDigest {
       if (p.kind !== 'active') departures.push({ kind: 'fork', parent: p.hash, parent_kind: p.kind, feeds: p.feeds, templates: p.templates, prev: b.forks });
     }
   }
+  const scrubExcluded = (value: string): string => {
+    if (i.drop.size === 0 || !value) return value;
+    let out = value;
+    const names = [...i.drop].filter(Boolean).sort((a, b) => b.length - a.length);
+    for (const name of names) {
+      const rx = new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      out = out.replace(rx, '*'.repeat(name.length));
+    }
+    return out;
+  };
   for (const ch of i.midHeightChanges ?? []) {
     if (i.drop.has(ch.feed)) continue;
-    departures.push({ kind: 'mid_height_change', feed: ch.feed, what: ch.what, values: ch.values, distinct: ch.distinct, connections: ch.connections });
+    const values = ch.what === 'tag' && i.drop.size > 0 ? ch.values.map(scrubExcluded) : ch.values;
+    departures.push({ kind: 'mid_height_change', feed: ch.feed, what: ch.what, values, distinct: ch.distinct, connections: ch.connections });
   }
 
   const feeds: DigestFeed[] = numbers.map(f => {

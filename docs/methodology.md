@@ -1229,8 +1229,9 @@ fields per collector connection inside the height's window and deduplicate per f
   `OP_RETURN` commitments, and any extranonce bytes inside a script), parsed strictly with unique `extranonce2_length`
   repair in `0..16` (unparseable coinbases are skipped).
 - **Coinbase tag:** changes to the scriptSig's printable text runs outside the BIP34 height, AuxPoW commitment,
-  extranonce bytes, and pushed Unix time (after applying `COINBASE_REDACT`), ignoring numeric counters, case,
-  accidental adjacent printable binary bytes, and steady differences between separate regional connections of a feed.
+  extranonce bytes, and pushed Unix time (after applying `COINBASE_REDACT`), masking byte offsets proven to be binary
+  nonces by non-printable bytes in peer templates on the same connection, ignoring numeric counters, case, edge
+  punctuation, and steady differences between separate connections of a feed.
 
 The rules are in `web/lib/heightDigest.ts` and `web/lib/midHeightChanges.ts`. Observations that are true of almost every block (the same first transaction on several
 feeds, different merkle branches, empty templates in the first seconds, feeds changing at the same moment, a block

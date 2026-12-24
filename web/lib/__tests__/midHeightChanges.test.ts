@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  BIP320_ROLLING_MASK, MAX_CHANGE_VALUES, detectMidHeightChanges, normalizeCoinbaseTag, sameTagFamily, versionBase,
+  BIP320_ROLLING_MASK, MAX_CHANGE_VALUES, detectMidHeightChanges, normalizeCoinbaseTag, versionBase,
   type MidHeightTemplateRow,
 } from '../midHeightChanges';
 import { parseRedactions, redactCoinbase } from '../connectionMask';
@@ -29,6 +29,7 @@ const OCB1_OPRET_1 = `6a144f434231${'10'.repeat(16)}`;
 const OCB1_OPRET_2 = `6a144f434231${'20'.repeat(16)}`;
 const NONSTD_SCRIPT_1 = `4104${'ab'.repeat(64)}ac`;
 const NONSTD_SCRIPT_2 = `4104${'cd'.repeat(64)}ac`;
+const AUXPOW_HEX = `fabe6d6d${'aa'.repeat(32)}08000000fc0c5767`;
 
 interface TemplateOpts {
   feed?: string;
@@ -96,19 +97,19 @@ describe('versionBase', () => {
   });
 });
 
-describe('coinbase tag normalization and clustering helpers', () => {
-  it('folds counters and punctuation edges while distinguishing genuinely different tags', () => {
+describe('normalizeCoinbaseTag', () => {
+  it('folds counters and punctuation edges while keeping letters, domains, and suffixes distinct', () => {
     expect(normalizeCoinbaseTag('Mined by PoolA959')).toBe('mined by poola');
     expect(normalizeCoinbaseTag('Mined by PoolA971')).toBe('mined by poola');
     expect(normalizeCoinbaseTag('Mined by PoolA <')).toBe('mined by poola');
     expect(normalizeCoinbaseTag('Mined by PoolA1023>')).toBe('mined by poola');
     expect(normalizeCoinbaseTag('/PoolA/629/')).toBe('poola');
     expect(normalizeCoinbaseTag('/PoolA/639/')).toBe('poola');
-    expect(sameTagFamily(normalizeCoinbaseTag('Mined by PoolA'), normalizeCoinbaseTag('Mined by PoolAv'))).toBe(true);
-    expect(sameTagFamily(normalizeCoinbaseTag('/PoolA/g'), normalizeCoinbaseTag('/PoolA/f'))).toBe(true);
-    expect(sameTagFamily(normalizeCoinbaseTag('Mined by PoolA'), normalizeCoinbaseTag('Mined by PoolB'))).toBe(false);
-    expect(sameTagFamily(normalizeCoinbaseTag('/PoolA/'), normalizeCoinbaseTag('/PoolB/'))).toBe(false);
-    expect(sameTagFamily(normalizeCoinbaseTag('/PoolA/'), '')).toBe(false);
+    expect(normalizeCoinbaseTag('PoolA/east')).not.toBe(normalizeCoinbaseTag('PoolA/west'));
+    expect(normalizeCoinbaseTag('/PoolX/g')).not.toBe(normalizeCoinbaseTag('/PoolX/s'));
+    expect(normalizeCoinbaseTag('Mined by PoolA')).not.toBe(normalizeCoinbaseTag('Mined by PoolAB'));
+    expect(normalizeCoinbaseTag('slush')).not.toBe(normalizeCoinbaseTag('slushpool'));
+    expect(normalizeCoinbaseTag('PoolZ')).not.toBe(normalizeCoinbaseTag('PoolZ.com'));
   });
 });
 
@@ -123,14 +124,24 @@ describe('detectMidHeightChanges: true positives', () => {
     ]);
   });
 
-  it('detects distinct tags that share a common phrase prefix (Mined by PoolA -> Mined by PoolB)', () => {
-    const changes = detectMidHeightChanges([
-      makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by PoolA' }),
-      makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by PoolB' }),
-    ]);
-    expect(changes).toEqual([
-      { feed: 'Alpha', what: 'tag', values: ['Mined by PoolA', 'Mined by PoolB'], distinct: 2, connections: 1 },
-    ]);
+  it('detects single-connection region, server-letter, word-prefix, and domain tag switches', () => {
+    const cases: [string, string][] = [
+      ['PoolA/east', 'PoolA/west'],
+      ['/PoolX/g', '/PoolX/s'],
+      ['Mined by PoolA', 'Mined by PoolAB'],
+      ['slush', 'slushpool'],
+      ['PoolZ', 'PoolZ.com'],
+      ['Mined by PoolA', 'Mined by PoolB'],
+    ];
+    for (const [first, second] of cases) {
+      const changes = detectMidHeightChanges([
+        makeRow({ feed: 'Alpha', source_id: 1, tag: first }),
+        makeRow({ feed: 'Alpha', source_id: 1, tag: second }),
+      ]);
+      expect(changes, `${first} -> ${second}`).toEqual([
+        { feed: 'Alpha', what: 'tag', values: [first, second], distinct: 2, connections: 1 },
+      ]);
+    }
   });
 
   it('detects a coinbase tag being dropped or added mid-height', () => {
@@ -278,23 +289,29 @@ describe('detectMidHeightChanges: normal non-change controls (zero false positiv
     expect(changes).toEqual([]);
   });
 
-  it('ignores coinbase tag counters, trailing random printable binary bytes, and spurious later printable runs', () => {
+  it('ignores coinbase tag counters, trailing punctuation, and byte-proven random binary nonces after a tag (with or without AuxPoW)', () => {
+    const betaTag = hexAscii('PoolBeta/629/');
+    const betaTag2 = hexAscii('PoolBeta/639/');
+    const secTag = hexAscii('Mined by AlphaPool');
     const changes = detectMidHeightChanges([
-      makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by AlphaPool', trailingSigHex: 'a2007307' }),
-      makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by AlphaPool', trailingSigHex: '76001302' }),   // 'v' glued to tag
-      makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by AlphaPool959', trailingSigHex: '3c00' }),    // counter + '<'
-      makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by AlphaPool971', trailingSigHex: '3e00' }),    // counter + '>'
-      makeRow({ feed: 'Beta', source_id: 2, tag: 'BetaPool/629/', trailingSigHex: '00112233' }),
-      makeRow({ feed: 'Beta', source_id: 2, tag: 'BetaPool/639/', trailingSigHex: '5d0070442b422300' }), // ']' + spurious 5-char run
-      makeRow({ feed: 'Gamma', source_id: 3, tag: '/GammaPool/', trailingSigHex: '6700' }),              // '/GammaPool/g'
-      makeRow({ feed: 'Gamma', source_id: 3, tag: '/GammaPool/', trailingSigHex: '6600' }),              // '/GammaPool/f'
+      // Non-push-only script: tag + 8-byte binary nonce whose first byte is sometimes non-printable (0xa2) and sometimes 'v' (0x76)
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `18${secTag}a20073070de575c8` }),
+      makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: `18${secTag}760013020de5c9d3` }),
+      makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by AlphaPool959', trailingSigHex: '3c00' }),
+      makeRow({ feed: 'Alpha', source_id: 1, tag: 'Mined by AlphaPool971', trailingSigHex: '3e00' }),
+      // Empty template omits AuxPoW so the 4 random bytes sit right after the tag; non-empty templates include AuxPoW before the 4 random bytes
+      makeRow({ feed: 'Beta', source_id: 2, sigBeforeHex: `04${le(1_797_354_100, 4)}${betaTag}48d67006`, ntime: 1_797_354_100 }),
+      makeRow({ feed: 'Beta', source_id: 2, sigBeforeHex: `04${le(1_797_354_110, 4)}${betaTag2}${AUXPOW_HEX}f3b92c6c`, ntime: 1_797_354_110 }),
+      makeRow({ feed: 'Beta', source_id: 2, sigBeforeHex: `04${le(1_797_354_120, 4)}${betaTag2}${AUXPOW_HEX}03a787a0`, ntime: 1_797_354_120 }),
+      // Cleanly push-only script with a separate binary counter push after the tag push
+      makeRow({ feed: 'Gamma', source_id: 3, sigBeforeHex: `08${hexAscii('/PoolX/g')}03364b63` }),
+      makeRow({ feed: 'Gamma', source_id: 3, sigBeforeHex: `08${hexAscii('/PoolX/g')}03444c6a` }),
     ]);
     expect(changes).toEqual([]);
   });
 
   it('ignores accidental push-opcode bytes (0x05/0x06) before a tag in non-push-only scriptSigs', () => {
-    // Mirrors the real-world layout where a random 0x06 byte right before a tag would otherwise look like OP_PUSHBYTES_6
-    const rawTagHex = hexAscii('/slush/');
+    const rawTagHex = hexAscii('/tagname/');
     const changes = detectMidHeightChanges([
       makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: '07650200031592d2', sigAfterHex: `1139726116${rawTagHex}` }),
       makeRow({ feed: 'Alpha', source_id: 1, sigBeforeHex: '07650200031592d2', sigAfterHex: `5606df5e16${rawTagHex}` }),
@@ -305,10 +322,10 @@ describe('detectMidHeightChanges: normal non-change controls (zero false positiv
 
   it('ignores steady regional tag differences across separate connections of the same feed', () => {
     const changes = detectMidHeightChanges([
-      makeRow({ feed: 'Alpha', source_id: 1, tag: 'AlphaPool/FRA' }),
-      makeRow({ feed: 'Alpha', source_id: 1, tag: 'AlphaPool/FRA' }),
-      makeRow({ feed: 'Alpha', source_id: 2, tag: 'AlphaPool/IAD' }),
-      makeRow({ feed: 'Alpha', source_id: 2, tag: 'AlphaPool/IAD' }),
+      makeRow({ feed: 'Alpha', source_id: 1, tag: 'PoolA/east' }),
+      makeRow({ feed: 'Alpha', source_id: 1, tag: 'PoolA/east' }),
+      makeRow({ feed: 'Alpha', source_id: 2, tag: 'PoolA/west' }),
+      makeRow({ feed: 'Alpha', source_id: 2, tag: 'PoolA/west' }),
     ]);
     expect(changes).toEqual([]);
   });

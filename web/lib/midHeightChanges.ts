@@ -5,8 +5,8 @@
  * A feed's templates at one height normally change only their transaction set (merkle branches), ntime, coinbase
  * output values (fees), OP_RETURN commitments (witness, merge-mining, OCB1), pushed scriptSig timestamps/nonces, and
  * extranonce bytes. Checking per connection (source_id) and deduplicating per feed avoids false positives when two
- * connections of the same feed hit regional endpoints with different steady tags (e.g. FRA vs IAD), while catching
- * genuine mid-height changes on any connection.
+ * connections of the same feed hit regional endpoints with different steady tags, while catching genuine mid-height
+ * changes on any connection.
  *
  * Pure and self-contained: no database or server-only imports, unit-tested in lib/__tests__/midHeightChanges.test.ts.
  */
@@ -22,7 +22,7 @@ export const MAX_CHANGE_VALUES = 4;
 const MAX_EXTRANONCE2_REPAIR = 16;   // matches lib/coinbasePayer.ts and backend/analytics/invalid_coinbase_no_merkle.py
 const NULL_PREVOUT = '00'.repeat(32) + 'ffffffff';
 const MAX_TAG_DISPLAY = 48;
-const SKIP_TAG_KINDS = new Set(['height', 'auxpow', 'extranonce1', 'extranonce2', 'time']);
+const SPLIT_TAG_KINDS = new Set(['height', 'extranonce1', 'extranonce2', 'time']);
 const WHAT_ORDER: Record<MidHeightChangeWhat, number> = { tag: 0, payout: 1, version: 2 };
 
 export type MidHeightChangeWhat = 'tag' | 'payout' | 'version';
@@ -49,6 +49,9 @@ export interface MidHeightTemplateRow {
   extranonce2_length: number;
   ntime?: number | string | null;
 }
+
+const isPrintable = (b: number) => b >= 0x20 && b <= 0x7e;
+const isLetter = (b: number) => (b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a);
 
 function hexToBytes(hex: string): Uint8Array {
   const out = new Uint8Array(hex.length / 2);
@@ -137,45 +140,119 @@ function sanitizeTagDisplay(raw: string): string {
   return clean.length > MAX_TAG_DISPLAY ? `${clean.slice(0, MAX_TAG_DISPLAY - 1)}…` : clean;
 }
 
+interface PoolChunk {
+  bytes: number[];
+  /** Indices in `bytes` where an AuxPoW commitment sat: text runs never bridge across it, while binary offsets
+   *  after AuxPoW still align with empty templates on the same connection that omit AuxPoW. */
+  breaks: Set<number>;
+}
+
 /**
- * Extract printable ASCII runs (>= MIN_TAG_LENGTH bytes) from a parsed coinbase's scriptSig, excluding structured
- * binary ranges (BIP34 height, AuxPoW commitment, extranonce1/2, pushed Unix time; plus push headers when the script
- * is cleanly push-only). Avoiding push-header breaks on non-push-only scripts prevents random binary bytes before a
- * tag (such as 0x05/0x06) from being misread as push opcodes that eat into the tag.
+ * Extract the pool-written scriptSig byte chunks outside structured fields: split at BIP34 height, pushed time,
+ * extranonce1/2, and push headers in cleanly push-only scripts; mark AuxPoW boundaries as text-run breaks without
+ * splitting the chunk so binary nonces after AuxPoW still align with templates that omit AuxPoW.
  */
-export function extractScriptSigTag(parsed: ParsedCoinbase, txHex: string): string {
+function extractPoolChunks(parsed: ParsedCoinbase, txHex: string): PoolChunk[] {
   const sig = parsed.scriptSig;
-  if (!sig) return '';
+  if (!sig) return [];
   const n = sig.end - sig.start;
-  if (n <= 0) return '';
-  const skip = new Uint8Array(n);
+  if (n <= 0) return [];
+  const action = new Uint8Array(n);   // 0 = keep, 1 = split, 2 = auxpow break
   for (const seg of sig.segments) {
-    if (SKIP_TAG_KINDS.has(seg.kind) || (sig.pushOnly && seg.kind === 'push')) {
-      for (let i = seg.start; i < seg.end; i++) skip[i - sig.start] = 1;
+    if (SPLIT_TAG_KINDS.has(seg.kind) || (sig.pushOnly && seg.kind === 'push')) {
+      for (let i = seg.start; i < seg.end; i++) action[i - sig.start] = 1;
+    } else if (seg.kind === 'auxpow') {
+      for (let i = seg.start; i < seg.end; i++) action[i - sig.start] = 2;
     }
   }
-  const runs: string[] = [];
-  let cur = '';
+  const chunks: PoolChunk[] = [];
+  let bytes: number[] = [];
+  let breaks = new Set<number>();
+  let sawAux = false;
   for (let i = 0; i < n; i++) {
-    if (!skip[i]) {
-      const byte = parseInt(txHex.slice((sig.start + i) * 2, (sig.start + i) * 2 + 2), 16);
-      if (byte >= 0x20 && byte <= 0x7e) {
-        cur += String.fromCharCode(byte);
-        continue;
+    if (action[i] === 0) {
+      if (sawAux && bytes.length > 0) breaks.add(bytes.length);
+      sawAux = false;
+      bytes.push(parseInt(txHex.slice((sig.start + i) * 2, (sig.start + i) * 2 + 2), 16));
+    } else if (action[i] === 2) {
+      sawAux = true;
+    } else if (action[i] === 1 && bytes.length > 0) {
+      chunks.push({ bytes, breaks });
+      bytes = [];
+      breaks = new Set<number>();
+      sawAux = false;
+    }
+  }
+  if (bytes.length > 0) chunks.push({ bytes, breaks });
+  return chunks;
+}
+
+/**
+ * First printable run (>= MIN_TAG_LENGTH bytes) containing ASCII letters, anchored at its first letter (so leading
+ * accidental punctuation/spaces align with the same tag without them). Returns null when no such run exists.
+ */
+function firstRunAnchor({ bytes, breaks }: PoolChunk): { start: number; anchor: string } | null {
+  let runStart = -1;
+  let letterStart = -1;
+  let norm = '';
+  for (let i = 0; i <= bytes.length; i++) {
+    const isBreak = i === bytes.length || breaks.has(i) || !isPrintable(bytes[i]);
+    if (!isBreak) {
+      if (runStart < 0) { runStart = i; letterStart = -1; norm = ''; }
+      if (letterStart < 0 && isLetter(bytes[i])) letterStart = i;
+      if (letterStart >= 0 && norm.length < 5) {
+        const ch = String.fromCharCode(bytes[i]).toLowerCase();
+        norm += ch >= '0' && ch <= '9' ? '#' : ch;
+      }
+    } else {
+      if (runStart >= 0 && i - runStart >= MIN_TAG_LENGTH && letterStart >= 0 && norm.length >= 4) {
+        return { start: letterStart, anchor: norm };
+      }
+      runStart = -1;
+      letterStart = -1;
+      norm = '';
+      if (i < bytes.length && breaks.has(i) && isPrintable(bytes[i])) {
+        runStart = i;
+        if (isLetter(bytes[i])) {
+          letterStart = i;
+          norm = String.fromCharCode(bytes[i]).toLowerCase();
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Extract printable ASCII runs (>= MIN_TAG_LENGTH bytes) from one parsed coinbase's scriptSig, outside structured
+ * binary ranges (BIP34 height, AuxPoW commitment, extranonce1/2, pushed Unix time; plus push headers when push-only).
+ */
+export function extractScriptSigTag(parsed: ParsedCoinbase, txHex: string): string {
+  const chunks = extractPoolChunks(parsed, txHex);
+  const runs: string[] = [];
+  for (const ch of chunks) {
+    let cur = '';
+    for (let i = 0; i < ch.bytes.length; i++) {
+      if (ch.breaks.has(i)) {
+        if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());
+        cur = '';
+      }
+      if (isPrintable(ch.bytes[i])) {
+        cur += String.fromCharCode(ch.bytes[i]);
+      } else {
+        if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());
+        cur = '';
       }
     }
     if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());
-    cur = '';
   }
-  if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());
   return runs.filter(Boolean).join(' ').slice(0, 120);
 }
 
 /**
  * Normalize a coinbase tag for mid-height comparison: lowercase, fold digit runs (job counters, server IDs) to '#',
- * collapse whitespace, and strip leading/trailing non-letter edges (accidental printable punctuation/counters glued
- * to the tag). Keeps the non-stripped form when fewer than 3 ASCII letters remain so purely numeric/redacted tags stay
- * non-empty.
+ * collapse whitespace, and strip leading/trailing non-letter punctuation/counters. Letters are never stripped, so
+ * distinct alphabetic tags, regional suffixes, domains, or letter changes always remain distinct.
  */
 export function normalizeCoinbaseTag(raw: string): string {
   const base = raw.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim();
@@ -185,64 +262,59 @@ export function normalizeCoinbaseTag(raw: string): string {
 }
 
 /**
- * Whether two normalized tags belong to the same base tag family (differing only in accidental adjacent printable
- * binary bytes, a spurious printable run later in the scriptSig, or short trailing/leading noise beside a '/'
- * delimiter). Distinct tags like "mined by poola" vs "mined by poolb", "/poola/" vs "/poolb/", or "" vs "/poola/"
- * return false.
+ * Extract tags across all templates on one connection, masking byte offsets proven to be binary fields by peer
+ * templates on the same connection that share the same anchored tag prefix and carry a non-printable byte at that
+ * exact relative offset.
+ *
+ * This suppresses random binary nonce bytes that occasionally fall in printable ASCII (0x20..0x7e) right next to a
+ * pool's tag, without collapsing real single-connection text switches (e.g. "PoolA/east" vs "PoolA/west",
+ * "/PoolX/g" vs "/PoolX/s", "Mined by PoolA" vs "Mined by PoolAB", "slush" vs "slushpool", "PoolZ" vs "PoolZ.com").
  */
-export function sameTagFamily(a: string, b: string): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  const short = a.length <= b.length ? a : b;
-  const long = a.length <= b.length ? b : a;
-  if (short.length >= 4 && (long.startsWith(short) || long.endsWith(short))) return true;
-  let pref = 0;
-  while (pref < short.length && short[pref] === long[pref]) pref++;
-  const slash = short.lastIndexOf('/', pref - 1);
-  if (slash >= 4 && short.length - (slash + 1) <= 3 && long.length - (slash + 1) <= 3) return true;
-  let suf = 0;
-  while (suf < short.length && short[short.length - 1 - suf] === long[long.length - 1 - suf]) suf++;
-  const sufStart = short.length - suf;
-  const sufSlash = short.indexOf('/', sufStart);
-  if (sufSlash >= 0 && short.length - (sufSlash + 1) >= 4 && sufSlash <= 3 && long.length - (short.length - sufSlash) <= 3) {
-    return true;
+function extractConnectionTags(connChunkLists: readonly PoolChunk[][]): string[] {
+  const chunkInfos = connChunkLists.map(chunks => chunks.map(ch => ({ ch, run: firstRunAnchor(ch) })));
+  const binOffsets = new Map<string, Set<number>>();
+  for (const list of chunkInfos) {
+    for (const { ch, run } of list) {
+      if (!run) continue;
+      let set = binOffsets.get(run.anchor);
+      if (!set) binOffsets.set(run.anchor, (set = new Set()));
+      for (let i = 0; i < ch.bytes.length; i++) {
+        if (!isPrintable(ch.bytes[i])) set.add(i - run.start);
+      }
+    }
   }
-  return false;
-}
 
-/** Cluster normalized tags into connected components under sameTagFamily, in first-seen order. */
-function clusterTags(items: readonly { norm: string; raw: string }[]): string[] {
-  const uniq: { norm: string; raw: string }[] = [];
-  const seen = new Set<string>();
-  for (const it of items) {
-    if (!seen.has(it.norm)) {
-      seen.add(it.norm);
-      uniq.push(it);
+  // Track distinct normalized tags in first-seen order; keep the shortest raw display string per normalized key.
+  const distinct = new Map<string, string>();
+  for (const list of chunkInfos) {
+    const runs: string[] = [];
+    for (const { ch, run } of list) {
+      const relBin = run ? binOffsets.get(run.anchor) : null;
+      let cur = '';
+      for (let i = 0; i < ch.bytes.length; i++) {
+        if (ch.breaks.has(i)) {
+          if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());
+          cur = '';
+        }
+        const masked = relBin && run ? relBin.has(i - run.start) : false;
+        if (!masked && isPrintable(ch.bytes[i])) {
+          cur += String.fromCharCode(ch.bytes[i]);
+        } else {
+          if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());
+          cur = '';
+        }
+      }
+      if (cur.length >= MIN_TAG_LENGTH) runs.push(cur.trim());
+    }
+    const raw = runs.filter(Boolean).join(' ').slice(0, 120);
+    const norm = normalizeCoinbaseTag(raw);
+    const display = sanitizeTagDisplay(raw);
+    const prev = distinct.get(norm);
+    if (prev === undefined || display.length < prev.length) {
+      distinct.set(norm, display);
     }
   }
-  if (uniq.length <= 1) return uniq.map(u => sanitizeTagDisplay(u.raw));
-  const parent = uniq.map((_, i) => i);
-  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-  const union = (i: number, j: number) => {
-    const ri = find(i), rj = find(j);
-    if (ri !== rj) parent[Math.max(ri, rj)] = Math.min(ri, rj);   // keep earliest index as root
-  };
-  for (let i = 0; i < uniq.length; i++) {
-    for (let j = i + 1; j < uniq.length; j++) {
-      if (sameTagFamily(uniq[i].norm, uniq[j].norm)) union(i, j);
-    }
-  }
-  const groups = new Map<number, { norm: string; raw: string }[]>();
-  for (let i = 0; i < uniq.length; i++) {
-    const r = find(i);
-    let g = groups.get(r);
-    if (!g) groups.set(r, (g = []));
-    g.push(uniq[i]);
-  }
-  // Ordered by earliest cluster root; pick the shortest raw tag in each cluster so trailing junk drops off.
-  return [...groups.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([, g]) => sanitizeTagDisplay(g.reduce((best, cur) => (cur.raw.length < best.raw.length ? cur : best)).raw));
+  return [...distinct.values()];
 }
 
 function shortAddr(s: string): string {
@@ -306,7 +378,6 @@ function formatPayoutValues(summaries: readonly PayoutSummary[]): string[] {
   const shown = summaries.slice(0, MAX_CHANGE_VALUES);
   const basic = shown.map(s => formatPayoutItems(s.items));
   if (new Set(basic).size === basic.length) return basic;
-  // Find the first output index where the payout sets diverge so multi-output changes show the changed output.
   const maxLen = Math.max(...shown.map(s => s.items.length));
   let diffIdx = -1;
   for (let i = 0; i < maxLen; i++) {
@@ -317,7 +388,6 @@ function formatPayoutValues(summaries: readonly PayoutSummary[]): string[] {
     const detailed = shown.map(s => (diffIdx < s.items.length ? formatPayoutItems(s.items, diffIdx) : `${formatPayoutItems(s.items)} (${s.items.length} outputs)`));
     if (new Set(detailed).size === detailed.length) return detailed;
   }
-  // Fallback when labels still collide (e.g. two addresses sharing prefix+suffix): label with output count or full text.
   const used = new Set<string>();
   return shown.map((s, i) => {
     const candidate = basic[i];
@@ -347,7 +417,7 @@ export function detectMidHeightChanges(
     sourceId: number;
     versions: number[];
     versionSet: Set<number>;
-    tags: { norm: string; raw: string }[];
+    tagChunks: PoolChunk[][];
     payouts: PayoutSummary[];
     payoutSet: Set<string>;
   }
@@ -360,7 +430,7 @@ export function detectMidHeightChanges(
     const ck = `${row.feed}\0${row.source_id}`;
     let st = conns.get(ck);
     if (!st) {
-      st = { feed: row.feed, sourceId: row.source_id, versions: [], versionSet: new Set(), tags: [], payouts: [], payoutSet: new Set() };
+      st = { feed: row.feed, sourceId: row.source_id, versions: [], versionSet: new Set(), tagChunks: [], payouts: [], payoutSet: new Set() };
       conns.set(ck, st);
       connOrder.push(st);
     }
@@ -376,8 +446,7 @@ export function detectMidHeightChanges(
     const parsed = reassemble({ ...row, coinbase1: cb1, coinbase2: cb2 });
     if (!parsed) continue;
 
-    const rawTag = extractScriptSigTag(parsed.parsed, parsed.txHex);
-    st.tags.push({ norm: normalizeCoinbaseTag(rawTag), raw: rawTag });
+    st.tagChunks.push(extractPoolChunks(parsed.parsed, parsed.txHex));
 
     const payout = extractPayoutSummary(parsed.parsed, parsed.txHex);
     if (!st.payoutSet.has(payout.key)) {
@@ -399,9 +468,9 @@ export function detectMidHeightChanges(
   };
 
   for (const st of connOrder) {
-    const clusters = clusterTags(st.tags);
-    if (clusters.length > 1) {
-      record(st.feed, 'tag', clusters, clusters.length);
+    const tags = extractConnectionTags(st.tagChunks);
+    if (tags.length > 1) {
+      record(st.feed, 'tag', tags, tags.length);
     }
     if (st.payouts.length > 1) {
       record(st.feed, 'payout', formatPayoutValues(st.payouts), st.payouts.length);

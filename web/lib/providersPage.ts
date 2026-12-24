@@ -1,6 +1,6 @@
 import { fitName, nameList } from "./forksCard";
 import { SITE_NAME, fmtInt } from "./forksPath";
-import { EPOCH_BLOCKS, GREY, NOT_ON_FEEDS, PALETTE, type GroupKind, type TemplateGroup, type TemplateProviders } from "./templateProviders";
+import { EPOCH_BLOCKS, GREY, NOT_ON_FEEDS, PALETTE, SEVERAL_PROVIDERS, UNIDENTIFIED, type GroupKind, type TemplateGroup, type TemplateProviders } from "./templateProviders";
 
 /**
  * What the Template providers page (components/Providers.tsx), its link previews and its preview card
@@ -155,8 +155,8 @@ const byStack = (a: Segment, b: Segment) =>
 /**
  * One column's stack, bottom first, in the same order in every column so a provider's band can be followed: the
  * providers with a colour in the palette's order (a pool with that colour whose templates we didn't collect, outlined,
- * in the same place), the other providers as one grey band, miner-built, then the blocks that are on no feed of ours
- * or unidentified. The bands add up to the column's blocks.
+ * in the same place), the other providers as one grey band, miner-built, then the unplaced blocks (not on our feeds,
+ * several providers, or unidentified). The bands add up to the column's blocks.
  */
 export function columnSegments(c: Pick<EpochColumn, "groups">, colours: PoolColours = new Map()): Segment[] {
   const by = new Map<string, Segment>();
@@ -183,17 +183,29 @@ export const MINER_LABEL = "miner-built";
 export const UNPLACED_LABEL = "not on our feeds, unidentified";
 export const UNCOLLECTED_LABEL = "templates not collected";
 
+const UNPLACED_ORDER: readonly string[] = [NOT_ON_FEEDS, SEVERAL_PROVIDERS, UNIDENTIFIED];
+
+function unplacedLegendName(names: ReadonlySet<string>): string {
+  const ordered = [
+    ...UNPLACED_ORDER.filter(n => names.has(n)),
+    ...[...names].filter(n => !UNPLACED_ORDER.includes(n)).sort(),
+  ];
+  return ordered.length > 0 ? ordered.join(", ") : UNPLACED_LABEL;
+}
+
 /**
  * The legend for the columns shown: only what appears in them, in the stack's order. A colour's name is the API
  * legend's (the pool the colour follows), so it is the same provider in every column; a colour seen only outlined is
- * listed too, and the outline gets one entry of its own.
+ * listed too, and the outline gets one entry of its own. The unplaced entry names only the unplaced kinds present.
  */
 export function chartLegend(cols: readonly Pick<EpochColumn, "groups">[], legend: TemplateProviders["legend"]): LegendItem[] {
   const colours = poolColours(legend);
   const seen = new Map<string, Segment>();
+  const unplacedNames = new Set<string>();
   let outlined = false;
   for (const c of cols) for (const s of columnSegments(c, colours)) {
     if (s.kind === "uncollected") outlined = true;
+    if (s.kind === "unplaced") for (const g of s.groups) unplacedNames.add(g.name);
     const key = s.kind === "uncollected" ? s.colour : s.key;
     if (!seen.has(key)) seen.set(key, s.kind === "uncollected" ? { ...s, key, kind: "provider" } : s);
   }
@@ -201,7 +213,7 @@ export function chartLegend(cols: readonly Pick<EpochColumn, "groups">[], legend
   const items = [...seen.values()].sort(byStack).map((s): LegendItem => ({
     key: s.key, kind: s.kind, colour: s.colour,
     name: s.kind === "provider" ? nameOf.get(s.colour) ?? s.pool ?? s.groups[0].pools[0] ?? s.groups[0].name
-      : s.kind === "others" ? OTHERS_LABEL : s.kind === "miner" ? MINER_LABEL : UNPLACED_LABEL,
+      : s.kind === "others" ? OTHERS_LABEL : s.kind === "miner" ? MINER_LABEL : unplacedLegendName(unplacedNames),
   }));
   if (outlined) {
     const at = items.findIndex(i => i.kind === "unplaced");

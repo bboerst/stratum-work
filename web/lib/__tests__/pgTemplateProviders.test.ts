@@ -37,9 +37,9 @@ describe.skipIf(!enabled)('Postgres template providers', () => {
   let admin: Client;
   const heights: number[] = [];
 
-  const feedRow = (h: number, feed: string, pool: number | null, sets: number) => admin.query(
-    `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
-     VALUES ($1, $2, $3, $4, $4, to_timestamp($5), to_timestamp($5))`, [h, feed, pool, sets, T0]);
+  const feedRow = (h: number, feed: string, pool: number | null, sets: number, matchedBlock = false) => admin.query(
+    `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received, matched_block)
+     VALUES ($1, $2, $3, $4, $4, to_timestamp($5), to_timestamp($5), $6)`, [h, feed, pool, sets, T0, matchedBlock]);
   const pairRow = (h: number, a: string, pa: number | null, b: string, pb: number | null, shared: number) => admin.query(
     `INSERT INTO template_set_pairs (height, feed_a, pool_a, feed_b, pool_b, shared) VALUES ($1, $2, $3, $4, $5, $6)`,
     [h, a, pa, b, pb, shared]);
@@ -124,7 +124,7 @@ describe.skipIf(!enabled)('Postgres template providers', () => {
     try {
       return await fn();
     } finally {
-      for (const r of saved.rows) await feedRow(r.height, r.feed, r.pool_id, r.sets);
+      for (const r of saved.rows) await feedRow(r.height, r.feed, r.pool_id, r.sets, Boolean(r.matched_block));
       for (const r of savedPairs.rows) await pairRow(r.height, r.feed_a, r.pool_a, r.feed_b, r.pool_b, r.shared);
     }
   }
@@ -315,6 +315,27 @@ describe.skipIf(!enabled)('Postgres template providers', () => {
       const { getPgPool } = await import('../db/pg');
       await getPgPool().end();
       delete (global as unknown as { stratumPgPool?: unknown }).stratumPgPool;
+    }
+  });
+
+  it('credits a block to the matched provider when template_set_feeds.matched_block is true', async () => {
+    // At h0 + 11 (currently no block at h0 + 11, let's check h0 + 3 which pays Pool B: with fx present, ownerOf(B)
+    // is fx+fc's group, while fb+fa is a separate group; mark (fb, B) matched at h0 + 3 -> block h0 + 3 moves to fa+fb!)
+    await admin.query(`INSERT INTO template_set_heights (height, templates) VALUES ($1, 10)`, [h0 + 3]);
+    await feedRow(h0 + 3, fb, B, 1, true);
+    try {
+      const { status, body } = await route('');
+      expect(status).toBe(200);
+      const col = body.columns.find((c: { label: string }) => c.label === h0.toLocaleString('en-US'));
+      const ab = col.groups.find((g: { feeds: string[] }) => g.feeds.includes(fa));
+      const cx = col.groups.find((g: { feeds: string[] }) => g.feeds.includes(fx));
+      // h0 + 3 (Pool B) moved to fa+fb's provider; Pool B stays in its pools list
+      expect(ab.n).toBe(3);
+      expect(ab.pools).toEqual([NAME[A], NAME[B]]);
+      expect(cx.pools).not.toContain(NAME[B]);
+    } finally {
+      await admin.query(`DELETE FROM template_set_feeds WHERE height = $1`, [h0 + 3]);
+      await admin.query(`DELETE FROM template_set_heights WHERE height = $1`, [h0 + 3]);
     }
   });
 

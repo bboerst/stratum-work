@@ -17,10 +17,19 @@
  *   miner    the coinbase names a DATUM template creator that isn't one of the pool's own (ownCreatorPrefixes), or
  *            carries a DATUM gateway's default tag (creator UNNAMED_CREATOR): a miner-built template, its own kind,
  *            split by creator.
- *   group    otherwise the block's pool (blocks.pool_id) goes to the group of the node paying that pool with the most
- *            sets in the block's epoch (then templates, then node key).
+ *   matched  otherwise, where stored templates at the block's height carried exactly the block's non-empty transaction
+ *            set (template_set_feeds.matched_block), each matched (feed, pool paid) node with at least SETS_MIN sets
+ *            in the epoch names its provider group:
+ *            - one provider group: credit that provider (the block's coinbase pool never changes);
+ *            - several provider groups: if the block's coinbase pool has a node (>= SETS_MIN sets) in one or more of
+ *              those matched groups, credit the matched group whose node paying that pool has the most sets; otherwise
+ *              leave the block unplaced as SEVERAL_PROVIDERS (never credit an unmatched provider).
+ *   fallback when no stored template matched a provider in the epoch (unmatched, empty block, or not yet backfilled),
+ *            the block's pool (blocks.pool_id) falls back to the group of the node paying that pool with the most sets
+ *            in the block's epoch (then templates, then node key).
  *   other    "not on our feeds" when no node pays the block's pool (its `via` counts them by pool: the pools whose
- *            templates we didn't collect in that epoch); "unidentified" when the block's pool is.
+ *            templates we didn't collect in that epoch); "unidentified" when the block's pool is; "several providers"
+ *            when several providers carried the exact set and none pays the block's pool.
  * Columns are the epochs with counted heights, plus the tip's epoch while its first heights aren't counted yet; pies are
  * the last 144 / 2,016 / 12,096 / 52,416 blocks and all blocks from the first counted epoch, each block counted with
  * its own epoch's groups. A block above the last counted epoch (a new epoch's first blocks, before their windows close)
@@ -49,6 +58,7 @@ export const MINER_COLOUR = "#facc15";
 export const CREATORS_MAX = 40;
 export const NOT_ON_FEEDS = "not on our feeds";
 export const UNIDENTIFIED = "unidentified";
+export const SEVERAL_PROVIDERS = "several providers";
 /** The creator of a miner-built block whose coinbase carries a DATUM gateway's default tag (no name of its own). */
 export const UNNAMED_CREATOR = "unnamed (default tag)";
 
@@ -69,6 +79,8 @@ export interface ProviderInputs {
   blocks: BlockRow[];                                // best chain, height ascending
   poolNames: Map<number, string>;                    // pools.id -> name
   ownCreatorPrefixes?: readonly string[];
+  /** Per height, the (feed, pool_id) nodes whose templates carried exactly the active chain block's transaction set. */
+  blockMatches?: ReadonlyMap<number, readonly NodeKey[]>;
 }
 
 // --- output (the home page loader's shape: web/lib/templateGroups.ts on the home page branch) -----------------------
@@ -95,12 +107,20 @@ export interface TemplateProviders {
 export type NodeKey = string;
 export const nodeKey = (feed: string, pool: number | null): NodeKey => `${feed}\u0000${pool ?? ""}`;
 
+export interface NodeRank { sets: number; templates: number; key: NodeKey }
+
 export interface EpochGroups {
   groupOf: Map<NodeKey, number>;                     // node -> group index
   groups: { members: NodeKey[]; feeds: string[]; payers: number[] }[];
   ownerOf: Map<number, number>;                      // pool id -> group index
   feedOf: Map<string, number>;                       // feed -> group index (feedProvider: its node with the most sets)
+  nodeSets: Map<NodeKey, number>;                    // node -> total distinct sets in the epoch
+  /** Per pool id -> per group index, the best node (>= SETS_MIN sets) in that group paying that pool. */
+  poolGroupBest: Map<number, Map<number, NodeRank>>;
 }
+
+const betterNode = (n: { sets: number; templates: number }, k: NodeKey, b: NodeRank | undefined) =>
+  !b || n.sets > b.sets || (n.sets === b.sets && (n.templates > b.templates || (n.templates === b.templates && k > b.key)));
 
 /** One epoch's template providers from its nodes and pairs (rules above). */
 export function groupEpoch(nodes: readonly Omit<NodeRow, "epoch">[], pairs: readonly Omit<PairRow, "epoch">[]): EpochGroups {
@@ -164,18 +184,24 @@ export function groupEpoch(nodes: readonly Omit<NodeRow, "epoch">[], pairs: read
   // a pool's blocks go to the group of its node with the most sets (then templates, then key); a feed's provider is
   // the group of its own node with the most sets, by the same order, when that node has at least SETS_MIN (below it a
   // node can't link to any other, so its group says nothing: the feed's provider is unknown)
-  const ownerOf = new Map<number, number>(), feedOf = new Map<string, number>();
-  const bestPool = new Map<number, { sets: number; templates: number; key: NodeKey }>();
-  const bestFeed = new Map<string, { sets: number; templates: number; key: NodeKey }>();
-  const better = (n: { sets: number; templates: number }, k: NodeKey, b: { sets: number; templates: number; key: NodeKey } | undefined) =>
-    !b || n.sets > b.sets || (n.sets === b.sets && (n.templates > b.templates || (n.templates === b.templates && k > b.key)));
+  const ownerOf = new Map<number, number>(), feedOf = new Map<string, number>(), nodeSets = new Map<NodeKey, number>();
+  const poolGroupBest = new Map<number, Map<number, NodeRank>>();
+  const bestPool = new Map<number, NodeRank>();
+  const bestFeed = new Map<string, NodeRank>();
   for (const k of keys) {
     const n = info.get(k)!;
-    if (better(n, k, bestFeed.get(n.feed))) bestFeed.set(n.feed, { sets: n.sets, templates: n.templates, key: k });
+    nodeSets.set(k, n.sets);
+    if (betterNode(n, k, bestFeed.get(n.feed))) bestFeed.set(n.feed, { sets: n.sets, templates: n.templates, key: k });
     if (n.pool === null) continue;
-    if (better(n, k, bestPool.get(n.pool))) {
+    const gi = groupOf.get(k)!;
+    if (betterNode(n, k, bestPool.get(n.pool))) {
       bestPool.set(n.pool, { sets: n.sets, templates: n.templates, key: k });
-      ownerOf.set(n.pool, groupOf.get(k)!);
+      ownerOf.set(n.pool, gi);
+    }
+    if (n.sets >= SETS_MIN) {
+      let byGroup = poolGroupBest.get(n.pool);
+      if (!byGroup) { byGroup = new Map(); poolGroupBest.set(n.pool, byGroup); }
+      if (betterNode(n, k, byGroup.get(gi))) byGroup.set(gi, { sets: n.sets, templates: n.templates, key: k });
     }
   }
   for (const [feed, b] of bestFeed) if (b.sets >= SETS_MIN) feedOf.set(feed, groupOf.get(b.key)!);
@@ -183,7 +209,7 @@ export function groupEpoch(nodes: readonly Omit<NodeRow, "epoch">[], pairs: read
   // node paying another pool doesn't list the feed under that pool's provider
   for (const [feed, gi] of feedOf) groups[gi].feeds.push(feed);
   for (const g of groups) g.feeds.sort();
-  return { groupOf, groups, ownerOf, feedOf };
+  return { groupOf, groups, ownerOf, feedOf, nodeSets, poolGroupBest };
 }
 
 /** Each counted epoch's groups (groupEpoch), from the per-epoch node and pair rows. */
@@ -251,18 +277,48 @@ export function ownCreatorPrefixes(): string[] {
 
 export type BlockPlace =
   | { kind: "miner" }
-  | { kind: "other"; name: typeof NOT_ON_FEEDS | typeof UNIDENTIFIED }
+  | { kind: "other"; name: typeof NOT_ON_FEEDS | typeof UNIDENTIFIED | typeof SEVERAL_PROVIDERS }
   | { kind: "producer"; group: number };
 
 /**
- * Where a block counts (the rules above: miner, group, other), with its epoch's groups. null: the block's pool needs
- * its epoch's groups and there are none. One rule for /api/template-providers and the evidence behind it
- * (lib/providersEvidence.ts), so their block counts can't differ.
+ * Where a block counts (the rules above: miner, matched provider, fallback, other), with its epoch's groups and
+ * optional exact-match `(feed, pool_id)` nodes. null: the block's pool needs its epoch's groups and there are none.
+ * One rule for /api/template-providers and the evidence behind it (lib/providersEvidence.ts), so their block counts
+ * can't differ.
  */
-export function placeBlock(b: BlockRow, groups: EpochGroups | undefined, prefixes: readonly string[]): BlockPlace | null {
+export function placeBlock(
+  b: BlockRow,
+  groups: EpochGroups | undefined,
+  prefixes: readonly string[],
+  matched?: readonly NodeKey[],
+): BlockPlace | null {
   if (b.creator && !isOwnCreator(b.creator, prefixes)) return { kind: "miner" };
+  if (!groups) return b.pool_id === null ? { kind: "other", name: UNIDENTIFIED } : null;
+  if (matched && matched.length > 0) {
+    const hit = new Set<number>();
+    for (const k of matched) {
+      if ((groups.nodeSets.get(k) ?? 0) < SETS_MIN) continue;
+      const gi = groups.groupOf.get(k);
+      if (gi !== undefined) hit.add(gi);
+    }
+    if (hit.size === 1) return { kind: "producer", group: [...hit][0] };
+    if (hit.size > 1) {
+      if (b.pool_id !== null) {
+        const byGroup = groups.poolGroupBest.get(b.pool_id);
+        if (byGroup) {
+          let bestGi: number | undefined;
+          let best: NodeRank | undefined;
+          for (const gi of hit) {
+            const cand = byGroup.get(gi);
+            if (cand && betterNode(cand, cand.key, best)) { best = cand; bestGi = gi; }
+          }
+          if (bestGi !== undefined) return { kind: "producer", group: bestGi };
+        }
+      }
+      return { kind: "other", name: SEVERAL_PROVIDERS };
+    }
+  }
   if (b.pool_id === null) return { kind: "other", name: UNIDENTIFIED };
-  if (!groups) return null;
   const gi = groups.ownerOf.get(b.pool_id);
   return gi === undefined ? { kind: "other", name: NOT_ON_FEEDS } : { kind: "producer", group: gi };
 }
@@ -297,7 +353,7 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
   type Place = { key: string; kind: GroupKind; epoch?: number; group?: number };
   const place = (b: BlockRow): Place | null => {
     const e = epochOf(b.height);
-    const p = placeBlock(b, e === null ? undefined : grouping.get(e), prefixes);
+    const p = placeBlock(b, e === null ? undefined : grouping.get(e), prefixes, input.blockMatches?.get(b.height));
     if (!p) return null;
     if (p.kind === "miner") return { key: "m", kind: "miner" };
     if (p.kind === "other") return { key: `x:${p.name}`, kind: "other" };
@@ -342,7 +398,11 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
   }
 
   // colours: the lead pools (most blocks in each column's producer groups), top 8 over all columns
-  const leadOf = (bk: Bucket) => mostCommon(bk.pools)[0]?.[0];
+  const isUnknown = (p: string) => p === UNIDENTIFIED || p.toLowerCase() === "unknown";
+  const leadOf = (bk: Bucket) => {
+    const ps = mostCommon(bk.pools).map(([p]) => p);
+    return ps.find(p => bk.payers.has(p)) ?? [...bk.payers].sort()[0] ?? ps.find(p => !isUnknown(p)) ?? [...bk.feeds].sort()[0];
+  };
   const totBy: Counter = new Map();
   for (const c of colBuckets) for (const bk of c.buckets.values()) if (bk.kind === "producer") { const l = leadOf(bk); if (l) inc(totBy, l, bk.n); }
   const leads = new Map<string, string>();
@@ -362,10 +422,15 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
     if (bk.lead && pools.includes(bk.lead)) pools = [bk.lead, ...pools.filter(p => p !== bk.lead)];
     const pool_n = pools.map(p => bk.pools.get(p) ?? 0);
     const payers = [...bk.payers].sort();
-    const k = identOf(pools);
-    const extra = payers.length - 1;
-    return { name: pools[0] + (extra > 0 ? ` +${extra}` : ""), n: bk.n, colour: leads.get(k) ?? GREY, hatched: payers.length > 1,
-      pools, payers, feeds: [...bk.feeds].sort(), kind: "producer", creators: [], via: [], pool_n };
+    const feeds = [...bk.feeds].sort();
+    const label = bk.lead && (payers.includes(bk.lead) || pools.includes(bk.lead))
+      ? bk.lead
+      : pools.find(p => payers.includes(p)) ?? payers[0] ?? pools.find(p => !isUnknown(p)) ?? feeds[0] ?? UNIDENTIFIED;
+    const namedPools = [label, ...pools.filter(p => p !== label && !isUnknown(p))];
+    const k = identOf(namedPools);
+    const extra = payers.filter(p => p !== label).length;
+    return { name: label + (extra > 0 ? ` +${extra}` : ""), n: bk.n, colour: leads.get(k) ?? GREY, hatched: payers.length > 1,
+      pools, payers, feeds, kind: "producer", creators: [], via: [], pool_n };
   };
   const finish = (buckets: Map<string, Bucket>, otherLast: boolean): TemplateGroup[] => {
     const gs = [...buckets].map(([key, bk]) => out(bk, key.startsWith("x:") ? key.slice(2) : undefined));
@@ -384,7 +449,14 @@ export function deriveTemplateProviders(input: ProviderInputs): TemplateProvider
     if (!groupPools.has(k)) groupPools.set(k, new Map());
     inc(groupPools.get(k)!, poolLabel(b));
   }
-  const identity = new Map([...groupPools].map(([k, c]) => [k, identOf(mostCommon(c).map(([p]) => p))]));
+  const identity = new Map([...groupPools].map(([k, c]) => {
+    const [es, gs] = k.split(":");
+    const g = grouping.get(Number(es))!.groups[Number(gs)];
+    const payers = g.payers.map(name).sort();
+    const ps = mostCommon(c).map(([p]) => p);
+    const lead = ps.find(p => payers.includes(p)) ?? payers[0] ?? ps.find(p => !isUnknown(p)) ?? g.feeds[0] ?? UNIDENTIFIED;
+    return [k, identOf([lead, ...ps.filter(p => p !== lead && !isUnknown(p))])];
+  }));
   const pies: GroupPie[] = PIE_RANGES.map(({ blocks: n, label }) => {
     const buckets = new Map<string, Bucket>();
     let tot = 0;

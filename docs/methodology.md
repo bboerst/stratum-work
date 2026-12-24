@@ -369,7 +369,8 @@ providers](#template-providers) columns (the current epoch counts its blocks so 
 - **Blocks whose template we didn't collect** (pools none of our feeds pay, "not on our feeds") are drawn **hatched**
   in the band of the provider whose pools or paying pools include the pool each block paid, in that epoch, else in a
   band of that pool's own name (**inferred**: credited to the pool the block paid, not to a measured provider).
-  Unidentified blocks are one neutral band, miner-built blocks one band at the top.
+  Ambiguous multi-provider matches ("several providers"), unidentified blocks, and miner-built blocks each sit in
+  their own distinct band at the top.
 - **Fixed bands.** Every band with more than 1% of all blocks shown keeps its own band and colour, in one order for
   every column (most blocks over the whole history first, at the bottom); the rest is one "others" band. A pool's
   colour is fixed by its name (never orange or red, which mark the winning block and invalid work in the Forks tile)
@@ -385,19 +386,23 @@ the current epoch counts its blocks so far). It reads the [Template providers](#
 agrees with that page:
 
 - **Units.** Each template provider. Miner-built blocks one unit per template creator. Blocks "not on our feeds" one
-  unit per pool (we didn't collect its templates, so its provider is unknown), and every unidentified block a unit of
-  its own.
+  unit per pool (we didn't collect its templates, so its provider is unknown), and every unidentified block and every
+  ambiguous "several providers" block a unit of its own.
 - **The count** (**inferred**): providers credited by the [Template providers rule](#template-providers) ("Which blocks
-  count for a provider": by the pool the block pays), largest first.
+  count for a provider": exact transaction-set match where available, falling back to the pool's largest node when
+  unmatched), largest first.
 - **The range** (**modelled**, on the Template providers page). The blocks we can't place (pools none of our feeds
-  pay, unidentified pools) are moved to the least concentrated place they could belong (each its own unit) and to the
-  most concentrated (all with the largest unit, or all one hidden unit). When that changes the count the page shows
-  the range, "2–3"; otherwise one number. In a pre-registered check over epochs 472–483 these blocks never moved the
-  count at one half.
-- **What the range does not cover.** A block counts for a provider by the pool it pays, not by its own transaction
-  set. The same check (epochs 478–483) found 39–43% of blocks proven by a matching set on the credited provider's
-  feeds, and moving the unproven ones could give anything from 1 to over 100, so the count rests on that crediting rule ([A block's template
-  provider](#a-blocks-template-provider) credits each block by its own transaction set instead). Providers that share part of their work are
+  pay, ambiguous "several providers" matches, unidentified pools) are moved to the least concentrated place they could
+  belong (each its own unit) and to the most concentrated (all with the largest unit, or all one hidden unit). When
+  that changes the count the page shows the range, "2–3"; otherwise one number. In a pre-registered check over epochs
+  472–483, blocks not on our feeds and unidentified blocks never moved the count at one half.
+- **What the range does not cover.** While matched blocks are credited by their exact transaction set, unmatched,
+  empty, and not-yet-re-counted blocks still fall back to the provider of the pool's largest node, and multi-group
+  matches where one or more matched providers pay the block's pool use a matched-payer tiebreak rather than a unique
+  exact match. In an earlier check over epochs 478–483 under pool-largest-node crediting, 39–43% of blocks matched the
+  credited provider's feeds, and moving unproven blocks could give anything from 1 to over 100, so the count rests on
+  the crediting rule ([A block's template provider](#a-blocks-template-provider) leaves multi-group matches and
+  unmatched blocks unpicked instead). Providers that share part of their work are
   counted apart. In a pre-registered check (epoch 485, heights 977,760–979,775), every tested pair shared some mined
   transaction sets above the control ceiling while none reached the bar for one builder; counting any shared sets as
   one decision-maker would make that epoch's count 2 instead of 3 (a range of 2–3). A provider is never an operator: it is feeds
@@ -919,8 +924,9 @@ Bitcoin block at h − 1 that we know. Templates for other chains and work on pa
   scriptSig against the pools' tags ([Blocks](#blocks)). A coinbase that matches no pool, or doesn't parse, is an unidentified
   node, named by its feed.
 - **Transaction set.** A set is the template's merkle branches, compared exactly (`sha256` of the bytes, not stored).
-- **Counts.** Per height, each node gets its distinct sets and templates. Each pair of nodes gets the sets both
-  received.
+- **Counts.** Per height, each node gets its distinct sets, templates, and whether any of its counted templates
+  carried exactly the active chain block's non-empty transaction set (`matched_block`). Each pair of nodes gets the
+  sets both received.
 - **Connections.** A feed's connections count as one feed.
 - **Unit.** A set at one height is a different unit from the same set at another, so counts add up exactly over any
   range of heights.
@@ -954,10 +960,28 @@ Bitcoin block at h − 1 that we know. Templates for other chains and work on pa
 - **Which feeds a provider lists.** A feed is listed under one provider: the provider of its node with the most sets
   in that epoch, when that node has at least 5. A feed's smaller node can sit in another provider (a few of its
   templates paying another pool, sharing that pool's transaction sets) without listing the feed there.
-- **Which blocks count for a provider.** A block counts for the provider of its pool's node with the most sets in
-  that epoch (an unidentified block is "unidentified"). It is "not on our feeds" when none of our feeds pays its pool
-  in that epoch: we didn't collect that pool's templates then, so its template provider is unknown (`via` lists those
-  blocks by pool).
+- **Which blocks count for a provider.** A block's pool (what its coinbase pays or names) never changes; this rule
+  decides only which template provider gets the block's credit in its epoch.
+  - **Exact transaction-set match.** Where counted templates at the block's height carried exactly the active chain
+    block's non-empty transaction set (`template_set_feeds.matched_block`, identical merkle branches), each matched
+    `(feed, pool paid)` node with at least 5 distinct sets in the epoch names its template provider:
+    - **One provider:** the block counts for that provider (even if its coinbase pays another pool, or another node of
+      the same pool had more sets in the epoch, or its coinbase pool is unidentified).
+    - **Several providers:** if the block's coinbase pool has a node (at least 5 sets) in one or more of those matched
+      providers, the block counts for the matched provider whose node paying that pool has the most sets. A provider
+      that did not carry the block's transaction set is never chosen. If none of the matched providers pays the block's
+      pool (or the block's pool is unidentified), the block is left unplaced as **several providers** (`via` lists
+      those blocks by the pool their coinbase paid).
+  - **Fallback when unmatched.** When no stored template matched a provider in the epoch (no feed carried the set, an
+    empty block, matched nodes had fewer than 5 sets, or an older height not yet re-counted with `matched_block`), the
+    block falls back to the provider of its pool's node with the most sets in that epoch (an unidentified block is
+    "unidentified"). It is "not on our feeds" when none of our feeds pays its pool in that epoch: we didn't collect
+    that pool's templates then, so its template provider is unknown (`via` lists those blocks by pool).
+  - **Scope and limits of this rule.** Blocks matching a single provider group are credited from their observed
+    transaction set; blocks matching several groups (when a matched provider pays the block's pool) use the
+    matched-payer tiebreak above, and unmatched, empty, or not-yet-re-counted blocks fall back to the pool's largest
+    node. Those tiebreak and fallback credits remain unverified by a unique exact match. Counts above the provider
+    level (blocks per pool paid) are unaffected by moving a block between providers that pay the same pool.
 - **Miner-built.** A block whose coinbase names a DATUM template creator is miner-built, a kind of its own, split by
   creator. Creators that are the pool's own template servers are the exception (`POOL_OWN_TEMPLATE_CREATORS`, name
   prefixes, none by default): their blocks count for the pool.
@@ -989,8 +1013,9 @@ Below the chart, that epoch's providers are listed in the chart's colours, most 
 feeds each serves, the pools its templates pay, and the number of template providers needed for 50% of that epoch's
 blocks and its range ([Who would have to cooperate](#who-would-have-to-cooperate)). "Not on our feeds" stays one row
 there, listing the pools it paid; the chart draws those blocks hatched in the band of the provider whose templates pay
-each pool. A provider's name is a label, its pool with the most blocks, never an operator; a provider with no block in
-the epoch isn't listed. A template creator whose name is a Bitcoin address is counted but not named: the page and its
+each pool. A provider's name is a label — the pool with the most blocks among the pools its templates pay (falling
+back to its paid pool, another identified pool, or its first feed, never "unidentified") — never an operator; a
+provider with no block in the epoch isn't listed. A template creator whose name is a Bitcoin address is counted but not named: the page and its
 link-preview image show no payout address or script.
 
 **What it does not claim:**
@@ -1061,9 +1086,12 @@ the block's own transaction set (`/api/block-providers`, `web/lib/blockProviders
   paid)` node changed 4.5% of matched blocks (55 of 1,213, moving 26 spurious "several" blocks to one provider and
   removing extra providers on 29 others) and eliminated multi-node mis-credits seen in earlier epochs. The strip's
   hover gives the same split for the blocks it shows.
-- **It can disagree with the Template providers page.** That page counts a block for the provider of its pool's
-  largest node ("Which blocks count for a provider", above), not by the block's own set, so a block's provider in the
-  strip and the provider it counts for on that page can differ.
+- **How it relates to the Template providers page.** Both use the same `(feed, pool paid)` node grouping and credit a
+  single-provider exact match to that provider. They differ only when a block matches several providers (the strip
+  lists every matched provider and picks none; the Template providers page picks the matched provider whose node paying
+  the block's pool has the most sets, or leaves it unplaced as "several providers" if none does), when no feed matched
+  or the block is empty (the strip shows `not matched` / `empty`; the Template providers page falls back to the pool's
+  largest node in the epoch), or for miner-built blocks (shown as their own kind on the Template providers page).
 - **Limits.** Matching uses every connection's templates, so work only one connection received still counts. Our
   feeds are the only witnesses: a set built by a provider we don't collect and also sent to one of our feeds credits
   the provider of that feed, and a cross-pool match when a pool's own feed is offline credits whichever collected

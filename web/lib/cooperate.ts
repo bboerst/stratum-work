@@ -6,19 +6,20 @@
  *
  *   units      each template provider (a producer group); miner-built blocks per template creator; blocks "not on our
  *              feeds" per pool (we didn't collect that pool's templates, so one pool is one unknown unit); every
- *              unidentified block a unit of its own (nothing says two belong together).
+ *              unidentified block and every ambiguous "several providers" block a unit of its own (nothing says two
+ *              belong together).
  *   count k    the fewest units, largest first, whose blocks are strictly more than half of the epoch's blocks
  *              (blocks so far, for the current epoch). "More than half": 1,008 of 2,016 is not enough.
- *   range      the blocks we can't place (not on our feeds, unidentified) moved to where they could belong: `hi`
- *              each one a unit of its own (least concentrated), `lo` the smaller of all of them joining the largest
- *              unit and all of them one hidden unit (most concentrated). lo <= k <= hi.
+ *   range      the blocks we can't place (not on our feeds, unidentified, several providers) moved to where they could
+ *              belong: `hi` each one a unit of its own (least concentrated), `lo` the smaller of all of them joining
+ *              the largest unit and all of them one hidden unit (most concentrated). lo <= k <= hi.
  *
- * What the range does not cover: a provider's blocks are credited by the pool each block pays (the Template providers
- * rule), not proven by the block's own transaction set, so blocks credited by name could belong elsewhere. The card
- * says so in words; it can't compute that range from these columns.
+ * What the range does not cover: unmatched blocks fall back to the provider of the pool's largest node in the epoch,
+ * not proven by the block's own transaction set, so fallback-credited blocks could belong elsewhere. The card says so
+ * in words; it can't compute that range from these columns.
  */
 import type { GroupColumn, TemplateGroup } from "./templateProviders";
-import { NOT_ON_FEEDS, UNIDENTIFIED } from "./templateProviders";
+import { NOT_ON_FEEDS, SEVERAL_PROVIDERS, UNIDENTIFIED } from "./templateProviders";
 
 export interface Coalition {
   /** The fewest units above half of `tot`; null with no blocks. */
@@ -30,9 +31,10 @@ export interface Coalition {
   tot: number;
   /** Blocks the k largest units built. */
   top: number;
-  /** Blocks we can't place: pools none of our feeds pay, and unidentified pools. */
+  /** Blocks we can't place: pools none of our feeds pay, unidentified pools, and ambiguous multi-provider matches. */
   notCollected: number;
   unidentified: number;
+  several: number;
   /** Miner-built blocks (counted per template creator). */
   minerBuilt: number;
 }
@@ -58,13 +60,14 @@ function minerUnits(g: TemplateGroup): number[] {
 /** One epoch column's coalition count and its range (rules above). */
 export function coalition(col: Pick<GroupColumn, "tot" | "groups">): Coalition {
   const fixed: number[] = [];
-  let notCollected = 0, unidentified = 0, minerBuilt = 0;
+  let notCollected = 0, unidentified = 0, several = 0, minerBuilt = 0;
   // the site's own units for the count; the unplaced ones separately for the range
   const siteUnplaced: number[] = [];
   for (const g of col.groups) {
     if (g.kind === "producer") fixed.push(g.n);
     else if (g.kind === "miner") { minerBuilt += g.n; fixed.push(...minerUnits(g)); }
     else if (g.name === UNIDENTIFIED) { unidentified += g.n; for (let i = 0; i < g.n; i++) siteUnplaced.push(1); }
+    else if (g.name === SEVERAL_PROVIDERS) { several += g.n; for (let i = 0; i < g.n; i++) siteUnplaced.push(1); }
     else {
       // not on our feeds: one unit per pool (`via`), any blocks it doesn't list one each
       notCollected += g.n;
@@ -76,7 +79,7 @@ export function coalition(col: Pick<GroupColumn, "tot" | "groups">): Coalition {
   }
   const tot = col.tot;
   const site = fewestAboveHalf([...fixed, ...siteUnplaced], tot);
-  const moved = notCollected + unidentified;
+  const moved = notCollected + unidentified + several;
   const best = fewestAboveHalf([...fixed, ...Array.from({ length: moved }, () => 1)], tot);
   const largest = fixed.length ? Math.max(...fixed) : 0;
   const joined = moved > 0 && fixed.length
@@ -88,7 +91,7 @@ export function coalition(col: Pick<GroupColumn, "tot" | "groups">): Coalition {
     k: site?.k ?? null,
     lo: worst.length ? Math.min(...worst) : null,
     hi: best?.k ?? null,
-    tot, top: site?.top ?? 0, notCollected, unidentified, minerBuilt,
+    tot, top: site?.top ?? 0, notCollected, unidentified, several, minerBuilt,
   };
 }
 

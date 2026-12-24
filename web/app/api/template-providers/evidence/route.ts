@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
  *         tip_height, generated_at (ms: when it was computed, not when it was served), share_min, sets_min (the rule),
  *         nodes: [{ feed, pool (the pool its templates pay; null: unidentified), sets, templates, provider }],
  *         providers: [{ feeds, payers, nodes, blocks, block_pools: [{ pool, blocks }] }]   (most blocks first),
- *         other_blocks: { miner_built, not_on_our_feeds, unidentified },
+ *         other_blocks: { miner_built, not_on_our_feeds, unidentified, several_providers? },
  *         pair_fields: ["a", "b", "shared", "share"],
  *         pairs: [[a, b, shared, share]]   (node indices; the sets both received; that over the smaller node's sets,
  *                                           rounded down to 4 places; the largest share first) }

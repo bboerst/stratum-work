@@ -21,32 +21,32 @@ import (
 var version = "dev" // set with -ldflags "-X main.version=..."
 
 type Config struct {
-	URL, UserPass, PoolName                                   string
-	RabbitHost, RabbitUser, RabbitExchange                    string
-	RabbitPort                                                int
-	RabbitPassword                                            string // env RABBITMQ_PASSWORD only
-	PGHost, PGPort, PGDatabase, PGUser, PGSSLMode, PGPassword string // PGPassword: env PG_PASSWORD only
-	PGMaxQueue                                                int
-	Site, Replica                                             string
-	Node                                                      string
-	KeepAlive                                                 bool
-	LogLevel                                                  string
-	UseProxy                                                  bool
-	ProxyHost                                                 string
-	ProxyPort                                                 int
-	EnableStratumClient                                       bool
-	StratumClientPort                                         int
-	UserAgent                                                 *string
-	SourceKind                                                string   // sources.kind label; "" = none
-	Configure                                                 *pyValue // mining.configure params sent on connect; nil = none
-	ProbeInterval                                             float64
-	TCPInfoInterval                                           float64
-	HandshakeTimeout, ReadTimeout, NotifyTimeout              float64
-	ReplicaStagger                                            float64
-	BurstThreshold                                            int     // templates per second that make a burst second; 0 = off
-	BurstGap                                                  float64 // seconds without a burst second that end an episode
-	HTTPPort                                                  int
-	ReadyMaxNotifyAgeMin                                      float64
+	URL, UserPass, PoolName                                         string
+	RabbitHost, RabbitUser, RabbitExchange                          string
+	RabbitPort                                                      int
+	RabbitPassword                                                  string // env RABBITMQ_PASSWORD only
+	PGHost, PGPort, PGDatabase, PGUser, PGSSLMode, PGPassword       string // PGPassword: env PG_PASSWORD only
+	PGMaxQueue                                                      int
+	Site, Replica                                                   string
+	Node                                                            string
+	KeepAlive                                                       bool
+	LogLevel                                                        string
+	UseProxy                                                        bool
+	ProxyHost                                                       string
+	ProxyPort                                                       int
+	EnableStratumClient                                             bool
+	StratumClientPort                                               int
+	UserAgent                                                       *string
+	SourceKind                                                      string   // sources.kind label; "" = none
+	Configure                                                       *pyValue // mining.configure params sent on connect; nil = none
+	ProbeInterval                                                   float64
+	TCPInfoInterval                                                 float64
+	HandshakeTimeout, ReadTimeout, NotifyTimeout, RelayMinerTimeout float64
+	ReplicaStagger                                                  float64
+	BurstThreshold                                                  int     // templates per second that make a burst second; 0 = off
+	BurstGap                                                        float64 // seconds without a burst second that end an episode
+	HTTPPort                                                        int
+	ReadyMaxNotifyAgeMin                                            float64
 
 	Warnings []string // accepted-but-ignored flags etc., logged once the logger exists
 }
@@ -153,6 +153,7 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 	fs.Float64Var(&c.HandshakeTimeout, "handshake-timeout", envFloat("COLLECTOR_HANDSHAKE_TIMEOUT", 30), "seconds for the TCP/proxy connect and each subscribe/authorize round trip (env COLLECTOR_HANDSHAKE_TIMEOUT)")
 	fs.Float64Var(&c.ReadTimeout, "read-timeout", envFloat("COLLECTOR_READ_TIMEOUT", 600), "seconds without data before reconnecting (env COLLECTOR_READ_TIMEOUT)")
 	fs.Float64Var(&c.NotifyTimeout, "notify-timeout", envFloat("COLLECTOR_NOTIFY_TIMEOUT", 600), "seconds without a mining.notify (or SV2 template) before reconnecting, even when other messages arrive; 0 disables (env COLLECTOR_NOTIFY_TIMEOUT)")
+	fs.Float64Var(&c.RelayMinerTimeout, "relay-miner-timeout", envFloat("COLLECTOR_RELAY_MINER_TIMEOUT", 600), "seconds without data from the miner in relay mode before ending the session; 0 disables (env COLLECTOR_RELAY_MINER_TIMEOUT)")
 	fs.Float64Var(&c.ReplicaStagger, "replica-stagger", envFloat("COLLECTOR_REPLICA_STAGGER", 0), "seconds per replica index to delay the first connection (a or 0: none, b or 1: 1x, ...), so replicas of a pool stay out of phase; 0 = off (env COLLECTOR_REPLICA_STAGGER)")
 	fs.IntVar(&c.HTTPPort, "http-port", envInt("COLLECTOR_HTTP_PORT", 0), "port for /livez, /readyz and /metrics; 0 disables (env COLLECTOR_HTTP_PORT)")
 	fs.Float64Var(&c.ReadyMaxNotifyAgeMin, "ready-max-notify-age", envFloat("COLLECTOR_READY_MAX_NOTIFY_AGE", 10), "/readyz fails when the last mining.notify is older than this many minutes (env COLLECTOR_READY_MAX_NOTIFY_AGE)")
@@ -318,7 +319,8 @@ func run(cfg *Config) int {
 		URL: cfg.URL, UserPass: cfg.UserPass, UserAgent: cfg.UserAgent, PoolName: cfg.PoolName,
 		Site: cfg.Site, Replica: cfg.Replica,
 		UseProxy: cfg.UseProxy, ProxyHost: cfg.ProxyHost, ProxyPort: cfg.ProxyPort,
-		HandshakeTimeout: secs(cfg.HandshakeTimeout), ReadTimeout: secs(cfg.ReadTimeout), NotifyTimeout: secs(cfg.NotifyTimeout), RetryDelay: 5 * time.Second,
+		HandshakeTimeout: secs(cfg.HandshakeTimeout), ReadTimeout: secs(cfg.ReadTimeout), NotifyTimeout: secs(cfg.NotifyTimeout),
+		RelayMinerTimeout: secs(cfg.RelayMinerTimeout), RetryDelay: 5 * time.Second,
 		StartDelay:    replicaStartDelay(cfg.Replica, secs(cfg.ReplicaStagger)),
 		ProbeInterval: secs(cfg.ProbeInterval), KeepAlive: cfg.KeepAlive, KeepAliveEvery: 480 * time.Second,
 		Configure: cfg.Configure, TCPInfoEvery: secs(cfg.TCPInfoInterval),

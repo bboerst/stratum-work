@@ -21,7 +21,8 @@ func TestPythonFlagsAndDefaults(t *testing.T) {
 		c.RabbitExchange != "ex" || c.RabbitPort != 5672 || !c.KeepAlive || !c.UseProxy || c.ProxyPort != 9150 ||
 		c.ProxyHost != "localhost" || c.PGHost != "pg" || c.Site != "local" || c.Replica != "a" ||
 		c.RabbitPassword != "mq-secret" || c.UserAgent != nil || c.ProbeInterval != 60 ||
-		c.HandshakeTimeout != 30 || c.ReadTimeout != 600 || c.NotifyTimeout != 600 || c.ReplicaStagger != 0 || c.HTTPPort != 0 ||
+		c.HandshakeTimeout != 30 || c.ReadTimeout != 600 || c.NotifyTimeout != 600 || c.RelayMinerTimeout != 600 ||
+		c.ReplicaStagger != 0 || c.HTTPPort != 0 ||
 		c.ReadyMaxNotifyAgeMin != 10 || c.StratumClientPort != 3333 {
 		t.Errorf("%+v", c)
 	}
@@ -121,17 +122,19 @@ func TestEnvDefaultsAndNewSettings(t *testing.T) {
 	t.Setenv("COLLECTOR_SITE", "site-2")
 	t.Setenv("COLLECTOR_HTTP_PORT", "8080")
 	t.Setenv("COLLECTOR_NOTIFY_TIMEOUT", "900")
+	t.Setenv("COLLECTOR_RELAY_MINER_TIMEOUT", "300")
 	t.Setenv("PG_PASSWORD", "pg-secret")
 	c, err := parseConfig([]string{"-u", "stratum+tcp://p:1", "-up", "u", "--ready-max-notify-age", "3"}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Replica != "b" || c.Site != "site-2" || c.HTTPPort != 8080 || c.PGPassword != "pg-secret" ||
-		c.ReadyMaxNotifyAgeMin != 3 || c.NotifyTimeout != 900 {
+		c.ReadyMaxNotifyAgeMin != 3 || c.NotifyTimeout != 900 || c.RelayMinerTimeout != 300 {
 		t.Errorf("%+v", c)
 	}
-	c, _ = parseConfig([]string{"-u", "stratum+tcp://p:1", "-up", "u", "--collector-replica", "c", "--notify-timeout", "0"}, io.Discard)
-	if c.Replica != "c" || c.NotifyTimeout != 0 {
+	c, _ = parseConfig([]string{"-u", "stratum+tcp://p:1", "-up", "u", "--collector-replica", "c", "--notify-timeout", "0",
+		"--relay-miner-timeout", "0"}, io.Discard)
+	if c.Replica != "c" || c.NotifyTimeout != 0 || c.RelayMinerTimeout != 0 {
 		t.Error("flag must win over env")
 	}
 }

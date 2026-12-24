@@ -51,16 +51,18 @@ type PostgresSink struct {
 	rejQ        []rejectRow
 	maxRejQueue int
 	quar        quarantine
-	// Ingest events (burst.go): episodes worth analyzing, and template drops when the queue overflows. Same
-	// isolation as the quarantine.
-	// Bounded separately: a relay records one event per share, so its queue must ride out a longer outage.
+	// Ingest events (burst.go): episodes worth analyzing, connection lifecycle, relay shares, and template drops
+	// when the queue overflows. Bounded separately and retried across reconnects like templates: a relay records
+	// one event per share, so its queue must ride out a longer outage.
 	evQ           []IngestEvent
 	maxEvQueue    int
 	overflowStart time.Time
 	overflowEnd   time.Time
 	overflowCount int
 	wake          time.Duration // periodic wake-up, so a quarantine window closes even when nothing arrives
+	retryBase     time.Duration // initial backoff after a DB error (default 1s; overridable in tests)
 	stats         map[string]int64
+	stopCh        chan struct{}
 	done          chan struct{}
 
 	conn     pgConn
@@ -75,7 +77,8 @@ var pgStatKeys = []string{"submitted", "written", "dropped_queue_full", "dropped
 func NewPostgresSink(cfg PGConfig, sourceName, stratumURL string, log *slog.Logger) *PostgresSink {
 	s := &PostgresSink{cfg: cfg, sourceName: sourceName, stratumURL: stratumURL, maxQueue: 10_000,
 		batchSize: 500, statsInterval: 10 * time.Minute, connect: pgxConnect, log: log, stats: map[string]int64{},
-		done: make(chan struct{}), maxRejQueue: 1000, maxEvQueue: 10_000, quar: quarantine{b: defaultQuarantineBudget}, wake: time.Minute}
+		stopCh: make(chan struct{}), done: make(chan struct{}), maxRejQueue: 1000, maxEvQueue: 10_000,
+		quar: quarantine{b: defaultQuarantineBudget}, wake: time.Minute, retryBase: time.Second}
 	for _, k := range pgStatKeys {
 		s.stats[k] = 0
 	}
@@ -128,8 +131,13 @@ func (s *PostgresSink) SubmitEvent(e IngestEvent) {
 }
 
 func (s *PostgresSink) enqueueEventsLocked(evs []IngestEvent) {
+	if s.maxEvQueue <= 0 {
+		s.stats["events_dropped"] += int64(len(evs))
+		return
+	}
 	for _, e := range evs {
 		if len(s.evQ) >= s.maxEvQueue {
+			s.evQ[0] = IngestEvent{}
 			s.evQ = s.evQ[1:]
 			s.stats["events_dropped"]++
 		}
@@ -189,6 +197,12 @@ func (s *PostgresSink) Queued() int {
 	return len(s.queue)
 }
 
+func (s *PostgresSink) QueuedEvents() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.evQ)
+}
+
 func (s *PostgresSink) Stats() map[string]int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -208,7 +222,12 @@ func (s *PostgresSink) count(k string, n int) {
 // Close stops the worker after a best-effort flush of what's queued (waits at most timeout).
 func (s *PostgresSink) Close(timeout time.Duration) {
 	s.mu.Lock()
-	s.stop = true
+	if !s.stop {
+		s.stop = true
+		if s.stopCh != nil {
+			close(s.stopCh)
+		}
+	}
 	s.mu.Unlock()
 	s.cond.Broadcast()
 	select {
@@ -217,8 +236,8 @@ func (s *PostgresSink) Close(timeout time.Duration) {
 	}
 }
 
-// takeWork waits for templates or quarantine rows (or a stop) and takes a batch of each. ok is false once
-// stopped with nothing left.
+// takeWork waits for templates, quarantine rows, or ingest events (or a stop) and takes a batch of each. ok is false
+// once stopped with nothing left.
 func (s *PostgresSink) takeWork() (batch []*Document, rejects []rejectRow, events []IngestEvent, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -233,26 +252,49 @@ func (s *PostgresSink) takeWork() (batch []*Document, rejects []rejectRow, event
 		return nil, nil, nil, false
 	}
 	n := min(s.batchSize, len(s.queue))
-	batch = append([]*Document(nil), s.queue[:n]...)
-	clear(s.queue[:n])
-	s.queue = s.queue[n:]
+	if n > 0 {
+		batch = append([]*Document(nil), s.queue[:n]...)
+		clear(s.queue[:n])
+		s.queue = s.queue[n:]
+		if len(s.queue) == 0 {
+			s.queue = nil
+		}
+	}
 	rejects, s.rejQ = s.rejQ, nil
-	events, s.evQ = s.evQ, nil
+	en := min(s.batchSize, len(s.evQ))
+	if en > 0 {
+		events = append([]IngestEvent(nil), s.evQ[:en]...)
+		clear(s.evQ[:en])
+		s.evQ = s.evQ[en:]
+		if len(s.evQ) == 0 {
+			s.evQ = nil
+		}
+	}
 	return batch, rejects, events, true
 }
 
-// requeueEvents puts events back after a connection failure (bounded).
+// requeueEvents puts events back at the front after a write or connection failure (bounded; oldest dropped if full).
 func (s *PostgresSink) requeueEvents(evs []IngestEvent) {
+	if len(evs) == 0 {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pending := s.evQ
-	s.evQ = nil
+	if s.maxEvQueue > 0 {
+		s.evQ = make([]IngestEvent, 0, min(len(evs)+len(pending), s.maxEvQueue))
+	} else {
+		s.evQ = nil
+	}
 	s.enqueueEventsLocked(evs)
 	s.enqueueEventsLocked(pending)
 }
 
 // requeueRejects puts quarantine rows back (newest kept within the bound) after a connection failure.
 func (s *PostgresSink) requeueRejects(rows []rejectRow) {
+	if len(rows) == 0 {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pending := s.rejQ
@@ -263,6 +305,9 @@ func (s *PostgresSink) requeueRejects(rows []rejectRow) {
 
 // requeueFront puts a failed batch back at the front, keeping the newest entries if the queue can't hold all.
 func (s *PostgresSink) requeueFront(b []*Document) {
+	if len(b) == 0 {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	room := s.maxQueue - len(s.queue)
@@ -343,10 +388,11 @@ func (s *PostgresSink) writeRejects(ctx context.Context, rows []rejectRow) {
 	s.count("rejects_written", len(rows))
 }
 
-// writeEvents stores ingest events in their own statement; failures are counted and dropped, like the quarantine.
-func (s *PostgresSink) writeEvents(ctx context.Context, evs []IngestEvent) {
+// writeEvents stores ingest events in their own statement and returns any DB error so run() can reconnect,
+// requeue the failed events, and retry with backoff like template writes.
+func (s *PostgresSink) writeEvents(ctx context.Context, evs []IngestEvent) error {
 	if len(evs) == 0 {
-		return
+		return nil
 	}
 	vals := make([][]any, len(evs))
 	for i, e := range evs {
@@ -354,11 +400,27 @@ func (s *PostgresSink) writeEvents(ctx context.Context, evs []IngestEvent) {
 	}
 	if err := s.conn.WriteEvents(ctx, vals); err != nil {
 		s.count("events_db_errors", 1)
-		s.count("events_dropped", len(evs))
-		s.log.Warn("postgres sink: could not store ingest events", "rows", len(evs), "err", err)
-		return
+		return err
 	}
 	s.count("events_written", len(evs))
+	return nil
+}
+
+func (s *PostgresSink) waitBackoff(d time.Duration) bool {
+	s.mu.Lock()
+	stopping := s.stop
+	s.mu.Unlock()
+	if stopping {
+		return false
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-s.stopCh:
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 func (s *PostgresSink) logStats() {
@@ -380,7 +442,11 @@ func (s *PostgresSink) run() {
 	defer close(s.done)
 	defer s.disconnect()
 	ctx := context.Background()
-	backoff := time.Second
+	base := s.retryBase
+	if base <= 0 {
+		base = time.Second
+	}
+	backoff := base
 	lastStats := time.Now()
 	for {
 		if time.Since(lastStats) >= s.statsInterval {
@@ -398,29 +464,36 @@ func (s *PostgresSink) run() {
 		} else {
 			err = s.ensureConnected(wctx)
 		}
-		if err == nil {
-			s.writeRejects(wctx, rejects)
-			s.writeEvents(wctx, events)
-		}
-		cancel()
-		if err == nil {
-			backoff = time.Second
+		if err != nil {
+			cancel()
+			s.count("db_errors", 1)
+			s.log.Error("postgres sink write failed, retrying", "queued", len(batch)+s.Queued(), "in", backoff, "err", err)
+			s.disconnect()
+			s.requeueFront(batch)
+			s.requeueRejects(rejects)
+			s.requeueEvents(events)
+			if !s.waitBackoff(backoff) {
+				return
+			}
+			backoff = min(backoff*2, 60*time.Second)
 			continue
 		}
-		s.count("db_errors", 1)
-		s.log.Error("postgres sink write failed, retrying", "queued", len(batch)+s.Queued(), "in", backoff, "err", err)
-		s.disconnect()
-		s.requeueFront(batch)
-		s.requeueRejects(rejects)
-		s.requeueEvents(events)
-		s.mu.Lock()
-		stopping := s.stop
-		s.mu.Unlock()
-		if stopping {
-			return
+		s.writeRejects(wctx, rejects)
+		evErr := s.writeEvents(wctx, events)
+		cancel()
+		if evErr != nil {
+			// Templates in batch already committed: requeue only the failed events, reconnect, and back off.
+			s.log.Error("postgres sink ingest events write failed, retrying", "rows", len(events),
+				"queued_events", len(events)+s.QueuedEvents(), "in", backoff, "err", evErr)
+			s.disconnect()
+			s.requeueEvents(events)
+			if !s.waitBackoff(backoff) {
+				return
+			}
+			backoff = min(backoff*2, 60*time.Second)
+			continue
 		}
-		time.Sleep(backoff)
-		backoff = min(backoff*2, 60*time.Second)
+		backoff = base
 	}
 }
 

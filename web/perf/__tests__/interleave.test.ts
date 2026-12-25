@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { aggregate, median, schedule } from "../interleave";
+import { DEFAULT_PAGES } from "../fixture";
+import { aggregate, median, parseShard, schedule, shardPages } from "../interleave";
 import { markdown, type PageMetrics, type Results } from "../report";
 
 const order = (steps: ReturnType<typeof schedule>, path: string) =>
@@ -69,5 +70,43 @@ describe("markdown header", () => {
   it("says when the two sides were measured alternately", () => {
     expect(markdown(res(true, "this PR"), res(true, "main"))).toContain("compared with main, measured alternately in the same browser");
     expect(markdown(res(false, "this PR"), res(false, "main"))).not.toContain("alternately");
+  });
+});
+
+describe("parseShard & shardPages", () => {
+  it("parses valid 1-based shard specs and rejects invalid ones", () => {
+    expect(parseShard("1/4")).toEqual({ index: 1, total: 4 });
+    expect(parseShard(" 4/4 ")).toEqual({ index: 4, total: 4 });
+    expect(parseShard("1/1")).toEqual({ index: 1, total: 1 });
+    for (const bad of ["", "0/4", "5/4", "1/0", "-1/4", "1.5/4", "1/2/3", "abc", "1/", "/4"]) {
+      expect(() => parseShard(bad), `expected ${JSON.stringify(bad)} to throw`).toThrow(/--shard/);
+    }
+  });
+
+  it("covers all DEFAULT_PAGES exactly once across shards 1/4..4/4 and spreads early pages", () => {
+    const slices = [1, 2, 3, 4].map((index) => shardPages(DEFAULT_PAGES, { index, total: 4 }));
+    // Round-robin puts "/" and "/timing" on different shards
+    expect(slices[0]).toContain("/");
+    expect(slices[1]).toContain("/timing");
+    expect(slices.map((s) => s.length)).toEqual([2, 2, 2, 2]);
+    const combined = slices.flat();
+    expect(combined).toHaveLength(DEFAULT_PAGES.length);
+    expect(new Set(combined)).toEqual(new Set(DEFAULT_PAGES));
+  });
+
+  it("handles odd page counts and n > pages cleanly", () => {
+    const oddPages = ["/a", "/b", "/c", "/d", "/e"];
+    const oddSlices = [1, 2, 3, 4].map((index) => shardPages(oddPages, { index, total: 4 }));
+    expect(oddSlices).toEqual([["/a", "/e"], ["/b"], ["/c"], ["/d"]]);
+    expect(new Set(oddSlices.flat())).toEqual(new Set(oddPages));
+
+    const fewPages = ["/a", "/b"];
+    const manyShards = [1, 2, 3, 4].map((index) => shardPages(fewPages, { index, total: 4 }));
+    expect(manyShards).toEqual([["/a"], ["/b"], [], []]);
+    expect(manyShards.flat()).toEqual(fewPages);
+  });
+
+  it("returns all pages in order for 1/1", () => {
+    expect(shardPages(DEFAULT_PAGES, { index: 1, total: 1 })).toEqual([...DEFAULT_PAGES]);
   });
 });

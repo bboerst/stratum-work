@@ -9,11 +9,12 @@ import http from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { chromium, type Browser, type Page } from "playwright";
-import { BASE_HEIGHT, Fixture } from "./fixture";
+import { BASE_HEIGHT, DEFAULT_PAGES, Fixture } from "./fixture";
 import { addressFromScript } from "../utils/addressFromScript";
-import { aggregate, schedule, type Side } from "./interleave";
+import { aggregate, parseShard, schedule, shardPages, type ShardSpec, type Side } from "./interleave";
 import { markdown, type PageMetrics, type Results } from "./report";
 
+export { DEFAULT_PAGES };
 export const DEFAULT_READY_TIMEOUT_S = 30;
 
 export interface Options {
@@ -39,12 +40,14 @@ export interface Options {
   profile?: string;
   /** Turn the realtime table's "Connections: All" setting on (#321) before each page loads. */
   connectionsAll: boolean;
+  /** Optional 1-based shard slice (`--shard <i>/<n>`) to measure a subset of pages on one runner. */
+  shard?: ShardSpec;
 }
 
 export function parseArgs(argv: string[], env: Record<string, string | undefined> = process.env): Options {
   const o: Options = {
     baseUrl: env.PERF_BASE_URL ?? "http://127.0.0.1:3000",
-    pages: ["/", "/timing", "/sankey", "/v/pool-clocks", "/forks", "/providers", "/v", `/height/${BASE_HEIGHT}`],
+    pages: [...DEFAULT_PAGES],
     runs: 3,
     settleSeconds: 5,
     readyTimeoutSeconds: DEFAULT_READY_TIMEOUT_S,
@@ -78,6 +81,7 @@ export function parseArgs(argv: string[], env: Record<string, string | undefined
     else if (k === "--compare-label") o.compareLabel = take();
     else if (k === "--compare-out") o.compareOut = take();
     else if (k === "--profile") o.profile = take();
+    else if (k === "--shard") o.shard = parseShard(take() ?? "");
     else throw new Error(`unknown argument ${k}`);
   }
   if (o.compare && o.compareUrl) throw new Error("--compare (a results file) and --compare-url (a running build) are exclusive");
@@ -494,6 +498,8 @@ async function measure(
 
 async function main() {
   const o = parseArgs(process.argv.slice(2));
+  const allPages = o.pages;
+  const targetPages = o.shard ? shardPages(allPages, o.shard) : allPages;
   const sides: Side[] = o.compareUrl ? ["compare", "primary"] : ["primary"];
   // With two builds, profiles go to <dir>/primary and <dir>/compare so the sides don't overwrite each other
   const profileDir = (side: Side) => (o.profile && o.compareUrl ? `${o.profile}/${side}` : o.profile);
@@ -502,45 +508,52 @@ async function main() {
     const baseUrl = side === "primary" ? o.baseUrl : o.compareUrl!;
     targets[side] = { baseUrl, profile: profileDir(side), lookups: { tx: 0, mempoolSpace: 0 }, usedFallback: false };
   }
-  const browser = await chromium.launch();
   const pages = { primary: {}, compare: {} } as Record<Side, Record<string, PageMetrics>>;
-  try {
-    const steps = schedule(o.pages, o.runs, Boolean(o.compareUrl));
-    for (const path of o.pages) {
-      const runs = { primary: [], compare: [] } as Record<Side, PageMetrics[]>;
-      for (const side of sides) {
-        targets[side].lookups = { tx: 0, mempoolSpace: 0 };
-        await warmupRoute(targets[side].baseUrl, path);
-      }
-      for (const step of steps.filter((s) => s.path === path)) {
-        runs[step.side].push(await measure(browser, o, targets[step.side], path));
-      }
-      const readySummary: string[] = [];
-      for (const side of sides) {
-        const { tx, mempoolSpace } = targets[side].lookups;
-        const sideLabel = side === "primary" ? o.label ?? "primary" : o.compareLabel ?? "compare";
-        // Fee-rate lookups the page made (not a metric: base and branch builds may use different sources)
-        if (tx || mempoolSpace) {
-          const who = o.compareUrl ? ` (${sideLabel})` : "";
-          console.error(`${path}${who}: fee-rate requests per run: /api/tx ${tx / o.runs}, mempool.space ${mempoolSpace / o.runs}`);
+  if (targetPages.length === 0) {
+    console.error(o.shard ? `shard ${o.shard.index}/${o.shard.total}: no pages assigned` : "no pages to measure");
+  } else {
+    const browser = await chromium.launch();
+    try {
+      const steps = schedule(targetPages, o.runs, Boolean(o.compareUrl));
+      for (const path of targetPages) {
+        const runs = { primary: [], compare: [] } as Record<Side, PageMetrics[]>;
+        for (const side of sides) {
+          targets[side].lookups = { tx: 0, mempoolSpace: 0 };
+          await warmupRoute(targets[side].baseUrl, path);
         }
-        pages[side][path] = aggregate(runs[side]);
-        const readyMs = pages[side][path].readyMs;
-        if (readyMs !== undefined) {
-          const tag = targets[side].usedFallback ? "settle-fallback" : "ready";
-          readySummary.push(o.compareUrl ? `${sideLabel} ${tag} ${(readyMs / 1000).toFixed(2)}s` : `${tag} ${(readyMs / 1000).toFixed(2)}s`);
+        for (const step of steps.filter((s) => s.path === path)) {
+          runs[step.side].push(await measure(browser, o, targets[step.side], path));
         }
+        const readySummary: string[] = [];
+        for (const side of sides) {
+          const { tx, mempoolSpace } = targets[side].lookups;
+          const sideLabel = side === "primary" ? o.label ?? "primary" : o.compareLabel ?? "compare";
+          // Fee-rate lookups the page made (not a metric: base and branch builds may use different sources)
+          if (tx || mempoolSpace) {
+            const who = o.compareUrl ? ` (${sideLabel})` : "";
+            console.error(`${path}${who}: fee-rate requests per run: /api/tx ${tx / o.runs}, mempool.space ${mempoolSpace / o.runs}`);
+          }
+          pages[side][path] = aggregate(runs[side]);
+          const readyMs = pages[side][path].readyMs;
+          if (readyMs !== undefined) {
+            const tag = targets[side].usedFallback ? "settle-fallback" : "ready";
+            readySummary.push(o.compareUrl ? `${sideLabel} ${tag} ${(readyMs / 1000).toFixed(2)}s` : `${tag} ${(readyMs / 1000).toFixed(2)}s`);
+          }
+        }
+        console.error(`measured ${path}${readySummary.length ? ` (${readySummary.join("; ")})` : ""}`);
       }
-      console.error(`measured ${path}${readySummary.length ? ` (${readySummary.join("; ")})` : ""}`);
+    } finally {
+      await browser.close();
     }
-  } finally {
-    await browser.close();
   }
-  const { out, markdown: md, compare, compareUrl, compareLabel, compareOut, ...options } = o;
+  const { out, markdown: md, compare, compareUrl, compareLabel, compareOut, shard, ...options } = o;
+  const shardMeta = shard ? { shard, allPages } : {};
   const results: Results = {
     label: o.label,
     options: {
       ...options,
+      pages: targetPages,
+      ...shardMeta,
       ...(compareUrl ? { interleaved: true } : {}),
       ...(targets.primary.usedFallback ? { readyFallback: true } : {}),
     },
@@ -554,6 +567,8 @@ async function main() {
       label: compareLabel,
       options: {
         ...options,
+        pages: targetPages,
+        ...shardMeta,
         interleaved: true,
         baseUrl: compareUrl,
         ...(targets.compare.usedFallback ? { readyFallback: true } : {}),

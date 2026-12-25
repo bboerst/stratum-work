@@ -2,7 +2,8 @@
 
 The stream sends raw templates and the **browser does all the processing and drawing**, so what a page costs in CPU,
 memory and main-thread blocking is user experience. This harness measures it, reproducibly, and CI reports it on every
-pull request that touches `web/` (`.github/workflows/perf.yml`).
+pull request that touches `web/` runtime code or the perf harness (`.github/workflows/perf.yml`; test-only and doc-only
+PRs skip it).
 
 ## What it does
 - Drives Chromium (Playwright) against a **running production build**, with the CPU throttled (×4 by default) to stand
@@ -46,7 +47,8 @@ npm run perf -- --base-url http://127.0.0.1:3100 --pages /,/timing --runs 5 --st
 Playwright needs Chromium: `npx playwright install --with-deps chromium` (or run inside the
 `mcr.microsoft.com/playwright` image of the same version).
 
-Options: `--pages` (comma-separated paths), `--runs`, `--connections-all` (the realtime table's "Connections: All" setting on; the replayed stream then sends second-connection work), `--ready-timeout` (seconds, bounded timeout for the page-ready signal, default 30), `--settle` (seconds, legacy fallback wait for pre-#362 builds without `data-perf-signal`, default 5), `--stream` (seconds), `--rate` (templates/s),
+Options: `--pages` (comma-separated paths), `--shard <i>/<n>` (1-based shard slice of the page list, round-robin so
+heavier early pages spread across shards; combine shard outputs with `perf/merge.ts`), `--runs`, `--connections-all` (the realtime table's "Connections: All" setting on; the replayed stream then sends second-connection work), `--ready-timeout` (seconds, bounded timeout for the page-ready signal, default 30), `--settle` (seconds, legacy fallback wait for pre-#362 builds without `data-perf-signal`, default 5), `--stream` (seconds), `--rate` (templates/s),
 `--cpu` (throttling factor, 1 = off), `--out` (JSON), `--markdown`, `--label`, `--compare-url <url>` with
 `--compare-label` / `--compare-out` (measure a second build alternately and compare, below), `--compare <base.json>`
 (compare with an earlier results file; changes beyond noise are marked ⚠️ / ✅), `--profile <dir>` (CPU profiles of the load and stream phases; open them in Chrome DevTools,
@@ -68,6 +70,24 @@ and posts the table as a comment. With `--profile <dir>`, each side's profiles g
 You can also compare against an earlier results file: `--compare main.json` instead of `--compare-url`. The two
 were then measured at different times, so expect more noise.
 
+### Sharding across runners
+CI runs `.github/workflows/perf.yml` across 4 parallel `measure` shards (`--shard 1/4` .. `--shard 4/4`). Each shard
+still measures both builds alternately run by run within each assigned page on the same runner, so runner drift cancels
+out per page. A final `perf` job merges the shard JSONs back into canonical page order and posts the single sticky PR
+comment:
+```bash
+# Run shards (e.g. on separate runners)
+npm run perf -- --base-url http://127.0.0.1:3100 --label branch --out branch-shard-1.json \
+  --compare-url http://127.0.0.1:3102 --compare-label main --compare-out main-shard-1.json --shard 1/4
+
+# Combine all shards into one JSON pair and markdown report
+npm run perf:merge -- --pr branch-shard-*.json --base main-shard-*.json \
+  --out branch.json --compare-out main.json --markdown perf.md
+```
+`perf/merge.ts` verifies that all shards `1..n` are present with matching options and disjoint page coverage, restores
+the canonical `DEFAULT_PAGES` order, and renders the exact same report as an unsharded run. Pass `--fail-on-regression`
+to exit non-zero if any metric is worse than base beyond noise (default exits 0, matching `run.ts`).
+
 ### Main-vs-main self-check (side-bias check)
 After changing the harness, verify that measuring one build against itself produces **0 flags** (no ⚠️ or ✅) on `/`
 and other pages (#442):
@@ -83,7 +103,8 @@ npm run perf -- --base-url http://127.0.0.1:3100 --label primary \
 indicates harness-side state leaking across runs.
 
 ## When adding a page or visual
-Add its path to the default `--pages` in `run.ts` if it's a primary view, and register its readiness gate with
+Add its path to `DEFAULT_PAGES` in `perf/fixture.ts` (re-exported by `run.ts`, picked up automatically by `--shard` and
+`merge.ts`) if it's a primary view, and register its readiness gate with
 `usePerfGate` (`{ page: true }` on the route's page component; `lib/perfReady.ts`) so `run.ts` knows when its initial
 data is drawn. If it needs another API, answer it in `run.ts`'s route handler from the fixture. Follow the performance
 rules in `web/visuals/AGENTS.md`.

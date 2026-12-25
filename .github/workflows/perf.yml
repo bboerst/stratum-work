@@ -1,16 +1,30 @@
-# Client performance (web/perf, #157): every PR that touches web/ is measured against its base in the same job, the
-# two alternating run by run, so runner noise largely cancels out. Results go to the job summary, a sticky PR comment
-# (same-repository PRs; forks get the summary only) and an artifact. Synthetic data only (web/perf/fixture.ts). See
-# web/perf/README.md.
+# Client performance (web/perf, #157): every PR that touches web/ runtime code (or the perf harness) is measured
+# against its base in parallel across 4 shards. Within each shard, every page's PR and base runs still alternate run by
+# run in the same browser on the same runner, so runner noise cancels out per page. The final `perf` job merges all
+# shards in canonical page order, writes the job summary, posts one sticky PR comment (same-repository PRs; forks get
+# the summary only) and uploads the combined artifact. Synthetic data only (web/perf/fixture.ts). See web/perf/README.md.
 name: perf
 
 on:
   pull_request:
-    paths: ["web/**", ".github/workflows/perf.yml"]
+    paths:
+      - "web/**"
+      - "!web/__tests__/**"
+      - "!web/**/__tests__/**"
+      - "!web/*.test.*"
+      - "!web/**/*.test.*"
+      - "!web/*.spec.*"
+      - "!web/**/*.spec.*"
+      - "!web/*.md"
+      - "!web/**/*.md"
+      - "!web/smoke/**"
+      - "!web/scripts/**"
+      - "!web/vitest.config.ts"
+      - "!web/eslint*"
+      - ".github/workflows/perf.yml"
 
 permissions:
   contents: read
-  pull-requests: write
 
 defaults:
   run:
@@ -21,9 +35,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  perf:
+  measure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     container:
       image: node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
       options: --ipc=host
@@ -47,20 +65,76 @@ jobs:
         working-directory: pr/web
         run: npx playwright install --with-deps chromium
 
-      - name: Measure
+      - name: Measure shard ${{ matrix.shard }}/4
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: 4
         run: |
           # ENABLE_REDESIGN=true is ignored on main after #437; kept on base so comparisons against pre-#437 bases stay like for like.
-          (cd base/web && ENABLE_REDESIGN=true npx next start -p 3102 -H 127.0.0.1 > ../../base-server.log 2>&1 &)
-          (cd pr/web && npx next start -p 3100 -H 127.0.0.1 > ../../pr-server.log 2>&1 &)
+          (cd base/web && ENABLE_REDESIGN=true npx next start -p 3102 -H 127.0.0.1 > "../../base-server-shard-${SHARD}.log" 2>&1 &)
+          (cd pr/web && npx next start -p 3100 -H 127.0.0.1 > "../../pr-server-shard-${SHARD}.log" 2>&1 &)
           for port in 3100 3102; do
-            for _ in $(seq 1 60); do node -e "fetch('http://127.0.0.1:$port/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" && break; sleep 2; done
+            ready=0
+            for _ in $(seq 1 60); do
+              if node -e "fetch('http://127.0.0.1:$port/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"; then
+                ready=1
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" -ne 1 ]; then
+              echo "::error::server on port $port did not become ready"
+              exit 1
+            fi
           done
           cd pr/web
-          # One process measures both builds, alternating run by run within each page, so runner drift hits both sides
-          npx tsx perf/run.ts --base-url http://127.0.0.1:3100 --label "this PR" --out ../../perf-pr.json \
-            --compare-url http://127.0.0.1:3102 --compare-label "base (${BASE_SHA::7})" --compare-out ../../perf-base.json \
+          # One process measures both builds, alternating run by run within each page, so runner drift hits both sides.
+          npx tsx perf/run.ts \
+            --base-url http://127.0.0.1:3100 --label "this PR" --out "../../perf-pr-shard-${SHARD}.json" \
+            --compare-url http://127.0.0.1:3102 --compare-label "base (${BASE_SHA::7})" --compare-out "../../perf-base-shard-${SHARD}.json" \
+            --shard "${SHARD}/${SHARDS}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf-shard-${{ matrix.shard }}
+          retention-days: 1
+          path: |
+            perf-base-shard-${{ matrix.shard }}.json
+            perf-pr-shard-${{ matrix.shard }}.json
+            base-server-shard-${{ matrix.shard }}.log
+            pr-server-shard-${{ matrix.shard }}.log
+
+  perf:
+    needs: [measure]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    container:
+      image: node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: pr
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: perf-shard-*
+          path: shards
+          merge-multiple: true
+
+      - name: Merge shard results and render report
+        run: |
+          (cd pr/web && npm ci --no-audit --no-fund)
+          cd pr/web
+          npx tsx perf/merge.ts \
+            --pr ../../shards/perf-pr-shard-*.json \
+            --base ../../shards/perf-base-shard-*.json \
+            --out ../../perf-pr.json \
+            --compare-out ../../perf-base.json \
             --markdown ../../perf.md
           cat ../../perf.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -72,8 +146,8 @@ jobs:
             perf-base.json
             perf-pr.json
             perf.md
-            base-server.log
-            pr-server.log
+            shards/base-server-shard-*.log
+            shards/pr-server-shard-*.log
 
       - name: Comment on the PR
         if: github.event.pull_request.head.repo.full_name == github.repository

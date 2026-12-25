@@ -30,6 +30,10 @@ export type Results = {
     rate: number;
     /** Measured in one process alternating run by run with the build it's compared with (run.ts --compare-url). */
     interleaved?: boolean;
+    /** Present on partial shard result files written by `run.ts --shard <i>/<n>`. */
+    shard?: { index: number; total: number };
+    /** Full canonical page list before sharding, recorded on partial shard files so `merge.ts` restores exact order. */
+    allPages?: string[];
   } & Record<string, unknown>;
   pages: Record<string, PageMetrics>;
 };
@@ -58,6 +62,19 @@ export function compareMetric(c: (typeof COLUMNS)[number], value: number, base: 
   const d = value - base;
   if (Math.abs(d) <= Math.max(c.noise, c.rel * Math.abs(base))) return "same";
   return (c.higherIsWorse ? d > 0 : d < 0) ? "worse" : "better";
+}
+
+/** Count how many (page, metric) cells in `r` are worse than `base` beyond noise. */
+export function countWorse(r: Results, base: Results): number {
+  let worse = 0;
+  for (const [path, m] of Object.entries(r.pages)) {
+    for (const c of COLUMNS) {
+      const b = base.pages[path]?.[c.key];
+      if (b === undefined) continue;
+      if (compareMetric(c, m[c.key] ?? 0, b) === "worse") worse++;
+    }
+  }
+  return worse;
 }
 
 export function markdown(r: Results, base?: Results): string {

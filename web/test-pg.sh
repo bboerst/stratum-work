@@ -61,7 +61,9 @@ if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
 fi
 
 # Determine vitest target arguments: default to lib/__tests__/pg unless the caller supplied a file/filter target.
+# Also track -t / --testNamePattern so Vitest's name-filter skips are allowed while still enforcing passed > 0.
 has_target=0
+has_name_filter=0
 skip_next=0
 for arg in "${EXTRA_ARGS[@]}"; do
   if [ "$skip_next" = 1 ]; then
@@ -69,14 +71,20 @@ for arg in "${EXTRA_ARGS[@]}"; do
     continue
   fi
   case "$arg" in
-    -t|--testNamePattern|-r|--reporter|-c|--config|--root|--dir|--pool|--maxWorkers|--maxConcurrency|--testTimeout|--hookTimeout|--bail|--retry|--shard|--outputFile|--project|--mode|--environment)
+    -t|--testNamePattern)
+      has_name_filter=1
+      skip_next=1
+      ;;
+    -t=*|--testNamePattern=*)
+      has_name_filter=1
+      ;;
+    -r|--reporter|-c|--config|--root|--dir|--exclude|--pool|--maxWorkers|--maxConcurrency|--testTimeout|--hookTimeout|--bail|--retry|--shard|--outputFile|--project|--mode|--environment)
       skip_next=1
       ;;
     -*)
       ;;
     *)
       has_target=1
-      break
       ;;
   esac
 done
@@ -163,13 +171,15 @@ if [ "$MODE" = host ]; then
   )
   node -e '
     const r = require(process.argv[1]);
+    const allowSkipped = process.argv[2] === "1";
     const skipped = r.numPendingTests + r.numTodoTests;
     console.log(`${r.numPassedTests} passed, ${r.numFailedTests} failed, ${skipped} skipped`);
-    if (skipped > 0 || r.numPassedTests === 0 || r.numFailedTests > 0) {
-      console.error("error: expected >0 passed tests, 0 failed, and 0 skipped");
+    if ((!allowSkipped && skipped > 0) || r.numPassedTests === 0 || r.numFailedTests > 0) {
+      const rule = allowSkipped ? ">0 passed and 0 failed" : ">0 passed, 0 failed, and 0 skipped";
+      console.error(`error: expected ${rule}`);
       process.exit(1);
     }
-  ' "$JSON_OUT"
+  ' "$JSON_OUT" "$has_name_filter"
 else
   # Copy web/ (excluding node_modules and .next) into the container writable layer so host node_modules is untouched.
   # shellcheck disable=SC2016
@@ -179,6 +189,7 @@ else
     -e PG_TEST_USER=web -e PG_TEST_PASSWORD=web \
     -e PG_TEST_ADMIN_DSN="postgresql://stratum:stratum@pg:5432/stratum" \
     -e REQUIRE_PG_TESTS=1 \
+    -e ALLOW_NAME_FILTER_SKIPS="$has_name_filter" \
     "$NODE_IMAGE" \
     sh -ec '
       mkdir -p /work/web
@@ -188,10 +199,12 @@ else
       npx vitest run --no-file-parallelism "$@" --reporter=verbose --reporter=json --outputFile=/tmp/pg-tests.json
       node -e "
         const r = require(\"/tmp/pg-tests.json\");
+        const allowSkipped = process.env.ALLOW_NAME_FILTER_SKIPS === \"1\";
         const skipped = r.numPendingTests + r.numTodoTests;
         console.log(r.numPassedTests + \" passed, \" + r.numFailedTests + \" failed, \" + skipped + \" skipped\");
-        if (skipped > 0 || r.numPassedTests === 0 || r.numFailedTests > 0) {
-          console.error(\"error: expected >0 passed tests, 0 failed, and 0 skipped\");
+        if ((!allowSkipped && skipped > 0) || r.numPassedTests === 0 || r.numFailedTests > 0) {
+          const rule = allowSkipped ? \">0 passed and 0 failed\" : \">0 passed, 0 failed, and 0 skipped\";
+          console.error(\"error: expected \" + rule);
           process.exit(1);
         }
       "

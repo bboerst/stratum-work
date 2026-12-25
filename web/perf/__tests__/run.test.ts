@@ -224,4 +224,12 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["--ready-timeout", "0"], {})).toThrow(/--ready-timeout/);
     expect(() => parseArgs(["--settle", "-1"], {})).toThrow(/--settle/);
   });
+
+  it("parses --shard and rejects invalid shard specs", () => {
+    expect(parseArgs(["--shard", "2/4"], {}).shard).toEqual({ index: 2, total: 4 });
+    expect(parseArgs([], {}).shard).toBeUndefined();
+    expect(() => parseArgs(["--shard", "0/4"], {})).toThrow(/--shard/);
+    expect(() => parseArgs(["--shard", "5/4"], {})).toThrow(/--shard/);
+    expect(() => parseArgs(["--shard"], {})).toThrow(/--shard/);
+  });
 });

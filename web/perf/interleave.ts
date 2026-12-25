@@ -7,6 +7,43 @@ import type { PageMetrics } from "./report";
 
 export type Side = "primary" | "compare";
 
+export interface ShardSpec {
+  /** 1-based shard index (`1 <= index <= total`). */
+  index: number;
+  /** Total number of shards (`>= 1`). */
+  total: number;
+}
+
+/** Parse a `--shard <i>/<n>` flag (1-based `1 <= i <= n`). */
+export function parseShard(spec: string): ShardSpec {
+  const m = /^(\d+)\/(\d+)$/.exec(spec.trim());
+  if (!m) throw new Error(`--shard must be <i>/<n> (e.g. 1/4), got ${JSON.stringify(spec)}`);
+  const index = Number(m[1]);
+  const total = Number(m[2]);
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(total) || total < 1 || index < 1 || index > total) {
+    throw new Error(`--shard must satisfy 1 <= i <= n with n >= 1, got ${JSON.stringify(spec)}`);
+  }
+  return { index, total };
+}
+
+/**
+ * Partition `pages` across `shard.total` shards, returning the slice for 1-based `shard.index`.
+ * Round-robin (`i % total === index - 1`) spreads heavier early pages across different shards while covering
+ * every page exactly once across shards `1..total`.
+ */
+export function shardPages(pages: readonly string[], shard: ShardSpec): string[] {
+  if (
+    !Number.isSafeInteger(shard.index) ||
+    !Number.isSafeInteger(shard.total) ||
+    shard.total < 1 ||
+    shard.index < 1 ||
+    shard.index > shard.total
+  ) {
+    throw new Error(`invalid shard ${shard.index}/${shard.total}`);
+  }
+  return pages.filter((_, i) => i % shard.total === shard.index - 1);
+}
+
 export interface Step {
   path: string;
   round: number;

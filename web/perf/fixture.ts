@@ -17,6 +17,17 @@ export interface FixtureOptions {
 export const DEFAULT_FIXTURE: FixtureOptions = { pools: 30, heights: 3, templatesPerHeight: 12, seed: 42 };
 
 export const BASE_HEIGHT = 900_000;
+/** Canonical default pages measured by the perf harness (run.ts, merge.ts). */
+export const DEFAULT_PAGES: readonly string[] = [
+  "/",
+  "/timing",
+  "/sankey",
+  "/v/pool-clocks",
+  "/forks",
+  "/providers",
+  "/v",
+  `/height/${BASE_HEIGHT}`,
+];
 /** Seconds between blocks in the fixture (the pre-fill spreads each height's templates over one interval). */
 export const BLOCK_SECONDS = 600;
 

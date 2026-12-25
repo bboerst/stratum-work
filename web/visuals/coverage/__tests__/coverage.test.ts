@@ -38,6 +38,8 @@ const makeFeed = (overrides: Partial<CoverageFeedSummary>): CoverageFeedSummary 
   gap_count: 0,
   longest_gap_heights: 0,
   trailing_silent_heights: 0,
+  start_bucket_counted: 10,
+  end_bucket_counted: 10,
   bucket_covered: [10, 10],
   bucket_templates: [50, 50],
   gaps: [],
@@ -119,6 +121,8 @@ describe("bucket status classification", () => {
       first_height: 900_000,
       last_height: 900_006,
       global_first_height: 890_000,
+      start_bucket_counted: 5,
+      end_bucket_counted: 5,
       bucket_covered: [5],
     });
     expect(feedBucketStatus(feed, mixedFull, 0, 900_000)).toEqual({
@@ -127,6 +131,55 @@ describe("bucket status classification", () => {
       covered: 5,
       missing: 0,
       uncounted: 2,
+      ratio: 1,
+    });
+
+    // Concrete partial-overlap edge bucket with an uncounted hole inside the overlap:
+    // Bucket 100–106 (total=7, counted=6, uncounted hole at 102); feed ends at 104 covering all 4 counted heights
+    // {100, 101, 103, 104} -> overlap=5, exact end_bucket_counted=4 -> state="full", missing=0, uncounted=1 (NO fake red gap!)
+    const edgeBucket: CoverageBucket = {
+      start_height: 100,
+      end_height: 106,
+      start_time_s: 10_000,
+      end_time_s: 13_600,
+      total_heights: 7,
+      counted_heights: 6,
+      covered_heights: 6,
+      templates: 100,
+    };
+    const endEdgeFeed = makeFeed({
+      first_height: 100,
+      last_height: 104,
+      global_first_height: 50,
+      start_bucket_counted: 4,
+      end_bucket_counted: 4,
+      bucket_covered: [4],
+    });
+    expect(feedBucketStatus(endEdgeFeed, edgeBucket, 0, 100)).toEqual({
+      state: "full",
+      expected: 4,
+      covered: 4,
+      missing: 0,
+      uncounted: 1,
+      ratio: 1,
+    });
+
+    // Start-edge partial overlap with uncounted hole at 102: feed starts at 101, continues past 106, covers all 5 counted
+    // heights {101, 103, 104, 105, 106} -> overlap=6, exact start_bucket_counted=5 -> state="full", missing=0, uncounted=1
+    const startEdgeFeed = makeFeed({
+      first_height: 101,
+      last_height: 120,
+      global_first_height: 101,
+      start_bucket_counted: 5,
+      end_bucket_counted: 7,
+      bucket_covered: [5],
+    });
+    expect(feedBucketStatus(startEdgeFeed, edgeBucket, 0, 100)).toEqual({
+      state: "full",
+      expected: 5,
+      covered: 5,
+      missing: 0,
+      uncounted: 1,
       ratio: 1,
     });
   });
@@ -139,6 +192,8 @@ describe("bucket status classification", () => {
       last_height: 124,
       global_first_height: 115,
       global_last_height: 124,
+      start_bucket_counted: 5,
+      end_bucket_counted: 5,
       bucket_covered: [0, 5, 0, 0],
       bucket_templates: [0, 25, 0, 0],
     });

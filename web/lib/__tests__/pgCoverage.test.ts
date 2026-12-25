@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Client } from "pg";
 import { isPgTestEnabled } from "./pgTestHelper";
 import type { CoverageResponse } from "../coverage";
+import { feedBucketStatus } from "../../visuals/coverage/selectors";
 
 const env = process.env;
 const enabled = isPgTestEnabled();
@@ -30,12 +31,17 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
   // High height range distinct from pgTemplateProviders (4900+) and pgExclusionInvariant (5500+)
   const E = 6_100 + (run % 300);
   const BASE = E * 2016;
-  // Seed 200 heights: BASE .. BASE + 199 (tip at BASE + 199; extra unserved row at BASE + 200 above tip)
-  const TIP = BASE + 199;
+  // Seed 605 heights: BASE .. BASE + 604 so range=2016 uses bucket_size = 3 (ceil(605/300) = 3)
+  // while range=144 covers [BASE + 461 .. BASE + 604] with bucket_size = 1.
+  // Tip at BASE + 604; extra unserved row at BASE + 605 above tip.
+  const SPAN = 605;
+  const TIP = BASE + SPAN - 1;       // BASE + 604
+  const W144_FROM = TIP - 143;       // BASE + 461
   const tag = `wcov${run}`;
   const FA = `${tag}-alpha`;
   const FB = `${tag}-beta`;
   const FC = `${tag}-gamma`;
+  const FD = `${tag}-delta`;         // ends mid-bucket across an uncounted hole on range=2016 (bucket_size = 3)
   const SITE_A = `zz-cov-a-${run}`;
   const SITE_B = `zz-cov-b-${run}`;
   const SITE_VPN = `zz-cov-vpn-${run}`;
@@ -83,82 +89,110 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
     await admin.query("SELECT pg_advisory_lock($1)", [TIP_LOCK]);
     await cleanup();
 
-    // Seed active-chain blocks BASE .. TIP (200 blocks, 600s apart)
-    for (let h = BASE; h <= TIP; h++) {
-      const hashHex = h.toString(16).padStart(16, "0") + "cd".repeat(24);
-      const t = T0 + (h - BASE) * 600;
-      await admin.query(
-        `INSERT INTO blocks (block_hash, height, block_time, seen_at, coinbase_script_sig, mining_pool)
-         VALUES (decode($1, 'hex'), $2, to_timestamp($3), to_timestamp($3), '\\x00', '{"name":"Unknown"}'::jsonb)`,
-        [hashHex, h, t],
-      );
-    }
+    // Bulk-seed 605 active-chain blocks BASE .. TIP (600s apart)
+    await admin.query(
+      `INSERT INTO blocks (block_hash, height, block_time, seen_at, coinbase_script_sig, mining_pool)
+       SELECT decode(lpad(to_hex(h), 16, '0') || repeat('cd', 24), 'hex'),
+              h,
+              to_timestamp($2::bigint + (h - $1)::bigint * 600),
+              to_timestamp($2::bigint + (h - $1)::bigint * 600),
+              '\\x00'::bytea,
+              '{"name":"Unknown"}'::jsonb
+         FROM generate_series($1::int, $3::int) AS h`,
+      [BASE, T0, TIP],
+    );
 
-    // Primary direct sites (kind IS NULL): SITE_A at BASE, SITE_B added mid-range at BASE + 150;
-    // plus a VPN site (kind = 'vpn') added at BASE + 160 which must NOT produce a site-change marker.
+    // Primary direct sites (kind IS NULL): SITE_A at BASE, SITE_B added mid-range at W144_FROM + 94;
+    // plus a VPN site (kind = 'vpn') added at W144_FROM + 104 which must NOT produce a site-change marker.
     await admin.query(
       `INSERT INTO sources (name, site, replica, kind, first_seen_at)
        VALUES ($1, $2, 'a', NULL, to_timestamp($5)),
               ($1, $3, 'a', NULL, to_timestamp($6)),
               ($1, $4, 'a', 'vpn', to_timestamp($7))`,
-      [FA, SITE_A, SITE_B, SITE_VPN, T0, T0 + 150 * 600, T0 + 160 * 600],
+      [FA, SITE_A, SITE_B, SITE_VPN, T0, T0 + (W144_FROM + 94 - BASE) * 600, T0 + (W144_FROM + 104 - BASE) * 600],
     );
 
-    // Counted heights:
-    // - BASE + 100 .. BASE + 104 (5 heights): collection-wide outage (templates = 0 in template_set_heights)
-    // - BASE + 105 (1 height): uncounted (NO row in template_set_heights) DIRECTLY ADJACENT to the outage!
+    // Counted heights (BASE .. TIP + 1):
+    // - BASE + 10 (inside 3-height bucket [BASE + 9 .. BASE + 11] on range=2016): uncounted hole for partial-edge test!
+    // - W144_FROM + 44 .. W144_FROM + 48 (5 heights): collection-wide outage (templates = 0)
+    // - W144_FROM + 49 (1 height): uncounted DIRECTLY ADJACENT to the 5-height outage!
     // - TIP + 1: above tip (must be clamped out by blocks_best tip)
-    for (let h = BASE; h <= TIP + 1; h++) {
-      if (h === BASE + 105) continue;
-      const isOutage = h >= BASE + 100 && h <= BASE + 104;
-      await admin.query(
-        `INSERT INTO template_set_heights (height, templates) VALUES ($1, $2)`,
-        [h, isOutage ? 0 : 25],
-      );
-      if (isOutage) continue;
+    const OUT_START = W144_FROM + 44;
+    const OUT_END = W144_FROM + 48;
+    const ADJ_UNCOUNTED = W144_FROM + 49;
+    const EDGE_UNCOUNTED = BASE + 10;
 
-      const t = T0 + (h - BASE) * 600;
+    await admin.query(
+      `INSERT INTO template_set_heights (height, templates)
+       SELECT h, CASE WHEN h BETWEEN $3 AND $4 THEN 0 ELSE 25 END
+         FROM generate_series($1::int, $2::int) AS h
+        WHERE h NOT IN ($5, $6)`,
+      [BASE, TIP + 1, OUT_START, OUT_END, ADJ_UNCOUNTED, EDGE_UNCOUNTED],
+    );
 
-      // Feed Alpha: covers all non-outage counted heights, EXCEPT:
-      //  - leading gap in 144-block window [BASE + 56 .. BASE + 58] (3 heights; Alpha existed since BASE!)
-      //  - at BASE + 150, Alpha has TWO rows (pool_id 1 and pool_id 2) -> counts as 1 covered height, templates summed!
-      const inAlphaLeadGap = h >= BASE + 56 && h <= BASE + 58;
-      if (!inAlphaLeadGap) {
-        if (h === BASE + 150) {
-          await admin.query(
-            `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
-             VALUES ($1, $2, 1, 5, 10, to_timestamp($3), to_timestamp($3)),
-                    ($1, $2, 2, 3, 7, to_timestamp($3), to_timestamp($3))`,
-            [h, FA, t],
-          );
-        } else {
-          await admin.query(
-            `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
-             VALUES ($1, $2, NULL, 5, 10, to_timestamp($3), to_timestamp($3))`,
-            [h, FA, t],
-          );
-        }
-      }
+    // Feed Alpha: covers all non-outage counted heights, EXCEPT leading gap [W144_FROM .. W144_FROM + 2] (3 heights);
+    // at W144_FROM + 94, Alpha has TWO pool_id rows (1 and 2) -> counts as 1 covered height, templates summed (10 + 7 = 17).
+    await admin.query(
+      `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
+       SELECT tsh.height, $1, NULL, 5, 10,
+              to_timestamp($2::bigint + (tsh.height - $3)::bigint * 600),
+              to_timestamp($2::bigint + (tsh.height - $3)::bigint * 600)
+         FROM template_set_heights tsh
+        WHERE tsh.height BETWEEN $3 AND $4
+          AND tsh.templates > 0
+          AND NOT (tsh.height BETWEEN $5 AND $6)
+          AND tsh.height <> $7`,
+      [FA, T0, BASE, TIP + 1, W144_FROM, W144_FROM + 2, W144_FROM + 94],
+    );
+    const tMulti = T0 + (W144_FROM + 94 - BASE) * 600;
+    await admin.query(
+      `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
+       VALUES ($1, $2, 1, 5, 10, to_timestamp($3), to_timestamp($3)),
+              ($1, $2, 2, 3, 7, to_timestamp($3), to_timestamp($3))`,
+      [W144_FROM + 94, FA, tMulti],
+    );
 
-      // Feed Beta: starts inside 144-block window at BASE + 70, misses internal gap [BASE + 80 .. BASE + 82] (3 heights),
-      // and stops at BASE + 189 (trailing silence of 10 counted heights BASE + 190 .. BASE + 199).
-      if (h >= BASE + 70 && h <= BASE + 189 && !(h >= BASE + 80 && h <= BASE + 82)) {
-        await admin.query(
-          `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
-           VALUES ($1, $2, NULL, 4, 8, to_timestamp($3), to_timestamp($3))`,
-          [h, FB, t],
-        );
-      }
+    // Feed Beta: starts inside 144-block window at W144_FROM + 14, misses internal gap [W144_FROM + 24 .. +26] (3h),
+    // stops at TIP - 10 (trailing silence of 10 counted heights).
+    await admin.query(
+      `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
+       SELECT tsh.height, $1, NULL, 4, 8,
+              to_timestamp($2::bigint + (tsh.height - $3)::bigint * 600),
+              to_timestamp($2::bigint + (tsh.height - $3)::bigint * 600)
+         FROM template_set_heights tsh
+        WHERE tsh.height BETWEEN $4 AND $5
+          AND tsh.templates > 0
+          AND NOT (tsh.height BETWEEN $6 AND $7)`,
+      [FB, T0, BASE, W144_FROM + 14, TIP - 10, W144_FROM + 24, W144_FROM + 26],
+    );
 
-      // Feed Gamma: active only at BASE .. BASE + 20 (silent for the entire last-144-blocks window [BASE + 56 .. TIP])
-      if (h <= BASE + 20) {
-        await admin.query(
-          `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
-           VALUES ($1, $2, NULL, 2, 4, to_timestamp($3), to_timestamp($3))`,
-          [h, FC, t],
-        );
-      }
-    }
+    // Feed Gamma: active only at BASE .. BASE + 20 (silent for entire last-144-blocks window)
+    await admin.query(
+      `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
+       SELECT tsh.height, $1, NULL, 2, 4,
+              to_timestamp($2::bigint + (tsh.height - $3)::bigint * 600),
+              to_timestamp($2::bigint + (tsh.height - $3)::bigint * 600)
+         FROM template_set_heights tsh
+        WHERE tsh.height BETWEEN $3 AND $4
+          AND tsh.templates > 0`,
+      [FC, T0, BASE, BASE + 20],
+    );
+
+    // Feed Delta: covers BASE .. BASE + 13. With BASE + 12 deleted from template_set_heights, bucket 4 on range=2016
+    // (bucket_size = 3) is [BASE + 12 (uncounted), BASE + 13 (counted), BASE + 14 (counted)] (bucket.counted_heights = 2),
+    // while Delta's overlap [12, 13] has only 1 counted height (BASE + 13) -> end_bucket_counted must equal 1!
+    await admin.query(`DELETE FROM template_set_heights WHERE height = $1`, [BASE + 12]);
+    await admin.query(`DELETE FROM template_set_feeds WHERE height = $1`, [BASE + 12]);
+    await admin.query(
+      `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
+       SELECT tsh.height, $1, NULL, 3, 6,
+              to_timestamp($2::bigint + (tsh.height - $3)::bigint * 600),
+              to_timestamp($2::bigint + (tsh.height - $3)::bigint * 600)
+         FROM template_set_heights tsh
+        WHERE tsh.height BETWEEN $3 AND $4
+          AND tsh.templates > 0`,
+      [FD, T0, BASE, BASE + 13],
+    );
   }, 60_000);
 
   afterAll(async () => {
@@ -173,17 +207,17 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
   });
 
   it("splits adjacent outage/uncounted runs, computes exact gaps, includes silent feeds, and filters VPN site markers", async () => {
-    // Last 144 heights ending at TIP (BASE + 199) => [BASE + 56 .. BASE + 199]
+    // Last 144 heights ending at TIP (BASE + 604) => [W144_FROM .. TIP]
     const { status, body } = await callRoute("range=144");
     expect(status).toBe(200);
     expect(body.range).toBe("144");
     expect(body.tip_height).toBe(TIP);
-    expect(body.from_height).toBe(BASE + 56);
+    expect(body.from_height).toBe(W144_FROM);
     expect(body.to_height).toBe(TIP); // TIP + 1 clamped out!
     expect(body.bucket_size).toBe(1);
     expect(body.buckets.length).toBe(144);
 
-    // Adjacent outage [BASE + 100 .. BASE + 104] (templates = 0) and uncounted [BASE + 105] MUST stay two distinct runs!
+    // Adjacent outage [W144_FROM + 44 .. +48] (templates = 0) and uncounted [W144_FROM + 49] MUST stay two distinct runs!
     expect(body.all_feeds.total_heights).toBe(144);
     expect(body.all_feeds.counted_heights).toBe(143);
     expect(body.all_feeds.uncounted_heights).toBe(1);
@@ -191,10 +225,11 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
     // Coverage % divides by counted_heights (138 / 143 = 96.50%), NOT penalized by uncounted_heights
     expect(body.all_feeds.coverage_pct).toBe(96.5);
     expect(body.all_feeds.outage_count).toBe(1);
+    expect(body.all_feeds.outage_run_count).toBe(2);
     expect(body.all_feeds.longest_outage_heights).toBe(5);
     expect(body.all_feeds.outages).toEqual([
-      expect.objectContaining({ start_height: BASE + 100, end_height: BASE + 104, missing_heights: 5, all_uncounted: false }),
-      expect.objectContaining({ start_height: BASE + 105, end_height: BASE + 105, missing_heights: 1, all_uncounted: true }),
+      expect.objectContaining({ start_height: W144_FROM + 44, end_height: W144_FROM + 48, missing_heights: 5, all_uncounted: false }),
+      expect.objectContaining({ start_height: W144_FROM + 49, end_height: W144_FROM + 49, missing_heights: 1, all_uncounted: true }),
     ]);
 
     // Alpha and Beta are active; Gamma (silent across the entire 144-block window) stays listed at 0% rather than vanishing!
@@ -207,9 +242,9 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
     expect(body.feeds.indexOf(alpha)).toBeLessThan(body.feeds.indexOf(gamma));
     expect(body.feeds.indexOf(beta)).toBeLessThan(body.feeds.indexOf(gamma));
 
-    // Alpha existed before BASE + 56 -> leading gap [BASE + 56 .. BASE + 58] (3h) + outage [BASE + 100 .. BASE + 104] (5h)
+    // Alpha existed before W144_FROM -> leading gap [W144_FROM .. +2] (3h) + outage [+44 .. +48] (5h)
     expect(alpha.global_first_height).toBe(BASE);
-    expect(alpha.first_height).toBe(BASE + 59);
+    expect(alpha.first_height).toBe(W144_FROM + 3);
     expect(alpha.last_height).toBe(TIP);
     expect(alpha.covered_heights).toBe(135);
     expect(alpha.total_heights_in_span).toBe(143);
@@ -217,26 +252,26 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
     expect(alpha.longest_gap_heights).toBe(5);
     expect(alpha.trailing_silent_heights).toBe(0);
     expect(alpha.gaps).toEqual([
-      expect.objectContaining({ start_height: BASE + 56, end_height: BASE + 58, missing_heights: 3 }),
-      expect.objectContaining({ start_height: BASE + 100, end_height: BASE + 104, missing_heights: 5 }),
+      expect.objectContaining({ start_height: W144_FROM, end_height: W144_FROM + 2, missing_heights: 3 }),
+      expect.objectContaining({ start_height: W144_FROM + 44, end_height: W144_FROM + 48, missing_heights: 5 }),
     ]);
-    // Multi-pool_id height BASE + 150 (bucket index 150 - 56 = 94): covered = 1 (not 2!), templates = 10 + 7 = 17
+    // Multi-pool_id height W144_FROM + 94 (bucket index 94): covered = 1 (not 2!), templates = 10 + 7 = 17
     expect(alpha.bucket_covered[94]).toBe(1);
     expect(alpha.bucket_templates[94]).toBe(17);
 
-    // Beta started inside the window at BASE + 70 (NOT preexisting!) and stopped at BASE + 189:
-    //  - Counted heights in [BASE + 70 .. BASE + 189]: 120 minus uncounted BASE + 105 = 119
-    //  - Internal gaps: [BASE + 80..82] (3h) and [BASE + 100..104] (5h); Covered = 111; Trailing silence = 10
-    expect(beta.first_height).toBe(BASE + 70);
-    expect(beta.last_height).toBe(BASE + 189);
+    // Beta started inside the window at W144_FROM + 14 (NOT preexisting!) and stopped at TIP - 10:
+    //  - Counted heights in [W144_FROM + 14 .. TIP - 10]: 120 minus uncounted W144_FROM + 49 = 119
+    //  - Internal gaps: [+24..+26] (3h) and [+44..+48] (5h); Covered = 111; Trailing silence = 10
+    expect(beta.first_height).toBe(W144_FROM + 14);
+    expect(beta.last_height).toBe(TIP - 10);
     expect(beta.total_heights_in_span).toBe(119);
     expect(beta.covered_heights).toBe(111);
     expect(beta.gap_count).toBe(2);
     expect(beta.longest_gap_heights).toBe(5);
     expect(beta.trailing_silent_heights).toBe(10);
     expect(beta.gaps).toEqual([
-      expect.objectContaining({ start_height: BASE + 80, end_height: BASE + 82, missing_heights: 3 }),
-      expect.objectContaining({ start_height: BASE + 100, end_height: BASE + 104, missing_heights: 5 }),
+      expect.objectContaining({ start_height: W144_FROM + 24, end_height: W144_FROM + 26, missing_heights: 3 }),
+      expect.objectContaining({ start_height: W144_FROM + 44, end_height: W144_FROM + 48, missing_heights: 5 }),
     ]);
 
     // Gamma was silent across all 143 counted heights in the 144-block window
@@ -251,11 +286,36 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
       trailing_silent_heights: 143,
     });
 
-    // Direct collector site SITE_B appears at BASE + 150; VPN site SITE_VPN is excluded
+    // Direct collector site SITE_B appears at W144_FROM + 94; VPN site SITE_VPN is excluded
     expect(body.site_changes).toEqual(
-      expect.arrayContaining([expect.objectContaining({ site: SITE_B, height: BASE + 150 })]),
+      expect.arrayContaining([expect.objectContaining({ site: SITE_B, height: W144_FROM + 94 })]),
     );
     expect(body.site_changes.some((s) => s.site === SITE_VPN)).toBe(false);
+  }, 30_000);
+
+  it("computes exact end_bucket_counted on partial-overlap multi-height buckets with an uncounted hole", async () => {
+    // range=2016 covers all 605 seeded heights [BASE .. TIP] -> bucket_size = 3
+    // Bucket 4 is [BASE + 12 (uncounted), BASE + 13 (counted), BASE + 14 (counted)]: bucket.counted_heights = 2.
+    // Feed Delta covers BASE .. BASE + 13 (overlap with bucket 4 is [12, 13] = 2 heights, of which ONLY 1 is counted!).
+    const { status, body } = await callRoute("range=2016");
+    expect(status).toBe(200);
+    expect(body.bucket_size).toBe(3);
+    const delta = body.feeds.find((f) => f.feed === FD)!;
+    expect(delta).toBeDefined();
+    expect(delta.last_height).toBe(BASE + 13);
+    expect(delta.end_bucket_counted).toBe(1);
+    expect(delta.bucket_covered[4]).toBe(1);
+    const b4 = body.buckets[4];
+    expect(b4).toMatchObject({ start_height: BASE + 12, end_height: BASE + 14, counted_heights: 2 });
+    // Selector must see 1 of 1 counted height covered (state "full", missing 0, uncounted 1) — never a fake red gap!
+    expect(feedBucketStatus(delta, b4, 4, body.from_height)).toEqual({
+      state: "full",
+      expected: 1,
+      covered: 1,
+      missing: 0,
+      uncounted: 1,
+      ratio: 1,
+    });
   }, 30_000);
 
   it("includes excluded feeds because coverage only reads closed heights <= tip", async () => {

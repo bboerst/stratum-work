@@ -77,6 +77,10 @@ export interface CoverageFeedSummary {
   longest_gap_heights: number;
   /** Counted heights in (last_height, to_height] after this feed's last collected template (all counted heights if silent all window). */
   trailing_silent_heights: number;
+  /** Exact counted heights inside the overlap of this feed's active span with its first displayed bucket (0 when silent all window). */
+  start_bucket_counted: number;
+  /** Exact counted heights inside the overlap of this feed's active span with its last displayed bucket (0 when silent all window). */
+  end_bucket_counted: number;
   /** Per-bucket covered height count (length === buckets.length). */
   bucket_covered: number[];
   /** Per-bucket non-empty template count (length === buckets.length). */
@@ -107,6 +111,8 @@ export interface CoverageResponse {
     uncounted_heights: number;
     coverage_pct: number;
     outage_count: number;
+    /** Total outage + uncounted runs in the window (for accurate truncation notices when capped at MAX_OUTAGES). */
+    outage_run_count: number;
     longest_outage_heights: number;
     outages: CoverageOutage[];
   };
@@ -136,6 +142,8 @@ export interface FeedStatsRow {
   total_counted: number;
   gap_count: number;
   longest_gap_heights: number;
+  start_bucket_counted: number;
+  end_bucket_counted: number;
   gaps: CoverageGap[];
 }
 
@@ -155,6 +163,7 @@ export interface CoverageInputs {
   buckets: CoverageBucket[];
   outages: CoverageOutage[];
   outage_count: number;
+  outage_run_count?: number;
   longest_outage_heights: number;
   feed_stats: FeedStatsRow[];
   feed_buckets: FeedBucketRow[];
@@ -251,6 +260,8 @@ export function assembleCoverage(input: CoverageInputs, generatedAt = Date.now()
       gap_count: s.gap_count,
       longest_gap_heights: s.longest_gap_heights,
       trailing_silent_heights: trailingSilent,
+      start_bucket_counted: s.start_bucket_counted,
+      end_bucket_counted: s.end_bucket_counted,
       bucket_covered: arr ? arr.covered : new Array<number>(bucketCount).fill(0),
       bucket_templates: arr ? arr.templates : new Array<number>(bucketCount).fill(0),
       gaps: s.gaps,
@@ -276,6 +287,8 @@ export function assembleCoverage(input: CoverageInputs, generatedAt = Date.now()
       gap_count: 0,
       longest_gap_heights: 0,
       trailing_silent_heights: countedHeights,
+      start_bucket_counted: 0,
+      end_bucket_counted: 0,
       bucket_covered: new Array<number>(bucketCount).fill(0),
       bucket_templates: new Array<number>(bucketCount).fill(0),
       gaps: [],
@@ -308,6 +321,7 @@ export function assembleCoverage(input: CoverageInputs, generatedAt = Date.now()
       uncounted_heights: uncountedHeights,
       coverage_pct: Math.round(allCoveragePct * 100) / 100,
       outage_count: input.outage_count,
+      outage_run_count: input.outage_run_count ?? Math.max(input.outage_count, input.outages.length),
       longest_outage_heights: input.longest_outage_heights,
       outages: input.outages,
     },

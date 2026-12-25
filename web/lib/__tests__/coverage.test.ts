@@ -77,6 +77,7 @@ describe("assembleCoverage", () => {
         { start_height: 1002, end_height: 1003, missing_heights: 2, start_time_s: 2200, end_time_s: 2800, all_uncounted: false },
       ],
       outage_count: 1,
+      outage_run_count: 2,
       longest_outage_heights: 2,
       feed_stats: [
         // Feed Alpha existed before 1000 (preexisting), missed seq 1 and seq 3 (1002), stopped at seq 4 (1004)
@@ -93,6 +94,8 @@ describe("assembleCoverage", () => {
           total_counted: 5,
           gap_count: 2,
           longest_gap_heights: 1,
+          start_bucket_counted: 2,
+          end_bucket_counted: 1,
           gaps: [
             { start_height: 1000, end_height: 1000, missing_heights: 1, start_time_s: 1000, end_time_s: 1000 },
             { start_height: 1002, end_height: 1002, missing_heights: 1, start_time_s: 2200, end_time_s: 2200 },
@@ -112,6 +115,8 @@ describe("assembleCoverage", () => {
           total_counted: 5,
           gap_count: 0,
           longest_gap_heights: 0,
+          start_bucket_counted: 2,
+          end_bucket_counted: 2,
           gaps: [],
         },
       ],
@@ -139,6 +144,7 @@ describe("assembleCoverage", () => {
       uncounted_heights: 1,
       coverage_pct: 80,
       outage_count: 1,
+      outage_run_count: 2,
       longest_outage_heights: 2,
     });
 

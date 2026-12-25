@@ -839,7 +839,11 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
                   </table>
                 </div>
               ) : (
-                <p className="mt-2 text-muted-foreground">No missing heights inside this feed&apos;s active span.</p>
+                <p className="mt-2 text-muted-foreground">
+                  {selectedFeed.first_height === null
+                    ? "Silent across the entire selected window (no non-empty templates recorded)."
+                    : "No missing heights inside this feed's active span."}
+                </p>
               )}
               <p className="mt-2 text-[11px] text-muted-foreground">{EMPTY_CAVEAT}</p>
             </>
@@ -860,10 +864,10 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
               </p>
               {data.all_feeds.outages.length > 0 ? (
                 <div className="mt-2 max-h-48 overflow-y-auto">
-                  {data.all_feeds.outage_count > data.all_feeds.outages.length && (
+                  {data.all_feeds.outage_run_count > data.all_feeds.outages.length && (
                     <p className="mb-1 text-muted-foreground">
-                      Showing {data.all_feeds.outages.length} largest of{" "}
-                      {data.all_feeds.outage_count.toLocaleString("en-US")} outages.
+                      Showing {data.all_feeds.outages.length} of{" "}
+                      {data.all_feeds.outage_run_count.toLocaleString("en-US")} intervals (largest outages first).
                     </p>
                   )}
                   <table className="w-full text-left tabular-nums">

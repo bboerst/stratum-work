@@ -96,8 +96,10 @@ export function feedBucketStatus(
     uncounted = bucketUncounted;
   } else {
     const overlap = Math.max(0, Math.min(bucket.end_height, spanEnd) - Math.max(bucket.start_height, spanStart) + 1);
-    expected = Math.min(bucket.counted_heights, overlap);
-    uncounted = Math.max(0, Math.min(bucketUncounted, overlap - expected));
+    const isStartEdge = spanStart > bucket.start_height && spanStart <= bucket.end_height;
+    const exactCounted = isStartEdge ? feed.start_bucket_counted : feed.end_bucket_counted;
+    expected = Math.min(overlap, Math.max(0, exactCounted));
+    uncounted = Math.max(0, overlap - expected);
   }
   if (expected <= 0) {
     return { state: "uncounted", expected: 0, covered: 0, missing: 0, uncounted, ratio: 0 };

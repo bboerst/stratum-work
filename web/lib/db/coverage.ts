@@ -144,6 +144,7 @@ export async function getCoverageInputs(range: CoverageRange): Promise<CoverageI
     buckets: RawBucketJson[];
     outages: RawOutageJson[];
     outage_count: number;
+    outage_run_count: number;
     longest_outage: number;
   }>(
     `WITH heights AS (
@@ -222,6 +223,7 @@ export async function getCoverageInputs(range: CoverageRange): Promise<CoverageI
          '[]'::json
        ) AS outages,
        coalesce((SELECT count(*)::int FROM runs WHERE NOT all_uncounted), 0) AS outage_count,
+       coalesce((SELECT count(*)::int FROM runs), 0) AS outage_run_count,
        coalesce((SELECT max(missing_heights)::int FROM runs WHERE NOT all_uncounted), 0) AS longest_outage`,
     [from_height, to_height, bucket_size, MAX_OUTAGES],
   );
@@ -240,6 +242,8 @@ export async function getCoverageInputs(range: CoverageRange): Promise<CoverageI
     total_counted: number;
     gap_count: number;
     longest_gap_heights: number;
+    start_bucket_counted: number;
+    end_bucket_counted: number;
     gaps: CoverageGap[];
     buckets: RawFeedBucketJson[];
   }>(
@@ -356,6 +360,14 @@ export async function getCoverageInputs(range: CoverageRange): Promise<CoverageI
          FROM top_gaps
         WHERE rn <= $5
         GROUP BY feed
+     ),
+     feed_span AS (
+       SELECT fs.*,
+              CASE WHEN fs.feed = ANY($4::text[]) THEN $1 ELSE fs.first_height END AS span_start,
+              fs.last_height AS span_end,
+              ((CASE WHEN fs.feed = ANY($4::text[]) THEN $1 ELSE fs.first_height END - $1) / $3)::int AS start_bucket,
+              ((fs.last_height - $1) / $3)::int AS end_bucket
+         FROM feed_stats fs
      )
      SELECT fs.feed,
             fs.first_height,
@@ -369,9 +381,15 @@ export async function getCoverageInputs(range: CoverageRange): Promise<CoverageI
             ms.total_counted,
             coalesce(ga.gap_count, 0)::int AS gap_count,
             coalesce(ga.longest_gap_heights, 0)::int AS longest_gap_heights,
+            (SELECT count(*)::int FROM counted c
+              WHERE c.height BETWEEN GREATEST($1 + fs.start_bucket * $3, fs.span_start)
+                                 AND LEAST($2, $1 + (fs.start_bucket + 1) * $3 - 1, fs.span_end)) AS start_bucket_counted,
+            (SELECT count(*)::int FROM counted c
+              WHERE c.height BETWEEN GREATEST($1 + fs.end_bucket * $3, fs.span_start)
+                                 AND LEAST($2, $1 + (fs.end_bucket + 1) * $3 - 1, fs.span_end)) AS end_bucket_counted,
             coalesce(tg.gaps, '[]'::json) AS gaps,
             coalesce(fb.buckets, '[]'::json) AS buckets
-       FROM feed_stats fs
+       FROM feed_span fs
        CROSS JOIN max_seq ms
        LEFT JOIN gap_agg ga ON ga.feed = fs.feed
        LEFT JOIN top_gaps_json tg ON tg.feed = fs.feed
@@ -430,6 +448,7 @@ export async function getCoverageInputs(range: CoverageRange): Promise<CoverageI
   }));
 
   const outageCount = Number(allRow?.outage_count ?? 0);
+  const outageRunCount = Number(allRow?.outage_run_count ?? outages.length);
   const longestOutage = Number(allRow?.longest_outage ?? 0);
 
   const feedBuckets: FeedBucketRow[] = [];
@@ -457,6 +476,8 @@ export async function getCoverageInputs(range: CoverageRange): Promise<CoverageI
       total_counted: Number(r.total_counted),
       gap_count: Number(r.gap_count),
       longest_gap_heights: Number(r.longest_gap_heights),
+      start_bucket_counted: Number(r.start_bucket_counted),
+      end_bucket_counted: Number(r.end_bucket_counted),
       gaps: Array.isArray(r.gaps)
         ? r.gaps.map((gap) => ({
             start_height: Number(gap.start_height),
@@ -493,6 +514,7 @@ export async function getCoverageInputs(range: CoverageRange): Promise<CoverageI
     buckets,
     outages,
     outage_count: outageCount,
+    outage_run_count: outageRunCount,
     longest_outage_heights: longestOutage,
     feed_stats: feedStats,
     feed_buckets: feedBuckets,

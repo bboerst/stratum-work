@@ -1173,6 +1173,34 @@ height](#which-templates-belong-to-a-height)).
 - Our mempool record has gaps (recorder restarts, our node's own policy), so misses are more frequent then.
 - A mempool row older than 15 days isn't read as a candidate (the node expires them after 14).
 
+### Template top view
+
+[/v/template-top](https://stratum.work/v/template-top). What fee rates sit at positions 1–15 of each feed's templates
+compared with our node's mempool (`/api/template-top`, `web/lib/templateTop.ts`)?
+
+- **Unit** (**observed** + **verified**): over the last 36, 144 (default), or 504 closed decoded heights ending at the
+  highest height in `template_decode_heights` (clamped at or below our active-chain tip), each feed's distinct
+  non-empty transaction sets (deduplicated across a feed's connections and re-sends with the same first four merkle
+  branches and branch count) joined to `template_decodes`.
+- **Fee rates** (**observed**): for positions 1, 3, 7, and 15 (only where `verified_to >= p`), each transaction's own
+  fee rate (`fee / vsize`, sat/vB) from `mempool_txs` within a 15-day lookback before the template arrived, summarized
+  per feed as median (50th percentile) and interquartile range (25th–75th percentile). Position-1 transactions not
+  found in `mempool_txs` are counted explicitly (`pos1_not_in_mempool`) rather than dropped; verified transactions
+  without a recorded fee or vsize are counted separately too (`missing_fee`).
+- **Node mempool reference** (**modelled**): at each decoded height's median template receive time, the own fee rates
+  at positions 1, 3, 7, and 15 of our node's alive mempool transactions ordered by ancestor score (highest first, ties
+  by txid; transactions mined in or conflicting with the parent block at h − 1 excluded, matching `backend/resolver.py`,
+  scanned over a 3-day `first_seen` lookback).
+- **Divergence & dip indicators** (**modelled**): at each height where both a feed's position fee rate and our node's
+  mempool reference are known, sets are counted as below (`< 90%`), dipping (`< 50%`), or above (`> 110%`) our node's
+  reference at that position and height. Focusing one position also shows the `< 50%` dip share by block height
+  (with undecoded heights marked as gaps, never 0%) and by UTC hour of day.
+- **Coverage & limits:** decoded coverage (`%` of sets verified to positions 3, 7, and 15; position 1 is always 100%)
+  is always shown per feed. An undecoded level says only that our mempool candidates did not reproduce that merkle
+  branch — never anything about the pool. Positions 1–15 show only the *top* of a template, never the minimum fee rate
+  for next-block inclusion. Excluded pools count here like any other feed: every height shown is closed history at or
+  below our tip ([the rule](#pools-excluded-from-the-live-site)).
+
 ## First transaction fee rate
 
 The fee rate shown for a template's first transaction is that transaction's own fee divided by its size

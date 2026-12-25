@@ -129,6 +129,8 @@ const PROVIDERS_HISTORY = 'template providers are counted per finished height: h
   + 'like any other (the template providers page; Forks groups its tile with its provider, left out while the tip is unknown)';
 const CONNECTIONS_HISTORY = 'a feed\'s TCP connection facts over finished heights are history, not live work: every '
   + 'feed is measured like any other (the Connections visual; docs/methodology.md, "Connections")';
+const TEMPLATE_TOP_HISTORY = 'decoded template positions 1–15 are read only for closed heights at or below our tip: '
+  + 'history, not live work (the Template top visual; docs/methodology.md, "Template positions 1-15")';
 const FORKS_SUMMARY: Allowed[] = [
   { path: '$.episodes[*].pools[*].pool', why: FORKS_HISTORY },
   { path: '$.episodes[*].invalid_coinbase.pools[*].pool', why: FORKS_HISTORY },
@@ -286,6 +288,8 @@ function cases(): Record<string, Case[]> {
     'template-providers/evidence': [{ qs: `epoch=${Math.floor(H / 2016)}`, allow: [
       '$.nodes[*].feed', '$.nodes[*].pool', '$.providers[*].feeds[*]', '$.providers[*].payers[*]', '$.providers[*].block_pools[*].pool',
     ].map(path => ({ path, why: PROVIDERS_HISTORY })) }],
+    // per-feed template-top positions 1-15 (#334): closed heights <= tip only, history like template providers
+    'template-top': [{ qs: 'range=36', allow: [{ path: '$.feeds[*].feed', why: TEMPLATE_TOP_HISTORY }] }],
     'tx': [{ qs: `txids=${TXID}`, noPoolData: 'mempool transactions: no pool fields' }],
     'tx/[txid]': [{ params: { txid: TXID }, noPoolData: 'mempool transactions: no pool fields' }],
     'unknown-parents': [{ qs: 'range=all', allow: [STALE_MINER, ...FORKS_SUMMARY], aboveTip: excludedOn(UA) }],
@@ -370,7 +374,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__templateTop']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',
@@ -461,7 +465,7 @@ function elementText(node: unknown): string {
 async function callNonApi(route: string, c: NonApiCase, blacklist: string): Promise<{ status: number; text: string }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__templateTop']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',
@@ -541,7 +545,7 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
     const hs = [U, UX, UA, S];
     await admin.query(`DELETE FROM unknown_parent_pools WHERE prev_hash = ANY (SELECT stratum_prev_hash_to_block_hash(decode(h, 'hex')) FROM unnest($1::text[]) h)`, [hs]);
     await admin.query(`DELETE FROM stale_parent_pools WHERE prev_hash = ANY (SELECT stratum_prev_hash_to_block_hash(decode(h, 'hex')) FROM unnest($1::text[]) h)`, [hs]);
-    for (const t of ['template_set_pairs', 'template_set_feeds', 'template_set_heights']) {
+    for (const t of ['template_set_pairs', 'template_set_feeds', 'template_set_heights', 'template_decodes', 'template_decode_heights']) {
       await admin.query(`DELETE FROM ${t} WHERE height BETWEEN $1 AND $2`, [E * 2016, E * 2016 + 2015]);
     }
     await admin.query(`DELETE FROM templates WHERE source_id IN (SELECT id FROM sources WHERE site = $1)`, [SITE]);
@@ -646,6 +650,15 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
         await admin.query(`INSERT INTO template_set_pairs (height, feed_a, pool_a, feed_b, pool_b, shared) VALUES ($1, $2, $3, $4, $5, $6)`,
           [h, fa, pa, fb, pb, shared]);
       }
+    }
+    // decoded template positions 1-15 at closed height H (matching both feeds' templates on B1): /api/template-top
+    await admin.query(`INSERT INTO template_decode_heights (height, templates, sets) VALUES ($1, 3, 2)`, [H]);
+    for (const [br, at] of [['11'.repeat(32), NOW - 1150], ['22'.repeat(32), NOW - 1100]] as const) {
+      await admin.query(
+        `INSERT INTO template_decodes (height, prev_hash, branches, branch_count, received_at, templates, candidates, verified_to, txids)
+         VALUES ($1, stratum_prev_hash_to_block_hash(decode($2, 'hex')), decode($3, 'hex'), 1, to_timestamp($4), 1, 10, 1, decode($3, 'hex'))`,
+        [H, B1, br, at],
+      );
     }
   }, 120_000);                                   // may wait for another suite's tip lock
 

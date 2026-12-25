@@ -3,10 +3,11 @@ import poolClocks from "./pool-clocks/meta";
 import feeRevenue from "./fee-revenue/meta";
 import connections from "./connections/meta";
 import offMempool from "./off-mempool/meta";
+import templateTop from "./template-top/meta";
 
 // Every visual, registered twice on purpose: its meta (title, icon, category: what the navigation lists on every
 // page) and a loader for its code, which only /v/<id> runs. `npm run new-visual` adds both lines.
-export const visuals: VisualMeta[] = [poolClocks, feeRevenue, connections, offMempool];
+export const visuals: VisualMeta[] = [poolClocks, feeRevenue, connections, offMempool, templateTop];
 
 // Typed loosely here on purpose: each definition is checked against its own settings schema where it's defined.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -16,6 +17,7 @@ export const visualLoaders: Record<string, Loader> = {
   "fee-revenue": () => import("./fee-revenue"),
   "connections": () => import("./connections"),
   "off-mempool": () => import("./off-mempool"),
+  "template-top": () => import("./template-top"),
 };
 
 export function findVisual(id: string): VisualMeta | undefined {

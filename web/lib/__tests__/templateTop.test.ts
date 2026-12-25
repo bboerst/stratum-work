@@ -133,6 +133,19 @@ describe("nodeMempoolReference", () => {
     ];
     expect(nodeMempoolReference(rows, parents, refMs, parentBlock)).toEqual({ 1: 80, 3: null, 7: null, 15: null });
   });
+
+  it("terminates safely if corrupted parent links contain a cycle", () => {
+    const refMs = 1_000_000;
+    const rows: MempoolTopRow[] = [
+      { txid: tx(1), first_seen_ms: 900_000, removed_at_ms: null, rate: 50, score: 50, ancestor_count: 2, block_hash: null },
+      { txid: tx(2), first_seen_ms: 900_000, removed_at_ms: null, rate: 25, score: 25, ancestor_count: 2, block_hash: null },
+    ];
+    const cyclicParents: MempoolParentLink[] = [
+      { child_txid: tx(1), child_first_seen_ms: 900_000, parent_txid: tx(2), parent_first_seen_ms: 900_000, parent_removed_at_ms: null, parent_rate: 25, parent_ancestor_count: 2, parent_block_hash: null },
+      { child_txid: tx(2), child_first_seen_ms: 900_000, parent_txid: tx(1), parent_first_seen_ms: 900_000, parent_removed_at_ms: null, parent_rate: 50, parent_ancestor_count: 2, parent_block_hash: null },
+    ];
+    expect(nodeMempoolReference(rows, cyclicParents, refMs, null)).toEqual({ 1: 25, 3: null, 7: null, 15: null });
+  });
 });
 
 describe("medianTimeableMs", () => {

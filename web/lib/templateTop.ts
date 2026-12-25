@@ -63,6 +63,8 @@ export interface TxFeeLookup {
 export interface MempoolTopRow {
   txid: string;
   first_seen_ms: number;
+  /** Exact microsecond `first_seen::text` key from Postgres when available (falls back to `first_seen_ms`). */
+  first_seen_key?: string;
   removed_at_ms: number | null;
   /** Own fee rate `fee / vsize` in sat/vB (what we display and compare). */
   rate: number;
@@ -78,8 +80,10 @@ export interface MempoolTopRow {
 export interface MempoolParentLink {
   child_txid: string;
   child_first_seen_ms: number;
+  child_first_seen_key?: string;
   parent_txid: string;
   parent_first_seen_ms: number;
+  parent_first_seen_key?: string;
   parent_removed_at_ms: number | null;
   /** Parent's own fee rate `fee / vsize` in sat/vB (null if fee/vsize missing). */
   parent_rate: number | null;
@@ -294,7 +298,7 @@ export function nodeMempoolReference(
     if (!rateByTxid.has(r.txid)) rateByTxid.set(r.txid, r.rate);
   }
   for (const link of parents) {
-    const key = `${link.child_txid}:${link.child_first_seen_ms}`;
+    const key = `${link.child_txid}:${link.child_first_seen_key ?? link.child_first_seen_ms}`;
     const list = parentsByChild.get(key);
     if (list) list.push(link);
     else parentsByChild.set(key, [link]);
@@ -306,20 +310,30 @@ export function nodeMempoolReference(
     }
   }
 
-  const aliveAncestors = (txid: string, firstSeenMs: number): string[] => {
+  const aliveAncestors = (txid: string, firstSeenKey: string): string[] => {
     const depth = new Map<string, number>();
-    const walk = (kTx: string, kFs: number, d: number) => {
-      const links = parentsByChild.get(`${kTx}:${kFs}`);
+    const visiting = new Set<string>();
+    const walk = (kTx: string, kFs: string, d: number) => {
+      const nodeKey = `${kTx}:${kFs}`;
+      if (visiting.has(nodeKey)) return;
+      const links = parentsByChild.get(nodeKey);
       if (!links) return;
-      for (const l of links) {
-        if (!aliveAt(l.parent_first_seen_ms, l.parent_removed_at_ms, refTimeMs)) continue;
-        if ((depth.get(l.parent_txid) ?? -1) < d) {
-          depth.set(l.parent_txid, d);
-          walk(l.parent_txid, l.parent_first_seen_ms, d + 1);
+      visiting.add(nodeKey);
+      try {
+        for (const l of links) {
+          if (!aliveAt(l.parent_first_seen_ms, l.parent_removed_at_ms, refTimeMs)) continue;
+          const pKey = `${l.parent_txid}:${l.parent_first_seen_key ?? l.parent_first_seen_ms}`;
+          if (visiting.has(pKey)) continue;
+          if ((depth.get(l.parent_txid) ?? -1) < d) {
+            depth.set(l.parent_txid, d);
+            walk(l.parent_txid, l.parent_first_seen_key ?? String(l.parent_first_seen_ms), d + 1);
+          }
         }
+      } finally {
+        visiting.delete(nodeKey);
       }
     };
-    walk(txid, firstSeenMs, 1);
+    walk(txid, firstSeenKey, 1);
     return [...depth.entries()]
       .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
       .map(([ptx]) => ptx);
@@ -332,7 +346,7 @@ export function nodeMempoolReference(
   for (const r of sorted) {
     if (!aliveAt(r.first_seen_ms, r.removed_at_ms, refTimeMs)) continue;
     if (excludedTxids.has(r.txid)) continue;
-    for (const ptx of aliveAncestors(r.txid, r.first_seen_ms)) {
+    for (const ptx of aliveAncestors(r.txid, r.first_seen_key ?? String(r.first_seen_ms))) {
       if (listed.has(ptx) || excludedTxids.has(ptx)) continue;
       listed.add(ptx);
       picked.push(rateByTxid.get(ptx) ?? null);

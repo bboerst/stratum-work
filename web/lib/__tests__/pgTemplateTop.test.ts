@@ -74,21 +74,21 @@ describe.skipIf(!enabled)("lib/db/template-top (real database)", () => {
       ).rows[0].id;
     }
 
-    // CPFP pair for height h:
+    // CPFP pair for height h with NON-ZERO MICROSECONDS (matching real ZMQ timestamps):
     //  - tx(1) = low-fee parent (own rate 2 sat/vB, ancestor_score 2)
     //  - tx(2) = high-fee child spending tx(1) (own rate 200 sat/vB, ancestor_score 101 -> HIGHEST score!)
     // Followed by tx(3)..tx(15) with scores 95, 90, ..., 35 (own rates equal to scores).
-    // With ancestor-first insertion: pos1 = tx(1) (2 sat/vB), pos2 = tx(2) (200), pos3 = tx(3) (95),
-    // pos7 = tx(7) (75), pos15 = tx(15) (35)!
+    // With exact microsecond `first_seen` matching and ancestor-first insertion:
+    // pos1 = tx(1) (2 sat/vB), pos2 = tx(2) (200), pos3 = tx(3) (95), pos7 = tx(7) (75), pos15 = tx(15) (35)!
     await admin.query(
       `INSERT INTO mempool_txs (first_seen, first_seen_src, txid, vsize, fee, ancestor_count, ancestor_size, ancestor_fees)
-       VALUES (to_timestamp($1), 'zmq', decode($2, 'hex'), 100, 200, 1, 100, 200),
-              (to_timestamp($3), 'zmq', decode($4, 'hex'), 100, 20000, 2, 200, 20200)`,
+       VALUES (to_timestamp($1) + interval '123456 microseconds', 'zmq', decode($2, 'hex'), 100, 200, 1, 100, 200),
+              (to_timestamp($3) + interval '654321 microseconds', 'zmq', decode($4, 'hex'), 100, 20000, 2, 200, 20200)`,
       [T0 - 500, txHex(1), T0 - 450, txHex(2)],
     );
     await admin.query(
       `INSERT INTO mempool_tx_inputs (first_seen, txid, n, prevout_txid, prevout_vout)
-       VALUES (to_timestamp($1), decode($2, 'hex'), 0, decode($3, 'hex'), 0)`,
+       VALUES (to_timestamp($1) + interval '654321 microseconds', decode($2, 'hex'), 0, decode($3, 'hex'), 0)`,
       [T0 - 450, txHex(2), txHex(1)],
     );
     for (let i = 3; i <= 15; i++) {

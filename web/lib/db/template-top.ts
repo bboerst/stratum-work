@@ -36,7 +36,8 @@ export const MEMPOOL_LOOKBACK_MS = 15 * 86_400_000;
 export const MEMPOOL_TX_AFTER_MS = 3_600_000;
 export const MEMPOOL_TOP_PER_HEIGHT = 2_000;
 export const MEMPOOL_TOP_MAX = 100_000;
-export const MAX_PARENT_ROUNDS = 10;
+/** Matches RESOLVER_PARENT_ROUNDS in backend/integrations/store.py (covers Bitcoin Core's 25-ancestor default). */
+export const MAX_PARENT_ROUNDS = 30;
 export const CHUNK_TIMEOUT_MS = 15_000;
 
 export interface DecodeBounds {
@@ -227,12 +228,13 @@ export async function loadTemplateTopChunk(
     const aliveFrom = new Date(minRefMs).toISOString();
     let limit = Math.min(MEMPOOL_TOP_PER_HEIGHT * Math.max(1, refTimeByHeight.size), MEMPOOL_TOP_MAX);
     let mempoolTop: MempoolTopRow[] = [];
-    let reachedWithAncestors = new Map<string, { txid: string; first_seen_ms: number }>();
+    let reachedWithAncestors = new Map<string, { txid: string; first_seen_ms: number; first_seen_text: string }>();
 
     while (true) {
       const topRes = await client.query<{
         txid: string;
         first_seen_ms: string;
+        first_seen_text: string;
         removed_at_ms: string | null;
         rate: number;
         score: number;
@@ -241,6 +243,7 @@ export async function loadTemplateTopChunk(
       }>(
         `SELECT encode(txid, 'hex') AS txid,
                 (extract(epoch FROM first_seen) * 1000)::bigint AS first_seen_ms,
+                first_seen::text AS first_seen_text,
                 CASE WHEN removed_at IS NULL THEN NULL ELSE (extract(epoch FROM removed_at) * 1000)::bigint END AS removed_at_ms,
                 fee::float8 / vsize AS rate,
                 CASE WHEN ancestor_fees IS NOT NULL AND ancestor_size > 0
@@ -262,6 +265,7 @@ export async function loadTemplateTopChunk(
       mempoolTop = topRes.rows.map((r) => ({
         txid: r.txid,
         first_seen_ms: Number(r.first_seen_ms),
+        first_seen_key: r.first_seen_text,
         removed_at_ms: r.removed_at_ms === null ? null : Number(r.removed_at_ms),
         rate: Number(r.rate),
         score: Number(r.score),
@@ -280,8 +284,12 @@ export async function loadTemplateTopChunk(
           break;
         }
         for (const r of scanned) {
-          if ((r.ancestor_count ?? 0) > 1) {
-            reachedWithAncestors.set(`${r.txid}:${r.first_seen_ms}`, { txid: r.txid, first_seen_ms: r.first_seen_ms });
+          if ((r.ancestor_count ?? 0) > 1 && r.first_seen_key) {
+            reachedWithAncestors.set(`${r.txid}:${r.first_seen_key}`, {
+              txid: r.txid,
+              first_seen_ms: r.first_seen_ms,
+              first_seen_text: r.first_seen_key,
+            });
           }
         }
       }
@@ -297,13 +305,14 @@ export async function loadTemplateTopChunk(
       }
     }
 
-    // 4. Fetch unconfirmed ancestor chains for reached candidates with `ancestor_count > 1` (literal `first_seen`
-    //    bounds on `mempool_tx_inputs` and `mempool_txs`, matching backend/integrations/store.py `_RESOLVER_PARENTS`).
+    // 4. Fetch unconfirmed ancestor chains for reached candidates with `ancestor_count > 1` (preserving exact
+    //    microsecond `first_seen::text` so `i.first_seen = c.fs` matches live ZMQ rows; literal `first_seen` bounds
+    //    on `mempool_tx_inputs` and `mempool_txs`, matching backend/integrations/store.py `_RESOLVER_PARENTS`).
     const parentLinks: MempoolParentLink[] = [];
     const todoParents = new Map(reachedWithAncestors);
     const doneParents = new Set<string>();
     for (let round = 0; round < MAX_PARENT_ROUNDS; round++) {
-      const batch: { txid: string; first_seen_ms: number }[] = [];
+      const batch: { txid: string; first_seen_ms: number; first_seen_text: string }[] = [];
       for (const [k, v] of todoParents) {
         if (!doneParents.has(k)) {
           doneParents.add(k);
@@ -320,8 +329,10 @@ export async function loadTemplateTopChunk(
       const pRes = await client.query<{
         ctx: string;
         cfs_ms: string;
+        cfs_text: string;
         ptx: string;
         pfs_ms: string;
+        pfs_text: string;
         prm_ms: string | null;
         pfee: string | null;
         pvsize: number | null;
@@ -331,8 +342,10 @@ export async function loadTemplateTopChunk(
         `SELECT DISTINCT
                 encode(c.txid, 'hex') AS ctx,
                 (extract(epoch FROM c.fs) * 1000)::bigint AS cfs_ms,
+                c.fs::text AS cfs_text,
                 encode(p.txid, 'hex') AS ptx,
                 (extract(epoch FROM p.first_seen) * 1000)::bigint AS pfs_ms,
+                p.first_seen::text AS pfs_text,
                 CASE WHEN p.removed_at IS NULL THEN NULL ELSE (extract(epoch FROM p.removed_at) * 1000)::bigint END AS prm_ms,
                 p.fee AS pfee,
                 p.vsize AS pvsize,
@@ -350,9 +363,9 @@ export async function loadTemplateTopChunk(
             AND (p.removed_at IS NULL OR p.removed_at > $6::timestamptz)`,
         [
           batch.map((b) => Buffer.from(b.txid, "hex")),
-          batch.map((b) => new Date(b.first_seen_ms).toISOString()),
-          new Date(fsLo).toISOString(),
-          new Date(fsHi).toISOString(),
+          batch.map((b) => b.first_seen_text),
+          new Date(fsLo - 1).toISOString(),
+          new Date(fsHi + 1).toISOString(),
           refLo,
           aliveFrom,
         ],
@@ -366,8 +379,10 @@ export async function loadTemplateTopChunk(
         parentLinks.push({
           child_txid: r.ctx,
           child_first_seen_ms: Number(r.cfs_ms),
+          child_first_seen_key: r.cfs_text,
           parent_txid: r.ptx,
           parent_first_seen_ms: pfsMs,
+          parent_first_seen_key: r.pfs_text,
           parent_removed_at_ms: r.prm_ms === null ? null : Number(r.prm_ms),
           parent_rate: prate,
           parent_ancestor_count: pac,
@@ -377,9 +392,9 @@ export async function loadTemplateTopChunk(
           txFees.set(r.ptx, { found: true, rate: prate });
         }
         if ((pac ?? 0) > 1) {
-          const pKey = `${r.ptx}:${pfsMs}`;
+          const pKey = `${r.ptx}:${r.pfs_text}`;
           if (!doneParents.has(pKey)) {
-            todoParents.set(pKey, { txid: r.ptx, first_seen_ms: pfsMs });
+            todoParents.set(pKey, { txid: r.ptx, first_seen_ms: pfsMs, first_seen_text: r.pfs_text });
           }
         }
       }

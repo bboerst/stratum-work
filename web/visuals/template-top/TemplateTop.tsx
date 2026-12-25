@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import * as d3 from "d3";
 import type { SettingsOf, VisualProps } from "../framework/types";
 import { useTemplateTop } from "../framework/data";
@@ -28,7 +28,6 @@ import {
   logTicks,
   positionLogDomain,
   sortFeeds,
-  utcHourDipBins,
   type PositionFocus,
   type SortKey,
 } from "./selectors";
@@ -43,18 +42,19 @@ const FOCUS_TOP = 24;
 const FOCUS_BOTTOM = 28;
 const FOCUS_LABEL_W = 136;
 const FOCUS_LABEL_W_NARROW = 92;
-const FOCUS_SUM_W = 166;
-const FOCUS_SUM_W_NARROW = 124;
+const FOCUS_SUM_W = 184;
+const FOCUS_SUM_W_NARROW = 128;
 const NARROW = 560;
 
 const HONESTY_TIP =
   "Positions 1–15 show only the top of each template, never the minimum fee rate for next-block inclusion. " +
   "Every stored position is hash-verified against our node's mempool; an undecoded level means only that our " +
-  "mempool candidates did not reproduce that merkle branch — never anything about the pool.";
+  "mempool candidates did not reproduce that merkle branch — never anything about the pool. " +
+  "Feeds sharing a template provider show their provider's transaction ordering, not independent selection.";
 
 const NODE_REF_TIP =
-  "Our node's fee-ordered mempool projection at each height's median template time (ordered by ancestor fee rate, " +
-  "parent block transactions excluded, matching backend/resolver.py). Displays each position's own fee rate (sat/vB).";
+  "Our node's mempool ordered by ancestor score with unconfirmed ancestors first, excluding parent-block transactions, " +
+  "sampled at each height's median timeable receive time. Displays each position's own fee rate (sat/vB).";
 
 const FOCUS_TABS: { value: PositionFocus; label: string }[] = [
   { value: "all", label: "All (1, 3, 7, 15)" },
@@ -112,6 +112,7 @@ function MiniRangeStrip({
   refSummary: NodeRefPositionSummary;
   domain: [number, number];
 }) {
+  const descId = useId();
   const x = d3.scaleLog().domain(domain).range([5, STRIP_W - 5]).clamp(true);
   const color = poolColor(feed.feed);
   const mid = STRIP_H / 2;
@@ -119,8 +120,14 @@ function MiniRangeStrip({
   const xOf = (v: number) => x(Math.max(domain[0], v));
 
   return (
-    <svg width={STRIP_W} height={STRIP_H} role="img" className="inline-block align-middle text-foreground">
-      <desc>
+    <svg
+      width={STRIP_W}
+      height={STRIP_H}
+      role="img"
+      aria-labelledby={descId}
+      className="inline-block align-middle text-foreground"
+    >
+      <desc id={descId}>
         {`${feed.feed} position ${pos}: ${st.p50 !== null ? `median ${fmtRate(st.p50)} sat/vB` : "no measured sets"}, decoded ${fmtPct(st.coverage)}`}
       </desc>
       <line x1={5} x2={STRIP_W - 5} y1={mid} y2={mid} stroke="currentColor" strokeOpacity={0.14} />
@@ -213,14 +220,18 @@ function AllPositionsTable({
         <table className="w-full text-xs sm:text-sm tabular-nums">
           <thead>
             <tr className="border-b border-border">
-              <th className={th}>Feed</th>
+              <th className={th}>
+                <InfoTip text="Collected pool feed. Feeds sharing a template provider show their provider's transaction ordering rather than independent selection.">
+                  Feed
+                </InfoTip>
+              </th>
               {TEMPLATE_TOP_POSITIONS.map((pos) => (
                 <th key={pos} className={th}>
                   <button
                     type="button"
                     onClick={() => onSelectPosition(String(pos) as PositionFocus)}
                     className="inline-flex items-center gap-1 hover:text-foreground underline decoration-dotted underline-offset-2"
-                    {...tipAttrs(`Focus position ${pos} with per-height and UTC hour-of-day dip charts`)}
+                    {...tipAttrs(`Focus position ${pos} with per-height dip distribution`)}
                   >
                     <span>Pos {pos}</span>
                     <span className="text-[10px] opacity-70">(sat/vB)</span>
@@ -248,7 +259,8 @@ function AllPositionsTable({
                 `Pos 3: ${fmtPct(f.positions[3].coverage)} (${f.positions[3].verified.toLocaleString("en-US")})\n` +
                 `Pos 7: ${fmtPct(f.positions[7].coverage)} (${f.positions[7].verified.toLocaleString("en-US")})\n` +
                 `Pos 15: ${fmtPct(f.positions[15].coverage)} (${f.positions[15].verified.toLocaleString("en-US")})\n` +
-                "An undecoded level means only that our mempool candidates did not reproduce that merkle branch.";
+                "An undecoded level means only that our mempool candidates did not reproduce that merkle branch.\n" +
+                "Feeds sharing a template provider reflect their provider's transaction ordering.";
               const divTip =
                 `${f.feed}: ${div.dips.toLocaleString("en-US")} of ${div.compared.toLocaleString("en-US")} compared position-sets (${fmtPct(div.dipShare)}) dipped below 50% of our node's mempool; ` +
                 `${div.below.toLocaleString("en-US")} (${fmtPct(div.belowShare)}) below 90%, ${div.above.toLocaleString("en-US")} above 110% (modelled thresholds).` +
@@ -292,7 +304,7 @@ function AllPositionsTable({
                     </span>
                     {f.pos1_not_in_mempool > 0 && (
                       <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[11px] text-muted-foreground">
-                        {f.pos1_not_in_mempool} off-mp
+                        {f.pos1_not_in_mempool} off-mempool
                       </span>
                     )}
                   </td>
@@ -334,7 +346,6 @@ function FocusedPositionView({
     () => heightDipSeries(data.heights, data.undecoded_heights, pos),
     [data.heights, data.undecoded_heights, pos],
   );
-  const hourBins = useMemo(() => utcHourDipBins(data.heights, pos), [data.heights, pos]);
 
   const narrow = width < NARROW;
   const labelW = narrow ? FOCUS_LABEL_W_NARROW : FOCUS_LABEL_W;
@@ -346,24 +357,16 @@ function FocusedPositionView({
   const x = useMemo(() => d3.scaleLog().domain(domain).range([0, innerW]).clamp(true), [domain, innerW]);
   const xOf = (v: number) => x(Math.max(domain[0], v));
 
-  // Height dip chart geometry (Bitcoin height axis)
+  // Per-height dip chart geometry (Bitcoin block-height axis; dates in hover tooltips only)
   const fromH = data.from_height ?? (series.points[0]?.h ?? 0);
   const toH = data.to_height ?? (series.points[series.points.length - 1]?.h ?? fromH);
-  const subH = 148;
-  const subM = { top: 14, right: 10, bottom: 26, left: 34 };
-  const heightChartW = narrow ? Math.max(240, width) : Math.max(240, Math.floor(width * 0.58) - 8);
-  const hourChartW = narrow ? Math.max(240, width) : Math.max(200, width - heightChartW - 16);
-  const hInnerW = Math.max(120, heightChartW - subM.left - subM.right);
+  const subH = 152;
+  const subM = { top: 14, right: 10, bottom: 26, left: 36 };
+  const hInnerW = Math.max(160, width - subM.left - subM.right);
   const hInnerH = subH - subM.top - subM.bottom - 8;
   const hx = d3.scaleLinear().domain([fromH - 0.5, toH + 0.5]).range([0, hInnerW]);
   const hy = d3.scaleLinear().domain([0, 1]).range([hInnerH, 0]);
-  const hBarW = Math.max(1.5, Math.min(8, hInnerW / Math.max(1, toH - fromH + 1) - 0.5));
-
-  // UTC hour-of-day dip chart geometry (integer hours 0..23)
-  const uInnerW = Math.max(120, hourChartW - subM.left - subM.right);
-  const uInnerH = subH - subM.top - subM.bottom - 8;
-  const ux = d3.scaleBand<number>().domain(hourBins.map((b) => b.hour)).range([0, uInnerW]).padding(0.18);
-  const uy = d3.scaleLinear().domain([0, 1]).range([uInnerH, 0]);
+  const hBarW = Math.max(1.5, Math.min(10, hInnerW / Math.max(1, toH - fromH + 1) - 0.5));
 
   return (
     <div className="space-y-4">
@@ -512,7 +515,7 @@ function FocusedPositionView({
                   )}
                   {pos === 1 && f.pos1_not_in_mempool > 0 && (
                     <tspan dx={5} opacity={0.7}>
-                      · {f.pos1_not_in_mempool} off
+                      · {f.pos1_not_in_mempool} off-mempool
                     </tspan>
                   )}
                 </text>
@@ -522,163 +525,93 @@ function FocusedPositionView({
         </g>
       </svg>
 
-      {/* Fee-rate dip distribution: by block height (Bitcoin time) and by UTC hour of day */}
-      <div className={narrow ? "space-y-3" : "flex items-start gap-4"}>
-        <div style={{ width: heightChartW }}>
-          <div className="mb-1 flex items-baseline justify-between text-xs text-muted-foreground">
-            <span className="font-medium text-foreground">
-              Position {pos} dips by block height
-            </span>
-            <InfoTip text="Share of compared feed-sets at each closed height whose position fee rate was below half (<50%) our node's mempool reference (modelled threshold). Grey marks on the bottom strip are undecoded heights (gaps, never 0%).">
-              &lt;50% of mempool
-            </InfoTip>
-          </div>
-          <svg
-            width={heightChartW}
-            height={subH}
-            role="img"
-            aria-labelledby={`${instanceKey}-hdist-desc`}
-            className="text-foreground"
-          >
-            <desc id={`${instanceKey}-hdist-desc`}>
-              Share of feed-sets dipping below half our node&apos;s mempool fee rate at position {pos} for each height
-              from {fromH} to {toH}.
-            </desc>
-            <g transform={`translate(${subM.left},${subM.top})`} className="text-muted-foreground">
-              {[0, 0.5, 1].map((v) => (
-                <g key={v}>
-                  <line x1={0} x2={hInnerW} y1={hy(v)} y2={hy(v)} stroke="currentColor" strokeOpacity={0.14} />
-                  <text x={-5} y={hy(v) + 3.5} textAnchor="end" fontSize={10} fill="currentColor" className="tabular-nums">
-                    {v * 100}%
-                  </text>
-                </g>
-              ))}
-              {series.points.map((pt) => {
-                const barH = pt.dipShare !== null ? Math.max(pt.dips > 0 ? 2 : 0, hInnerH - hy(pt.dipShare)) : 0;
-                const tip =
-                  `Height ${pt.h.toLocaleString("en-US")} (${new Date(pt.t * 1000).toLocaleString()})\n` +
-                  `Position ${pos}: ${pt.dips} of ${pt.compared} compared sets dipped <50% (${fmtPct(pt.dipShare)})\n` +
-                  `Node mempool ref: ${fmtRate(pt.refRate)} sat/vB` +
-                  (pos === 1 && pt.pos1Missing > 0 ? `\nPos-1 not in mempool: ${pt.pos1Missing} of ${pt.sets} sets` : "");
-                return (
-                  <g key={pt.h} {...svgTipAttrs(tip)}>
+      {/* Fee-rate dip distribution by block height (Bitcoin time; dates in hovers only) */}
+      <div>
+        <div className="mb-1 flex items-baseline justify-between text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">
+            Position {pos} dips by block height
+          </span>
+          <InfoTip text="Share of compared feed-sets at each closed height whose position fee rate was below half (<50%) our node's mempool reference (modelled threshold). Grey marks on the bottom strip are undecoded heights (gaps, never 0%).">
+            &lt;50% of node mempool
+          </InfoTip>
+        </div>
+        <svg
+          width={width}
+          height={subH}
+          role="img"
+          aria-labelledby={`${instanceKey}-hdist-desc`}
+          className="text-foreground"
+        >
+          <desc id={`${instanceKey}-hdist-desc`}>
+            Share of feed-sets dipping below half our node&apos;s mempool fee rate at position {pos} for each height
+            from {fromH} to {toH}.
+          </desc>
+          <g transform={`translate(${subM.left},${subM.top})`} className="text-muted-foreground">
+            {[0, 0.5, 1].map((v) => (
+              <g key={v}>
+                <line x1={0} x2={hInnerW} y1={hy(v)} y2={hy(v)} stroke="currentColor" strokeOpacity={0.14} />
+                <text x={-5} y={hy(v) + 3.5} textAnchor="end" fontSize={10} fill="currentColor" className="tabular-nums">
+                  {v * 100}%
+                </text>
+              </g>
+            ))}
+            {series.points.map((pt) => {
+              const barH = pt.dipShare !== null ? Math.max(pt.dips > 0 ? 2 : 0, hInnerH - hy(pt.dipShare)) : 0;
+              const tip =
+                `Height ${pt.h.toLocaleString("en-US")} (${new Date(pt.t * 1000).toLocaleString()})\n` +
+                `Position ${pos}: ${pt.dips} of ${pt.compared} compared sets dipped <50% (${fmtPct(pt.dipShare)})\n` +
+                `Node mempool ref: ${fmtRate(pt.refRate)} sat/vB` +
+                (pos === 1 && pt.pos1Missing > 0 ? `\nPos-1 not in mempool: ${pt.pos1Missing} of ${pt.sets} sets` : "");
+              return (
+                <g key={pt.h} {...svgTipAttrs(tip)}>
+                  <rect
+                    x={hx(pt.h) - hBarW / 2}
+                    y={0}
+                    width={hBarW}
+                    height={hInnerH}
+                    fill="transparent"
+                  />
+                  {barH > 0 && (
                     <rect
                       x={hx(pt.h) - hBarW / 2}
-                      y={0}
+                      y={hInnerH - barH}
                       width={hBarW}
-                      height={hInnerH}
-                      fill="transparent"
+                      height={barH}
+                      fill="currentColor"
+                      className="text-sky-500"
+                      fillOpacity={0.8}
                     />
-                    {barH > 0 && (
-                      <rect
-                        x={hx(pt.h) - hBarW / 2}
-                        y={hInnerH - barH}
-                        width={hBarW}
-                        height={barH}
-                        fill="currentColor"
-                        className="text-sky-500"
-                        fillOpacity={0.8}
-                      />
-                    )}
-                  </g>
-                );
-              })}
-              {series.gaps.map((g) => {
-                const label =
-                  g.from === g.to
-                    ? `Height ${g.from.toLocaleString("en-US")}: not decoded (no data, never 0%)`
-                    : `Heights ${g.from.toLocaleString("en-US")}–${g.to.toLocaleString("en-US")}: not decoded (no data, never 0%)`;
-                return (
-                  <rect
-                    key={g.from}
-                    x={hx(g.from - 0.5)}
-                    y={hInnerH + 3}
-                    width={Math.max(2.5, hx(g.to + 0.5) - hx(g.from - 0.5))}
-                    height={4}
-                    rx={1}
-                    fill="currentColor"
-                    fillOpacity={0.45}
-                    {...svgTipAttrs(label)}
-                  />
-                );
-              })}
-              <text x={0} y={hInnerH + 20} fontSize={10} fill="currentColor" className="tabular-nums">
-                {fromH.toLocaleString("en-US")}
-              </text>
-              <text x={hInnerW} y={hInnerH + 20} textAnchor="end" fontSize={10} fill="currentColor" className="tabular-nums">
-                {toH.toLocaleString("en-US")}
-              </text>
-            </g>
-          </svg>
-        </div>
-
-        <div style={{ width: hourChartW }}>
-          <div className="mb-1 flex items-baseline justify-between text-xs text-muted-foreground">
-            <span className="font-medium text-foreground">By UTC hour of day</span>
-            <span>00–23 UTC</span>
-          </div>
-          <svg
-            width={hourChartW}
-            height={subH}
-            role="img"
-            aria-labelledby={`${instanceKey}-udist-desc`}
-            className="text-foreground"
-          >
-            <desc id={`${instanceKey}-udist-desc`}>
-              Share of compared feed-sets at position {pos} dipping below half our node&apos;s mempool fee rate by UTC
-              hour of day across heights {fromH} to {toH}.
-            </desc>
-            <g transform={`translate(${subM.left},${subM.top})`} className="text-muted-foreground">
-              {[0, 0.5, 1].map((v) => (
-                <g key={v}>
-                  <line x1={0} x2={uInnerW} y1={uy(v)} y2={uy(v)} stroke="currentColor" strokeOpacity={0.14} />
-                  <text x={-5} y={uy(v) + 3.5} textAnchor="end" fontSize={10} fill="currentColor" className="tabular-nums">
-                    {v * 100}%
-                  </text>
+                  )}
                 </g>
-              ))}
-              {hourBins.map((b) => {
-                const bx = ux(b.hour) ?? 0;
-                const bw = ux.bandwidth();
-                const hh = String(b.hour).padStart(2, "0");
-                const tip =
-                  `${hh}:00–${hh}:59 UTC (${b.heights} height${b.heights === 1 ? "" : "s"})\n` +
-                  (b.compared > 0
-                    ? `Position ${pos}: ${b.dips.toLocaleString("en-US")} of ${b.compared.toLocaleString("en-US")} compared sets dipped <50% (${fmtPct(b.dipShare)})`
-                    : `No compared sets at position ${pos} in this UTC hour`) +
-                  (pos === 1 && b.pos1Missing > 0
-                    ? `\nPos-1 not in mempool: ${b.pos1Missing.toLocaleString("en-US")} of ${b.sets.toLocaleString("en-US")} sets`
-                    : "");
-                const barH = b.dipShare !== null ? Math.max(b.dips > 0 ? 2 : 0, uInnerH - uy(b.dipShare)) : 0;
-                return (
-                  <g key={b.hour} {...svgTipAttrs(tip)}>
-                    <rect x={bx} y={0} width={bw} height={uInnerH} fill="transparent" />
-                    {b.compared === 0 ? (
-                      <rect x={bx} y={uInnerH + 3} width={bw} height={4} rx={1} fill="currentColor" fillOpacity={0.35} />
-                    ) : (
-                      barH > 0 && (
-                        <rect
-                          x={bx}
-                          y={uInnerH - barH}
-                          width={bw}
-                          height={barH}
-                          fill="currentColor"
-                          className="text-sky-500"
-                          fillOpacity={0.8}
-                        />
-                      )
-                    )}
-                    {b.hour % 6 === 0 && (
-                      <text x={bx + bw / 2} y={uInnerH + 20} textAnchor="middle" fontSize={10} fill="currentColor" className="tabular-nums">
-                        {hh}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
-            </g>
-          </svg>
-        </div>
+              );
+            })}
+            {series.gaps.map((g) => {
+              const label =
+                g.from === g.to
+                  ? `Height ${g.from.toLocaleString("en-US")}: not decoded (no data, never 0%)`
+                  : `Heights ${g.from.toLocaleString("en-US")}–${g.to.toLocaleString("en-US")}: not decoded (no data, never 0%)`;
+              return (
+                <rect
+                  key={g.from}
+                  x={hx(g.from - 0.5)}
+                  y={hInnerH + 3}
+                  width={Math.max(2.5, hx(g.to + 0.5) - hx(g.from - 0.5))}
+                  height={4}
+                  rx={1}
+                  fill="currentColor"
+                  fillOpacity={0.45}
+                  {...svgTipAttrs(label)}
+                />
+              );
+            })}
+            <text x={0} y={hInnerH + 20} fontSize={10} fill="currentColor" className="tabular-nums">
+              {fromH.toLocaleString("en-US")}
+            </text>
+            <text x={hInnerW} y={hInnerH + 20} textAnchor="end" fontSize={10} fill="currentColor" className="tabular-nums">
+              {toH.toLocaleString("en-US")}
+            </text>
+          </g>
+        </svg>
       </div>
     </div>
   );
@@ -839,10 +772,21 @@ export default function TemplateTop({ settings, instanceKey }: VisualProps<typeo
             Heights {data.from_height.toLocaleString("en-US")}–{data.to_height.toLocaleString("en-US")}:{" "}
           </>
         )}
-        {data.totals.heights_loaded.toLocaleString("en-US")} of{" "}
-        {data.totals.heights_in_window.toLocaleString("en-US")} heights decoded · {feeds.length} feeds ·{" "}
-        {data.totals.sets.toLocaleString("en-US")} transaction sets (decoded pos 3: {fmtPct(cov3)}, pos 7:{" "}
-        {fmtPct(cov7)}, pos 15: {fmtPct(cov15)}
+        {data.complete ? (
+          <>
+            {data.totals.heights_decoded.toLocaleString("en-US")} of{" "}
+            {data.totals.heights_in_window.toLocaleString("en-US")} heights decoded
+          </>
+        ) : (
+          <>
+            loaded {data.totals.heights_loaded.toLocaleString("en-US")} of{" "}
+            {data.totals.heights_decoded.toLocaleString("en-US")} decoded heights (out of{" "}
+            {data.totals.heights_in_window.toLocaleString("en-US")} in window)
+          </>
+        )}
+        {" · "}
+        {feeds.length} feeds · {data.totals.sets.toLocaleString("en-US")} transaction sets (decoded pos 3:{" "}
+        {fmtPct(cov3)}, pos 7: {fmtPct(cov7)}, pos 15: {fmtPct(cov15)}
         {data.totals.pos1_not_in_mempool > 0
           ? `; ${data.totals.pos1_not_in_mempool.toLocaleString("en-US")} pos-1 txids not in our mempool`
           : ""}

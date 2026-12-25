@@ -1,6 +1,6 @@
 /**
  * Pure selectors for /v/template-top: synthetic feeds only, verifying formatting, divergence ranking,
- * positive log-scale domains, height dip series with explicit undecoded gap spans, and 24 UTC hour bins.
+ * positive log-scale domains, and height dip series with explicit undecoded gap spans.
  */
 import { describe, expect, it } from "vitest";
 import type { FeedPositionStats, FeedTemplateTopSummary, HeightDipPoint, NodeRefPositionSummary } from "@/lib/templateTop";
@@ -14,7 +14,6 @@ import {
   logTicks,
   positionLogDomain,
   sortFeeds,
-  utcHourDipBins,
 } from "../selectors";
 
 const posStat = (over: Partial<FeedPositionStats> = {}): FeedPositionStats => ({
@@ -107,28 +106,22 @@ describe("positionLogDomain & logTicks", () => {
   });
 });
 
-describe("heightDipSeries & utcHourDipBins", () => {
-  it("groups contiguous undecoded height gaps and computes per-height and 24 UTC hour dip shares", () => {
-    const t03 = Math.floor(Date.UTC(2026, 11, 24, 3, 15, 0) / 1000);
-    const t14 = Math.floor(Date.UTC(2026, 11, 24, 14, 45, 0) / 1000);
+describe("heightDipSeries", () => {
+  it("groups contiguous undecoded height gaps and computes per-height dip shares", () => {
+    const t1 = Math.floor(Date.UTC(2026, 11, 24, 3, 15, 0) / 1000);
+    const t2 = Math.floor(Date.UTC(2026, 11, 24, 14, 45, 0) / 1000);
     const heights: HeightDipPoint[] = [
-      { h: 100, t: t03, ref: [50, 20, 15, 10], dips: [2, 1, 0, 0], compared: [10, 10, 8, 4], pos1_missing: 1, sets: 11 },
-      { h: 103, t: t14, ref: [40, 18, 12, 8], dips: [5, 0, 0, 0], compared: [10, 10, 8, 4], pos1_missing: 0, sets: 10 },
+      { h: 100, t: t1, ref: [50, 20, 15, 10], dips: [2, 1, 0, 0], compared: [10, 10, 8, 4], pos1_missing: 1, sets: 11 },
+      { h: 103, t: t2, ref: [40, 18, 12, 8], dips: [5, 0, 0, 0], compared: [10, 10, 8, 4], pos1_missing: 0, sets: 10 },
     ];
     const { points, gaps } = heightDipSeries(heights, [101, 102, 105], 1);
-    expect(points.map((p) => [p.h, p.dipShare])).toEqual([
-      [100, 0.2],
-      [103, 0.5],
+    expect(points.map((p) => [p.h, p.dipShare, p.pos1Missing])).toEqual([
+      [100, 0.2, 1],
+      [103, 0.5, 0],
     ]);
     expect(gaps).toEqual([
       { from: 101, to: 102 },
       { from: 105, to: 105 },
     ]);
-
-    const bins = utcHourDipBins(heights, 1);
-    expect(bins).toHaveLength(24);
-    expect(bins[3]).toMatchObject({ hour: 3, heights: 1, dips: 2, compared: 10, dipShare: 0.2, pos1Missing: 1 });
-    expect(bins[14]).toMatchObject({ hour: 14, heights: 1, dips: 5, compared: 10, dipShare: 0.5, pos1Missing: 0 });
-    expect(bins[0].dipShare).toBeNull();
   });
 });

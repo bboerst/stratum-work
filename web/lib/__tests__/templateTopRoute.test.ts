@@ -1,45 +1,53 @@
 /**
  * /api/template-top route: validation, disabled flag, range defaults, active-chain tip clamping, graceful 42P01
- * fallback, immutable per-height cache reuse across ranges, single-flight concurrency, and non-fatal chunk failure.
+ * fallback, immutable per-height cache reuse across ranges, cache invalidation when `decoded_at` changes,
+ * single-flight concurrency, and non-fatal chunk failure.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HeightTemplateTop } from "../templateTop";
+import type { DecodedHeightEntry, HeightTemplateTop } from "../templateTop";
 
 const BASE_NOW_MS = Date.UTC(2026, 11, 24, 18, 0, 0);
 
-const mocks = vi.hoisted(() => ({
-  enabled: true,
-  tip: 981_490 as number | null,
-  bounds: { min_height: 976_038 as number | null, max_height: 981_490 as number | null },
-  boundsError: null as (Error & { code?: string }) | null,
-  decodedHeights: vi.fn<(from: number, to: number) => Promise<number[]>>(async (from, to) =>
-    Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => from + i),
-  ),
-  loadChunk: vi.fn<(from: number, to: number, decoded: readonly number[], timeoutMs?: number) => Promise<HeightTemplateTop[]>>(
-    async (_from, _to, decoded) =>
-      decoded.map((h) => ({
-        height: h,
-        ref_time_ms: BASE_NOW_MS - (981_490 - h) * 600_000,
-        node_ref: { 1: 30, 3: 20, 7: 14, 15: 10 },
-        feeds: [
-          {
-            feed: "Feed A",
-            sets: 2,
-            pos1_not_in_mempool: 0,
-            verified: { 1: 2, 3: 2, 7: 1, 15: 1 },
-            missing_fee: { 1: 0, 3: 0, 7: 0, 15: 0 },
-            rates: { 1: [30, 10], 3: [20, 19], 7: [14], 15: [10] },
-          },
-        ],
-      })),
-  ),
-}));
+const mocks = vi.hoisted(() => {
+  const decodedAtOverride = new Map<number, number>();
+  return {
+    enabled: true,
+    tip: 981_490 as number | null,
+    bounds: { min_height: 976_038 as number | null, max_height: 981_490 as number | null },
+    boundsError: null as (Error & { code?: string }) | null,
+    decodedAtOverride,
+    decodedHeights: vi.fn<(from: number, to: number) => Promise<DecodedHeightEntry[]>>(async (from, to) =>
+      Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => {
+        const height = from + i;
+        return { height, decoded_at_ms: decodedAtOverride.get(height) ?? BASE_NOW_MS - 3_600_000 };
+      }),
+    ),
+    loadChunk: vi.fn<(from: number, to: number, decoded: readonly number[], timeoutMs?: number) => Promise<HeightTemplateTop[]>>(
+      async (_from, _to, decoded) =>
+        decoded.map((h) => ({
+          height: h,
+          ref_time_ms: BASE_NOW_MS - (981_490 - h) * 600_000,
+          node_ref: { 1: 30, 3: 20, 7: 14, 15: 10 },
+          feeds: [
+            {
+              feed: "Feed A",
+              sets: 2,
+              pos1_not_in_mempool: 0,
+              verified: { 1: 2, 3: 2, 7: 1, 15: 1 },
+              missing_fee: { 1: 0, 3: 0, 7: 0, 15: 0 },
+              rates: { 1: [30, 10], 3: [20, 19], 7: [14], 15: [10] },
+            },
+          ],
+        })),
+    ),
+  };
+});
 
 vi.mock("../db/blocks", () => ({ get enableHistoricalData() { return mocks.enabled; } }));
 vi.mock("../db/unknown-parents", () => ({ getBestTipHeight: vi.fn(async () => mocks.tip) }));
 vi.mock("../db/template-top", () => ({
   CHUNK_HEIGHTS: 24,
-  CHUNK_TIMEOUT_MS: 12_000,
+  CHUNK_TIMEOUT_MS: 15_000,
   getDecodeBounds: vi.fn(async () => {
     if (mocks.boundsError) throw mocks.boundsError;
     return mocks.bounds;
@@ -65,6 +73,7 @@ describe("GET /api/template-top", () => {
     mocks.tip = 981_490;
     mocks.bounds = { min_height: 976_038, max_height: 981_490 };
     mocks.boundsError = null;
+    mocks.decodedAtOverride.clear();
     mocks.decodedHeights.mockClear();
     mocks.loadChunk.mockClear();
   });
@@ -115,7 +124,7 @@ describe("GET /api/template-top", () => {
     }
   });
 
-  it("reuses cached immutable closed heights when expanding from 36 to 144 blocks", async () => {
+  it("reuses cached closed heights when expanding from 36 to 144 blocks", async () => {
     const GET = await loadGet();
     await GET(req("range=36"));
     expect(mocks.loadChunk).toHaveBeenCalledTimes(2);
@@ -130,6 +139,22 @@ describe("GET /api/template-top", () => {
     const queried = mocks.loadChunk.mock.calls.flatMap((c) => c[2]);
     expect(queried).toHaveLength(108);
     expect(Math.max(...queried)).toBe(981_490 - 36);
+  });
+
+  it("invalidates and reloads a cached height when template_decode_heights.decoded_at changes", async () => {
+    const GET = await loadGet();
+    await GET(req("range=36"));
+    mocks.loadChunk.mockClear();
+
+    // Re-decode height 981_490 with a newer decoded_at timestamp and advance past SUMMARY_MS (60 s)
+    mocks.decodedAtOverride.set(981_490, BASE_NOW_MS + 120_000);
+    vi.setSystemTime(BASE_NOW_MS + 120_000);
+    // SWR refresh triggers in background on stale hit; flush microtasks then read fresh summary
+    await GET(req("range=36"));
+    await vi.runOnlyPendingTimersAsync();
+
+    expect(mocks.loadChunk).toHaveBeenCalledTimes(1);
+    expect(mocks.loadChunk.mock.calls[0][2]).toEqual([981_490]);
   });
 
   it("single-flights concurrent cold requests without stampeding the DB pool", async () => {

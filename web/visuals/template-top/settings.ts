@@ -23,7 +23,7 @@ export const templateTopSettings = {
       { value: "7", label: "Position 7" },
       { value: "15", label: "Position 15" },
     ],
-    help: "Compare all four verified top positions at once, or drill into one position with height and UTC hour-of-day dip distributions.",
+    help: "Compare all four verified top positions at once, or drill into one position with its per-height dip distribution.",
   },
   sort: {
     type: "enum",

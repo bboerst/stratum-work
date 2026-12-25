@@ -17,6 +17,7 @@ import {
   TEMPLATE_TOP_RANGES,
   aggregateTemplateTop,
   chunkHeights,
+  type DecodedHeightEntry,
   type HeightTemplateTop,
   type TemplateTopRange,
   type TemplateTopResponse,
@@ -33,10 +34,10 @@ export const dynamic = "force-dynamic";
  * work, so every feed is included like on /api/fee-revenue, /api/connections, and /api/off-mempool.
  *
  * Caching & pool protection:
- * - Closed decoded heights are immutable: each height's compact summary is cached in memory (capped at
- *   MAX_CACHED_HEIGHTS = 600 so resident memory stays < ~8 MB).
- * - Missing heights are loaded in bounded <= 24-height chunks, newest-first, serialized through a single-flight
- *   chain so at most one DB connection is used at any instant.
+ * - Closed decoded heights are cached per height together with `template_decode_heights.decoded_at`, so a height is
+ *   reused while unchanged and invalidated automatically if it is re-decoded (capped at MAX_CACHED_HEIGHTS = 600).
+ * - Missing or invalidated heights are loaded in bounded <= 24-height chunks, newest-first, serialized through a
+ *   single-flight chain so at most one DB connection is used at any instant.
  * - Cold HTTP requests wait up to COLD_WAIT_MS before returning what is loaded so far (`complete: false`,
  *   `Cache-Control: no-store`), letting the single-flight chain finish warming older chunks in the background.
  * - Complete summaries use true single-flight stale-while-revalidate (SUMMARY_MS = 60 s).
@@ -51,10 +52,15 @@ interface SwrEntry<T> {
   settled: T | null;
 }
 
+interface CachedHeight {
+  decoded_at_ms: number;
+  data: HeightTemplateTop;
+}
+
 interface Store {
   summaries: Map<TemplateTopRange, SwrEntry<TemplateTopResponse>>;
-  /** Immutable per-height summaries for closed decoded heights. */
-  heights: Map<number, HeightTemplateTop>;
+  /** Per-height summaries keyed by height, invalidated automatically if `decoded_at_ms` changes. */
+  heights: Map<number, CachedHeight>;
   /** Single-flight chain serializing chunk DB loads across all ranges and concurrent requests. */
   inflight: Promise<void> | null;
 }
@@ -105,16 +111,22 @@ function swr<K, T>(
   return previous !== null ? Promise.resolve(previous) : entry.promise;
 }
 
-function pruneHeightCache(cache: Map<number, HeightTemplateTop>) {
+function pruneHeightCache(cache: Map<number, CachedHeight>) {
   if (cache.size <= MAX_CACHED_HEIGHTS) return;
   const sorted = [...cache.keys()].sort((a, b) => a - b);
   const drop = cache.size - MAX_CACHED_HEIGHTS;
   for (let i = 0; i < drop; i++) cache.delete(sorted[i]);
 }
 
-async function ensureHeightsLoaded(decodedHeights: readonly number[]): Promise<boolean> {
+function isFresh(cache: Map<number, CachedHeight>, entry: DecodedHeightEntry): boolean {
+  const hit = cache.get(entry.height);
+  return hit !== undefined && hit.decoded_at_ms === entry.decoded_at_ms;
+}
+
+async function ensureHeightsLoaded(decodedEntries: readonly DecodedHeightEntry[]): Promise<boolean> {
   const st = store();
-  const missingNow = () => decodedHeights.filter((h) => !st.heights.has(h));
+  const decodedAtByHeight = new Map(decodedEntries.map((e) => [e.height, e.decoded_at_ms]));
+  const missingNow = () => decodedEntries.filter((e) => !isFresh(st.heights, e)).map((e) => e.height);
   if (missingNow().length === 0) return true;
 
   let loadError = false;
@@ -125,11 +137,15 @@ async function ensureHeightsLoaded(decodedHeights: readonly number[]): Promise<b
     const chunks = chunkHeights(todo, CHUNK_HEIGHTS);
     const todoSet = new Set(todo);
     for (const [cFrom, cTo] of chunks) {
-      const inChunk = decodedHeights.filter((h) => h >= cFrom && h <= cTo && todoSet.has(h) && !st.heights.has(h));
+      const inChunk = decodedEntries
+        .filter((e) => e.height >= cFrom && e.height <= cTo && todoSet.has(e.height) && !isFresh(st.heights, e))
+        .map((e) => e.height);
       if (inChunk.length === 0) continue;
       try {
         const rows = await loadTemplateTopChunk(cFrom, cTo, inChunk, CHUNK_TIMEOUT_MS);
-        for (const r of rows) st.heights.set(r.height, r);
+        for (const r of rows) {
+          st.heights.set(r.height, { decoded_at_ms: decodedAtByHeight.get(r.height) ?? 0, data: r });
+        }
         pruneHeightCache(st.heights);
       } catch (err) {
         loadError = true;
@@ -218,16 +234,21 @@ async function summary(range: TemplateTopRange): Promise<TemplateTopResponse> {
     return emptyResponse(range, tip, bounds.min_height, bounds.max_height);
   }
   const fromHeight = Math.max(minBound, toHeight - range + 1);
-  const decodedHeights = await getDecodedHeights(fromHeight, toHeight);
-  const complete = await ensureHeightsLoaded(decodedHeights);
+  const decodedEntries = await getDecodedHeights(fromHeight, toHeight);
+  const complete = await ensureHeightsLoaded(decodedEntries);
 
   const st = store();
   const loaded: HeightTemplateTop[] = [];
-  for (const h of decodedHeights) {
-    const item = st.heights.get(h);
-    if (item) loaded.push(item);
+  for (const e of decodedEntries) {
+    const item = st.heights.get(e.height);
+    if (item && item.decoded_at_ms === e.decoded_at_ms) loaded.push(item.data);
   }
-  const agg = aggregateTemplateTop(loaded, decodedHeights, fromHeight, toHeight);
+  const agg = aggregateTemplateTop(
+    loaded,
+    decodedEntries.map((e) => e.height),
+    fromHeight,
+    toHeight,
+  );
 
   return {
     enabled: true,

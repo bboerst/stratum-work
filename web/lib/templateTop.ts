@@ -14,6 +14,8 @@
  *   (`pos1_not_in_mempool`) rather than dropped silently; verified positions without a recorded fee/vsize are counted
  *   in `missing_fee` so `measured + missing_fee === verified`.
  * - Positions 1–15 describe only the top of each template, never the minimum fee rate for next-block inclusion.
+ * - Reference timestamps come strictly from timeable (non-VPN) sources with `blocks_best` fallback, never VPN-only
+ *   receive times.
  */
 
 export const TEMPLATE_TOP_POSITIONS = [1, 3, 7, 15] as const;
@@ -29,12 +31,19 @@ export const BELOW_REF_RATIO = 0.9;
 export const ABOVE_REF_RATIO = 1.1;
 export const DIP_RATIO = 0.5;
 
+/** One row from `template_decode_heights` (including `decoded_at_ms` for re-decode cache invalidation). */
+export interface DecodedHeightEntry {
+  height: number;
+  decoded_at_ms: number;
+}
+
 /** One distinct decoded non-empty transaction set received by a feed at a closed height. */
 export interface FeedDecodeRow {
   height: number;
   feed: string;
   verified_to: 1 | 3 | 7 | 15;
-  received_ms: number;
+  /** Earliest receive time from a timeable (non-VPN) source (`timing_source(s.kind)`), or null if VPN-only. */
+  timeable_received_ms: number | null;
   /** Internal-order lowercase hex txids at positions 1, 3, 7, 15 (null when verified_to < position). */
   tx1: string;
   tx3: string | null;
@@ -57,10 +66,25 @@ export interface MempoolTopRow {
   removed_at_ms: number | null;
   /** Own fee rate `fee / vsize` in sat/vB (what we display and compare). */
   rate: number;
-  /** Ancestor score `ancestor_fees / ancestor_size` else `fee / vsize` (ordering, matching backend/resolver.py). */
+  /** Ancestor score `ancestor_fees / ancestor_size` else `fee / vsize` (ordering, matching Bitcoin Core). */
   score: number;
+  /** Unconfirmed ancestor count as of first seen (when > 1, its unconfirmed parents are inserted first). */
+  ancestor_count: number | null;
   /** Internal-order hex block hash that mined or conflicted with this tx, if any. */
   block_hash: string | null;
+}
+
+/** One unconfirmed parent link from `mempool_tx_inputs` joined to the parent's `mempool_txs` row. */
+export interface MempoolParentLink {
+  child_txid: string;
+  child_first_seen_ms: number;
+  parent_txid: string;
+  parent_first_seen_ms: number;
+  parent_removed_at_ms: number | null;
+  /** Parent's own fee rate `fee / vsize` in sat/vB (null if fee/vsize missing). */
+  parent_rate: number | null;
+  parent_ancestor_count: number | null;
+  parent_block_hash: string | null;
 }
 
 /** Immutable per-feed summary inside one closed height. */
@@ -77,7 +101,7 @@ export interface HeightFeedTop {
 /** Immutable per-height record cached in memory once computed for a closed decoded height. */
 export interface HeightTemplateTop {
   height: number;
-  /** Median `template_decodes.received_at` across sets at this height (ms since epoch; hover date & UTC hour only). */
+  /** Median timeable receive time at this height (with `blocks_best` fallback; hover date only, never VPN-only). */
   ref_time_ms: number;
   /** Node fee-ordered mempool own fee rate (sat/vB) at positions 1, 3, 7, 15 at `ref_time_ms`. */
   node_ref: Record<TemplateTopPosition, number | null>;
@@ -119,10 +143,10 @@ export interface NodeRefPositionSummary {
   p75: number | null;
 }
 
-/** Compact per-height point for the Bitcoin-height dip series and UTC hour-of-day distribution. */
+/** Compact per-height point for the Bitcoin-height dip series. */
 export interface HeightDipPoint {
   h: number;
-  /** Reference time in whole seconds since epoch (dates only in hovers; UTC hour-of-day binning). */
+  /** Reference time in whole seconds since epoch (dates only in hovers; never from VPN-only sources). */
   t: number;
   /** Node mempool reference fee rates (sat/vB) at positions [1, 3, 7, 15]. */
   ref: [number | null, number | null, number | null, number | null];
@@ -192,33 +216,136 @@ export function roundRate(v: number | null): number | null {
   return v === null || !Number.isFinite(v) ? null : Math.round(v * 100) / 100;
 }
 
+function aliveAt(firstSeenMs: number, removedAtMs: number | null, refTimeMs: number): boolean {
+  return firstSeenMs <= refTimeMs && (removedAtMs === null || refTimeMs < removedAtMs);
+}
+
+function sortCandidates(rows: readonly MempoolTopRow[]): MempoolTopRow[] {
+  return [...rows].sort(
+    (a, b) =>
+      b.score - a.score ||
+      (a.txid < b.txid ? -1 : a.txid > b.txid ? 1 : 0) ||
+      a.first_seen_ms - b.first_seen_ms,
+  );
+}
+
 /**
- * Our node's fee-ordered mempool projection at `refTimeMs` (positions 1, 3, 7, 15).
- * Orders alive transactions by ancestor score descending (ties by txid), excluding transactions mined in or
- * conflicting with `parentBlockHashHex` (matching backend/resolver.py), and returns each position's own fee rate.
+ * The first `count` alive, non-excluded candidate rows reachable at `refTimeMs` (ignoring ancestors, since inserting
+ * unconfirmed ancestors can only fill the list sooner). Mirrors `scanned()` in `backend/resolver.py`.
  */
-export function nodeMempoolReference(
+export function scannedTopCandidates(
   rows: readonly MempoolTopRow[],
   refTimeMs: number,
   parentBlockHashHex: string | null,
-): Record<TemplateTopPosition, number | null> {
-  const alive: MempoolTopRow[] = [];
-  for (const r of rows) {
-    if (r.first_seen_ms > refTimeMs) continue;
-    if (r.removed_at_ms !== null && r.removed_at_ms <= refTimeMs) continue;
-    if (parentBlockHashHex !== null && r.block_hash === parentBlockHashHex) continue;
-    alive.push(r);
-  }
-  alive.sort((a, b) => b.score - a.score || (a.txid < b.txid ? -1 : a.txid > b.txid ? 1 : 0));
-  // Deduplicate by txid in case a transaction had two stays overlapping the query window.
-  const picked: number[] = [];
+  count = 15,
+): MempoolTopRow[] {
+  const sorted = sortCandidates(rows);
+  const out: MempoolTopRow[] = [];
   const seen = new Set<string>();
-  for (const r of alive) {
+  for (const r of sorted) {
+    if (!aliveAt(r.first_seen_ms, r.removed_at_ms, refTimeMs)) continue;
+    if (parentBlockHashHex !== null && r.block_hash === parentBlockHashHex) continue;
     if (seen.has(r.txid)) continue;
     seen.add(r.txid);
-    picked.push(r.rate);
-    if (picked.length >= 15) break;
+    out.push(r);
+    if (out.length >= count) break;
   }
+  return out;
+}
+
+/**
+ * Compute a height's reference timestamp strictly from timeable (non-VPN) template receive times, falling back to
+ * the block's stored time (`blocks_best.seen_at ?? block_time`) when no timeable source exists at that height.
+ * Never uses VPN-only receive times.
+ */
+export function medianTimeableMs(
+  feedDecodes: readonly FeedDecodeRow[],
+  fallbackTimeMs: number | null,
+): number | null {
+  const times = feedDecodes
+    .map((d) => d.timeable_received_ms)
+    .filter((t): t is number => t !== null && Number.isFinite(t))
+    .sort((a, b) => a - b);
+  if (times.length > 0) return times[Math.floor(times.length / 2)];
+  return fallbackTimeMs !== null && Number.isFinite(fallbackTimeMs) ? fallbackTimeMs : null;
+}
+
+/**
+ * Our node's fee-ordered mempool projection at `refTimeMs` (positions 1, 3, 7, 15).
+ * Orders alive transactions by ancestor score descending (ties by txid, then first_seen), inserts each candidate's
+ * alive unconfirmed ancestors deepest-first before the candidate itself (matching Bitcoin Core's block assembler and
+ * `backend/resolver.py`), excludes transactions mined in or conflicting with `parentBlockHashHex` (including as
+ * inserted ancestors), and returns each position's own fee rate (`fee / vsize`).
+ */
+export function nodeMempoolReference(
+  rows: readonly MempoolTopRow[],
+  parents: readonly MempoolParentLink[],
+  refTimeMs: number,
+  parentBlockHashHex: string | null,
+): Record<TemplateTopPosition, number | null> {
+  const parentsByChild = new Map<string, MempoolParentLink[]>();
+  const excludedTxids = new Set<string>();
+  const rateByTxid = new Map<string, number | null>();
+
+  for (const r of rows) {
+    if (parentBlockHashHex !== null && r.block_hash === parentBlockHashHex) {
+      excludedTxids.add(r.txid);
+    }
+    if (!rateByTxid.has(r.txid)) rateByTxid.set(r.txid, r.rate);
+  }
+  for (const link of parents) {
+    const key = `${link.child_txid}:${link.child_first_seen_ms}`;
+    const list = parentsByChild.get(key);
+    if (list) list.push(link);
+    else parentsByChild.set(key, [link]);
+    if (parentBlockHashHex !== null && link.parent_block_hash === parentBlockHashHex) {
+      excludedTxids.add(link.parent_txid);
+    }
+    if (link.parent_rate !== null || !rateByTxid.has(link.parent_txid)) {
+      rateByTxid.set(link.parent_txid, link.parent_rate);
+    }
+  }
+
+  const aliveAncestors = (txid: string, firstSeenMs: number): string[] => {
+    const depth = new Map<string, number>();
+    const walk = (kTx: string, kFs: number, d: number) => {
+      const links = parentsByChild.get(`${kTx}:${kFs}`);
+      if (!links) return;
+      for (const l of links) {
+        if (!aliveAt(l.parent_first_seen_ms, l.parent_removed_at_ms, refTimeMs)) continue;
+        if ((depth.get(l.parent_txid) ?? -1) < d) {
+          depth.set(l.parent_txid, d);
+          walk(l.parent_txid, l.parent_first_seen_ms, d + 1);
+        }
+      }
+    };
+    walk(txid, firstSeenMs, 1);
+    return [...depth.entries()]
+      .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+      .map(([ptx]) => ptx);
+  };
+
+  const sorted = sortCandidates(rows);
+  const picked: (number | null)[] = [];
+  const listed = new Set<string>();
+
+  for (const r of sorted) {
+    if (!aliveAt(r.first_seen_ms, r.removed_at_ms, refTimeMs)) continue;
+    if (excludedTxids.has(r.txid)) continue;
+    for (const ptx of aliveAncestors(r.txid, r.first_seen_ms)) {
+      if (listed.has(ptx) || excludedTxids.has(ptx)) continue;
+      listed.add(ptx);
+      picked.push(rateByTxid.get(ptx) ?? null);
+      if (picked.length >= 15) break;
+    }
+    if (picked.length >= 15) break;
+    if (!listed.has(r.txid)) {
+      listed.add(r.txid);
+      picked.push(r.rate);
+      if (picked.length >= 15) break;
+    }
+  }
+
   return {
     1: picked.length >= 1 ? roundRate(picked[0]) : null,
     3: picked.length >= 3 ? roundRate(picked[2]) : null,
@@ -236,14 +363,16 @@ function txAt(row: FeedDecodeRow, pos: TemplateTopPosition): string | null {
 
 /**
  * Assemble the immutable summary for one closed decoded height from its feed-decode rows, tx fee map,
- * and candidate mempool top rows.
+ * candidate mempool top rows, unconfirmed parent links, and fallback block time.
  */
 export function buildHeightTemplateTop(
   height: number,
   feedDecodes: readonly FeedDecodeRow[],
   txFees: ReadonlyMap<string, TxFeeLookup>,
   mempoolTop: readonly MempoolTopRow[],
+  parents: readonly MempoolParentLink[],
   parentBlockHashHex: string | null,
+  fallbackTimeMs: number | null,
 ): HeightTemplateTop {
   if (feedDecodes.length === 0) {
     return {
@@ -253,9 +382,11 @@ export function buildHeightTemplateTop(
       feeds: [],
     };
   }
-  const times = feedDecodes.map((d) => d.received_ms).sort((a, b) => a - b);
-  const refTimeMs = times[Math.floor(times.length / 2)];
-  const nodeRef = nodeMempoolReference(mempoolTop, refTimeMs, parentBlockHashHex);
+  const refTimeMs = medianTimeableMs(feedDecodes, fallbackTimeMs);
+  const nodeRef =
+    refTimeMs !== null
+      ? nodeMempoolReference(mempoolTop, parents, refTimeMs, parentBlockHashHex)
+      : { 1: null, 3: null, 7: null, 15: null };
 
   const byFeed = new Map<string, HeightFeedTop>();
   for (const row of feedDecodes) {
@@ -290,7 +421,7 @@ export function buildHeightTemplateTop(
 
   return {
     height,
-    ref_time_ms: refTimeMs,
+    ref_time_ms: refTimeMs ?? 0,
     node_ref: nodeRef,
     feeds: [...byFeed.values()].sort((a, b) => a.feed.localeCompare(b.feed)),
   };

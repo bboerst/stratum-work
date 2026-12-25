@@ -42,7 +42,7 @@ export function focusPosition(focus: PositionFocus): TemplateTopPosition | null 
 /**
  * Combined divergence rate in [0, 1] for one feed (identical rule for every feed):
  * - For a single position: dip (<50% of node mempool) share among compared sets, plus off-mempool pos-1 share when pos === 1.
- * - Across all positions: combined dips across 1/3/7/15 plus pos-1 off-mempool sets over compared sets + sets.
+ * - Across all positions: combined dips across 1/3/7/15 plus pos-1 off-mempool sets over compared sets + off-mempool.
  */
 export function feedDivergenceShare(feed: FeedTemplateTopSummary, pos: TemplateTopPosition | null): number {
   if (pos !== null) {
@@ -117,7 +117,7 @@ export function sortFeeds(
       if (mb === null) return -1;
       return ma - mb || b.sets - a.sets || a.feed.localeCompare(b.feed);
     }
-    // "divergence": highest divergence rate first, placing feeds with at least 3 compared sets ahead of tiny samples
+    // "divergence": highest divergence rate first, placing feeds with at least 3 sets ahead of tiny samples
     const da = feedDivergenceShare(a, pos);
     const db = feedDivergenceShare(b, pos);
     const smallA = a.sets < 3 ? 1 : 0;
@@ -214,41 +214,4 @@ export function heightDipSeries(
     else gaps.push({ from: h, to: h });
   }
   return { points, gaps };
-}
-
-export interface UtcHourDipBin {
-  hour: number;         // 0..23 UTC
-  heights: number;
-  dips: number;
-  compared: number;
-  dipShare: number | null;
-  pos1Missing: number;
-  sets: number;
-}
-
-/** Aggregate fee-rate dips (<50% of node mempool) into 24 UTC hour-of-day bins (00–23 UTC). */
-export function utcHourDipBins(heights: readonly HeightDipPoint[], pos: TemplateTopPosition): UtcHourDipBin[] {
-  const idx = POS_INDEX[pos];
-  const bins: UtcHourDipBin[] = Array.from({ length: 24 }, (_, hour) => ({
-    hour,
-    heights: 0,
-    dips: 0,
-    compared: 0,
-    dipShare: null,
-    pos1Missing: 0,
-    sets: 0,
-  }));
-  for (const pt of heights) {
-    const hour = new Date(pt.t * 1000).getUTCHours();
-    const b = bins[hour];
-    b.heights++;
-    b.dips += pt.dips[idx];
-    b.compared += pt.compared[idx];
-    b.pos1Missing += pt.pos1_missing;
-    b.sets += pt.sets;
-  }
-  for (const b of bins) {
-    b.dipShare = b.compared > 0 ? b.dips / b.compared : null;
-  }
-  return bins;
 }

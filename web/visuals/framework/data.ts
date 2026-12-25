@@ -29,6 +29,7 @@ import { changeEvent, pushEvents, type ChangeEvent } from "@/lib/changeFeed";
 import type { ReportedHashrate } from "@/lib/reportedHashrate";
 import type { FeeRevenue } from "@/lib/feeRevenue";
 import type { Connections } from "@/lib/connections";
+import type { CoverageRange, CoverageResponse } from "@/lib/coverage";
 import type { OffMempoolRange, OffRow } from "@/lib/offMempool";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
@@ -980,4 +981,80 @@ export function useOffPositions(height: number | null): { height: number; runs: 
   const cached = offPositionsCache.get(height);
   if (cached !== undefined) return { height, runs: cached };
   return got?.height === height ? got : null;
+}
+
+// --- collection coverage per feed (/api/coverage; lib/coverage.ts) --------------------------------------------------
+
+const COVERAGE_REFRESH_MS = 5 * 60_000;
+const COVERAGE_TIMEOUT_MS = 20_000;
+
+export interface CoverageView {
+  data: CoverageResponse | null;
+  loading: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+/** Collection coverage timeline and gaps per feed over closed historical heights (/api/coverage). */
+export function useCoverage(range: CoverageRange): CoverageView {
+  const [state, setState] = useState<{
+    range: CoverageRange;
+    attempt: number;
+    data: CoverageResponse | null;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+
+  useEffect(() => {
+    let live = true;
+    let activeCtl: AbortController | null = null;
+    const read = () => {
+      activeCtl?.abort();
+      const ctl = new AbortController();
+      activeCtl = ctl;
+      const timer = setTimeout(() => ctl.abort(), COVERAGE_TIMEOUT_MS);
+      fetchWithRetry(`/api/coverage?range=${range}`, { signal: ctl.signal })
+        .then(async (r) => {
+          const limited = rateLimitedMessage(r);
+          if (limited) throw new Error(limited);
+          if (r.status === 404) return null;
+          const b = (await r.json()) as CoverageResponse & { error?: string };
+          if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
+          return b;
+        })
+        .then((b) => {
+          if (!live) return;
+          setState({
+            range,
+            attempt,
+            data: b && Array.isArray(b.buckets) && Array.isArray(b.feeds) ? b : null,
+            error: b ? null : "No counted heights available yet.",
+          });
+        })
+        .catch((e) => {
+          if (!live) return;
+          const msg = ctl.signal.aborted
+            ? "Request timed out while loading collection coverage."
+            : `Couldn't load collection coverage (${e instanceof Error ? e.message : String(e)})`;
+          setState((s) => ({ range, attempt, data: s?.range === range ? s.data : null, error: msg }));
+        })
+        .finally(() => clearTimeout(timer));
+    };
+    read();
+    const t = setInterval(read, COVERAGE_REFRESH_MS);
+    return () => {
+      live = false;
+      activeCtl?.abort();
+      clearInterval(t);
+    };
+  }, [range, attempt]);
+
+  const current = state?.range === range && state.attempt === attempt ? state : null;
+  return {
+    data: current?.data ?? null,
+    loading: current === null,
+    error: current?.error ?? null,
+    retry,
+  };
 }

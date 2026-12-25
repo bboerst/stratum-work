@@ -987,7 +987,7 @@ export function useOffPositions(height: number | null): { height: number; runs: 
 // --- collection coverage per feed (/api/coverage; lib/coverage.ts) --------------------------------------------------
 
 const COVERAGE_REFRESH_MS = 5 * 60_000;
-const COVERAGE_TIMEOUT_MS = 20_000;
+const COVERAGE_TIMEOUT_MS = 45_000;
 
 export interface CoverageView {
   data: CoverageResponse | null;

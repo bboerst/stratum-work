@@ -129,7 +129,6 @@ async function ensureHeightsLoaded(decodedEntries: readonly DecodedHeightEntry[]
   const missingNow = () => decodedEntries.filter((e) => !isFresh(st.heights, e)).map((e) => e.height);
   if (missingNow().length === 0) return true;
 
-  let loadError = false;
   const prev = st.inflight ?? Promise.resolve();
   const work = prev.then(async () => {
     const todo = missingNow();
@@ -148,7 +147,6 @@ async function ensureHeightsLoaded(decodedEntries: readonly DecodedHeightEntry[]
         }
         pruneHeightCache(st.heights);
       } catch (err) {
-        loadError = true;
         console.error(`Template-top chunk ${cFrom}-${cTo} failed:`, err);
         break;
       }
@@ -161,15 +159,15 @@ async function ensureHeightsLoaded(decodedEntries: readonly DecodedHeightEntry[]
   st.inflight = tracked;
 
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const timedOut = await Promise.race([
-    tracked.then(() => false),
-    new Promise<boolean>((resolve) => {
-      timer = setTimeout(() => resolve(true), COLD_WAIT_MS);
+  await Promise.race([
+    tracked,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, COLD_WAIT_MS);
     }),
   ]);
   if (timer) clearTimeout(timer);
 
-  return !timedOut && !loadError && missingNow().length === 0;
+  return missingNow().length === 0;
 }
 
 function emptyResponse(

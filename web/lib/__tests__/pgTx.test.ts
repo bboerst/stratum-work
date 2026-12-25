@@ -10,9 +10,10 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import type { TxInfo } from '../db/tx';
+import { isPgTestEnabled } from './pgTestHelper';
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 
 const txid = () => randomBytes(32).toString('hex');   // display order
 const internal = (display: string) => Buffer.from(display, 'hex').reverse();

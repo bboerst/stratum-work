@@ -2,7 +2,8 @@
 
 The [README](README.md) covers architecture, local setup (`docker compose up --build`), the schema and the test
 commands per component; words follow [docs/glossary.md](docs/glossary.md). Lints, tests and CI enforce the
-mechanical conventions: run the component's tests before a PR. What they can't check:
+mechanical conventions: run the component's tests before a PR (for web changes touching SQL or API routes, run both
+`npm test` and `npm run test:pg` — `npm test` alone skips `lib/__tests__/pg*.test.ts` unless `PG_TEST_HOST` is set). What they can't check:
 
 ## Conventions
 - **Defaults preserve existing behavior.** A new setting is optional and defaults to the previous value. Never commit

@@ -8,9 +8,10 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
+import { isPgTestEnabled } from './pgTestHelper';
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 
 describe.skipIf(!enabled)('Postgres block reads skip stale blocks', () => {
   // h: a reorged-out block (seen first) and its replacement; h + 1: stale once, active again; h + 2: no stale row.

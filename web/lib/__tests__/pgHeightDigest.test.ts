@@ -15,9 +15,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Client } from 'pg';
 import type { TemplateCountSql } from '../db/height-digest';
 import { countTemplates, type SyntheticTemplate } from './heightDigestSynthetic';
+import { isPgTestEnabled } from './pgTestHelper';
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 const TIP_LOCK = 72_010_261;                // the same key in pgForks, pgBlocksBest, pgTemplateProviders, pgExclusionInvariant
 
 describe.skipIf(!enabled)('Postgres height digest reads', () => {

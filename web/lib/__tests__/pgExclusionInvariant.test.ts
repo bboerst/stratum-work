@@ -31,9 +31,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { templateIdSuffix } from '../connectionMask';
 import { NextRequest } from 'next/server';
 import { Client } from 'pg';
+import { isPgTestEnabled } from './pgTestHelper';
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 const TIP_LOCK = 72_010_261;                // the same key in pgForks, pgBlocksBest and pgTemplateProviders
 
 const EXCLUDED = 'ExcludedPoolX';

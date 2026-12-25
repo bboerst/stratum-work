@@ -22,9 +22,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Client } from 'pg';
 import { addressFromScript } from '../../utils/addressFromScript';
+import { isPgTestEnabled } from './pgTestHelper';
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 const TIP_LOCK = 72_010_261;
 
 function u64le(v: bigint): string {

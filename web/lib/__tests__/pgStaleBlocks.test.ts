@@ -6,9 +6,10 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
+import { isPgTestEnabled } from './pgTestHelper';
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 
 // stratum prev_hash for a display-order hash: the eight 4-byte words in reverse order
 const toStratum = (hex: string) => (hex.match(/.{8}/g) ?? []).reverse().join('');

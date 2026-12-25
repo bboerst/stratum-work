@@ -16,9 +16,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Client } from 'pg';
 import type { FeedShares } from '../feedShares';
+import { isPgTestEnabled } from './pgTestHelper';
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 const TIP_LOCK = 72_010_261;
 
 describe.skipIf(!enabled)('Postgres feed shares with dated foreign-coinbase filter', () => {

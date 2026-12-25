@@ -147,6 +147,7 @@ const API_SAMPLES = {
   "/api/stream": () => ["", "?connections=all"],
   "/api/template-providers": () => ["", "?range=6e", "?range=26e", "?range=all"],
   "/api/template-providers/evidence": () => ["", "?epoch=current", "?epoch=last"],
+  "/api/template-top": () => ["", "?range=36", "?range=144", "?range=504"],
   "/api/tx": () => [`?txids=${ZERO_TXID}`],
   "/api/tx/[txid]": () => [`/api/tx/${ZERO_TXID}`],
   "/llms/forks/[...path]": (c) => [`/llms/forks/${c.fork ? `${c.fork.height}/${c.fork.kind}` : FALLBACK_HEIGHT}`],

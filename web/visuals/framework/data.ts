@@ -31,6 +31,7 @@ import type { FeeRevenue } from "@/lib/feeRevenue";
 import type { Connections } from "@/lib/connections";
 import type { CoverageRange, CoverageResponse } from "@/lib/coverage";
 import type { OffMempoolRange, OffRow } from "@/lib/offMempool";
+import type { TemplateTopRange, TemplateTopResponse } from "@/lib/templateTop";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -1048,6 +1049,87 @@ export function useCoverage(range: CoverageRange): CoverageView {
       activeCtl?.abort();
       clearInterval(t);
     };
+  }, [range, attempt]);
+
+  const current = state?.range === range && state.attempt === attempt ? state : null;
+  return {
+    data: current?.data ?? null,
+    loading: current === null,
+    error: current?.error ?? null,
+    retry,
+  };
+}
+
+// --- per-pool template-top fee rates at positions 1-15 (/api/template-top; lib/templateTop.ts) ----------------------
+
+const TEMPLATE_TOP_REFRESH_MS = 5 * 60_000;
+const TEMPLATE_TOP_RECHECK_MS = 3_000;
+const TEMPLATE_TOP_TIMEOUT_MS = 20_000;
+
+export interface TemplateTopView {
+  data: TemplateTopResponse | null;
+  loading: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+/** Per-feed fee rates at decoded template positions 1, 3, 7, and 15 compared against our node's mempool. */
+export function useTemplateTop(range: TemplateTopRange): TemplateTopView {
+  const [state, setState] = useState<{
+    range: TemplateTopRange;
+    attempt: number;
+    data: TemplateTopResponse | null;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+
+  useEffect(() => {
+    let live = true;
+    let activeCtl: AbortController | null = null;
+    let recheckTimer: ReturnType<typeof setTimeout> | null = null;
+    const read = () => {
+      activeCtl?.abort();
+      if (recheckTimer) { clearTimeout(recheckTimer); recheckTimer = null; }
+      const ctl = new AbortController();
+      activeCtl = ctl;
+      const timer = setTimeout(() => ctl.abort(), TEMPLATE_TOP_TIMEOUT_MS);
+      fetchWithRetry(`/api/template-top?range=${range}`, { signal: ctl.signal })
+        .then(async (r) => {
+          const limited = rateLimitedMessage(r);
+          if (limited) throw new Error(limited);
+          const b = (await r.json()) as Partial<Omit<TemplateTopResponse, "enabled">> & { enabled?: boolean; error?: string };
+          if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
+          return b;
+        })
+        .then((b) => {
+          if (!live) return;
+          if (b.enabled === false) {
+            setState({ range, attempt, data: null, error: "Historical data is disabled on this deployment." });
+            return;
+          }
+          if (!Array.isArray(b.feeds)) {
+            setState({ range, attempt, data: null, error: "No decoded template positions available yet." });
+            return;
+          }
+          const resp = b as TemplateTopResponse;
+          setState({ range, attempt, data: resp, error: null });
+          if (!resp.complete) {
+            recheckTimer = setTimeout(read, TEMPLATE_TOP_RECHECK_MS);
+          }
+        })
+        .catch((e) => {
+          if (!live) return;
+          const msg = ctl.signal.aborted
+            ? "Request timed out while loading template-top positions."
+            : `Couldn't load template-top positions (${e instanceof Error ? e.message : String(e)})`;
+          setState((s) => ({ range, attempt, data: s?.range === range ? s.data : null, error: msg }));
+        })
+        .finally(() => clearTimeout(timer));
+    };
+    read();
+    const t = setInterval(read, TEMPLATE_TOP_REFRESH_MS);
+    return () => { live = false; activeCtl?.abort(); clearInterval(t); if (recheckTimer) clearTimeout(recheckTimer); };
   }, [range, attempt]);
 
   const current = state?.range === range && state.attempt === attempt ? state : null;

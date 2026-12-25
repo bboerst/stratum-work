@@ -39,9 +39,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { jobIds } from './jobIds';
 import { Client } from 'pg';
 import { createMasker } from '../connectionMask';
+import { isPgTestEnabled } from './pgTestHelper';
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 const KEY = 'pg-unknown-parents-test-key';
 /** Held by the suites that seed a block above every other suite's (this one, pgBlocksBest): one tip at a time. */
 const TIP_LOCK = 72_010_261;                // the same key in pgBlocksBest.test.ts

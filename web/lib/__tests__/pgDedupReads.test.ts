@@ -10,9 +10,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { templateIdSuffix } from '../connectionMask';
+import { isPgTestEnabled } from './pgTestHelper';
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 
 describe.skipIf(!enabled)('Postgres template reads with collector replicas', () => {
   const h = 800_000 + (Math.floor(Date.now() / 1000) % 50_000) * 2;   // unique test heights per run (h, h + 1)

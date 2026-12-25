@@ -469,6 +469,7 @@ sum by (mode) (stratum_web_stream_connections)
 ```bash
 (cd backend && python -m pytest tests)  # backend (from backend/)
 (cd web && npm ci && npm test && npm run lint)   # web: vitest + eslint (fails on any warning)
+(cd web && npm run test:pg)             # web: Postgres-backed tests (lib/__tests__/pg*.test.ts) in throwaway TimescaleDB (needs Docker)
 (cd collector-go && go test ./...)      # collector
 (cd mempool-recorder && go test ./...)  # mempool recorder
 (cd backend && ruff check .)            # backend lint: likely bugs, not style (backend/ruff.toml)
@@ -479,7 +480,7 @@ Web lint fails on any warning. Violations of the React hooks rules that predate 
 `web/eslint-suppressions.json`, a baseline that can only shrink: a new violation fails, and so does a fixed one until
 it is pruned with `(cd web && npx eslint app components lib visuals --prune-suppressions)`.
 
-Python tests need the component's `requirements.txt` plus `requirements-test.txt` (pytest, Hypothesis); Go tests need Go (or the `golang` image). Some tests use a real Postgres when `PG_TEST_*` is set and skip otherwise (see `.github/workflows/db.yml` for the setup). With nothing installed locally, run them in the compose containers:
+Python tests need the component's `requirements.txt` plus `requirements-test.txt` (pytest, Hypothesis); Go tests need Go (or the `golang` image). Some tests use a real Postgres when `PG_TEST_*` is set and skip otherwise (see `.github/workflows/db.yml` and `.github/workflows/web-db.yml` for the setup). For the web's Postgres-backed suites, `(cd web && npm run test:pg)` (or `web/test-pg.sh`, with optional vitest args like `npm run test:pg -- lib/__tests__/pgForks.test.ts` or `--docker` to run inside the pinned Node image) spins up a throwaway migrated TimescaleDB and fails if any test is skipped; setting `REQUIRE_PG_TESTS=1` also turns a missing `PG_TEST_HOST` into an error instead of skipping. With nothing installed locally, run them in the compose containers:
 ```bash
 docker compose exec web npm test
 docker compose run --rm --no-deps -v "$PWD:/repo" -w /repo/backend --entrypoint sh backend \
@@ -489,6 +490,7 @@ docker compose run --rm --no-deps -v "$PWD:/repo" -w /repo/backend --entrypoint 
 End-to-end scripts (need Docker; everything runs in throwaway containers):
 ```bash
 db/test-migrations.sh                  # migrations up/down/up + role privileges
+web/test-pg.sh                         # web Postgres-backed tests (lib/__tests__/pg*.test.ts) as the web role
 backend/test-stale-blocks-e2e.sh       # stale blocks: two regtest nodes, a fork and a reorg
 backend/test-reorg-reconcile-e2e.sh    # active chain across reorgs: tracker off, backend down, 2 deep, full-history check
 backend/test-block-gap-fill-e2e.sh     # historical gaps on a pruned node (-prune=550 -fastprune), filled via getblockfrompeer

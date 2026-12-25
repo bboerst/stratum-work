@@ -12,6 +12,7 @@
     "start": "next start",
     "lint": "eslint app components lib visuals instrumentation.ts --max-warnings 0",
     "test": "vitest run",
+    "test:pg": "bash ./test-pg.sh",
     "new-visual": "node scripts/new-visual.mjs",
     "perf": "tsx perf/run.ts",
     "perf:merge": "tsx perf/merge.ts"

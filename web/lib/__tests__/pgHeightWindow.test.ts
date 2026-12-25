@@ -8,9 +8,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { templateIdSuffix } from '../connectionMask';
+import { isPgTestEnabled } from './pgTestHelper';
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 
 describe.skipIf(!enabled)('Postgres height reads: only the height receive window', () => {
   const h = 600_000 + (Math.floor(Date.now() / 1000) % 50_000) * 3;   // unique per run, away from the other tests

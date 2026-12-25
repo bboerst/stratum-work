@@ -7,9 +7,10 @@ import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Client } from "pg";
 import { OFF_STATE, assembleOffMempool, reverseHex } from "../offMempool";
+import { isPgTestEnabled } from "./pgTestHelper";
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 
 describe.skipIf(!enabled)("lib/db/off-mempool (real database)", () => {
   const run = Math.floor(Date.now() / 1000) % 40_000;

@@ -17,9 +17,10 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Client } from 'pg';
+import { isPgTestEnabled } from './pgTestHelper';
 
 const env = process.env;
-const enabled = !!env.PG_TEST_HOST;
+const enabled = isPgTestEnabled();
 
 describe.skipIf(!enabled)('Postgres fork timeline (one height, runs per pool)', () => {
   const run = Math.floor(Date.now() / 1000) % 40_000;

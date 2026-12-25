@@ -129,6 +129,8 @@ const PROVIDERS_HISTORY = 'template providers are counted per finished height: h
   + 'like any other (the template providers page; Forks groups its tile with its provider, left out while the tip is unknown)';
 const CONNECTIONS_HISTORY = 'a feed\'s TCP connection facts over finished heights are history, not live work: every '
   + 'feed is measured like any other (the Connections visual; docs/methodology.md, "Connections")';
+const COVERAGE_HISTORY = 'collection coverage is counted per closed height at or below our tip: history, not live '
+  + 'work, so every feed is measured like any other (the Collection coverage visual; docs/methodology.md, "Collection coverage")';
 const TEMPLATE_TOP_HISTORY = 'decoded template positions 1–15 are read only for closed heights at or below our tip: '
   + 'history, not live work (the Template top visual; docs/methodology.md, "Template positions 1-15")';
 const FORKS_SUMMARY: Allowed[] = [
@@ -236,6 +238,8 @@ function cases(): Record<string, Case[]> {
     // share of blocks per feed (#446): the live table's feeds only, so an excluded feed is left out of `feeds`; the pools
     // a feed's templates pay are named, like the blocks they mined
     'connections': [{ allow: [{ path: '$.feeds[*].pool', why: CONNECTIONS_HISTORY }, { path: '$.feeds[*].shared_with[*]', why: CONNECTIONS_HISTORY }] }],
+    // collection coverage per feed (#147): counted per closed height at or below our tip, history like template providers
+    'coverage': [{ qs: 'range=all', allow: [{ path: '$.feeds[*].feed', why: COVERAGE_HISTORY }] }],
     'feed-shares': [{}],
     // fee revenue per template provider: counted per finished height, history like the template providers page
     'fee-revenue': [{ allow: [
@@ -374,7 +378,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__templateTop']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',
@@ -465,7 +469,7 @@ function elementText(node: unknown): string {
 async function callNonApi(route: string, c: NonApiCase, blacklist: string): Promise<{ status: number; text: string }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__templateTop']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',

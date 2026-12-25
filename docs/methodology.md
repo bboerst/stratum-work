@@ -31,6 +31,8 @@ details are in the other files in [`docs/`](./).
 - [First transaction fee rate](#first-transaction-fee-rate)
 - [Off-mempool transactions](#off-mempool-transactions)
 - [Fee revenue](#fee-revenue)
+- [Connections](#connections)
+- [Collection coverage](#collection-coverage)
 - [Reported hashrate](#reported-hashrate)
 - [Height digest](#height-digest)
 - [Older history](#older-history)
@@ -1313,6 +1315,44 @@ which connections fail?
   Equal window scales or hosts are likenesses, not proof that two pools are run by the same operator. A round trip of a
   few milliseconds from two distant sites means the address is served from many places (anycast); the visual leaves
   that reading to the hover. Excluded pools count here: this is history, not live work.
+
+## Collection coverage
+
+[/v/coverage](https://stratum.work/v/coverage). Which heights did each feed's collectors cover, and where are the gaps?
+
+- **What is counted** (**observed**): closed Bitcoin block heights at or below our active chain's tip, read from
+  `template_set_heights` (every counted height, including heights with zero non-empty templates) and
+  `template_set_feeds` (aggregated across `pool_id` per `(height, feed)`, over every connection of each feed). A
+  height is counted once its 2-hour receive window closes, so the newest dozen or so blocks below our tip are not yet
+  included.
+- **All feeds, collection-wide outages, and uncounted heights:** the top bar summarizes all feeds together across the
+  selected range (`Last 144 blocks`, `Last 2,016 blocks`, `Last 10,080 blocks`, or `All history`). Its coverage
+  percentage divides heights with at least one non-empty template by **counted** heights in the range (matching
+  per-feed percentages); heights without a `template_set_heights` row yet are reported separately as uncounted rather
+  than penalizing coverage. Contiguous runs of zero-template heights (`templates = 0`, collection-wide outages) are
+  kept separate from adjacent uncounted runs (`template_set_heights` row missing), each with exact height bounds,
+  missing-height counts, and block header UTC timestamps.
+- **Per-feed gaps and silent feeds:** for each feed active in the window, its span runs from `first_height` (or the
+  start of the window if the feed was already recorded at an earlier height) to `last_height`. Any contiguous counted
+  height(s) inside that span where the feed had no row in `template_set_feeds` is a gap; counted heights after
+  `last_height` up to the window end are reported separately as trailing silence so retired feeds and recently silent
+  feeds stay distinct without guessing why a feed stopped. Feeds recorded earlier in history that had zero non-empty
+  templates across the entire selected window stay listed at 0% (silent) rather than vanishing.
+- **Display bucketing vs. exact counts:** wide ranges are aggregated in SQL into at most 300 display buckets along the
+  block-height axis (Bitcoin time, default) or the optional UTC header-time axis. Any bucket with at least one missing
+  counted height draws an explicit gap notch so short gaps never blend into 100% coverage; mixed buckets containing
+  uncounted heights draw a neutral uncounted indicator instead of a gap notch and list both counts on hover. Summary
+  statistics (`coverage_pct`, `gap_count`, `longest_gap_heights`) are always exact across all heights in the span;
+  clicking any row opens its exact gap intervals (capped at the 50 largest per feed and 200 intervals collection-wide,
+  noting when capped).
+- **Collector site changes:** where `sources` records a new direct (non-VPN, non-relay) collection site starting
+  inside the displayed window, a data-driven vertical marker notes the height and UTC time of that collector site
+  change.
+- **Known limits:** `template_set_feeds` counts only **non-empty** templates building on our known Bitcoin parent
+  block inside the height window ([Template providers](#template-providers)). A height where a feed sent only empty
+  templates (or built only on another parent) therefore appears here as a 1-height non-empty gap, not necessarily a
+  collector disconnect. Rows are feeds (our collector label for each pool endpoint), not template providers or
+  operators. Excluded pools count here like any other feed: every height served is closed history at or below our tip.
 
 ## Reported hashrate
 

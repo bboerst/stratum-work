@@ -5,10 +5,11 @@
  * Seeds synthetic feeds and closed heights inside a high epoch (above other suites), exercising:
  *   - multi-pool_id aggregation per (height, feed) (a feed paying two pools in one height counts once for coverage,
  *     summing templates);
- *   - collection-wide outage (contiguous heights with templates = 0 in template_set_heights);
- *   - uncounted height (missing row in template_set_heights);
- *   - per-feed internal gap, leading gap (feed preexisting before the 144-block window), and trailing silence;
- *   - data-driven collector site-change marker from sources.first_seen_at;
+ *   - collection-wide outage (contiguous heights with templates = 0) directly adjacent to an uncounted height
+ *     (missing template_set_heights row), verifying they stay two distinct runs (all_uncounted false vs true);
+ *   - All-feeds coverage_pct dividing by counted_heights (not penalized by uncounted_heights);
+ *   - per-feed internal gap, leading gap (preexisting feed), trailing silence, and silent-whole-window feed (0% row);
+ *   - data-driven direct collector site-change marker from sources.first_seen_at, ignoring kind='vpn' additions;
  *   - tip clamping (a counted row above blocks_best tip is never served) and POOL_BLACKLIST history inclusion;
  *   - invalid range (400) validation.
  *
@@ -37,6 +38,7 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
   const FC = `${tag}-gamma`;
   const SITE_A = `zz-cov-a-${run}`;
   const SITE_B = `zz-cov-b-${run}`;
+  const SITE_VPN = `zz-cov-vpn-${run}`;
   const T0 = 1_790_000_000;
   let admin: Client;
 
@@ -72,7 +74,7 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
       await admin.query(`DELETE FROM ${t} WHERE height BETWEEN $1 AND $2`, [BASE, TIP + 5]);
     }
     await admin.query(`DELETE FROM blocks WHERE height BETWEEN $1 AND $2`, [BASE, TIP + 5]);
-    await admin.query(`DELETE FROM sources WHERE site IN ($1, $2)`, [SITE_A, SITE_B]);
+    await admin.query(`DELETE FROM sources WHERE site IN ($1, $2, $3)`, [SITE_A, SITE_B, SITE_VPN]);
   }
 
   beforeAll(async () => {
@@ -92,22 +94,22 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
       );
     }
 
-    // Two collector sites: SITE_A at BASE, SITE_B added mid-range at BASE + 150
+    // Primary direct sites (kind IS NULL): SITE_A at BASE, SITE_B added mid-range at BASE + 150;
+    // plus a VPN site (kind = 'vpn') added at BASE + 160 which must NOT produce a site-change marker.
     await admin.query(
-      `INSERT INTO sources (name, site, replica, first_seen_at) VALUES ($1, $2, 'a', to_timestamp($3))`,
-      [FA, SITE_A, T0],
-    );
-    await admin.query(
-      `INSERT INTO sources (name, site, replica, first_seen_at) VALUES ($1, $2, 'a', to_timestamp($3))`,
-      [FA, SITE_B, T0 + 150 * 600],
+      `INSERT INTO sources (name, site, replica, kind, first_seen_at)
+       VALUES ($1, $2, 'a', NULL, to_timestamp($5)),
+              ($1, $3, 'a', NULL, to_timestamp($6)),
+              ($1, $4, 'a', 'vpn', to_timestamp($7))`,
+      [FA, SITE_A, SITE_B, SITE_VPN, T0, T0 + 150 * 600, T0 + 160 * 600],
     );
 
     // Counted heights:
     // - BASE + 100 .. BASE + 104 (5 heights): collection-wide outage (templates = 0 in template_set_heights)
-    // - BASE + 120 (1 height): uncounted (NO row in template_set_heights)
+    // - BASE + 105 (1 height): uncounted (NO row in template_set_heights) DIRECTLY ADJACENT to the outage!
     // - TIP + 1: above tip (must be clamped out by blocks_best tip)
     for (let h = BASE; h <= TIP + 1; h++) {
-      if (h === BASE + 120) continue;
+      if (h === BASE + 105) continue;
       const isOutage = h >= BASE + 100 && h <= BASE + 104;
       await admin.query(
         `INSERT INTO template_set_heights (height, templates) VALUES ($1, $2)`,
@@ -119,7 +121,7 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
 
       // Feed Alpha: covers all non-outage counted heights, EXCEPT:
       //  - leading gap in 144-block window [BASE + 56 .. BASE + 58] (3 heights; Alpha existed since BASE!)
-      //  - at BASE + 150, Alpha has TWO rows (pool_id 1 and pool_id 2) -> must count as 1 covered height, templates summed!
+      //  - at BASE + 150, Alpha has TWO rows (pool_id 1 and pool_id 2) -> counts as 1 covered height, templates summed!
       const inAlphaLeadGap = h >= BASE + 56 && h <= BASE + 58;
       if (!inAlphaLeadGap) {
         if (h === BASE + 150) {
@@ -148,7 +150,7 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
         );
       }
 
-      // Feed Gamma: active only at BASE .. BASE + 20 (outside the last 144 blocks window [BASE + 56 .. BASE + 199])
+      // Feed Gamma: active only at BASE .. BASE + 20 (silent for the entire last-144-blocks window [BASE + 56 .. TIP])
       if (h <= BASE + 20) {
         await admin.query(
           `INSERT INTO template_set_feeds (height, feed, pool_id, sets, templates, first_received, last_received)
@@ -170,7 +172,7 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
     expect(res.status).toBe(400);
   });
 
-  it("computes exact outages, uncounted heights, leading/internal/trailing gaps, multi-pool_id dedup, and site markers on range=144", async () => {
+  it("splits adjacent outage/uncounted runs, computes exact gaps, includes silent feeds, and filters VPN site markers", async () => {
     // Last 144 heights ending at TIP (BASE + 199) => [BASE + 56 .. BASE + 199]
     const { status, body } = await callRoute("range=144");
     expect(status).toBe(200);
@@ -181,30 +183,31 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
     expect(body.bucket_size).toBe(1);
     expect(body.buckets.length).toBe(144);
 
-    // Collection-wide outages in [BASE + 56 .. BASE + 199]:
-    //  1) [BASE + 100 .. BASE + 104]: 5 heights with templates = 0
-    //  2) [BASE + 120 .. BASE + 120]: 1 uncounted height
+    // Adjacent outage [BASE + 100 .. BASE + 104] (templates = 0) and uncounted [BASE + 105] MUST stay two distinct runs!
     expect(body.all_feeds.total_heights).toBe(144);
     expect(body.all_feeds.counted_heights).toBe(143);
     expect(body.all_feeds.uncounted_heights).toBe(1);
     expect(body.all_feeds.covered_heights).toBe(138);
-    expect(body.all_feeds.outage_count).toBe(2);
+    // Coverage % divides by counted_heights (138 / 143 = 96.50%), NOT penalized by uncounted_heights
+    expect(body.all_feeds.coverage_pct).toBe(96.5);
+    expect(body.all_feeds.outage_count).toBe(1);
     expect(body.all_feeds.longest_outage_heights).toBe(5);
     expect(body.all_feeds.outages).toEqual([
       expect.objectContaining({ start_height: BASE + 100, end_height: BASE + 104, missing_heights: 5, all_uncounted: false }),
-      expect.objectContaining({ start_height: BASE + 120, end_height: BASE + 120, missing_heights: 1, all_uncounted: true }),
+      expect.objectContaining({ start_height: BASE + 105, end_height: BASE + 105, missing_heights: 1, all_uncounted: true }),
     ]);
 
-    // Feeds active in 144-block window: Alpha and Beta (Gamma ended at BASE + 20)
+    // Alpha and Beta are active; Gamma (silent across the entire 144-block window) stays listed at 0% rather than vanishing!
     const alpha = body.feeds.find((f) => f.feed === FA)!;
     const beta = body.feeds.find((f) => f.feed === FB)!;
+    const gamma = body.feeds.find((f) => f.feed === FC)!;
     expect(alpha).toBeDefined();
     expect(beta).toBeDefined();
-    expect(body.feeds.find((f) => f.feed === FC)).toBeUndefined();
-    expect(body.total_feeds_in_history).toBeGreaterThanOrEqual(3);
+    expect(gamma).toBeDefined();
+    expect(body.feeds.indexOf(alpha)).toBeLessThan(body.feeds.indexOf(gamma));
+    expect(body.feeds.indexOf(beta)).toBeLessThan(body.feeds.indexOf(gamma));
 
     // Alpha existed before BASE + 56 -> leading gap [BASE + 56 .. BASE + 58] (3h) + outage [BASE + 100 .. BASE + 104] (5h)
-    // Total counted in window = 143; covered = 143 - 3 - 5 = 135; uncounted height BASE + 120 is skipped by counted seq!
     expect(alpha.global_first_height).toBe(BASE);
     expect(alpha.first_height).toBe(BASE + 59);
     expect(alpha.last_height).toBe(TIP);
@@ -222,11 +225,8 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
     expect(alpha.bucket_templates[94]).toBe(17);
 
     // Beta started inside the window at BASE + 70 (NOT preexisting!) and stopped at BASE + 189:
-    //  - NO leading gap for BASE + 56..69!
-    //  - Internal gaps: [BASE + 80..82] (3h) and [BASE + 100..104] (5h)
-    //  - Counted heights in [BASE + 70 .. BASE + 189]: 120 heights minus uncounted BASE + 120 = 119
-    //  - Covered = 119 - 3 - 5 = 111
-    //  - Trailing silence: BASE + 190 .. BASE + 199 = 10 counted heights
+    //  - Counted heights in [BASE + 70 .. BASE + 189]: 120 minus uncounted BASE + 105 = 119
+    //  - Internal gaps: [BASE + 80..82] (3h) and [BASE + 100..104] (5h); Covered = 111; Trailing silence = 10
     expect(beta.first_height).toBe(BASE + 70);
     expect(beta.last_height).toBe(BASE + 189);
     expect(beta.total_heights_in_span).toBe(119);
@@ -239,10 +239,23 @@ describe.skipIf(!enabled)("Postgres collection coverage (/api/coverage)", () => 
       expect.objectContaining({ start_height: BASE + 100, end_height: BASE + 104, missing_heights: 5 }),
     ]);
 
-    // Data-driven site-change marker for SITE_B at BASE + 150
+    // Gamma was silent across all 143 counted heights in the 144-block window
+    expect(gamma).toMatchObject({
+      first_height: null,
+      last_height: null,
+      global_first_height: BASE,
+      global_last_height: BASE + 20,
+      covered_heights: 0,
+      total_heights_in_span: 0,
+      coverage_pct: 0,
+      trailing_silent_heights: 143,
+    });
+
+    // Direct collector site SITE_B appears at BASE + 150; VPN site SITE_VPN is excluded
     expect(body.site_changes).toEqual(
       expect.arrayContaining([expect.objectContaining({ site: SITE_B, height: BASE + 150 })]),
     );
+    expect(body.site_changes.some((s) => s.site === SITE_VPN)).toBe(false);
   }, 30_000);
 
   it("includes excluded feeds because coverage only reads closed heights <= tip", async () => {

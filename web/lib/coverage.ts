@@ -54,10 +54,10 @@ export interface CoverageBucket {
 
 export interface CoverageFeedSummary {
   feed: string;
-  /** First height with >= 1 non-empty template for this feed in the displayed window. */
-  first_height: number;
-  /** Last height with >= 1 non-empty template for this feed in the displayed window. */
-  last_height: number;
+  /** First height with >= 1 non-empty template for this feed in the displayed window (null if silent all window). */
+  first_height: number | null;
+  /** Last height with >= 1 non-empty template for this feed in the displayed window (null if silent all window). */
+  last_height: number | null;
   /** Earliest height recorded for this feed across all counted history. */
   global_first_height: number;
   /** Latest height recorded for this feed across all counted history (<= tip). */
@@ -66,17 +66,16 @@ export interface CoverageFeedSummary {
   last_time_s: number | null;
   /** Distinct counted heights where this feed had >= 1 non-empty template in the window. */
   covered_heights: number;
-  /** Counted heights in the feed's active span within the window: [span_start, last_height], where
-   *  span_start = from_height if global_first_height < from_height else first_height. */
+  /** Counted heights in the feed's active span within the window: [span_start, last_height] (0 when silent all window). */
   total_heights_in_span: number;
-  /** covered_heights / total_heights_in_span * 100 (0..100). */
+  /** covered_heights / total_heights_in_span * 100 (0..100; 0 when silent all window). */
   coverage_pct: number;
   total_templates: number;
   /** Exact total count of contiguous gaps inside the feed's active span in the window. */
   gap_count: number;
   /** Exact longest gap (in counted heights) inside the feed's active span in the window. */
   longest_gap_heights: number;
-  /** Counted heights in (last_height, to_height] after this feed's last collected template. */
+  /** Counted heights in (last_height, to_height] after this feed's last collected template (all counted heights if silent all window). */
   trailing_silent_heights: number;
   /** Per-bucket covered height count (length === buckets.length). */
   bucket_covered: number[];
@@ -206,7 +205,8 @@ export function assembleCoverage(input: CoverageInputs, generatedAt = Date.now()
     coveredHeights += b.covered_heights;
   }
   const uncountedHeights = Math.max(0, totalHeights - countedHeights);
-  const allCoveragePct = totalHeights > 0 ? (coveredHeights / totalHeights) * 100 : 0;
+  // Divide by counted heights (matching per-feed %), keeping uncounted_heights explicitly separate ("couldn't see").
+  const allCoveragePct = countedHeights > 0 ? (coveredHeights / countedHeights) * 100 : 0;
 
   // Group per-feed bucket counts into dense fixed-length arrays matching input.buckets.
   const bucketsByFeed = new Map<string, { covered: number[]; templates: number[] }>();
@@ -224,7 +224,9 @@ export function assembleCoverage(input: CoverageInputs, generatedAt = Date.now()
     arr.templates[row.bucket] = row.templates;
   }
 
+  const seenFeeds = new Set<string>();
   const feeds: CoverageFeedSummary[] = input.feed_stats.map((s) => {
+    seenFeeds.add(s.feed);
     const gb = input.global_bounds.get(s.feed);
     const globalFirst = gb ? gb.first_height : s.first_height;
     const globalLast = gb ? gb.last_height : s.last_height;
@@ -255,8 +257,40 @@ export function assembleCoverage(input: CoverageInputs, generatedAt = Date.now()
     };
   });
 
-  // Default stable order: most covered heights first, then highest coverage %, then feed name.
-  feeds.sort((a, b) => b.covered_heights - a.covered_heights || b.coverage_pct - a.coverage_pct || a.feed.localeCompare(b.feed));
+  // Include feeds recorded earlier (global_first_height <= to_height) that had 0 covered heights in this window so a
+  // silent feed reads as offline rather than vanishing.
+  for (const [feed, gb] of input.global_bounds) {
+    if (seenFeeds.has(feed) || gb.first_height > input.to_height) continue;
+    feeds.push({
+      feed,
+      first_height: null,
+      last_height: null,
+      global_first_height: gb.first_height,
+      global_last_height: gb.last_height,
+      first_time_s: null,
+      last_time_s: null,
+      covered_heights: 0,
+      total_heights_in_span: 0,
+      coverage_pct: 0,
+      total_templates: 0,
+      gap_count: 0,
+      longest_gap_heights: 0,
+      trailing_silent_heights: countedHeights,
+      bucket_covered: new Array<number>(bucketCount).fill(0),
+      bucket_templates: new Array<number>(bucketCount).fill(0),
+      gaps: [],
+    });
+  }
+
+  // Default stable order: active feeds first (most covered heights, then highest coverage %), silent-whole-window feeds
+  // at the bottom (most recently active first), then feed name.
+  feeds.sort((a, b) => {
+    const aActive = a.covered_heights > 0 ? 1 : 0;
+    const bActive = b.covered_heights > 0 ? 1 : 0;
+    if (aActive !== bActive) return bActive - aActive;
+    if (aActive === 0) return b.global_last_height - a.global_last_height || a.feed.localeCompare(b.feed);
+    return b.covered_heights - a.covered_heights || b.coverage_pct - a.coverage_pct || a.feed.localeCompare(b.feed);
+  });
 
   return {
     range: input.range,

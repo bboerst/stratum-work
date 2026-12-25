@@ -1,7 +1,7 @@
 /**
- * Pure selectors for /v/coverage: synthetic feed names only, verifying feed ordering, bucket states
- * (before/after/uncounted/gap/partial/full), height & UTC time axis ticks, gap overlap matching,
- * notable outage selection, and percentage formatting.
+ * Pure selectors for /v/coverage: synthetic feed names only, verifying feed ordering (including silent-whole-window
+ * feeds), bucket states (including mixed counted/uncounted buckets with bucket_size = 7), row summary formatting,
+ * height & UTC time axis ticks, gap overlap matching, notable outage selection, and percentage formatting.
  */
 import { describe, expect, it } from "vitest";
 import type { CoverageBucket, CoverageFeedSummary, CoverageOutage } from "@/lib/coverage";
@@ -11,6 +11,7 @@ import {
   bucketPixelSpan,
   feedBucketStatus,
   formatCoveragePct,
+  formatFeedRowSummary,
   formatHeightSpan,
   formatUtcFull,
   formatUtcTick,
@@ -43,18 +44,26 @@ const makeFeed = (overrides: Partial<CoverageFeedSummary>): CoverageFeedSummary 
   ...overrides,
 });
 
-describe("sortFeeds", () => {
+describe("sortFeeds and formatFeedRowSummary", () => {
   const feeds = [
     makeFeed({ feed: "Feed Gamma", covered_heights: 90, total_heights_in_span: 100, coverage_pct: 90, gap_count: 2, longest_gap_heights: 6 }),
     makeFeed({ feed: "Feed Alpha", covered_heights: 100, total_heights_in_span: 100, coverage_pct: 100, gap_count: 0, longest_gap_heights: 0 }),
     makeFeed({ feed: "Feed Beta", covered_heights: 80, total_heights_in_span: 90, coverage_pct: 88.9, gap_count: 1, longest_gap_heights: 10, trailing_silent_heights: 10 }),
+    makeFeed({ feed: "Feed Silent", first_height: null, last_height: null, global_last_height: 980, covered_heights: 0, total_heights_in_span: 0, coverage_pct: 0, trailing_silent_heights: 100 }),
   ];
 
-  it("sorts by coverage, missing heights (gaps), and feed name", () => {
-    expect(sortFeeds(feeds, "coverage").map((f) => f.feed)).toEqual(["Feed Alpha", "Feed Gamma", "Feed Beta"]);
-    // Feed Beta has 10 missing + 10 trailing silent = 20; Feed Gamma has 10; Feed Alpha has 0
-    expect(sortFeeds(feeds, "gaps").map((f) => f.feed)).toEqual(["Feed Beta", "Feed Gamma", "Feed Alpha"]);
-    expect(sortFeeds(feeds, "name").map((f) => f.feed)).toEqual(["Feed Alpha", "Feed Beta", "Feed Gamma"]);
+  it("sorts active feeds first in coverage mode, puts silent feeds at bottom, and orders gaps/name cleanly", () => {
+    expect(sortFeeds(feeds, "coverage").map((f) => f.feed)).toEqual(["Feed Alpha", "Feed Gamma", "Feed Beta", "Feed Silent"]);
+    // Feed Silent has 100 silent; Feed Beta has 10 missing + 10 silent = 20; Feed Gamma has 10; Feed Alpha has 0
+    expect(sortFeeds(feeds, "gaps").map((f) => f.feed)).toEqual(["Feed Silent", "Feed Beta", "Feed Gamma", "Feed Alpha"]);
+    expect(sortFeeds(feeds, "name").map((f) => f.feed)).toEqual(["Feed Alpha", "Feed Beta", "Feed Gamma", "Feed Silent"]);
+  });
+
+  it("shows both gap count and trailing silence when both are non-zero", () => {
+    expect(formatFeedRowSummary(feeds[1])).toBe("100%");
+    expect(formatFeedRowSummary(feeds[0])).toBe("90.0% · 2g (max 6h)");
+    expect(formatFeedRowSummary(feeds[2])).toBe("88.9% · 1g · silent 10h");
+    expect(formatFeedRowSummary(feeds[3])).toBe("0% · silent");
   });
 });
 
@@ -67,13 +76,62 @@ describe("bucket status classification", () => {
   ];
 
   it("classifies All feeds buckets as full, partial, gap, and uncounted", () => {
-    expect(allFeedsBucketStatus(buckets[0])).toMatchObject({ state: "full", missing: 0, ratio: 1 });
-    expect(allFeedsBucketStatus(buckets[1])).toMatchObject({ state: "partial", covered: 7, missing: 3, ratio: 0.7 });
-    expect(allFeedsBucketStatus(buckets[2])).toMatchObject({ state: "gap", covered: 0, missing: 10, ratio: 0 });
-    expect(allFeedsBucketStatus(buckets[3])).toMatchObject({ state: "uncounted", covered: 0, missing: 10, ratio: 0 });
+    expect(allFeedsBucketStatus(buckets[0])).toMatchObject({ state: "full", expected: 10, covered: 10, missing: 0, uncounted: 0, ratio: 1 });
+    expect(allFeedsBucketStatus(buckets[1])).toMatchObject({ state: "partial", expected: 10, covered: 7, missing: 3, uncounted: 0, ratio: 0.7 });
+    expect(allFeedsBucketStatus(buckets[2])).toMatchObject({ state: "gap", expected: 10, covered: 0, missing: 10, uncounted: 0, ratio: 0 });
+    expect(allFeedsBucketStatus(buckets[3])).toMatchObject({ state: "uncounted", expected: 0, covered: 0, missing: 0, uncounted: 10, ratio: 0 });
   });
 
-  it("respects feed active span boundaries (before, partial edge, gap, after)", () => {
+  it("keeps uncounted heights separate from counted outages in mixed buckets (bucket_size = 7)", () => {
+    // 7-height bucket: 5 counted (all 5 covered), 2 not yet counted -> state "full" (NOT "partial" outage!), uncounted = 2
+    const mixedFull: CoverageBucket = {
+      start_height: 900_000,
+      end_height: 900_006,
+      start_time_s: 10_000,
+      end_time_s: 13_600,
+      total_heights: 7,
+      counted_heights: 5,
+      covered_heights: 5,
+      templates: 120,
+    };
+    expect(allFeedsBucketStatus(mixedFull)).toEqual({
+      state: "full",
+      expected: 5,
+      covered: 5,
+      missing: 0,
+      uncounted: 2,
+      ratio: 1,
+    });
+
+    // 7-height bucket: 5 counted (3 covered, 2 real outage), 2 uncounted -> missing = 2 (NOT 4!), uncounted = 2
+    const mixedPartial: CoverageBucket = { ...mixedFull, covered_heights: 3 };
+    expect(allFeedsBucketStatus(mixedPartial)).toEqual({
+      state: "partial",
+      expected: 5,
+      covered: 3,
+      missing: 2,
+      uncounted: 2,
+      ratio: 3 / 5,
+    });
+
+    // Per-feed on mixedFull: feed covered all 5 counted heights -> state "full", missing = 0, uncounted = 2
+    const feed = makeFeed({
+      first_height: 900_000,
+      last_height: 900_006,
+      global_first_height: 890_000,
+      bucket_covered: [5],
+    });
+    expect(feedBucketStatus(feed, mixedFull, 0, 900_000)).toEqual({
+      state: "full",
+      expected: 5,
+      covered: 5,
+      missing: 0,
+      uncounted: 2,
+      ratio: 1,
+    });
+  });
+
+  it("respects feed active span boundaries (before, partial edge, gap, after) and silent-whole-window feeds", () => {
     // Feed started at 115 (brand new, global_first_height = 115) and ended at 124
     const f = makeFeed({
       feed: "Feed Delta",
@@ -86,9 +144,9 @@ describe("bucket status classification", () => {
     });
     expect(feedBucketStatus(f, buckets[0], 0, 100).state).toBe("before");
     // Bucket 1 [110..119] overlaps [115..124] by 5 heights; 5 covered -> full!
-    expect(feedBucketStatus(f, buckets[1], 1, 100)).toMatchObject({ state: "full", expected: 5, covered: 5, missing: 0 });
+    expect(feedBucketStatus(f, buckets[1], 1, 100)).toMatchObject({ state: "full", expected: 5, covered: 5, missing: 0, uncounted: 0 });
     // Bucket 2 [120..129] overlaps [115..124] by 5 heights; 0 covered -> gap!
-    expect(feedBucketStatus(f, buckets[2], 2, 100)).toMatchObject({ state: "gap", expected: 5, covered: 0, missing: 5 });
+    expect(feedBucketStatus(f, buckets[2], 2, 100)).toMatchObject({ state: "gap", expected: 5, covered: 0, missing: 5, uncounted: 0 });
     expect(feedBucketStatus(f, buckets[3], 3, 100).state).toBe("after");
 
     // Preexisting feed (global_first_height < 100) missing bucket 0 reads as a real gap, not "before"
@@ -101,6 +159,10 @@ describe("bucket status classification", () => {
     });
     expect(feedBucketStatus(preexisting, buckets[0], 0, 100)).toMatchObject({ state: "gap", expected: 10, missing: 10 });
     expect(feedBucketStatus(preexisting, buckets[1], 1, 100)).toMatchObject({ state: "partial", expected: 10, covered: 8, missing: 2 });
+
+    // Silent-whole-window feed reads as "after" across every bucket
+    const silent = makeFeed({ first_height: null, last_height: null, covered_heights: 0, bucket_covered: [0, 0, 0, 0] });
+    expect(feedBucketStatus(silent, buckets[0], 0, 100).state).toBe("after");
   });
 });
 
@@ -144,7 +206,7 @@ describe("axis ticks, pixel spans, and formatting", () => {
     expect(bucketIndexAtX(buckets, 150, "time", xH, xT)).toBe(1);
   });
 
-  it("never rounds < 100% coverage up to 100% and picks notable multi-height outages", () => {
+  it("never rounds < 100% coverage up to 100% and excludes uncounted runs from notable outage callouts", () => {
     expect(formatCoveragePct(100)).toBe("100%");
     expect(formatCoveragePct(99.98)).toBe("99.9%");
     expect(formatCoveragePct(98.44)).toBe("98.4%");
@@ -154,6 +216,7 @@ describe("axis ticks, pixel spans, and formatting", () => {
 
     const outages: CoverageOutage[] = [
       { start_height: 10, end_height: 10, missing_heights: 1, start_time_s: null, end_time_s: null, all_uncounted: false },
+      { start_height: 30, end_height: 39, missing_heights: 10, start_time_s: null, end_time_s: null, all_uncounted: true },
       { start_height: 50, end_height: 70, missing_heights: 21, start_time_s: null, end_time_s: null, all_uncounted: false },
       { start_height: 20, end_height: 23, missing_heights: 4, start_time_s: null, end_time_s: null, all_uncounted: false },
     ];

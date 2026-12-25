@@ -131,18 +131,19 @@ describe("assembleCoverage", () => {
     const res = assembleCoverage(inputs, 123456);
     expect(res.generated_at).toBe(123456);
     expect(res.total_feeds_in_history).toBe(3);
+    // All-feeds coverage_pct divides covered (4) by counted (5) = 80%, keeping uncounted (1) separate
     expect(res.all_feeds).toMatchObject({
       total_heights: 6,
       counted_heights: 5,
       covered_heights: 4,
       uncounted_heights: 1,
-      coverage_pct: 66.67,
+      coverage_pct: 80,
       outage_count: 1,
       longest_outage_heights: 2,
     });
 
-    // Sorted by covered_heights desc, then coverage_pct desc (Feed Beta: 100% before Feed Alpha: 50%)
-    expect(res.feeds.map((f) => f.feed)).toEqual(["Feed Beta", "Feed Alpha"]);
+    // Active feeds first (Feed Beta 100%, Feed Alpha 50%), silent-whole-window feed (Feed Retired) at bottom with 0%
+    expect(res.feeds.map((f) => f.feed)).toEqual(["Feed Beta", "Feed Alpha", "Feed Retired"]);
     const beta = res.feeds[0];
     expect(beta).toMatchObject({
       total_heights_in_span: 2,
@@ -158,6 +159,18 @@ describe("assembleCoverage", () => {
       trailing_silent_heights: 1,
       bucket_covered: [1, 0, 1],
       bucket_templates: [7, 0, 7],
+    });
+    const retired = res.feeds[2];
+    expect(retired).toMatchObject({
+      first_height: null,
+      last_height: null,
+      global_first_height: 900,
+      global_last_height: 920,
+      covered_heights: 0,
+      total_heights_in_span: 0,
+      coverage_pct: 0,
+      trailing_silent_heights: 5,
+      bucket_covered: [0, 0, 0],
     });
     expect(res.site_changes).toEqual([{ site: "site-b", height: 1004, time_s: 3400 }]);
   });

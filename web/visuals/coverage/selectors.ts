@@ -10,9 +10,13 @@ export const EPOCH_BLOCKS = 2016;
 
 export interface BucketStatus {
   state: BucketState;
+  /** Counted heights expected in this bucket (inside active span for feeds; bucket.counted_heights for All feeds). */
   expected: number;
   covered: number;
+  /** Missing counted heights (actual outage/gap): Math.max(0, expected - covered). */
   missing: number;
+  /** Uncounted heights in this bucket (never counted as a red gap/outage). */
+  uncounted: number;
   ratio: number;
 }
 
@@ -31,30 +35,39 @@ export function sortFeeds(feeds: readonly CoverageFeedSummary[], sort: CoverageS
         a.feed.localeCompare(b.feed),
     );
   } else {
-    out.sort((a, b) => b.covered_heights - a.covered_heights || b.coverage_pct - a.coverage_pct || a.feed.localeCompare(b.feed));
+    // Active feeds first (most covered heights, then highest coverage %), silent-whole-window feeds at bottom
+    // ordered by most recently active first.
+    out.sort((a, b) => {
+      const aActive = a.covered_heights > 0 ? 1 : 0;
+      const bActive = b.covered_heights > 0 ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      if (aActive === 0) return b.global_last_height - a.global_last_height || a.feed.localeCompare(b.feed);
+      return b.covered_heights - a.covered_heights || b.coverage_pct - a.coverage_pct || a.feed.localeCompare(b.feed);
+    });
   }
   return out;
 }
 
-/** Coverage state of a single bucket on the "All feeds" summary bar. */
+/**
+ * Coverage state of a single bucket on the "All feeds" summary bar.
+ * Keeps uncounted heights strictly separate from counted outages so mixed buckets never paint uncounted heights as
+ * a collection outage notch.
+ */
 export function allFeedsBucketStatus(bucket: CoverageBucket): BucketStatus {
-  if (bucket.counted_heights === 0) {
-    return { state: "uncounted", expected: bucket.total_heights, covered: 0, missing: bucket.total_heights, ratio: 0 };
+  const uncounted = Math.max(0, bucket.total_heights - bucket.counted_heights);
+  if (bucket.counted_heights <= 0) {
+    return { state: "uncounted", expected: 0, covered: 0, missing: 0, uncounted: bucket.total_heights, ratio: 0 };
   }
-  const missing = Math.max(0, bucket.total_heights - bucket.covered_heights);
-  if (bucket.covered_heights === 0) {
-    return { state: "gap", expected: bucket.total_heights, covered: 0, missing, ratio: 0 };
+  const expected = bucket.counted_heights;
+  const covered = Math.min(expected, Math.max(0, bucket.covered_heights));
+  const missing = Math.max(0, expected - covered);
+  if (covered === 0) {
+    return { state: "gap", expected, covered: 0, missing, uncounted, ratio: 0 };
   }
   if (missing > 0) {
-    return {
-      state: "partial",
-      expected: bucket.total_heights,
-      covered: bucket.covered_heights,
-      missing,
-      ratio: bucket.covered_heights / bucket.total_heights,
-    };
+    return { state: "partial", expected, covered, missing, uncounted, ratio: covered / expected };
   }
-  return { state: "full", expected: bucket.total_heights, covered: bucket.covered_heights, missing: 0, ratio: 1 };
+  return { state: "full", expected, covered, missing: 0, uncounted, ratio: 1 };
 }
 
 /** Coverage state of a single bucket for one feed, respecting its active span [spanStart, last_height]. */
@@ -64,29 +77,53 @@ export function feedBucketStatus(
   bucketIndex: number,
   fromHeight: number,
 ): BucketStatus {
+  if (feed.first_height === null || feed.last_height === null || feed.covered_heights === 0) {
+    return { state: "after", expected: 0, covered: 0, missing: 0, uncounted: 0, ratio: 0 };
+  }
   const spanStart = feed.global_first_height < fromHeight ? fromHeight : feed.first_height;
   const spanEnd = feed.last_height;
   if (bucket.end_height < spanStart) {
-    return { state: "before", expected: 0, covered: 0, missing: 0, ratio: 0 };
+    return { state: "before", expected: 0, covered: 0, missing: 0, uncounted: 0, ratio: 0 };
   }
   if (bucket.start_height > spanEnd) {
-    return { state: "after", expected: 0, covered: 0, missing: 0, ratio: 0 };
+    return { state: "after", expected: 0, covered: 0, missing: 0, uncounted: 0, ratio: 0 };
   }
+  const bucketUncounted = Math.max(0, bucket.total_heights - bucket.counted_heights);
   let expected: number;
+  let uncounted: number;
   if (bucket.start_height >= spanStart && bucket.end_height <= spanEnd) {
     expected = bucket.counted_heights;
+    uncounted = bucketUncounted;
   } else {
-    const overlap = Math.min(bucket.end_height, spanEnd) - Math.max(bucket.start_height, spanStart) + 1;
-    expected = Math.min(bucket.counted_heights, Math.max(0, overlap));
+    const overlap = Math.max(0, Math.min(bucket.end_height, spanEnd) - Math.max(bucket.start_height, spanStart) + 1);
+    expected = Math.min(bucket.counted_heights, overlap);
+    uncounted = Math.max(0, Math.min(bucketUncounted, overlap - expected));
   }
   if (expected <= 0) {
-    return { state: "uncounted", expected: 0, covered: 0, missing: 0, ratio: 0 };
+    return { state: "uncounted", expected: 0, covered: 0, missing: 0, uncounted, ratio: 0 };
   }
   const covered = Math.min(expected, Math.max(0, feed.bucket_covered[bucketIndex] ?? 0));
   const missing = Math.max(0, expected - covered);
-  if (covered === 0) return { state: "gap", expected, covered, missing, ratio: 0 };
-  if (missing > 0) return { state: "partial", expected, covered, missing, ratio: covered / expected };
-  return { state: "full", expected, covered, missing: 0, ratio: 1 };
+  if (covered === 0) return { state: "gap", expected, covered: 0, missing, uncounted, ratio: 0 };
+  if (missing > 0) return { state: "partial", expected, covered, missing, uncounted, ratio: covered / expected };
+  return { state: "full", expected, covered, missing: 0, uncounted, ratio: 1 };
+}
+
+/** Compact right-side summary label for a feed row, preserving both gap count and trailing silence when both occur. */
+export function formatFeedRowSummary(f: CoverageFeedSummary, narrow = false): string {
+  if (f.covered_heights === 0) return "0% · silent";
+  const parts = [formatCoveragePct(f.coverage_pct)];
+  if (f.gap_count > 0) {
+    if (f.trailing_silent_heights > 0 || narrow) {
+      parts.push(`${f.gap_count}g`);
+    } else {
+      parts.push(`${f.gap_count}g (max ${f.longest_gap_heights.toLocaleString("en-US")}h)`);
+    }
+  }
+  if (f.trailing_silent_heights > 0) {
+    parts.push(`silent ${f.trailing_silent_heights.toLocaleString("en-US")}h`);
+  }
+  return parts.join(" · ");
 }
 
 /** Height ticks inside [from, to]: difficulty epoch multiples for >= 1 epoch, round height steps otherwise. */
@@ -210,10 +247,10 @@ export function overlappingGaps<T extends CoverageGap>(gaps: readonly T[], start
   return gaps.filter((g) => g.start_height <= endHeight && g.end_height >= startHeight);
 }
 
-/** Notable multi-height collection-wide outages for top-bar callout markers, sorted chronologically. */
+/** Notable multi-height collection-wide outages (excluding uncounted runs) for top-bar callout markers. */
 export function notableOutages(outages: readonly CoverageOutage[], maxCount = 8): CoverageOutage[] {
   return [...outages]
-    .filter((o) => o.missing_heights >= 2)
+    .filter((o) => !o.all_uncounted && o.missing_heights >= 2)
     .sort((a, b) => b.missing_heights - a.missing_heights || b.start_height - a.start_height)
     .slice(0, maxCount)
     .sort((a, b) => a.start_height - b.start_height);

@@ -18,6 +18,7 @@ import {
   bucketPixelSpan,
   feedBucketStatus,
   formatCoveragePct,
+  formatFeedRowSummary,
   formatHeightSpan,
   formatUtcFull,
   formatUtcTick,
@@ -43,8 +44,8 @@ const BAR_H = 14;
 const ALL_BAR_H = 16;
 const BOTTOM_PAD = 30;        // X-axis labels
 const LABEL_W = 140;
-const SUM_W = 152;
-const SUM_W_NARROW = 112;
+const SUM_W = 168;
+const SUM_W_NARROW = 116;
 const NARROW = 580;
 
 const ALL_COLOR = "#0ea5e9";
@@ -154,9 +155,20 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
         return;
       }
       if (status.state === "full") {
-        ctx.fillStyle = color;
-        ctx.globalAlpha = 0.86;
-        ctx.fillRect(x0, barY, w, barH);
+        if (status.uncounted > 0) {
+          // Mixed counted/uncounted bucket with 0 counted outages: subtle neutral uncounted cap (never a red gap notch).
+          const uncountedH = Math.max(2, Math.min(4, Math.round(barH * 0.25)));
+          ctx.fillStyle = fg;
+          ctx.globalAlpha = 0.24;
+          ctx.fillRect(x0, barY, w, uncountedH);
+          ctx.fillStyle = color;
+          ctx.globalAlpha = 0.86;
+          ctx.fillRect(x0, barY + uncountedH, w, barH - uncountedH);
+        } else {
+          ctx.fillStyle = color;
+          ctx.globalAlpha = 0.86;
+          ctx.fillRect(x0, barY, w, barH);
+        }
         return;
       }
       if (status.state === "gap") {
@@ -366,8 +378,12 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
           <desc id={descId}>
             Collection coverage across heights {fromHeight.toLocaleString("en-US")} to {toHeight.toLocaleString("en-US")}:
             All feeds covered {formatCoveragePct(data.all_feeds.coverage_pct)} of{" "}
-            {data.all_feeds.total_heights.toLocaleString("en-US")} heights with {data.all_feeds.outage_count} collection-wide
-            outages, across {feeds.length} feeds. Click any row to inspect exact gap intervals.
+            {data.all_feeds.counted_heights.toLocaleString("en-US")} counted heights
+            {data.all_feeds.uncounted_heights > 0
+              ? ` (${data.all_feeds.uncounted_heights.toLocaleString("en-US")} not yet counted)`
+              : ""}{" "}
+            with {data.all_feeds.outage_count} collection-wide outages, across {feeds.length} feeds. Click any row to
+            inspect exact gap intervals.
           </desc>
 
           {/* Vertical gridlines & axis ticks */}
@@ -565,17 +581,16 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
             const rowTop = feedTopY + fi * rowH;
             const cy = narrow ? rowTop + 18 + BAR_H / 2 : rowTop + rowH / 2;
             const color = poolColor(f.feed);
-            const summaryText =
-              f.trailing_silent_heights > 0
-                ? `${formatCoveragePct(f.coverage_pct)} · silent ${f.trailing_silent_heights.toLocaleString("en-US")}h`
-                : f.gap_count > 0
-                  ? `${formatCoveragePct(f.coverage_pct)} · ${f.gap_count}g (max ${f.longest_gap_heights.toLocaleString("en-US")}h)`
-                  : `${formatCoveragePct(f.coverage_pct)}`;
+            const summaryText = formatFeedRowSummary(f, narrow);
+            const labelTip =
+              f.covered_heights === 0
+                ? `${f.feed}: silent across this window (last seen at height ${f.global_last_height.toLocaleString("en-US")}, ${f.trailing_silent_heights.toLocaleString("en-US")} counted heights without non-empty templates). Click for details.`
+                : `${f.feed}: ${f.covered_heights.toLocaleString("en-US")} of ${f.total_heights_in_span.toLocaleString("en-US")} counted heights (${formatCoveragePct(f.coverage_pct)}), first ${f.first_height!.toLocaleString("en-US")}, last ${f.last_height!.toLocaleString("en-US")}, ${f.gap_count} gaps (longest ${f.longest_gap_heights.toLocaleString("en-US")} heights)${f.trailing_silent_heights > 0 ? `, silent last ${f.trailing_silent_heights.toLocaleString("en-US")} heights` : ""}. Click for gap list.`;
             return (
               <g key={f.feed} onClick={() => toggleRow(f.feed)} style={{ cursor: "pointer" }}>
                 {!narrow ? (
                   <>
-                    <circle cx={labelW - 14} cy={cy} r={3.5} fill={color} />
+                    <circle cx={labelW - 14} cy={cy} r={3.5} fill={color} fillOpacity={f.covered_heights === 0 ? 0.4 : 1} />
                     <text
                       x={labelW - 22}
                       y={cy}
@@ -583,17 +598,16 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
                       textAnchor="end"
                       fontSize={12}
                       fill="currentColor"
-                      {...svgTipAttrs(
-                        `${f.feed}: ${f.covered_heights.toLocaleString("en-US")} of ${f.total_heights_in_span.toLocaleString("en-US")} heights (${formatCoveragePct(f.coverage_pct)}), first ${f.first_height.toLocaleString("en-US")}, last ${f.last_height.toLocaleString("en-US")}, ${f.gap_count} gaps (longest ${f.longest_gap_heights.toLocaleString("en-US")} heights). Click for gap list.`,
-                      )}
+                      opacity={f.covered_heights === 0 ? 0.65 : 1}
+                      {...svgTipAttrs(labelTip)}
                     >
                       {trunc(f.feed)}
                     </text>
                   </>
                 ) : (
                   <>
-                    <circle cx={4} cy={rowTop + 8} r={3} fill={color} />
-                    <text x={11} y={rowTop + 11} fontSize={11} fill="currentColor">
+                    <circle cx={4} cy={rowTop + 8} r={3} fill={color} fillOpacity={f.covered_heights === 0 ? 0.4 : 1} />
+                    <text x={11} y={rowTop + 11} fontSize={11} fill="currentColor" opacity={f.covered_heights === 0 ? 0.65 : 1}>
                       {trunc(f.feed)}
                     </text>
                   </>
@@ -604,7 +618,7 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
                   dy="0.35em"
                   fontSize={11}
                   fill="currentColor"
-                  opacity={0.82}
+                  opacity={f.covered_heights === 0 ? 0.65 : 0.82}
                   className="tabular-nums"
                 >
                   {summaryText}
@@ -640,22 +654,32 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
             <div className="mt-1 tabular-nums">
               {hoverStatus.state === "before" ? (
                 <span className="text-muted-foreground">
-                  Before this feed&apos;s first collected height ({hoverFeed!.first_height.toLocaleString("en-US")})
+                  Before this feed&apos;s first collected height ({hoverFeed!.first_height!.toLocaleString("en-US")})
                 </span>
               ) : hoverStatus.state === "after" ? (
                 <span className="text-muted-foreground">
-                  No non-empty templates after height {hoverFeed!.last_height.toLocaleString("en-US")} (
-                  {hoverFeed!.trailing_silent_heights.toLocaleString("en-US")} silent heights to window end)
+                  {hoverFeed!.last_height === null
+                    ? `No non-empty templates in this window (last seen at height ${hoverFeed!.global_last_height.toLocaleString("en-US")}; silent for ${hoverFeed!.trailing_silent_heights.toLocaleString("en-US")} counted heights)`
+                    : `No non-empty templates after height ${hoverFeed!.last_height.toLocaleString("en-US")} (${hoverFeed!.trailing_silent_heights.toLocaleString("en-US")} silent heights to window end)`}
                 </span>
               ) : hoverStatus.state === "uncounted" ? (
-                <span className="text-muted-foreground">Not yet counted in template_set_heights</span>
+                <span className="text-muted-foreground">
+                  {hoverStatus.uncounted.toLocaleString("en-US")}{" "}
+                  {hoverStatus.uncounted === 1 ? "height" : "heights"} not yet counted
+                </span>
               ) : (
                 <>
-                  Covered {hoverStatus.covered.toLocaleString("en-US")} / {hoverStatus.expected.toLocaleString("en-US")} heights
+                  Covered {hoverStatus.covered.toLocaleString("en-US")} / {hoverStatus.expected.toLocaleString("en-US")} counted heights
                   {hoverStatus.missing > 0 && (
                     <span className="ml-1 font-medium" style={{ color: GAP_COLOR }}>
                       ({hoverStatus.missing.toLocaleString("en-US")} missing)
                     </span>
+                  )}
+                  {hoverStatus.uncounted > 0 && (
+                    <div className="text-muted-foreground">
+                      {hoverStatus.uncounted.toLocaleString("en-US")}{" "}
+                      {hoverStatus.uncounted === 1 ? "height" : "heights"} not yet counted
+                    </div>
                   )}
                 </>
               )}
@@ -671,16 +695,23 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
             )}
             {hoverOverlaps.length > 0 && (
               <div className="mt-1 border-t border-border/60 pt-1 space-y-0.5 tabular-nums">
-                {hoverOverlaps.slice(0, 3).map((g) => (
-                  <div key={`${g.start_height}-${g.end_height}`}>
-                    <span className="font-medium" style={{ color: GAP_COLOR }}>
-                      Gap {formatHeightSpan(g.start_height, g.end_height)}
-                    </span>{" "}
-                    ({g.missing_heights.toLocaleString("en-US")}h)
-                  </div>
-                ))}
+                {hoverOverlaps.slice(0, 3).map((g) => {
+                  const isUncounted = "all_uncounted" in g && g.all_uncounted;
+                  return (
+                    <div key={`${g.start_height}-${g.end_height}-${isUncounted ? "u" : "g"}`}>
+                      <span
+                        className={isUncounted ? "text-muted-foreground font-medium" : "font-medium"}
+                        style={isUncounted ? undefined : { color: GAP_COLOR }}
+                      >
+                        {isUncounted ? "Uncounted" : hover.rowIndex === -1 ? "Outage" : "Gap"}{" "}
+                        {formatHeightSpan(g.start_height, g.end_height)}
+                      </span>{" "}
+                      ({g.missing_heights.toLocaleString("en-US")}h)
+                    </div>
+                  );
+                })}
                 {hoverOverlaps.length > 3 && (
-                  <div className="text-muted-foreground">+{hoverOverlaps.length - 3} more gaps in this bucket</div>
+                  <div className="text-muted-foreground">+{hoverOverlaps.length - 3} more intervals in this bucket</div>
                 )}
               </div>
             )}
@@ -722,24 +753,35 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
                 <div>
                   <dt className="text-muted-foreground">First height</dt>
                   <dd className="font-medium">
-                    <Link href={`/height/${selectedFeed.first_height}`} className="underline underline-offset-2 hover:text-foreground">
-                      {selectedFeed.first_height.toLocaleString("en-US")}
-                    </Link>
+                    {selectedFeed.first_height !== null ? (
+                      <Link href={`/height/${selectedFeed.first_height}`} className="underline underline-offset-2 hover:text-foreground">
+                        {selectedFeed.first_height.toLocaleString("en-US")}
+                      </Link>
+                    ) : (
+                      <span className="text-muted-foreground">none in window</span>
+                    )}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Last height</dt>
                   <dd className="font-medium">
-                    <Link href={`/height/${selectedFeed.last_height}`} className="underline underline-offset-2 hover:text-foreground">
-                      {selectedFeed.last_height.toLocaleString("en-US")}
-                    </Link>
+                    {selectedFeed.last_height !== null ? (
+                      <Link href={`/height/${selectedFeed.last_height}`} className="underline underline-offset-2 hover:text-foreground">
+                        {selectedFeed.last_height.toLocaleString("en-US")}
+                      </Link>
+                    ) : (
+                      <Link href={`/height/${selectedFeed.global_last_height}`} className="underline underline-offset-2 hover:text-foreground">
+                        {selectedFeed.global_last_height.toLocaleString("en-US")} (prior)
+                      </Link>
+                    )}
                   </dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Covered / span</dt>
                   <dd className="font-medium">
-                    {selectedFeed.covered_heights.toLocaleString("en-US")} /{" "}
-                    {selectedFeed.total_heights_in_span.toLocaleString("en-US")} ({formatCoveragePct(selectedFeed.coverage_pct)})
+                    {selectedFeed.covered_heights === 0
+                      ? "0 (silent all window)"
+                      : `${selectedFeed.covered_heights.toLocaleString("en-US")} / ${selectedFeed.total_heights_in_span.toLocaleString("en-US")} (${formatCoveragePct(selectedFeed.coverage_pct)})`}
                   </dd>
                 </div>
                 <div>
@@ -804,9 +846,12 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
           ) : (
             <>
               <p className="mt-1 text-muted-foreground tabular-nums">
-                {data.all_feeds.covered_heights.toLocaleString("en-US")} of {data.all_feeds.total_heights.toLocaleString("en-US")}{" "}
-                heights had at least one non-empty template ({formatCoveragePct(data.all_feeds.coverage_pct)});{" "}
-                {data.all_feeds.outage_count.toLocaleString("en-US")}{" "}
+                {data.all_feeds.covered_heights.toLocaleString("en-US")} of {data.all_feeds.counted_heights.toLocaleString("en-US")}{" "}
+                counted heights had at least one non-empty template ({formatCoveragePct(data.all_feeds.coverage_pct)})
+                {data.all_feeds.uncounted_heights > 0
+                  ? `, ${data.all_feeds.uncounted_heights.toLocaleString("en-US")} not yet counted`
+                  : ""}
+                ; {data.all_feeds.outage_count.toLocaleString("en-US")}{" "}
                 {data.all_feeds.outage_count === 1 ? "outage" : "outages"}
                 {data.all_feeds.longest_outage_heights > 0
                   ? ` (longest ${data.all_feeds.longest_outage_heights.toLocaleString("en-US")} heights)`
@@ -870,9 +915,10 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
       >
         Heights {fromHeight.toLocaleString("en-US")}–{toHeight.toLocaleString("en-US")}: {feeds.length}{" "}
         {feeds.length === 1 ? "feed" : "feeds"}
-        {data.total_feeds_in_history > feeds.length
-          ? ` (${data.total_feeds_in_history} across all history)`
-          : ""}
+        {(() => {
+          const silentCount = feeds.filter((f) => f.covered_heights === 0).length;
+          return silentCount > 0 ? ` (${silentCount} silent across window)` : "";
+        })()}
         {data.all_feeds.uncounted_heights > 0
           ? `, ${data.all_feeds.uncounted_heights.toLocaleString("en-US")} uncounted heights`
           : ""}

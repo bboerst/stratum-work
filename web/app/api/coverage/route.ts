@@ -32,9 +32,10 @@ export const dynamic = "force-dynamic";
  *
  * Only closed historical heights at or below our active-chain tip are served, so excluded pools count here like any
  * other feed (docs/methodology.md, "Pools excluded from the live site"). Cached per range with single-flight
- * stale-while-revalidate (CACHE_MS).
+ * stale-while-revalidate (CACHE_MS for bounded ranges; CACHE_ALL_MS for range=all).
  */
 const CACHE_MS = 60_000;
+const CACHE_ALL_MS = 300_000;
 
 interface Entry {
   at: number;
@@ -71,8 +72,9 @@ export async function GET(request: Request) {
   }
   try {
     const now = Date.now();
+    const ttlMs = rawRange === "all" ? CACHE_ALL_MS : CACHE_MS;
     const current = cache.get(rawRange);
-    const entry = !current || now - current.at > CACHE_MS ? refresh(rawRange, now) : current;
+    const entry = !current || now - current.at > ttlMs ? refresh(rawRange, now) : current;
     const body = entry.settled ?? (await entry.promise);
     if (!body) return NextResponse.json({ error: "no transaction sets counted yet" }, { status: 404 });
     return NextResponse.json(body, { headers: { "Cache-Control": "public, max-age=60" } });

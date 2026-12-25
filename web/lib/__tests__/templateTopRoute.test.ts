@@ -178,6 +178,69 @@ describe("GET /api/template-top", () => {
     expect(mocks.loadChunk).toHaveBeenCalledTimes(2);
   });
 
+  it("returns complete: true and Cache-Control when a smaller range is fully cached while a wider range is still warming", async () => {
+    let releaseChunk2!: () => void;
+    let releaseChunk3!: () => void;
+    const chunk2Gate = new Promise<void>((r) => { releaseChunk2 = r; });
+    const chunk3Gate = new Promise<void>((r) => { releaseChunk3 = r; });
+    let call = 0;
+
+    const makeRows = (decoded: readonly number[]): HeightTemplateTop[] =>
+      decoded.map((h) => ({
+        height: h,
+        ref_time_ms: BASE_NOW_MS - (981_490 - h) * 600_000,
+        node_ref: { 1: 30, 3: 20, 7: 14, 15: 10 },
+        feeds: [],
+      }));
+
+    const prevImpl = mocks.loadChunk.getMockImplementation();
+    mocks.loadChunk.mockImplementation(async (_from, _to, decoded) => {
+      call += 1;
+      if (call === 2) await chunk2Gate;
+      if (call === 3) await chunk3Gate;
+      return makeRows(decoded);
+    });
+
+    try {
+      const GET = await loadGet();
+
+      // Start range=144 cold: chunk 1 (newest 24 heights) finishes immediately, chunk 2 pauses on chunk2Gate.
+      const widePromise = GET(req("range=144"));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // Start range=36 while only 24 of its 36 heights are cached, so it waits on st.inflight.
+      const narrowPromise = GET(req("range=36"));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      // Finish chunk 2 so all 36 heights for range=36 are now in st.heights, while chunk 3 (older heights)
+      // stays blocked past COLD_WAIT_MS.
+      releaseChunk2();
+      await vi.advanceTimersByTimeAsync(4_500);
+
+      const narrowRes = await narrowPromise;
+      expect(narrowRes.status).toBe(200);
+      expect(narrowRes.headers.get("Cache-Control")).toBe("public, max-age=60");
+      const narrowBody = await narrowRes.json();
+      expect(narrowBody.complete).toBe(true);
+      expect(narrowBody.totals.heights_decoded).toBe(36);
+      expect(narrowBody.totals.heights_loaded).toBe(36);
+
+      const wideRes = await widePromise;
+      expect(wideRes.status).toBe(200);
+      expect(wideRes.headers.get("Cache-Control")).toBe("no-store");
+      expect((await wideRes.json()).complete).toBe(false);
+
+      // Unblock background chunk 3 so the single-flight chain finishes cleanly.
+      releaseChunk3();
+      await vi.runOnlyPendingTimersAsync();
+    } finally {
+      if (prevImpl) mocks.loadChunk.mockImplementation(prevImpl);
+    }
+  });
+
   it("returns 200 with complete: false and no-store on chunk failure, then recovers on retry", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     try {

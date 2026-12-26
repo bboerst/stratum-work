@@ -10,6 +10,21 @@ function g(kind: TemplateGroup["kind"], name: string, n: number, o: Partial<Temp
   return { name, n, colour: "#123456", hatched: false, pools: [name], payers: [name], feeds: [], kind, creators: [], via: [], ...o };
 }
 const col = (label: string, groups: TemplateGroup[]): GroupColumn => ({ label, title: label, tot: groups.reduce((s, x) => s + x.n, 0), groups });
+const mkCol = (
+  epoch: number,
+  groups: TemplateGroup[],
+  extra: Partial<GroupColumn> = {},
+): GroupColumn => {
+  const start = epoch * 2016;
+  const label = start.toLocaleString("en-US");
+  return {
+    label,
+    title: `blocks ${label}–${(start + 2015).toLocaleString("en-US")}`,
+    tot: groups.reduce((s, x) => s + x.n, 0),
+    groups,
+    ...extra,
+  };
+};
 
 describe("provider bands", () => {
   it("strips the payer count from a group's name", () => {
@@ -191,22 +206,6 @@ describe("segment hover", () => {
 });
 
 describe("feed-loss detection and copy", () => {
-  const mkCol = (
-    epoch: number,
-    groups: TemplateGroup[],
-    extra: Partial<GroupColumn> = {},
-  ): GroupColumn => {
-    const start = epoch * 2016;
-    const label = start.toLocaleString("en-US");
-    return {
-      label,
-      title: `blocks ${label}–${(start + 2015).toLocaleString("en-US")}`,
-      tot: groups.reduce((s, x) => s + x.n, 0),
-      groups,
-      ...extra,
-    };
-  };
-
   it("marks a major (>=10%) previously collected pool drop with a break at the transition only, carrying since_height into continuing epochs", () => {
     const e0 = mkCol(484, [g("producer", "PA", 450), g("producer", "PB", 350), g("producer", "PC", 200)]);
     const e1 = mkCol(485, [
@@ -426,7 +425,9 @@ describe("feed-loss detection and copy", () => {
       "PC not on our feeds since block 981,089 — collection gap, not a change on Bitcoin",
     );
   });
+});
 
+describe("uncollected pool band mapping", () => {
   it("keeps an uncollected pool's hatched blocks in its own band and rank even when unrelated providers match 1–2 of its blocks", () => {
     const since = 484 * 2016 + 1900;
     const e0 = mkCol(484, [

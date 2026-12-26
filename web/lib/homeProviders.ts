@@ -6,9 +6,9 @@
  *   band            a provider is one band per base name: "AntPool +2" (a group whose templates three pools pay) and
  *                   "AntPool" are the AntPool band.
  *   not collected   a block "not on our feeds" (none of our feeds pays its pool) is drawn in the band of the provider
- *                   whose pools or payers include the pool it paid, in that epoch; else in a band of the pool's own
- *                   name. Hatched: we didn't collect its template, so who built it is the pool it paid, not a
- *                   measured provider.
+ *                   whose payers include the pool it paid, in that epoch; else in a band of the pool's own name.
+ *                   Hatched: we didn't collect its template, so who built it is the pool it paid, not a measured
+ *                   provider.
  *   bands kept      every band with more than 1% of all blocks over the whole history shown, in a fixed order (most
  *                   blocks first, at the bottom); everything else one "others" band. Bottom to top: those bands,
  *                   others, several providers, unidentified, miner-built.
@@ -89,18 +89,31 @@ export interface ProviderChart {
   columns: ProviderColumn[];
 }
 
+/**
+ * Which band each paid pool belongs to in an epoch: the first producer group whose `payers` (pools paid by its
+ * collected feeds' templates) include that pool. Maps `g.payers` only — never `g.pools` — so an uncollected pool that
+ * happens to have an exact-match block credited to another provider keeps its own band instead of folding into that
+ * unrelated provider.
+ */
+function bandOfPoolOf(groups: readonly TemplateGroup[]): Map<string, string> {
+  const bandOfPool = new Map<string, string>();
+  for (const g of groups) {
+    if (g.kind !== "producer") continue;
+    const b = baseName(g.name);
+    for (const p of g.payers) if (!bandOfPool.has(p)) bandOfPool.set(p, b);
+  }
+  return bandOfPool;
+}
+
 /** Per column: each band's collected and not-collected blocks, plus unidentified and miner-built. */
 function columnCounts(col: GroupColumn) {
   const got = new Map<string, number>(), missed = new Map<string, number>();
   const add = (m: Map<string, number>, k: string, n: number) => { if (n > 0) m.set(k, (m.get(k) ?? 0) + n); };
-  // which band a pool belongs to in this epoch: the provider group listing it among its pools or payers
-  const bandOfPool = new Map<string, string>();
+  const bandOfPool = bandOfPoolOf(col.groups);
   let unidentified = 0, several = 0, miner = 0;
   for (const g of col.groups) {
     if (g.kind !== "producer") continue;
-    const b = baseName(g.name);
-    add(got, b, g.n);
-    for (const p of [...g.pools, ...g.payers]) if (!bandOfPool.has(p)) bandOfPool.set(p, b);
+    add(got, baseName(g.name), g.n);
   }
   for (const g of col.groups) {
     if (g.kind === "miner") miner += g.n;
@@ -374,8 +387,7 @@ export function segmentInfo(chart: ProviderChart, i: number, j: number): Segment
   if (!seg) return null;
   const kept = new Set(chart.bands);
   // the bands a producer group and a not-collected pool are drawn in (as columnCounts assigns them)
-  const bandOfPool = new Map<string, string>();
-  for (const g of c.src.groups) if (g.kind === "producer") for (const p of [...g.pools, ...g.payers]) if (!bandOfPool.has(p)) bandOfPool.set(p, baseName(g.name));
+  const bandOfPool = bandOfPoolOf(c.src.groups);
   const shown = (b: string) => (kept.has(b) ? b : OTHERS);
   const pools = new Map<string, number>();
   const feeds = new Set<string>();

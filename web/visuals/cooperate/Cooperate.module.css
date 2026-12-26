@@ -1,0 +1,230 @@
+.root {
+  width: 100%;
+  font-family: var(--font-ui);
+  color: var(--sw-text);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.epochGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.epochLabel {
+  font-size: 11.5px;
+  color: var(--sw-muted);
+}
+
+.epochControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.epochSelect {
+  height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--sw-text);
+  background: var(--sw-card);
+  border: 1px solid var(--sw-line-2);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.epochSelect:focus-visible,
+.actionBtn:focus-visible,
+.stepBtn:focus-visible,
+.chip:focus-visible {
+  outline: 2px solid var(--sw-text);
+  outline-offset: 2px;
+}
+
+.stepBtn,
+.actionBtn {
+  height: 28px;
+  padding: 0 9px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--sw-text);
+  background: var(--sw-card);
+  border: 1px solid var(--sw-line-2);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.stepBtn {
+  padding: 0 8px;
+  line-height: 1;
+}
+
+.stepBtn:hover:not(:disabled),
+.actionBtn:hover:not(:disabled) {
+  background: var(--sw-raise);
+}
+
+.stepBtn:disabled,
+.actionBtn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.barWrap {
+  width: 100%;
+}
+
+.barSvg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.readouts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px 24px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sw-line);
+}
+
+.readout {
+  min-width: 0;
+}
+
+.readoutValue {
+  display: block;
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--sw-text);
+}
+
+.readoutWarn {
+  color: var(--sw-warn);
+}
+
+.readoutBad {
+  color: var(--sw-bad);
+}
+
+.readoutLabel {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--sw-muted);
+}
+
+.caveat {
+  margin-top: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--sw-muted);
+}
+
+.chipsSection {
+  margin-top: 14px;
+}
+
+.chipsHint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--sw-muted);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--sw-text);
+  background: var(--sw-card);
+  border: 1px solid var(--sw-line-2);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.chip:hover {
+  background: var(--sw-raise);
+}
+
+.chipSelected {
+  border-color: var(--sw-text);
+  background: var(--sw-raise);
+  font-weight: 600;
+}
+
+.chipTipping {
+  border-style: dashed;
+  border-color: var(--sw-text-2);
+}
+
+.swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+}
+
+.chipPct {
+  color: var(--sw-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.coverage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--sw-line-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--sw-muted);
+}
+
+.coverageKey {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.keySwatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex-shrink: 0;
+}
+
+.keyMiner {
+  background: var(--sw-line-2);
+  border: 1px solid var(--sw-muted);
+}

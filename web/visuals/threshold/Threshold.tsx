@@ -77,16 +77,14 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
   const svgRef = useRef<SVGSVGElement>(null);
   const { ref, width } = useElementWidth<HTMLDivElement>(760);
 
-  // Fetch evidence immediately in parallel with /api/template-providers using "last",
-  // or fetch the explicit epoch once chosen / resolved.
-  const requestedEpoch: number | "last" | null =
+  // Derive requestedEpoch strictly from settled /api/template-providers columns so we never
+  // fire a 404 ?epoch=last request before providersData loads or on DBs with only a partial epoch.
+  const requestedEpoch: number | null =
     selectedEpoch !== null
       ? selectedEpoch
-      : defaultOption !== null
-        ? defaultOption.epoch
-        : providersMissing || providersError
-          ? null
-          : "last";
+      : !providersLoading && !providersMissing && !providersError
+        ? (defaultOption?.epoch ?? null)
+        : null;
 
   const {
     data: evidence,
@@ -104,7 +102,8 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
   // Wait for both /api/template-providers and /api/template-providers/evidence to settle
   // so activeColumn's miner-creator and unplaced-pool splits are present before computing k50.
   const combinedError = providersError ?? evidenceError;
-  const isMissing = !combinedError && (providersMissing || evidenceMissing);
+  const hasNoEpochs = !providersLoading && providersData !== null && requestedEpoch === null;
+  const isMissing = !combinedError && (providersMissing || evidenceMissing || hasNoEpochs);
   const isLoading = !combinedError && !isMissing && (providersLoading || evidenceLoading || !providersData || !evidence);
 
   const sweep = useMemo(

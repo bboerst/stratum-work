@@ -530,6 +530,53 @@ describe("Threshold component rendering", () => {
     expect(html).toContain("Loading epoch template-sharing evidence");
     expect(html).not.toContain('role="slider"');
     expect(html).not.toContain("80% plateau");
+    expect(mockUseProvidersEvidence).toHaveBeenCalledWith(null);
+  });
+
+  it("never requests epoch='last': passes null while loading/missing/empty and passes partial epoch number when no full epoch exists", () => {
+    // 1. providersLoading -> null (zero evidence fetch)
+    mockUseTemplateProviders.mockReturnValue({ data: null, loading: true, missing: false, error: null, retry: () => {} });
+    mockUseProvidersEvidence.mockReturnValue({ data: null, loading: false, missing: false, error: null, retry: () => {} });
+    renderToStaticMarkup(React.createElement(Threshold, { settings: { minSets: "500" }, instanceKey: "e1", standalone: true }));
+    expect(mockUseProvidersEvidence).toHaveBeenLastCalledWith(null);
+
+    // 2. providersMissing -> null (zero evidence fetch)
+    mockUseTemplateProviders.mockReturnValue({ data: null, loading: false, missing: true, error: null, retry: () => {} });
+    renderToStaticMarkup(React.createElement(Threshold, { settings: { minSets: "500" }, instanceKey: "e2", standalone: true }));
+    expect(mockUseProvidersEvidence).toHaveBeenLastCalledWith(null);
+
+    // 3. providersData with 0 columns -> null + empty message (never hangs loading)
+    mockUseTemplateProviders.mockReturnValue({
+      data: { columns: [], pies: [], legend: [], tip_height: null, from_height: null, heights_counted: 0 },
+      loading: false,
+      missing: false,
+      error: null,
+      retry: () => {},
+    });
+    const noEpochHtml = renderToStaticMarkup(
+      React.createElement(Threshold, { settings: { minSets: "500" }, instanceKey: "e3", standalone: true }),
+    );
+    expect(mockUseProvidersEvidence).toHaveBeenLastCalledWith(null);
+    expect(noEpochHtml).toContain("No counted difficulty epoch evidence is available yet");
+
+    // 4. Seeded smoke DB shape (only 1 partial epoch 446, no finished epoch) -> requests 446, never "last"
+    const partialFirst = 446 * EPOCH_BLOCKS;
+    mockUseTemplateProviders.mockReturnValue({
+      data: {
+        columns: [{ label: partialFirst.toLocaleString("en-US"), title: "blocks 899,136–901,151", tot: 24, groups: [] }],
+        pies: [],
+        legend: [],
+        tip_height: partialFirst + 23,
+        from_height: partialFirst,
+        heights_counted: 24,
+      },
+      loading: false,
+      missing: false,
+      error: null,
+      retry: () => {},
+    });
+    renderToStaticMarkup(React.createElement(Threshold, { settings: { minSets: "500" }, instanceKey: "e4", standalone: true }));
+    expect(mockUseProvidersEvidence).toHaveBeenLastCalledWith(446);
   });
 
   it("surfaces /api/template-providers errors with Retry rather than hanging on loading", () => {

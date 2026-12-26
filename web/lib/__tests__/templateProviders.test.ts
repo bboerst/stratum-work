@@ -369,6 +369,78 @@ describe('deriveTemplateProviders', () => {
     const pairAB = [opOf('Pool A'), opOf('Pool B')].sort((a, b) => a - b);
     expect(col0.partial_pairs).toEqual([pairAB]);
   });
+
+  it('derives uncollected_since from last_height + 1 for any prior counted template (including mid-epoch and < SETS_MIN), updating across recovery', () => {
+    const E2 = E0 + 2, E3 = E0 + 3, E4 = E0 + 4;
+    const h2 = E2 * EPOCH_BLOCKS, h3 = E3 * EPOCH_BLOCKS, h4 = E4 * EPOCH_BLOCKS;
+    const withH = (feed: string, pool_id: number, sets: number, epoch: number, last_height: number): NodeRow =>
+      ({ epoch, feed, pool_id, sets, templates: sets, last_height });
+    const res = deriveTemplateProviders({
+      counted: [
+        { epoch: E0, heights: 2016 },
+        { epoch: E1, heights: 2016 },
+        { epoch: E2, heights: 2016 },
+        { epoch: E3, heights: 2016 },
+        { epoch: E4, heights: 2016 },
+      ],
+      nodes: [
+        // E0: Pool A through end, Pool C through mid-epoch h0 + 1500, Pool D through h0 + 100
+        withH('feed-a', 1, 100, E0, h0 + 2015),
+        withH('feed-c', 3, 50, E0, h0 + 1500),
+        withH('feed-d', 4, 20, E0, h0 + 100),
+        // E1: Pool C absent; Pool D has only 3 sets (< SETS_MIN) at mid-epoch height h1 + 888 (ownerOf still credits it)
+        withH('feed-a', 1, 100, E1, h1 + 2015),
+        withH('feed-d', 4, 3, E1, h1 + 888),
+        // E2: both Pool C and Pool D absent -> Pool D must report E1's h1 + 889, never E0's h0 + 101
+        withH('feed-a', 1, 100, E2, h2 + 2015),
+        // E3: Pool C returns through mid-epoch h3 + 1800
+        withH('feed-a', 1, 100, E3, h3 + 2015),
+        withH('feed-c', 3, 40, E3, h3 + 1800),
+        // E4: Pool C drops again
+        withH('feed-a', 1, 100, E4, h4 + 2015),
+      ],
+      pairs: [],
+      blocks: [
+        blk(h0 + 1, 1), blk(h0 + 2, 3), blk(h0 + 3, 4),
+        blk(h1 + 1, 1), blk(h1 + 2, 3), blk(h1 + 3, 4), blk(h1 + 4, 9),
+        blk(h2 + 1, 1), blk(h2 + 2, 3), blk(h2 + 3, 4),
+        blk(h3 + 1, 1), blk(h3 + 2, 3),
+        blk(h4 + 1, 1), blk(h4 + 2, 3),
+      ],
+      poolNames: NAMES,
+    })!;
+    // E0: all collected -> omitted
+    expect(res.columns[0].uncollected_since).toBeUndefined();
+    // E1: Pool C dropped (mid-epoch h0 + 1500 -> h0 + 1501); Pool D still collected (< SETS_MIN); Pool Z never collected
+    expect(res.columns[1].uncollected_since).toEqual({ 'Pool C': h0 + 1501 });
+    // E2: Pool C keeps h0 + 1501; Pool D (which had 3 sets < SETS_MIN in E1) reports E1's h1 + 889 (NOT E0's h0 + 101!)
+    expect(res.columns[2].uncollected_since).toEqual({ 'Pool C': h0 + 1501, 'Pool D': h1 + 889 });
+    // E3: Pool C back on feeds -> omitted
+    expect(res.columns[3].uncollected_since).toBeUndefined();
+    // E4: Pool C dropped a second time -> updated to h3 + 1801
+    expect(res.columns[4].uncollected_since).toEqual({ 'Pool C': h3 + 1801 });
+
+    // Specific mid-epoch height check: 981,088 -> 981,089 (epoch 486 = 979,776..981,791)
+    const midEpoch = 486;
+    const midNext = 487;
+    const midRes = deriveTemplateProviders({
+      counted: [{ epoch: midEpoch, heights: 2016 }, { epoch: midNext, heights: 2016 }],
+      nodes: [
+        withH('feed-a', 1, 100, midEpoch, midEpoch * EPOCH_BLOCKS + 2015),
+        withH('feed-c', 3, 3, midEpoch, 981_088),
+        withH('feed-a', 1, 100, midNext, midNext * EPOCH_BLOCKS + 2015),
+      ],
+      pairs: [],
+      blocks: [
+        blk(midEpoch * EPOCH_BLOCKS + 1, 1),
+        blk(midEpoch * EPOCH_BLOCKS + 2, 3),
+        blk(midNext * EPOCH_BLOCKS + 1, 1),
+        blk(midNext * EPOCH_BLOCKS + 2, 3),
+      ],
+      poolNames: NAMES,
+    })!;
+    expect(midRes.columns[1].uncollected_since).toEqual({ 'Pool C': 981_089 });
+  });
 });
 
 /** The loader's checks (parseTemplateGroups on the home page branch: web/lib/templateGroups.ts), restated. */

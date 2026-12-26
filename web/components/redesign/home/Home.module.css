@@ -216,6 +216,12 @@
   font-size: 10px;
   fill: var(--sw-warn);
 }
+/* collection-gap break line between epochs where a previously collected major pool stopped appearing on our feeds */
+.feedBreak {
+  stroke: var(--sw-text-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
 /* a column the Template providers page lets you pick (components/redesign/ProvidersChart.tsx) */
 .pickCol {
   cursor: pointer;
@@ -267,6 +273,15 @@
 .tipNote {
   margin-top: 5px;
   color: var(--sw-muted);
+}
+.tipBreakNote {
+  margin-top: 5px;
+  padding-left: 7px;
+  border-left: 2px solid var(--sw-warn);
+  color: var(--sw-text-2);
+}
+.tipBreakFoot {
+  color: var(--sw-text-2);
 }
 .tipList {
   display: grid;

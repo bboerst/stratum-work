@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { GroupColumn, TemplateGroup } from "../templateProviders";
 import { NOT_ON_FEEDS, SEVERAL_PROVIDERS, UNIDENTIFIED } from "../templateProviders";
-import { baseName, coalitionTipText, placeTip, poolShareAt, providerChart, segmentInfo, shortDates } from "../homeProviders";
+import { baseName, coalitionTipText, feedLossNote, feedLossPhrase, placeTip, poolShareAt, providerChart, segmentInfo, shortDates } from "../homeProviders";
+import { coalition } from "../cooperate";
 import { POOL_COLOURS, SPARE_COLOURS, poolColour, poolFill } from "../poolPalette";
 
 // synthetic groups only (public repository): providers P…, pools X…
@@ -186,5 +187,243 @@ describe("segment hover", () => {
     expect(shortDates("blocks 1–2, 2026-12-12 to 2026-12-16")).toBe("Dec 12 – Dec 16, 2026");
     expect(shortDates("x 2025-12-30 to 2026-01-08")).toBe("Dec 30, 2025 – Jan 8, 2026");
     expect(shortDates("now")).toBe("");
+  });
+});
+
+describe("feed-loss detection and copy", () => {
+  const mkCol = (
+    epoch: number,
+    groups: TemplateGroup[],
+    extra: Partial<GroupColumn> = {},
+  ): GroupColumn => {
+    const start = epoch * 2016;
+    const label = start.toLocaleString("en-US");
+    return {
+      label,
+      title: `blocks ${label}–${(start + 2015).toLocaleString("en-US")}`,
+      tot: groups.reduce((s, x) => s + x.n, 0),
+      groups,
+      ...extra,
+    };
+  };
+
+  it("marks a major (>=10%) previously collected pool drop with a break at the transition only, carrying since_height into continuing epochs", () => {
+    const e0 = mkCol(484, [g("producer", "PA", 450), g("producer", "PB", 350), g("producer", "PC", 200)]);
+    const e1 = mkCol(485, [
+      g("producer", "PA", 450),
+      g("producer", "PB", 350),
+      g("other", NOT_ON_FEEDS, 200, { pools: [NOT_ON_FEEDS], payers: [], via: [["PC", 200]] }),
+    ], { uncollected_since: { PC: 484 * 2016 + 1801 } });
+    const e2 = mkCol(486, [
+      g("producer", "PA", 450),
+      g("producer", "PB", 350),
+      g("other", NOT_ON_FEEDS, 200, { pools: [NOT_ON_FEEDS], payers: [], via: [["PC", 200]] }),
+    ], { uncollected_since: { PC: 484 * 2016 + 1801 } });
+
+    // Coalition counting math is strictly unchanged by uncollected_since
+    const e1WithoutMeta: GroupColumn = { label: e1.label, title: e1.title, tot: e1.tot, groups: e1.groups };
+    expect(coalition(e1)).toEqual(coalition(e1WithoutMeta));
+
+    const chart = providerChart([e0, e1, e2]);
+    expect(chart.columns[0].feedLossBreak).toBe(false);
+    expect(chart.columns[0].feedLosses).toEqual([]);
+
+    // E1: transition boundary -> chart break + exact sinceHeight
+    expect(chart.columns[1].feedLossBreak).toBe(true);
+    expect(chart.columns[1].feedLosses).toEqual([{
+      pool: "PC",
+      blocks: 200,
+      share: 20,
+      sinceHeight: 484 * 2016 + 1801,
+      fromEpochHeight: 485 * 2016,
+      transition: true,
+      widensRange: true,
+    }]);
+
+    // E2: continuing gap -> no second break line, still carries feedLosses with original sinceHeight
+    expect(chart.columns[2].feedLossBreak).toBe(false);
+    expect(chart.columns[2].feedLosses).toEqual([{
+      pool: "PC",
+      blocks: 200,
+      share: 20,
+      sinceHeight: 484 * 2016 + 1801,
+      fromEpochHeight: 485 * 2016,
+      transition: false,
+      widensRange: true,
+    }]);
+
+    // Hover info and coalition tooltip carry the plain-words collection-gap explanation
+    const pcHatchedIdx = chart.columns[1].segments.findIndex(s => s.band === "PC" && s.notCollected);
+    const paIdx = chart.columns[1].segments.findIndex(s => s.band === "PA" && !s.notCollected);
+    expect(segmentInfo(chart, 1, pcHatchedIdx)!.segmentFeedLosses).toHaveLength(1);
+    expect(segmentInfo(chart, 1, paIdx)!.segmentFeedLosses).toEqual([]);
+    expect(segmentInfo(chart, 1, paIdx)!.feedLosses).toHaveLength(1);
+    expect(coalitionTipText(chart.columns[1])).toContain(
+      `PC not on our feeds since block ${(484 * 2016 + 1801).toLocaleString("en-US")} — collection gap widens the range without a change on Bitcoin`,
+    );
+  });
+
+  it("falls back to epoch-level 'from block <epochStart>' when uncollected_since is absent, and tracks recovery + second drop", () => {
+    const e0 = mkCol(10, [g("producer", "PA", 500), g("producer", "PB", 300), g("producer", "PC", 200)]);
+    const e1 = mkCol(11, [
+      g("producer", "PA", 500),
+      g("producer", "PB", 300),
+      g("other", NOT_ON_FEEDS, 200, { pools: [NOT_ON_FEEDS], payers: [], via: [["PC", 200]] }),
+    ]);
+    const e2 = mkCol(12, [
+      g("producer", "PA", 500),
+      g("producer", "PB", 300),
+      g("other", NOT_ON_FEEDS, 200, { pools: [NOT_ON_FEEDS], payers: [], via: [["PC", 200]] }),
+    ]);
+    const e3 = mkCol(13, [g("producer", "PA", 500), g("producer", "PB", 300), g("producer", "PC", 200)]);
+    const e4 = mkCol(14, [
+      g("producer", "PA", 500),
+      g("producer", "PB", 300),
+      g("other", NOT_ON_FEEDS, 200, { pools: [NOT_ON_FEEDS], payers: [], via: [["PC", 200]] }),
+    ], { uncollected_since: { PC: 13 * 2016 + 1900 } });
+
+    const chart = providerChart([e0, e1, e2, e3, e4]);
+    expect(chart.columns.map(c => c.feedLossBreak)).toEqual([false, true, false, false, true]);
+    expect(feedLossPhrase(chart.columns[1].feedLosses[0])).toBe(`PC not on our feeds from block ${(11 * 2016).toLocaleString("en-US")}`);
+    // Continuing epoch without uncollected_since still points to the epoch where the drop began (epoch 11)
+    expect(feedLossPhrase(chart.columns[2].feedLosses[0])).toBe(`PC not on our feeds from block ${(11 * 2016).toLocaleString("en-US")}`);
+    expect(chart.columns[3].feedLosses).toEqual([]);
+    expect(feedLossPhrase(chart.columns[4].feedLosses[0])).toBe(`PC not on our feeds since block ${(13 * 2016 + 1900).toLocaleString("en-US")}`);
+  });
+
+  it("flags 5%–10% dropped pools only when they widen k50 (individually or jointly), and ignores never-collected or tiny pools", () => {
+    // 1) 7% drop widens k50: PA 260, PB 220, PC 220, PD 70 (drops), PE 230 -> top 2 = 480 (<=500), with PD unplaced: 260+70+220=550 -> 2–3
+    const basePrev = mkCol(20, [
+      g("producer", "PA", 260), g("producer", "PB", 220), g("producer", "PC", 220), g("producer", "PD", 70), g("producer", "PE", 230),
+    ]);
+    const widens = mkCol(21, [
+      g("producer", "PA", 260), g("producer", "PB", 220), g("producer", "PC", 220), g("producer", "PE", 230),
+      g("other", NOT_ON_FEEDS, 70, { pools: [NOT_ON_FEEDS], payers: [], via: [["PD", 70]] }),
+    ]);
+    const cWidens = providerChart([basePrev, widens]);
+    expect(cWidens.columns[1].kLabel).toBe("2–3");
+    expect(cWidens.columns[1].feedLossBreak).toBe(true);
+    expect(cWidens.columns[1].feedLosses.map(f => f.pool)).toEqual(["PD"]);
+
+    // 2) 7% drop does NOT widen k50: PA 300, PB 280, PC 250, PD 70 (drops), PE 100 -> top 2 = 580 (>500), k50 stays firm 2
+    const firmPrev = mkCol(30, [
+      g("producer", "PA", 300), g("producer", "PB", 280), g("producer", "PC", 250), g("producer", "PD", 70), g("producer", "PE", 100),
+    ]);
+    const firmCur = mkCol(31, [
+      g("producer", "PA", 300), g("producer", "PB", 280), g("producer", "PC", 250), g("producer", "PE", 100),
+      g("other", NOT_ON_FEEDS, 70, { pools: [NOT_ON_FEEDS], payers: [], via: [["PD", 70]] }),
+    ]);
+    const cFirm = providerChart([firmPrev, firmCur]);
+    expect(cFirm.columns[1].kLabel).toBe("2");
+    expect(cFirm.columns[1].feedLossBreak).toBe(false);
+    expect(cFirm.columns[1].feedLosses).toEqual([]);
+
+    // 3) Never-collected pool (20%) and tiny dropped pool (2%) never trigger feed-loss breaks
+    const neverPrev = mkCol(40, [
+      g("producer", "PA", 400), g("producer", "PB", 380), g("producer", "PS", 20),
+      g("other", NOT_ON_FEEDS, 200, { pools: [NOT_ON_FEEDS], payers: [], via: [["PZ", 200]] }),
+    ]);
+    const neverCur = mkCol(41, [
+      g("producer", "PA", 400), g("producer", "PB", 380),
+      g("other", NOT_ON_FEEDS, 220, { pools: [NOT_ON_FEEDS], payers: [], via: [["PZ", 200], ["PS", 20]] }),
+    ]);
+    const cNever = providerChart([neverPrev, neverCur]);
+    expect(cNever.columns[1].feedLossBreak).toBe(false);
+    expect(cNever.columns[1].feedLosses).toEqual([]);
+
+    // 4) Two 6% pools drop together and jointly widen k50 (PA 250, PB 190, PC 190, PD 150, PE 100, PF 60, PG 60)
+    // Top 2 = 440; placing one 60 still leaves 60 unplaced (440+60=500, NOT >500 -> firm 3!), so placing EITHER alone
+    // narrows 2–3 to 3–3; test stricter joint case where 445 + 60 = 505 (>500) so placing only one still leaves 2–3,
+    // while placing BOTH narrows 2–3 to 3–3:
+    const jointPrev = mkCol(50, [
+      g("producer", "PA", 255), g("producer", "PB", 190), g("producer", "PC", 190), g("producer", "PD", 150),
+      g("producer", "PE", 95), g("producer", "PF", 60), g("producer", "PG", 60),
+    ]);
+    const jointCur = mkCol(51, [
+      g("producer", "PA", 255), g("producer", "PB", 190), g("producer", "PC", 190), g("producer", "PD", 150),
+      g("producer", "PE", 95),
+      g("other", NOT_ON_FEEDS, 120, { pools: [NOT_ON_FEEDS], payers: [], via: [["PF", 60], ["PG", 60]] }),
+    ]);
+    const cJoint = providerChart([jointPrev, jointCur]);
+    expect(cJoint.columns[1].kLabel).toBe("2–3");
+    expect(cJoint.columns[1].feedLossBreak).toBe(true);
+    expect(cJoint.columns[1].feedLosses.map(f => f.pool)).toEqual(["PF", "PG"]);
+  });
+
+  it("suppresses small-sample noise in brand-new partial current epochs, and detects once the epoch has enough blocks", () => {
+    const prev = mkCol(60, [g("producer", "PA", 800), g("producer", "PB", 800), g("producer", "PC", 416)]);
+    // Brand-new partial epoch: 20 blocks total (< 36), PC has 4 blocks (20%) -> suppressed
+    const tooEarly = mkCol(61, [
+      g("producer", "PA", 8), g("producer", "PB", 8),
+      g("other", NOT_ON_FEEDS, 4, { pools: [NOT_ON_FEEDS], payers: [], via: [["PC", 4]] }),
+    ]);
+    expect(providerChart([prev, tooEarly]).columns[1].feedLossBreak).toBe(false);
+
+    // 40 blocks total (>= 36), but PC has only 4 blocks (< 5) -> suppressed
+    const tooFewPoolBlocks = mkCol(61, [
+      g("producer", "PA", 18), g("producer", "PB", 18),
+      g("other", NOT_ON_FEEDS, 4, { pools: [NOT_ON_FEEDS], payers: [], via: [["PC", 4]] }),
+    ]);
+    expect(providerChart([prev, tooFewPoolBlocks]).columns[1].feedLossBreak).toBe(false);
+
+    // 80 blocks total (>= 36) and PC has 16 blocks (>= 5, 20%) -> detected
+    const partialReal = mkCol(61, [
+      g("producer", "PA", 32), g("producer", "PB", 32),
+      g("other", NOT_ON_FEEDS, 16, { pools: [NOT_ON_FEEDS], payers: [], via: [["PC", 16]] }),
+    ]);
+    const chart = providerChart([prev, partialReal]);
+    expect(chart.columns[1].feedLossBreak).toBe(true);
+    expect(chart.columns[1].feedLosses[0]).toMatchObject({ pool: "PC", blocks: 16, transition: true });
+  });
+
+  it("uses non-causal wording when a >=10% feed loss does not widen the coalition ranges (both firm and already-open ranges)", () => {
+    // 1) Firm range (1–1 before and after)
+    const prev = mkCol(70, [g("producer", "PA", 600), g("producer", "PB", 250), g("producer", "PC", 150)]);
+    const cur = mkCol(71, [
+      g("producer", "PA", 600), g("producer", "PB", 250),
+      g("other", NOT_ON_FEEDS, 150, { pools: [NOT_ON_FEEDS], payers: [], via: [["PC", 150]] }),
+    ]);
+    const chart = providerChart([prev, cur]);
+    expect(chart.columns[1].feedLossBreak).toBe(true);
+    expect(chart.columns[1].feedLosses[0].widensRange).toBe(false);
+    expect(chart.columns[1].coalition.k50.lo).toBe(1);
+    expect(chart.columns[1].coalition.k50.hi).toBe(1);
+    expect(chart.columns[1].coalition.k33.lo).toBe(1);
+    expect(chart.columns[1].coalition.k33.hi).toBe(1);
+    expect(feedLossNote(chart.columns[1].feedLosses)).toBe(
+      `PC not on our feeds from block ${(71 * 2016).toLocaleString("en-US")} — collection gap, not a change on Bitcoin`,
+    );
+
+    // 2) Already-open range: never-collected PZ (330) already leaves k50 = 1–2 and k33 = 1–2 both before and after
+    // PC (110, 11%) drops off (PA 300, PB 260 -> before PC drops: 300+330=630, 300+260=560 => k50=1..2, k33=1..2;
+    // after PC drops: 300+440=740, 300+260=560 => k50=1..2, k33=1..2; lo and hi unchanged!). Copy must NOT claim
+    // PC widened the range.
+    const openPrev = mkCol(486, [
+      g("producer", "PA", 300), g("producer", "PB", 260), g("producer", "PC", 110),
+      g("other", NOT_ON_FEEDS, 330, { pools: [NOT_ON_FEEDS], payers: [], via: [["PZ", 330]] }),
+    ]);
+    const openCur = mkCol(487, [
+      g("producer", "PA", 300), g("producer", "PB", 260),
+      g("other", NOT_ON_FEEDS, 440, { pools: [NOT_ON_FEEDS], payers: [], via: [["PZ", 330], ["PC", 110]] }),
+    ], { uncollected_since: { PC: 981_089 } });
+    const openChart = providerChart([openPrev, openCur]);
+    expect(openChart.columns[0].coalition.k50).toMatchObject({ lo: 1, hi: 2 });
+    expect(openChart.columns[1].coalition.k50).toMatchObject({ lo: 1, hi: 2 });
+    expect(openChart.columns[0].coalition.k33).toMatchObject({ lo: 1, hi: 2 });
+    expect(openChart.columns[1].coalition.k33).toMatchObject({ lo: 1, hi: 2 });
+    expect(openChart.columns[1].feedLossBreak).toBe(true);
+    expect(openChart.columns[1].feedLosses[0]).toMatchObject({
+      pool: "PC",
+      sinceHeight: 981_089,
+      transition: true,
+      widensRange: false,
+    });
+    expect(feedLossNote(openChart.columns[1].feedLosses)).toBe(
+      "PC not on our feeds since block 981,089 — collection gap, not a change on Bitcoin",
+    );
+    expect(coalitionTipText(openChart.columns[1])).not.toContain("widens the range");
+    expect(coalitionTipText(openChart.columns[1])).toContain(
+      "PC not on our feeds since block 981,089 — collection gap, not a change on Bitcoin",
+    );
   });
 });

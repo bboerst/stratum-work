@@ -42,6 +42,13 @@
   color: var(--sw-dim);
   font-size: 12px;
 }
+.feedLossNote {
+  margin: 0 18px 8px;
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid var(--sw-warn);
+  color: var(--sw-text-2);
+  font-size: 12px;
+}
 
 /* the rows: provider, share, feeds, pools paid (Home's table) */
 .tbl td.name {

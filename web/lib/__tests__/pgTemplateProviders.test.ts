@@ -340,6 +340,22 @@ describe.skipIf(!enabled)('Postgres template providers', () => {
     }
   });
 
+  it('records uncollected_since from template_set_feeds max(height) + 1 when a previously collected pool drops off in a later epoch', async () => {
+    // Pool C was collected in E0 through height h0 + 11 (20 sets >= SETS_MIN) and has zero feeds in E1.
+    // Adding a Pool C block in E1 places it in "not on our feeds" with uncollected_since = h0 + 12.
+    await block(h1 + 3, C);
+    try {
+      const { status, body } = await route('');
+      expect(status).toBe(200);
+      const col0 = body.columns.find((c: { label: string }) => c.label === h0.toLocaleString('en-US'));
+      const col1 = body.columns.find((c: { label: string }) => c.label === h1.toLocaleString('en-US'));
+      expect(col0.uncollected_since).toBeUndefined();
+      expect(col1.uncollected_since).toEqual({ [NAME[C]]: h0 + 12 });
+    } finally {
+      await admin.query(`DELETE FROM blocks WHERE height = $1`, [h1 + 3]);
+    }
+  });
+
   it('the web role reads the tables and cannot write them', async () => {
     const web = new Client({ host: env.PG_TEST_HOST, port: Number(env.PG_TEST_PORT ?? 5432), database: env.PG_TEST_DATABASE ?? 'stratum',
       user: env.PG_TEST_USER, password: env.PG_TEST_PASSWORD });

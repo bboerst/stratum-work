@@ -27,6 +27,7 @@ details are in the other files in [`docs/`](./).
 - [Blocks](#blocks)
 - [Forks](#forks)
 - [Template providers](#template-providers)
+  - [Threshold sensitivity](#threshold-sensitivity)
 - [Template positions 1-15](#template-positions-1-15)
 - [First transaction fee rate](#first-transaction-fee-rate)
 - [Off-mempool transactions](#off-mempool-transactions)
@@ -1083,6 +1084,40 @@ link-preview image show no payout address or script.
   provider for the whole epoch: one side, or, usually when it splits about evenly, neither. Changing the 5-set minimum
   to anything from 2 to 20 changed no block.
 - **Timing isn't part of the rule.** Matching sets are counted whenever they arrived within the height.
+
+### Threshold sensitivity
+
+[/v/threshold](https://stratum.work/v/threshold) ("Where would you draw the line?"). How sensitive is an epoch's
+headline >50% operator count (`k50`) to the 80% identical-work threshold?
+
+- **Pair sharing** (**observed** counts, **modelled** grouping): for any finished difficulty epoch (defaulting to the
+  latest complete epoch), the view reads the full pair-sharing table from `/api/template-providers/evidence` together
+  with the epoch's miner-creator and unplaced-pool splits from `/api/template-providers`. Each comparable pair of
+  `(feed, pool paid)` nodes is placed along `0–100%` by its exact unrounded share ratio
+  `shared / min(sets_a, sets_b)` (displayed rounded down to two decimal places, matching `shareOf`). Pairs sharing zero
+  non-empty sets are counted explicitly in the bold `0%` tick and in the `<3%` summary rather than omitted silently.
+- **Minimum-sets filter** (**modelled**): the site's template-provider grouping uses `SETS_MIN = 5` at the 80% bar
+  (where chance overlap across five sets is negligible). Sweeping down toward low thresholds (1%–40%), tiny nodes with
+  only 5–50 sets produce discrete small-sample ratios (`1/5 = 20%`, `2/5 = 40%`) that can clutter the strip or form
+  spurious bridges. `/v/threshold` therefore defaults to requiring at least **500** distinct non-empty transaction sets
+  on both nodes of a pair (`≥ 500 sets/node`), explicitly counts every excluded low-set node and pair, and provides a
+  Settings option to switch to `≥ 50 sets` or the exact site rule (`≥ 5 sets`). At `≥ 5 sets` and 80%, the swept
+  `k50` and `k33` match `cooperate.ts` (`coalition`) identically; when `≥ 500 sets` differs from the `≥ 5 sets` count
+  at 80%, the readout notes the site count alongside.
+- **Full `0–100%` sweep and plateau** (**modelled**): an exact incremental union-find sweep evaluates every distinct
+  pair share ratio from `100%` down to `0%`, combining threshold-linked template providers with same-pool operator
+  joining (nodes paying the same identified non-excluded pool remain one modelled operator unit at every threshold, as
+  in [Who would have to cooperate](#who-would-have-to-cooperate)). Below 80%, pairs below the site's bar merge
+  providers; above 80%, multi-pool providers split along each paid pool's block count (`block_pools`, with any
+  cross-pool exact-match blocks whose paid pool had no node in that provider staying with its largest-sets node).
+  Because splitting units cannot decrease the fewest units above a fixed fraction, `k50(t)` and `k33(t)` are
+  monotonically non-decreasing in threshold `t`, yielding one exact contiguous plateau interval around 80% where `k50`
+  holds constant.
+- **Limits.** The plateau width is specific to the selected epoch's block distribution and our collection coverage (an
+  epoch with closer top-operator shares or mid-epoch provider switches can have a narrower plateau). Unplaced blocks
+  (not on our feeds, unidentified, several providers) and miner-built blocks follow the same unit rules as
+  [Who would have to cooperate](#who-would-have-to-cooperate) and are displayed alongside. Shared transaction sets
+  measure identical template work, never shared ownership or operator identity.
 
 ### Share windows
 

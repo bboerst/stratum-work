@@ -32,6 +32,7 @@ import type { Connections } from "@/lib/connections";
 import type { CoverageRange, CoverageResponse } from "@/lib/coverage";
 import type { OffMempoolRange, OffRow } from "@/lib/offMempool";
 import type { TemplateTopRange, TemplateTopResponse } from "@/lib/templateTop";
+import type { ProvidersEvidence } from "@/lib/providersEvidence";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -427,9 +428,12 @@ export function useEpochProviders({ epochs }: { epochs: number }): EpochProvider
 export interface TemplateProvidersView {
   /** The whole answer of /api/template-providers?range=all (every counted epoch); null until read or when missing. */
   data: TemplateProviders | null;
+  /** True until the initial read (or an explicit retry) finishes. */
+  loading: boolean;
   /** The deployment counts no transaction sets (404), so there is nothing to show. */
   missing: boolean;
   error: string | null;
+  retry: () => void;
 }
 
 /**
@@ -437,23 +441,48 @@ export interface TemplateProvidersView {
  * All history is one read of about 0.2 MB, so there is no range to choose; re-read as useEpochProviders.
  */
 export function useTemplateProviders(): TemplateProvidersView {
-  const [view, setView] = useState<TemplateProvidersView>({ data: null, missing: false, error: null });
+  const [state, setState] = useState<{
+    attempt: number;
+    data: TemplateProviders | null;
+    missing: boolean;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+
   useEffect(() => {
     let live = true;
     const read = () => fetchWithRetry("/api/template-providers?range=all")
       .then(async r => {
         if (!live) return;
-        if (r.status === 404) { setView({ data: null, missing: true, error: null }); return; }
+        if (r.status === 404) { setState({ attempt, data: null, missing: true, error: null }); return; }
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const b = await r.json() as TemplateProviders;
-        if (live) setView({ data: b, missing: false, error: null });
+        if (live) setState({ attempt, data: b, missing: false, error: null });
       })
-      .catch(e => { if (live) setView(v => ({ ...v, error: `Couldn't load the template providers (${e instanceof Error ? e.message : String(e)})` })); });
+      .catch(e => {
+        if (live) {
+          setState(v => ({
+            attempt,
+            data: v?.attempt === attempt ? v.data : null,
+            missing: false,
+            error: `Couldn't load the template providers (${e instanceof Error ? e.message : String(e)})`,
+          }));
+        }
+      });
     read();
     const t = setInterval(read, PROVIDERS_REFRESH_MS);
     return () => { live = false; clearInterval(t); };
-  }, []);
-  return view;
+  }, [attempt]);
+
+  const current = state?.attempt === attempt ? state : null;
+  return {
+    data: current?.data ?? null,
+    loading: current === null,
+    missing: current?.missing ?? false,
+    error: current?.error ?? null,
+    retry,
+  };
 }
 
 /** The address → pool map for labelling coinbase outputs (#344); null until loaded. */
@@ -1136,6 +1165,116 @@ export function useTemplateTop(range: TemplateTopRange): TemplateTopView {
   return {
     data: current?.data ?? null,
     loading: current === null,
+    error: current?.error ?? null,
+    retry,
+  };
+}
+
+// --- per-epoch template-provider evidence (/api/template-providers/evidence; lib/providersEvidence.ts) ---------------
+
+const EVIDENCE_TIMEOUT_MS = 20_000;
+const EVIDENCE_CACHE_MAX = 64;
+const evidenceCache = new Map<number, ProvidersEvidence>();
+
+function cacheCompleteEvidence(ev: ProvidersEvidence) {
+  if (!ev.complete) return;
+  evidenceCache.delete(ev.epoch);
+  evidenceCache.set(ev.epoch, ev);
+  while (evidenceCache.size > EVIDENCE_CACHE_MAX) {
+    const oldest = evidenceCache.keys().next().value;
+    if (oldest !== undefined) evidenceCache.delete(oldest);
+  }
+}
+
+export interface ProvidersEvidenceView {
+  data: ProvidersEvidence | null;
+  loading: boolean;
+  /** True when the server returned 404 (no counted heights for this epoch yet, or historical data disabled). */
+  missing: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+/**
+ * Full pair-sharing evidence for one difficulty epoch (/api/template-providers/evidence).
+ * Pass a difficulty epoch number, "last" (latest full epoch), "current", or null to wait.
+ * Complete numeric epochs are cached in memory for the session so switching between epochs is instant.
+ */
+export function useProvidersEvidence(epoch: number | "last" | "current" | null): ProvidersEvidenceView {
+  const key = epoch === null ? null : String(epoch);
+  const cached = typeof epoch === "number" ? (evidenceCache.get(epoch) ?? null) : null;
+  const [state, setState] = useState<{
+    key: string;
+    attempt: number;
+    data: ProvidersEvidence | null;
+    missing: boolean;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+  // Reuse already-loaded "last" payload when the caller resolves "last" to its numeric epoch
+  const reused =
+    typeof epoch === "number" && state?.attempt === attempt && state.data?.epoch === epoch
+      ? state.data
+      : null;
+
+  useEffect(() => {
+    if (key === null || cached !== null || reused !== null) return;
+    let live = true;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), EVIDENCE_TIMEOUT_MS);
+    fetchWithRetry(`/api/template-providers/evidence?epoch=${encodeURIComponent(key)}`, { signal: ctl.signal })
+      .then(async (r) => {
+        const limited = rateLimitedMessage(r);
+        if (limited) throw new Error(limited);
+        if (r.status === 404) return null;
+        const body = (await r.json()) as Partial<ProvidersEvidence> & { error?: string };
+        if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
+        if (!Array.isArray(body.nodes) || !Array.isArray(body.pairs) || !Array.isArray(body.providers)) {
+          throw new Error("Unexpected evidence response");
+        }
+        return body as ProvidersEvidence;
+      })
+      .then((ev) => {
+        if (!live) return;
+        if (ev) cacheCompleteEvidence(ev);
+        setState({ key, attempt, data: ev, missing: ev === null, error: null });
+      })
+      .catch((e) => {
+        if (!live) return;
+        const msg = ctl.signal.aborted
+          ? "Request timed out while loading epoch evidence."
+          : `Couldn't load epoch evidence (${e instanceof Error ? e.message : String(e)})`;
+        setState((s) => ({
+          key,
+          attempt,
+          data: s?.key === key ? s.data : null,
+          missing: false,
+          error: msg,
+        }));
+      })
+      .finally(() => clearTimeout(timer));
+    return () => {
+      live = false;
+      ctl.abort();
+      clearTimeout(timer);
+    };
+  }, [key, cached, reused, attempt]);
+
+  if (key === null) {
+    return { data: null, loading: false, missing: false, error: null, retry };
+  }
+  if (cached !== null) {
+    return { data: cached, loading: false, missing: false, error: null, retry };
+  }
+  if (reused !== null) {
+    return { data: reused, loading: false, missing: false, error: null, retry };
+  }
+  const current = state?.key === key && state.attempt === attempt ? state : null;
+  return {
+    data: current?.data ?? null,
+    loading: current === null,
+    missing: current?.missing ?? false,
     error: current?.error ?? null,
     retry,
   };

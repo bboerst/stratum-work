@@ -70,8 +70,20 @@ function fakePool() {
       if (sql.includes('FROM template_set_feeds')) {
         db.reads.push([from, to]);
         const rows = db.feeds.filter(r => r.height >= from && r.height < to && !excluded.includes(r.feed) && okPool(r.pool_id));
-        return { rows: sum(rows, r => `${r.feed}|${r.pool_id}`, r => [r.sets, r.templates]).map(({ r, v }) =>
-          ({ epoch: Math.floor(r.height / EB), feed: r.feed, pool_id: r.pool_id, sets: String(v[0]), templates: String(v[1]) })) };
+        const grouped = new Map<string, { epoch: number; feed: string; pool_id: number | null; sets: number; templates: number; last_height: number }>();
+        for (const r of rows) {
+          const epoch = Math.floor(r.height / EB);
+          const k = `${epoch}|${r.feed}|${r.pool_id}`;
+          const cur = grouped.get(k);
+          if (cur) {
+            cur.sets += r.sets;
+            cur.templates += r.templates;
+            if (r.height > cur.last_height) cur.last_height = r.height;
+          } else {
+            grouped.set(k, { epoch, feed: r.feed, pool_id: r.pool_id, sets: r.sets, templates: r.templates, last_height: r.height });
+          }
+        }
+        return { rows: [...grouped.values()].map(g => ({ epoch: g.epoch, feed: g.feed, pool_id: g.pool_id, sets: String(g.sets), templates: String(g.templates), last_height: String(g.last_height) })) };
       }
       if (sql.includes('FROM template_set_pairs')) {
         const rows = db.pairs.filter(r => r.height >= from && r.height < to && !excluded.includes(r.feed_a)
@@ -155,7 +167,7 @@ describe('readEpochRows', () => {
     const cold = await m.readEpochRows([]);
     expect([...cold.keys()]).toEqual([E, E + 1, E + 2]);
     expect(db.reads).toEqual([[E * EB, (E + 3) * EB]]);
-    expect(cold.get(E)!.nodes).toEqual([{ epoch: E, feed: 'f1', pool_id: 1, sets: 30, templates: 30 }]);
+    expect(cold.get(E)!.nodes).toEqual([{ epoch: E, feed: 'f1', pool_id: 1, sets: 30, templates: 30, last_height: E * EB + 2 }]);
     db.reads = [];
     const again = await m.readEpochRows([]);
     expect(db.reads).toEqual([]);                                   // fingerprints checked, nothing re-read

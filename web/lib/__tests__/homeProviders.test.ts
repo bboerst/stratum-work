@@ -237,6 +237,7 @@ describe("feed-loss detection and copy", () => {
       sinceHeight: 484 * 2016 + 1801,
       fromEpochHeight: 485 * 2016,
       transition: true,
+      widensRange: true,
     }]);
 
     // E2: continuing gap -> no second break line, still carries feedLosses with original sinceHeight
@@ -248,6 +249,7 @@ describe("feed-loss detection and copy", () => {
       sinceHeight: 484 * 2016 + 1801,
       fromEpochHeight: 485 * 2016,
       transition: false,
+      widensRange: true,
     }]);
 
     // Hover info and coalition tooltip carry the plain-words collection-gap explanation
@@ -374,7 +376,8 @@ describe("feed-loss detection and copy", () => {
     expect(chart.columns[1].feedLosses[0]).toMatchObject({ pool: "PC", blocks: 16, transition: true });
   });
 
-  it("uses truthful wording when a >=10% feed loss does not widen the coalition ranges", () => {
+  it("uses non-causal wording when a >=10% feed loss does not widen the coalition ranges (both firm and already-open ranges)", () => {
+    // 1) Firm range (1–1 before and after)
     const prev = mkCol(70, [g("producer", "PA", 600), g("producer", "PB", 250), g("producer", "PC", 150)]);
     const cur = mkCol(71, [
       g("producer", "PA", 600), g("producer", "PB", 250),
@@ -382,12 +385,45 @@ describe("feed-loss detection and copy", () => {
     ]);
     const chart = providerChart([prev, cur]);
     expect(chart.columns[1].feedLossBreak).toBe(true);
+    expect(chart.columns[1].feedLosses[0].widensRange).toBe(false);
     expect(chart.columns[1].coalition.k50.lo).toBe(1);
     expect(chart.columns[1].coalition.k50.hi).toBe(1);
     expect(chart.columns[1].coalition.k33.lo).toBe(1);
     expect(chart.columns[1].coalition.k33.hi).toBe(1);
-    expect(feedLossNote(chart.columns[1].feedLosses, chart.columns[1].coalition)).toBe(
+    expect(feedLossNote(chart.columns[1].feedLosses)).toBe(
       `PC not on our feeds from block ${(71 * 2016).toLocaleString("en-US")} — collection gap, not a change on Bitcoin`,
+    );
+
+    // 2) Already-open range: never-collected PZ (330) already leaves k50 = 1–2 and k33 = 1–2 both before and after
+    // PC (110, 11%) drops off (PA 300, PB 260 -> before PC drops: 300+330=630, 300+260=560 => k50=1..2, k33=1..2;
+    // after PC drops: 300+440=740, 300+260=560 => k50=1..2, k33=1..2; lo and hi unchanged!). Copy must NOT claim
+    // PC widened the range.
+    const openPrev = mkCol(486, [
+      g("producer", "PA", 300), g("producer", "PB", 260), g("producer", "PC", 110),
+      g("other", NOT_ON_FEEDS, 330, { pools: [NOT_ON_FEEDS], payers: [], via: [["PZ", 330]] }),
+    ]);
+    const openCur = mkCol(487, [
+      g("producer", "PA", 300), g("producer", "PB", 260),
+      g("other", NOT_ON_FEEDS, 440, { pools: [NOT_ON_FEEDS], payers: [], via: [["PZ", 330], ["PC", 110]] }),
+    ], { uncollected_since: { PC: 981_089 } });
+    const openChart = providerChart([openPrev, openCur]);
+    expect(openChart.columns[0].coalition.k50).toMatchObject({ lo: 1, hi: 2 });
+    expect(openChart.columns[1].coalition.k50).toMatchObject({ lo: 1, hi: 2 });
+    expect(openChart.columns[0].coalition.k33).toMatchObject({ lo: 1, hi: 2 });
+    expect(openChart.columns[1].coalition.k33).toMatchObject({ lo: 1, hi: 2 });
+    expect(openChart.columns[1].feedLossBreak).toBe(true);
+    expect(openChart.columns[1].feedLosses[0]).toMatchObject({
+      pool: "PC",
+      sinceHeight: 981_089,
+      transition: true,
+      widensRange: false,
+    });
+    expect(feedLossNote(openChart.columns[1].feedLosses)).toBe(
+      "PC not on our feeds since block 981,089 — collection gap, not a change on Bitcoin",
+    );
+    expect(coalitionTipText(openChart.columns[1])).not.toContain("widens the range");
+    expect(coalitionTipText(openChart.columns[1])).toContain(
+      "PC not on our feeds since block 981,089 — collection gap, not a change on Bitcoin",
     );
   });
 });

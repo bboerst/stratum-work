@@ -386,7 +386,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
         {cols}
         {breakMarkers.map(b => {
           const col = chart.columns[b.i];
-          const tip = feedLossNote(col.feedLosses, col.coalition);
+          const tip = feedLossNote(col.feedLosses);
           const hitW = Math.max(0, b.gapRight - b.gapLeft);
           return (
             <g key={`brk${b.i}`}>
@@ -411,7 +411,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
         <rect x={keyX} y={keyY - 8} width={9} height={9} style={{ fill: key }} />
         <text x={keyX + 14} y={keyY} className={s.chartDim}>template not collected</text>
         {breakKeyX !== null && (
-          <g {...svgTipAttrs("Collection break: a previously collected major pool stopped appearing on our feeds here")}>
+          <g {...svgTipAttrs("Collection break: a previously collected pool (>= 10% of epoch blocks, or >= 5% when widening the > 1/2 range) stopped appearing on our feeds here")}>
             <line x1={breakKeyX + 3} x2={breakKeyX + 3} y1={keyY - 8} y2={keyY + 1} className={s.feedBreak} />
             <text x={breakKeyX + 10} y={keyY} className={s.chartDim}>feed lost</text>
           </g>
@@ -474,7 +474,7 @@ function ChartTip({ tipRef, info, fill, x, y, w, h, pick, pinned, onOpenEpoch }:
       </div>
       {info.notCollected && <div className={s.tipNote}>Template not collected: credited to the pool these blocks paid</div>}
       {info.segmentFeedLosses.length > 0 && (
-        <div className={s.tipBreakNote}>{feedLossNote(info.segmentFeedLosses, info.coalition)}</div>
+        <div className={s.tipBreakNote}>{feedLossNote(info.segmentFeedLosses)}</div>
       )}
       {info.kind === "several" && <div className={s.tipNote}>Transaction set matched several providers, none paying these pools</div>}
       {info.kind === "provider" && !info.notCollected && (
@@ -516,7 +516,7 @@ function ChartTip({ tipRef, info, fill, x, y, w, h, pick, pinned, onOpenEpoch }:
         {(() => {
           const shownPools = new Set(info.segmentFeedLosses.map(fl => fl.pool));
           const restLosses = info.feedLosses.filter(fl => !shownPools.has(fl.pool));
-          return restLosses.length > 0 ? <><br /><span className={s.tipBreakFoot}>{feedLossNote(restLosses, info.coalition)}</span></> : null;
+          return restLosses.length > 0 ? <><br /><span className={s.tipBreakFoot}>{feedLossNote(restLosses)}</span></> : null;
         })()}
         {pick && (
           <>

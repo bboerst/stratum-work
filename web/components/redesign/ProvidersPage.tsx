@@ -138,7 +138,7 @@ function EpochCard({ col, prev, next, bands, feedLosses, onPick }: {
     tot: col.blocks, groups: col.groups, proven: col.proven, tiebreak: col.tiebreak, by_name: col.by_name, partial_pairs: col.partial_pairs,
   }), [col]);
   const unplaced = c.notCollected + c.unidentified + c.several;
-  const feedLossLine = feedLosses.length > 0 ? feedLossNote(feedLosses, c) : null;
+  const feedLossLine = feedLosses.length > 0 ? feedLossNote(feedLosses) : null;
   const step = (to: EpochColumn | undefined, label: string, glyph: string) => (
     <button type="button" className={p.step} disabled={!to} onClick={() => to && onPick(to.first)} aria-label={label} title={label}>{glyph}</button>
   );

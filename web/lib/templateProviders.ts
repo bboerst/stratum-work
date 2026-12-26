@@ -130,9 +130,9 @@ export interface GroupColumn {
   /** Unordered pairs of distinct column `op` indices that shared mined block sets above chance in this epoch. */
   partial_pairs?: [number, number][];
   /**
-   * For pools in this epoch's "not on our feeds" group that were previously collected (>= SETS_MIN sets in an earlier
-   * counted epoch) and have a recorded `last_height`, the first block height after their last counted template
-   * (`max(last_height) + 1`). Omitted when empty.
+   * For pools in this epoch's "not on our feeds" group that had any counted template in an earlier counted epoch
+   * with a recorded `last_height`, the first block height after their last counted template (`max(last_height) + 1`).
+   * Omitted when empty.
    */
   uncollected_since?: Record<string, number>;
 }
@@ -557,20 +557,18 @@ function attribute(input: ProviderInputs): {
     for (const f of g.feeds) bk.feeds.add(f);
   };
 
-  // Per counted epoch: for each identified pool with >= SETS_MIN sets, track its highest counted template height
-  // so any later epoch where that pool falls into "not on our feeds" can report the exact height it stopped appearing.
-  const epochPoolStats = new Map<number, Map<string, { sets: number; maxHeight: number | null }>>();
+  // Per counted epoch: for each identified pool with any counted template (sets > 0), track its highest counted
+  // template height so any later epoch where that pool falls into "not on our feeds" reports the exact height it
+  // stopped appearing (matching ownerOf, which credits a pool from any counted node in the epoch).
+  const epochPoolLastHeight = new Map<number, Map<string, number>>();
   for (const n of input.nodes) {
-    if (n.pool_id === null) continue;
+    if (n.pool_id === null || n.sets <= 0) continue;
+    if (typeof n.last_height !== "number" || !Number.isFinite(n.last_height)) continue;
     const pname = name(n.pool_id);
-    let byPool = epochPoolStats.get(n.epoch);
-    if (!byPool) { byPool = new Map(); epochPoolStats.set(n.epoch, byPool); }
-    const cur = byPool.get(pname) ?? { sets: 0, maxHeight: null };
-    cur.sets += n.sets;
-    if (typeof n.last_height === "number" && Number.isFinite(n.last_height)) {
-      if (cur.maxHeight === null || n.last_height > cur.maxHeight) cur.maxHeight = n.last_height;
-    }
-    byPool.set(pname, cur);
+    let byPool = epochPoolLastHeight.get(n.epoch);
+    if (!byPool) { byPool = new Map(); epochPoolLastHeight.set(n.epoch, byPool); }
+    const cur = byPool.get(pname);
+    if (cur === undefined || n.last_height > cur) byPool.set(pname, n.last_height);
   }
 
   // columns: per counted epoch, plus the tip's epoch while it isn't counted yet (its blocks use the last counted
@@ -586,13 +584,11 @@ function attribute(input: ProviderInputs): {
   let nextCountedIdx = 0;
   const makeColumn = (rows: BlockRow[], label: string, title: string, epoch: number) => {
     while (nextCountedIdx < counted.length && counted[nextCountedIdx].epoch < epoch) {
-      const stats = epochPoolStats.get(counted[nextCountedIdx++].epoch);
-      if (stats) {
-        for (const [pname, st] of stats) {
-          if (st.sets >= SETS_MIN && st.maxHeight !== null) {
-            const prev = priorLastHeight.get(pname);
-            if (prev === undefined || st.maxHeight > prev) priorLastHeight.set(pname, st.maxHeight);
-          }
+      const heights = epochPoolLastHeight.get(counted[nextCountedIdx++].epoch);
+      if (heights) {
+        for (const [pname, maxH] of heights) {
+          const prev = priorLastHeight.get(pname);
+          if (prev === undefined || maxH > prev) priorLastHeight.set(pname, maxH);
         }
       }
     }

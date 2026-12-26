@@ -57,6 +57,12 @@ export interface FeedLossEvent {
   fromEpochHeight: number;
   /** True on the boundary epoch where the pool stopped appearing (collected in the immediately preceding epoch). */
   transition: boolean;
+  /**
+   * True when leaving this pool uncollected (alone, or jointly with other dropped pools in the epoch) actually
+   * widened the epoch's displayed > 1/2 or > 1/3 coalition range (`lo` decreased or `hi` increased) compared with
+   * giving the dropped pool(s) back their own producer units.
+   */
+  widensRange: boolean;
 }
 
 export interface ProviderColumn {
@@ -111,13 +117,16 @@ function columnCounts(col: GroupColumn) {
 }
 
 /**
- * Whether leaving `dropped` pools' uncollected blocks in `NOT_ON_FEEDS` widens the epoch's >1/2 unplaced coalition
- * range (`unplacedHi - unplacedLo`) compared with placing each dropped pool as a collected producer group.
+ * Counterfactual check: compare the epoch's actual coalition ranges (`base`) against giving `dropped` pools back
+ * their own collected producer units (`placed`). Returns whether leaving `dropped` in "not on our feeds" actually
+ * widened the displayed > 1/2 range (`lo` decreased or `hi` increased), the > 1/3 range, or either.
  */
-function widensK50(col: GroupColumn, base: Coalition, dropped: readonly [string, number][]): boolean {
-  const lo = base.k50.unplacedLo;
-  const hi = base.k50.unplacedHi;
-  if (lo === null || hi === null || hi <= lo || dropped.length === 0) return false;
+function rangeWidenedBy(
+  col: GroupColumn,
+  base: Coalition,
+  dropped: readonly [string, number][],
+): { k50: boolean; k33: boolean; any: boolean } {
+  if (dropped.length === 0) return { k50: false, k33: false, any: false };
   const dropSet = new Set(dropped.map(([p]) => p));
   const dropTotal = dropped.reduce((s, [, n]) => s + n, 0);
   let maxOp = col.groups.reduce((m, g) => (g.kind === "producer" && typeof g.op === "number" ? Math.max(m, g.op) : m), -1);
@@ -148,10 +157,11 @@ function widensK50(col: GroupColumn, base: Coalition, dropped: readonly [string,
     });
   }
   const placed = coalition({ ...col, groups: nextGroups });
-  const pLo = placed.k50.unplacedLo;
-  const pHi = placed.k50.unplacedHi;
-  if (pLo === null || pHi === null) return false;
-  return (pHi - pLo) < (hi - lo);
+  const widened = (b: { lo: number | null; hi: number | null }, p: { lo: number | null; hi: number | null }) =>
+    b.lo !== null && b.hi !== null && p.lo !== null && p.hi !== null && (b.lo < p.lo || b.hi > p.hi);
+  const k50 = widened(base.k50, placed.k50);
+  const k33 = widened(base.k33, placed.k33);
+  return { k50, k33, any: k50 || k33 };
 }
 
 /**
@@ -212,6 +222,7 @@ function detectFeedLosses(epochs: readonly GroupColumn[], coalitions: readonly C
           sinceHeight,
           fromEpochHeight: firstDroppedEpochStart.get(pool) ?? start,
           transition,
+          widensRange: false,
         });
       }
     }
@@ -220,16 +231,22 @@ function detectFeedLosses(epochs: readonly GroupColumn[], coalitions: readonly C
     const kept: FeedLossEvent[] = [];
     const borderline: FeedLossEvent[] = [];
     for (const cand of candidates) {
+      const ind = rangeWidenedBy(col, co, [[cand.pool, cand.blocks]]);
       if (cand.blocks / col.tot >= FEED_LOSS_MIN_SHARE) {
-        kept.push(cand);
-      } else if (widensK50(col, co, [[cand.pool, cand.blocks]])) {
-        kept.push(cand);
+        kept.push({ ...cand, widensRange: ind.any });
+      } else if (ind.k50) {
+        kept.push({ ...cand, widensRange: true });
       } else {
         borderline.push(cand);
       }
     }
-    if (borderline.length > 1 && widensK50(col, co, borderline.map(b => [b.pool, b.blocks]))) {
-      kept.push(...borderline);
+    if (borderline.length > 1 && rangeWidenedBy(col, co, borderline.map(b => [b.pool, b.blocks])).k50) {
+      kept.push(...borderline.map(b => ({ ...b, widensRange: true })));
+    }
+    // If multiple kept losses didn't individually change the range (e.g. two >=10% drops where either alone suffices
+    // to keep the range open), check whether they widened > 1/2 or > 1/3 jointly.
+    if (kept.length > 1 && !kept.some(e => e.widensRange) && rangeWidenedBy(col, co, kept.map(k => [k.pool, k.blocks])).any) {
+      for (const e of kept) e.widensRange = true;
     }
     kept.sort((a, b) => b.blocks - a.blocks || (a.pool < b.pool ? -1 : a.pool > b.pool ? 1 : 0));
 
@@ -417,15 +434,11 @@ export function feedLossPhrase(ev: Pick<FeedLossEvent, "pool" | "sinceHeight" | 
 
 /** Plain-words collection-gap note for hovers, tooltips, and epoch summaries; empty string when there are no losses. */
 export function feedLossNote(
-  events: readonly Pick<FeedLossEvent, "pool" | "sinceHeight" | "fromEpochHeight">[],
-  co?: Pick<Coalition, "k50" | "k33">,
+  events: readonly Pick<FeedLossEvent, "pool" | "sinceHeight" | "fromEpochHeight" | "widensRange">[],
 ): string {
   if (events.length === 0) return "";
   const list = events.map(feedLossPhrase).join("; ");
-  const widened = !co
-    || (co.k50.lo !== null && co.k50.hi !== null && co.k50.lo < co.k50.hi)
-    || (co.k33.lo !== null && co.k33.hi !== null && co.k33.lo < co.k33.hi);
-  return widened
+  return events.some(e => e.widensRange)
     ? `${list} — collection gap widens the range without a change on Bitcoin`
     : `${list} — collection gap, not a change on Bitcoin`;
 }
@@ -453,7 +466,7 @@ export function coalitionTipText(col: Pick<ProviderColumn, "title" | "coalition"
   const why = rangeReason(c.k50, c.partialPairs);
   if (why) lines.push(why);
   if (col.feedLosses && col.feedLosses.length > 0) {
-    lines.push(feedLossNote(col.feedLosses, c));
+    lines.push(feedLossNote(col.feedLosses));
   }
   const unplaced = c.notCollected + c.several + c.unidentified;
   if (c.proven !== null) {

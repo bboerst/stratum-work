@@ -435,6 +435,26 @@ providers](#template-providers) columns (`web/lib/cooperate.ts`), so every view 
   the proven-only sensitivity range (`provenLo–provenHi`), reported in the hover details alongside the proven share.
   Because unmatched and tiebreak blocks can still be large, the headline range `[lo, hi]` reflects unplaced blocks and
   partially sharing pairs while every display carries the proven share right beside it.
+- **Interactive coalition explorer and confirmation depth ([/v/cooperate](https://stratum.work/v/cooperate),
+  modelled).** Reads the same `/api/template-providers` epoch columns and operator-unit grouping (`web/lib/cooperate.ts`
+  and `web/visuals/cooperate/selectors.ts`), defaulting to the latest complete difficulty epoch (2,016 blocks; any
+  complete epoch and the current epoch once it has at least 144 blocks can be selected). Picking any subset of
+  operators compares their combined block share against one third and one half, highlights unselected operators that
+  would individually tip the coalition strictly past half (`2 × (chosen + operator) > total`), and computes the
+  minimum integer confirmations `z` needed for 99.9% payment safety (`P < 0.001`) under the Bitcoin whitepaper
+  (Section 11) Poisson attacker-catchup formula:
+
+  ```text
+  P(z, q) = 1 − sum_{k=0..z} (λ^k e^(−λ) / k!) × (1 − (q / p)^(z − k)),   p = 1 − q,   λ = z × q / p
+  ```
+
+  where `q = chosen blocks / total epoch blocks` (`q <= 0` gives `0` confirmations; `q >= 0.5` gives `never`, since a
+  coalition with at least half the hashrate catches up with probability 1; values near 0.5 that require more than
+  10,000 confirmations are reported as `>10,000`). The confirmation count is **modelled** and explicitly rests on
+  **assuming template builders also direct the hashrate** (and that epoch block share equals hashrate share): in
+  practice, miners pointing at a pool or proxy could switch if a template builder attempted an attack. Unplaced blocks
+  ("not on our feeds", "unidentified", "several providers") and miner-built blocks remain part of the 100% bar and are
+  counted explicitly below it.
 
 ### Forks on Home
 

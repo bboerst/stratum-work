@@ -35,6 +35,7 @@ export interface EpochColumn {
   tiebreak?: number;
   by_name?: number;
   partial_pairs?: [number, number][];
+  uncollected_since?: Record<string, number>;
 }
 
 /**
@@ -54,6 +55,7 @@ export function epochColumns(data: ProvidersData): EpochColumn[] {
       title: c.title, groups: c.groups,
       ...(c.proven !== undefined ? { proven: c.proven, tiebreak: c.tiebreak, by_name: c.by_name } : {}),
       ...(c.partial_pairs ? { partial_pairs: c.partial_pairs } : {}),
+      ...(c.uncollected_since ? { uncollected_since: c.uncollected_since } : {}),
     });
   }
   return out.sort((a, b) => a.first - b.first);

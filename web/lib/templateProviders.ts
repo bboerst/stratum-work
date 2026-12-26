@@ -47,6 +47,11 @@ import { NEVER_FOREIGN_POOLS } from "./foreignCoinbase";
 export const EPOCH_BLOCKS = 2016;
 export const SHARE_MIN = 0.8;
 export const SETS_MIN = 5;
+/** Generic feed-loss detection thresholds (docs/methodology.md, "Template providers on Home"). */
+export const FEED_LOSS_MIN_EPOCH_BLOCKS = 36;
+export const FEED_LOSS_MIN_BLOCKS = 5;
+export const FEED_LOSS_MIN_SHARE = 0.1;
+export const FEED_LOSS_WIDEN_MIN_SHARE = 0.05;
 /** Cross-operator exact mined-block match rule for partial-sharing sensitivity (docs/methodology.md, "Who would have to cooperate"). */
 export const PARTIAL_N_MIN = 20;
 export const PARTIAL_MATCHES_MIN = 5;
@@ -71,7 +76,15 @@ export const SEVERAL_PROVIDERS = "several providers";
 export const UNNAMED_CREATOR = "unnamed (default tag)";
 
 // --- inputs ---------------------------------------------------------------------------------------------------------
-export interface NodeRow { epoch: number; feed: string; pool_id: number | null; sets: number; templates: number }
+export interface NodeRow {
+  epoch: number;
+  feed: string;
+  pool_id: number | null;
+  sets: number;
+  templates: number;
+  /** Highest counted block height in `epoch` where this node delivered a non-empty template (`template_set_feeds`). */
+  last_height?: number;
+}
 export interface PairRow { epoch: number; feed_a: string; pool_a: number | null; feed_b: string; pool_b: number | null; shared: number }
 export interface BlockRow {
   height: number;
@@ -116,6 +129,12 @@ export interface GroupColumn {
   by_name?: number;
   /** Unordered pairs of distinct column `op` indices that shared mined block sets above chance in this epoch. */
   partial_pairs?: [number, number][];
+  /**
+   * For pools in this epoch's "not on our feeds" group that were previously collected (>= SETS_MIN sets in an earlier
+   * counted epoch) and have a recorded `last_height`, the first block height after their last counted template
+   * (`max(last_height) + 1`). Omitted when empty.
+   */
+  uncollected_since?: Record<string, number>;
 }
 /** A trailing window: `from_height` to `to_height` (the tip), both included; null when it holds no blocks. */
 export interface GroupPie { label: string; from_height: number | null; to_height: number | null; tot: number; groups: TemplateGroup[] }
@@ -538,15 +557,45 @@ function attribute(input: ProviderInputs): {
     for (const f of g.feeds) bk.feeds.add(f);
   };
 
+  // Per counted epoch: for each identified pool with >= SETS_MIN sets, track its highest counted template height
+  // so any later epoch where that pool falls into "not on our feeds" can report the exact height it stopped appearing.
+  const epochPoolStats = new Map<number, Map<string, { sets: number; maxHeight: number | null }>>();
+  for (const n of input.nodes) {
+    if (n.pool_id === null) continue;
+    const pname = name(n.pool_id);
+    let byPool = epochPoolStats.get(n.epoch);
+    if (!byPool) { byPool = new Map(); epochPoolStats.set(n.epoch, byPool); }
+    const cur = byPool.get(pname) ?? { sets: 0, maxHeight: null };
+    cur.sets += n.sets;
+    if (typeof n.last_height === "number" && Number.isFinite(n.last_height)) {
+      if (cur.maxHeight === null || n.last_height > cur.maxHeight) cur.maxHeight = n.last_height;
+    }
+    byPool.set(pname, cur);
+  }
+
   // columns: per counted epoch, plus the tip's epoch while it isn't counted yet (its blocks use the last counted
   // epoch's groups, as in the pies)
   const colBuckets: {
     label: string; title: string; buckets: Map<string, Bucket>; tot: number;
     proven: number; tiebreak: number; byName: number; partialRootPairs: [number, number][];
+    uncollectedSince?: Record<string, number>;
   }[] = [];
   const timeOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
   const fmt = (h: number) => h.toLocaleString("en-US");
+  const priorLastHeight = new Map<string, number>();
+  let nextCountedIdx = 0;
   const makeColumn = (rows: BlockRow[], label: string, title: string, epoch: number) => {
+    while (nextCountedIdx < counted.length && counted[nextCountedIdx].epoch < epoch) {
+      const stats = epochPoolStats.get(counted[nextCountedIdx++].epoch);
+      if (stats) {
+        for (const [pname, st] of stats) {
+          if (st.sets >= SETS_MIN && st.maxHeight !== null) {
+            const prev = priorLastHeight.get(pname);
+            if (prev === undefined || st.maxHeight > prev) priorLastHeight.set(pname, st.maxHeight);
+          }
+        }
+      }
+    }
     const buckets = new Map<string, Bucket>();
     const opBlocks = new Map<number, number>();
     const crossMatches = new Map<number, Map<number, number>>();
@@ -579,7 +628,17 @@ function attribute(input: ProviderInputs): {
       }
     }
     const partialRootPairs = ops ? partialOperatorPairs(opBlocks, crossMatches) : [];
-    colBuckets.push({ label, title, buckets, tot, proven, tiebreak, byName, partialRootPairs });
+    const notOnFeeds = buckets.get(`x:${NOT_ON_FEEDS}`);
+    let uncollectedSince: Record<string, number> | undefined;
+    if (notOnFeeds) {
+      for (const [pname] of notOnFeeds.via) {
+        const lastH = priorLastHeight.get(pname);
+        if (lastH !== undefined) {
+          (uncollectedSince ??= {})[pname] = lastH + 1;
+        }
+      }
+    }
+    colBuckets.push({ label, title, buckets, tot, proven, tiebreak, byName, partialRootPairs, uncollectedSince });
   };
   const columnEpochs = counted.map(c => c.epoch);
   if (tip !== null && Math.floor(tip / EPOCH_BLOCKS) > lastCounted) columnEpochs.push(Math.floor(tip / EPOCH_BLOCKS));
@@ -662,6 +721,7 @@ function attribute(input: ProviderInputs): {
       tiebreak: c.tiebreak,
       by_name: c.byName,
       ...(partialPairs.length > 0 ? { partial_pairs: partialPairs } : {}),
+      ...(c.uncollectedSince ? { uncollected_since: c.uncollectedSince } : {}),
     };
   });
 

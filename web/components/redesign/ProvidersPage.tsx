@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTemplateProviders } from "@/visuals/framework/data";
 import { coalition, countText, marginText, rangeReason, type Coalition, type ThresholdCoalition } from "@/lib/cooperate";
-import { baseName, providerChart } from "@/lib/homeProviders";
+import { baseName, columnStart, feedLossNote, providerChart, type FeedLossEvent } from "@/lib/homeProviders";
 import { NOT_ON_FEEDS, SEVERAL_PROVIDERS } from "@/lib/templateProviders";
 import {
   defaultEpoch, epochColumns, epochDates, epochDetail, epochHeights, epochPath, pct, plural,
@@ -128,8 +128,9 @@ function Row({ r, fill }: { r: ProviderRow; fill: string }) {
   );
 }
 
-function EpochCard({ col, prev, next, bands, onPick }: {
+function EpochCard({ col, prev, next, bands, feedLosses, onPick }: {
   col: EpochColumn; prev: EpochColumn | undefined; next: EpochColumn | undefined; bands: ReadonlySet<string>;
+  feedLosses: readonly FeedLossEvent[];
   onPick: (first: number) => void;
 }) {
   const d = useMemo(() => epochDetail(col), [col]);
@@ -137,6 +138,7 @@ function EpochCard({ col, prev, next, bands, onPick }: {
     tot: col.blocks, groups: col.groups, proven: col.proven, tiebreak: col.tiebreak, by_name: col.by_name, partial_pairs: col.partial_pairs,
   }), [col]);
   const unplaced = c.notCollected + c.unidentified + c.several;
+  const feedLossLine = feedLosses.length > 0 ? feedLossNote(feedLosses, c) : null;
   const step = (to: EpochColumn | undefined, label: string, glyph: string) => (
     <button type="button" className={p.step} disabled={!to} onClick={() => to && onPick(to.first)} aria-label={label} title={label}>{glyph}</button>
   );
@@ -162,6 +164,7 @@ function EpochCard({ col, prev, next, bands, onPick }: {
           unplaced {pct(unplaced, c.tot)}
         </InfoTip>
       </p>
+      {feedLossLine && <p className={p.feedLossNote}>{feedLossLine}.</p>}
       <table className={`${h.tbl} ${p.tbl}`}>
         <thead>
           <tr>
@@ -186,6 +189,11 @@ export default function ProvidersPage({ first = null }: { first?: number | null 
   const pickedCol = picked !== null ? cols.find(c => c.first === picked) ?? null : null;
   const shown = pickedCol ?? defaultEpoch(cols);
   const at = shown ? cols.indexOf(shown) : -1;
+  const shownFeedLosses = useMemo(() => {
+    if (!shown || !chart) return [];
+    const match = chart.columns.find(c => columnStart(c.label) === shown.first);
+    return match?.feedLosses ?? [];
+  }, [shown, chart]);
   const note = data && picked !== null && !pickedCol && cols.length ? `No transaction sets are counted for the epoch at ${fmt(picked)}.` : null;
   const { ref: boxRef, w: boxW, h: boxH } = useBox<HTMLDivElement>();
 
@@ -244,7 +252,7 @@ export default function ProvidersPage({ first = null }: { first?: number | null 
             </div>
             {note && <p className={h.note}>{note}</p>}
           </section>
-          <EpochCard col={shown!} prev={cols[at - 1]} next={cols[at + 1]} bands={bands} onPick={setPicked} />
+          <EpochCard col={shown!} prev={cols[at - 1]} next={cols[at + 1]} bands={bands} feedLosses={shownFeedLosses} onPick={setPicked} />
         </>
       )}
     </main>

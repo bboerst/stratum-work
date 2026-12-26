@@ -369,6 +369,55 @@ describe('deriveTemplateProviders', () => {
     const pairAB = [opOf('Pool A'), opOf('Pool B')].sort((a, b) => a - b);
     expect(col0.partial_pairs).toEqual([pairAB]);
   });
+
+  it('derives uncollected_since from last_height + 1 for previously collected pools, updates across recovery, and ignores < SETS_MIN flukes', () => {
+    const E2 = E0 + 2, E3 = E0 + 3, E4 = E0 + 4;
+    const h2 = E2 * EPOCH_BLOCKS, h3 = E3 * EPOCH_BLOCKS, h4 = E4 * EPOCH_BLOCKS;
+    const withH = (feed: string, pool_id: number, sets: number, epoch: number, last_height: number): NodeRow =>
+      ({ epoch, feed, pool_id, sets, templates: sets, last_height });
+    const res = deriveTemplateProviders({
+      counted: [
+        { epoch: E0, heights: 2016 },
+        { epoch: E1, heights: 2016 },
+        { epoch: E2, heights: 2016 },
+        { epoch: E3, heights: 2016 },
+        { epoch: E4, heights: 2016 },
+      ],
+      nodes: [
+        // E0: Pool A collected through end, Pool C collected through h0 + 1500, Pool D only 4 sets (< SETS_MIN fluke)
+        withH('feed-a', 1, 100, E0, h0 + 2015),
+        withH('feed-c', 3, 50, E0, h0 + 1500),
+        withH('feed-d', 4, 4, E0, h0 + 100),
+        // E1 & E2: Pool C and Pool D absent
+        withH('feed-a', 1, 100, E1, h1 + 2015),
+        withH('feed-a', 1, 100, E2, h2 + 2015),
+        // E3: Pool C returns through h3 + 1800
+        withH('feed-a', 1, 100, E3, h3 + 2015),
+        withH('feed-c', 3, 40, E3, h3 + 1800),
+        // E4: Pool C drops again
+        withH('feed-a', 1, 100, E4, h4 + 2015),
+      ],
+      pairs: [],
+      blocks: [
+        blk(h0 + 1, 1), blk(h0 + 2, 3), blk(h0 + 3, 4),
+        blk(h1 + 1, 1), blk(h1 + 2, 3), blk(h1 + 3, 4), blk(h1 + 4, 9),
+        blk(h2 + 1, 1), blk(h2 + 2, 3),
+        blk(h3 + 1, 1), blk(h3 + 2, 3),
+        blk(h4 + 1, 1), blk(h4 + 2, 3),
+      ],
+      poolNames: NAMES,
+    })!;
+    // E0: all collected -> omitted
+    expect(res.columns[0].uncollected_since).toBeUndefined();
+    // E1: Pool C dropped (h0 + 1500 + 1); Pool D (< SETS_MIN) and Pool Z (never collected) omitted
+    expect(res.columns[1].uncollected_since).toEqual({ 'Pool C': h0 + 1501 });
+    // E2: Pool C still absent -> keeps same exact since height
+    expect(res.columns[2].uncollected_since).toEqual({ 'Pool C': h0 + 1501 });
+    // E3: Pool C back on feeds -> omitted
+    expect(res.columns[3].uncollected_since).toBeUndefined();
+    // E4: Pool C dropped a second time -> updated to h3 + 1801
+    expect(res.columns[4].uncollected_since).toEqual({ 'Pool C': h3 + 1801 });
+  });
 });
 
 /** The loader's checks (parseTemplateGroups on the home page branch: web/lib/templateGroups.ts), restated. */

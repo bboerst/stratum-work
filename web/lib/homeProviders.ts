@@ -15,7 +15,18 @@
  *   count           per column, the fewest modelled operators above half (lib/cooperate.ts coalition, its k50).
  */
 import { coalition, countText, marginText, rangeReason, type Coalition } from "./cooperate";
-import { NOT_ON_FEEDS, SEVERAL_PROVIDERS, UNIDENTIFIED, type GroupColumn } from "./templateProviders";
+import {
+  EPOCH_BLOCKS,
+  FEED_LOSS_MIN_BLOCKS,
+  FEED_LOSS_MIN_EPOCH_BLOCKS,
+  FEED_LOSS_MIN_SHARE,
+  FEED_LOSS_WIDEN_MIN_SHARE,
+  NOT_ON_FEEDS,
+  SEVERAL_PROVIDERS,
+  UNIDENTIFIED,
+  type GroupColumn,
+  type TemplateGroup,
+} from "./templateProviders";
 
 /** A band's share of all blocks shown, above which it keeps its own band. */
 export const BAND_MIN_SHARE = 0.01;
@@ -33,6 +44,21 @@ export interface Segment {
   notCollected: boolean;
 }
 
+export interface FeedLossEvent {
+  /** Pool name that stopped appearing on our feeds. */
+  pool: string;
+  /** Blocks paying this pool filed under "not on our feeds" in this epoch. */
+  blocks: number;
+  /** Block share of this epoch (percent, 0..100). */
+  share: number;
+  /** Exact first block height after the last counted template paying this pool, when known from the API. */
+  sinceHeight: number | null;
+  /** First height of the epoch where the pool stopped appearing (fallback when `sinceHeight` is null). */
+  fromEpochHeight: number;
+  /** True on the boundary epoch where the pool stopped appearing (collected in the immediately preceding epoch). */
+  transition: boolean;
+}
+
 export interface ProviderColumn {
   label: string;          // the epoch's first height ("977,760")
   title: string;          // its heights (and dates) from the API, for the hover
@@ -43,6 +69,10 @@ export interface ProviderColumn {
   /** Full operator-level coalition metrics (> 1/3, > 1/2, ranges, margin, proven coverage). */
   coalition: Coalition;
   segments: Segment[];    // bottom up
+  /** Previously-collected major pools missing from our feeds in this epoch (sorted by blocks descending). */
+  feedLosses: FeedLossEvent[];
+  /** True when at least one previously-collected major pool transitions off our feeds at this epoch boundary. */
+  feedLossBreak: boolean;
   /** The API's column, for the hover's detail (segmentInfo). */
   src: GroupColumn;
 }
@@ -80,10 +110,142 @@ function columnCounts(col: GroupColumn) {
   return { got, missed, several, unidentified, miner };
 }
 
+/**
+ * Whether leaving `dropped` pools' uncollected blocks in `NOT_ON_FEEDS` widens the epoch's >1/2 unplaced coalition
+ * range (`unplacedHi - unplacedLo`) compared with placing each dropped pool as a collected producer group.
+ */
+function widensK50(col: GroupColumn, base: Coalition, dropped: readonly [string, number][]): boolean {
+  const lo = base.k50.unplacedLo;
+  const hi = base.k50.unplacedHi;
+  if (lo === null || hi === null || hi <= lo || dropped.length === 0) return false;
+  const dropSet = new Set(dropped.map(([p]) => p));
+  const dropTotal = dropped.reduce((s, [, n]) => s + n, 0);
+  let maxOp = col.groups.reduce((m, g) => (g.kind === "producer" && typeof g.op === "number" ? Math.max(m, g.op) : m), -1);
+  const nextGroups: TemplateGroup[] = [];
+  for (const g of col.groups) {
+    if (g.kind === "other" && g.name === NOT_ON_FEEDS) {
+      const remVia = g.via.filter(([p]) => !dropSet.has(p));
+      const remN = Math.max(0, g.n - dropTotal);
+      if (remN > 0) nextGroups.push({ ...g, n: remN, via: remVia });
+    } else {
+      nextGroups.push(g);
+    }
+  }
+  const useOp = maxOp >= 0;
+  for (const [pool, blocks] of dropped) {
+    nextGroups.push({
+      name: pool,
+      n: blocks,
+      colour: "",
+      hatched: false,
+      pools: [pool],
+      payers: [pool],
+      feeds: [],
+      kind: "producer",
+      creators: [],
+      via: [],
+      ...(useOp ? { op: ++maxOp } : {}),
+    });
+  }
+  const placed = coalition({ ...col, groups: nextGroups });
+  const pLo = placed.k50.unplacedLo;
+  const pHi = placed.k50.unplacedHi;
+  if (pLo === null || pHi === null) return false;
+  return (pHi - pLo) < (hi - lo);
+}
+
+/**
+ * Generic, data-driven feed-loss detection over epoch columns (oldest first): flags any previously-collected pool that
+ * has zero collected feeds in an epoch, appears in "not on our feeds" with at least FEED_LOSS_MIN_BLOCKS blocks in an
+ * epoch of at least FEED_LOSS_MIN_EPOCH_BLOCKS blocks, and either accounts for >= FEED_LOSS_MIN_SHARE (10%) of epoch
+ * blocks or >= FEED_LOSS_WIDEN_MIN_SHARE (5%) while widening the epoch's >1/2 coalition range.
+ */
+function detectFeedLosses(epochs: readonly GroupColumn[], coalitions: readonly Coalition[]): FeedLossEvent[][] {
+  const everCollected = new Set<string>();
+  let prevCollected = new Set<string>();
+  let prevEpochNo: number | null = null;
+  const firstDroppedEpochStart = new Map<string, number>();
+
+  return epochs.map((col, i) => {
+    const start = columnStart(col.label)!;
+    const curEpochNo = Math.floor(start / EPOCH_BLOCKS);
+    const curCollected = new Set<string>();
+    for (const g of col.groups) {
+      if (g.kind !== "producer") continue;
+      for (const p of g.payers) {
+        curCollected.add(p);
+        firstDroppedEpochStart.delete(p);
+      }
+    }
+
+    const candidates: FeedLossEvent[] = [];
+    if (col.tot >= FEED_LOSS_MIN_EPOCH_BLOCKS) {
+      const uncollectedByPool = new Map<string, number>();
+      for (const g of col.groups) {
+        if (g.kind !== "other" || g.name !== NOT_ON_FEEDS) continue;
+        for (const [pool, n] of g.via) {
+          if (n > 0) uncollectedByPool.set(pool, (uncollectedByPool.get(pool) ?? 0) + n);
+        }
+      }
+      for (const [pool, blocks] of uncollectedByPool) {
+        if (curCollected.has(pool)) continue;
+        const sinceRaw = col.uncollected_since?.[pool];
+        const sinceHeight = typeof sinceRaw === "number" && Number.isFinite(sinceRaw) ? sinceRaw : null;
+        if (!everCollected.has(pool) && sinceHeight === null) continue;
+        if (!firstDroppedEpochStart.has(pool)) firstDroppedEpochStart.set(pool, start);
+        if (blocks < FEED_LOSS_MIN_BLOCKS) continue;
+        const shareFrac = blocks / col.tot;
+        if (shareFrac < FEED_LOSS_WIDEN_MIN_SHARE) continue;
+        let transition = false;
+        if (i > 0) {
+          if (sinceHeight !== null && prevEpochNo !== null) {
+            const lastSeenEpoch = Math.floor((sinceHeight - 1) / EPOCH_BLOCKS);
+            transition = lastSeenEpoch === prevEpochNo || prevCollected.has(pool);
+          } else {
+            transition = prevCollected.has(pool);
+          }
+        }
+        candidates.push({
+          pool,
+          blocks,
+          share: shareFrac * 100,
+          sinceHeight,
+          fromEpochHeight: firstDroppedEpochStart.get(pool) ?? start,
+          transition,
+        });
+      }
+    }
+
+    const co = coalitions[i];
+    const kept: FeedLossEvent[] = [];
+    const borderline: FeedLossEvent[] = [];
+    for (const cand of candidates) {
+      if (cand.blocks / col.tot >= FEED_LOSS_MIN_SHARE) {
+        kept.push(cand);
+      } else if (widensK50(col, co, [[cand.pool, cand.blocks]])) {
+        kept.push(cand);
+      } else {
+        borderline.push(cand);
+      }
+    }
+    if (borderline.length > 1 && widensK50(col, co, borderline.map(b => [b.pool, b.blocks]))) {
+      kept.push(...borderline);
+    }
+    kept.sort((a, b) => b.blocks - a.blocks || (a.pool < b.pool ? -1 : a.pool > b.pool ? 1 : 0));
+
+    prevCollected = curCollected;
+    prevEpochNo = curEpochNo;
+    for (const p of curCollected) everCollected.add(p);
+    return kept;
+  });
+}
+
 /** The chart from the API's epoch columns (any non-epoch column is left out), oldest first. */
 export function providerChart(columns: readonly GroupColumn[]): ProviderChart {
   const epochs = columns.filter(c => columnStart(c.label) !== null);
   const counts = epochs.map(columnCounts);
+  const coalitions = epochs.map(col => coalition(col));
+  const lossesByEpoch = detectFeedLosses(epochs, coalitions);
   const total = epochs.reduce((s, c) => s + c.tot, 0);
   const byBand = new Map<string, number>();
   for (const c of counts) for (const m of [c.got, c.missed]) for (const [b, n] of m) byBand.set(b, (byBand.get(b) ?? 0) + n);
@@ -101,8 +263,10 @@ export function providerChart(columns: readonly GroupColumn[]): ProviderChart {
     push(SEVERAL_PROVIDERS, "several", several, false);
     push(UNIDENTIFIED, "unidentified", unidentified, false);
     push(MINER_BUILT, "miner", miner, false);
-    const co = coalition(col);
-    return { label: col.label, title: col.title, tot: col.tot, k: co.k, kLabel: countText(co.k50), coalition: co, segments, src: col };
+    const co = coalitions[i];
+    const feedLosses = lossesByEpoch[i];
+    const feedLossBreak = feedLosses.some(fl => fl.transition);
+    return { label: col.label, title: col.title, tot: col.tot, k: co.k, kLabel: countText(co.k50), coalition: co, segments, feedLosses, feedLossBreak, src: col };
   });
   return { bands, columns: out };
 }
@@ -164,6 +328,10 @@ export interface SegmentInfo {
   dates: string;
   k: number | null;
   coalition: Coalition;
+  /** Feed-loss events affecting this epoch (empty when none). */
+  feedLosses: FeedLossEvent[];
+  /** Subset of `feedLosses` whose blocks sit inside this hovered hatched segment (empty on collected segments). */
+  segmentFeedLosses: FeedLossEvent[];
 }
 
 const byCount = (m: Map<string, number>): [string, number][] => [...m].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
@@ -215,6 +383,9 @@ export function segmentInfo(chart: ProviderChart, i: number, j: number): Segment
   const first = columnStart(c.label);
   const prev = chart.columns[i - 1];
   const share = c.tot > 0 ? (seg.n / c.tot) * 100 : 0;
+  const poolEntries = byCount(pools);
+  const segPools = new Set(poolEntries.map(([p]) => p));
+  const segmentFeedLosses = seg.notCollected ? c.feedLosses.filter(fl => segPools.has(fl.pool)) : [];
   return {
     name: seg.kind === "miner" ? "Miner-built templates" : seg.kind === "unidentified" ? "Unidentified pool" : seg.kind === "several" ? "Several providers" : seg.kind === "others" ? "Other providers" : seg.band,
     kind: seg.kind,
@@ -223,14 +394,40 @@ export function segmentInfo(chart: ProviderChart, i: number, j: number): Segment
     tot: c.tot,
     share,
     delta: prev ? bandShare(c, seg.band) - bandShare(prev, seg.band) : null,
-    pools: byCount(pools),
+    pools: poolEntries,
     feeds: [...feeds].sort(),
     creators,
     epoch: first !== null ? Math.floor(first / 2016) : null,
     dates: shortDates(c.title),
     k: c.k,
     coalition: c.coalition,
+    feedLosses: c.feedLosses,
+    segmentFeedLosses,
   };
+}
+
+const fmtHeight = (h: number) => h.toLocaleString("en-US");
+
+/** "<Pool> not on our feeds since block <H>", or "from block <epochStart>" when only epoch-level data is available. */
+export function feedLossPhrase(ev: Pick<FeedLossEvent, "pool" | "sinceHeight" | "fromEpochHeight">): string {
+  return ev.sinceHeight !== null
+    ? `${ev.pool} not on our feeds since block ${fmtHeight(ev.sinceHeight)}`
+    : `${ev.pool} not on our feeds from block ${fmtHeight(ev.fromEpochHeight)}`;
+}
+
+/** Plain-words collection-gap note for hovers, tooltips, and epoch summaries; empty string when there are no losses. */
+export function feedLossNote(
+  events: readonly Pick<FeedLossEvent, "pool" | "sinceHeight" | "fromEpochHeight">[],
+  co?: Pick<Coalition, "k50" | "k33">,
+): string {
+  if (events.length === 0) return "";
+  const list = events.map(feedLossPhrase).join("; ");
+  const widened = !co
+    || (co.k50.lo !== null && co.k50.hi !== null && co.k50.lo < co.k50.hi)
+    || (co.k33.lo !== null && co.k33.hi !== null && co.k33.lo < co.k33.hi);
+  return widened
+    ? `${list} — collection gap widens the range without a change on Bitcoin`
+    : `${list} — collection gap, not a change on Bitcoin`;
 }
 
 const fmtShare = (n: number, tot: number): string => {
@@ -240,7 +437,7 @@ const fmtShare = (n: number, tot: number): string => {
 };
 
 /** Hover/tap tooltip for an epoch's coalition count above the chart column (pure, unit-tested). */
-export function coalitionTipText(col: Pick<ProviderColumn, "title" | "coalition">): string {
+export function coalitionTipText(col: Pick<ProviderColumn, "title" | "coalition"> & Partial<Pick<ProviderColumn, "feedLosses">>): string {
   const c = col.coalition;
   const lines: string[] = [col.title];
   if (c.k50.k !== null) {
@@ -255,6 +452,9 @@ export function coalitionTipText(col: Pick<ProviderColumn, "title" | "coalition"
   }
   const why = rangeReason(c.k50, c.partialPairs);
   if (why) lines.push(why);
+  if (col.feedLosses && col.feedLosses.length > 0) {
+    lines.push(feedLossNote(col.feedLosses, c));
+  }
   const unplaced = c.notCollected + c.several + c.unidentified;
   if (c.proven !== null) {
     const parts = [`${fmtShare(c.proven, c.tot)} proven by exact template match`];

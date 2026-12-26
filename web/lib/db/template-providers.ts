@@ -72,7 +72,8 @@ async function nodesAndPairs(excluded: string[], from: number, to: number): Prom
   const xp = `(SELECT id FROM pools WHERE name = ANY ($1::text[]))`;
   const [nodes, pairs, matchesRes] = await Promise.all([
     pool.query(
-      `SELECT height / ${EPOCH_BLOCKS} AS epoch, feed, pool_id, sum(sets) AS sets, sum(templates) AS templates
+      `SELECT height / ${EPOCH_BLOCKS} AS epoch, feed, pool_id, sum(sets) AS sets, sum(templates) AS templates,
+              max(height) AS last_height
          FROM template_set_feeds
         WHERE height >= $2 AND height < $3 AND feed <> ALL ($1::text[]) AND (pool_id IS NULL OR pool_id NOT IN ${xp})
         GROUP BY 1, 2, 3`,
@@ -97,7 +98,14 @@ async function nodesAndPairs(excluded: string[], from: number, to: number): Prom
     }),
   ]);
   return {
-    nodes: nodes.rows.map((r): NodeRow => ({ epoch: Number(r.epoch), feed: r.feed, pool_id: toNum(r.pool_id), sets: Number(r.sets), templates: Number(r.templates) })),
+    nodes: nodes.rows.map((r): NodeRow => ({
+      epoch: Number(r.epoch),
+      feed: r.feed,
+      pool_id: toNum(r.pool_id),
+      sets: Number(r.sets),
+      templates: Number(r.templates),
+      ...(r.last_height !== null && r.last_height !== undefined ? { last_height: Number(r.last_height) } : {}),
+    })),
     pairs: pairs.rows.map((r): PairRow => ({ epoch: Number(r.epoch), feed_a: r.feed_a, pool_a: toNum(r.pool_a), feed_b: r.feed_b, pool_b: toNum(r.pool_b), shared: Number(r.shared) })),
     matches: matchesRes.rows.map((r): MatchRow => {
       const h = Number(r.height);

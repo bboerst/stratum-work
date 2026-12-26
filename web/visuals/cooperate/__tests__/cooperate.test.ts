@@ -360,15 +360,21 @@ describe("Cooperate component render", () => {
   });
 
   it("renders loading, missing, and error states cleanly", () => {
-    mockUseTemplateProviders.mockReturnValue({ data: null, missing: false, error: null });
+    mockUseTemplateProviders.mockReturnValue({ data: null, loading: true, missing: false, error: null, retry: () => {} });
     expect(renderToStaticMarkup(React.createElement(Cooperate, { settings: {}, instanceKey: "c1", standalone: true })))
       .toContain("Loading template providers");
 
-    mockUseTemplateProviders.mockReturnValue({ data: null, missing: true, error: null });
+    mockUseTemplateProviders.mockReturnValue({ data: null, loading: false, missing: true, error: null, retry: () => {} });
     expect(renderToStaticMarkup(React.createElement(Cooperate, { settings: {}, instanceKey: "c2", standalone: true })))
       .toContain("No difficulty epoch with counted transaction sets is available yet");
 
-    mockUseTemplateProviders.mockReturnValue({ data: null, missing: false, error: "Couldn't load the template providers" });
+    mockUseTemplateProviders.mockReturnValue({
+      data: null,
+      loading: false,
+      missing: false,
+      error: "Couldn't load the template providers",
+      retry: () => {},
+    });
     expect(renderToStaticMarkup(React.createElement(Cooperate, { settings: {}, instanceKey: "c3", standalone: true })))
       .toContain("Couldn&#x27;t load the template providers");
   });
@@ -430,7 +436,7 @@ describe("Cooperate component render", () => {
       from_height: 905184,
       heights_counted: 2016,
     };
-    mockUseTemplateProviders.mockReturnValue({ data: payload, missing: false, error: null });
+    mockUseTemplateProviders.mockReturnValue({ data: payload, loading: false, missing: false, error: null, retry: () => {} });
 
     const html = renderToStaticMarkup(
       React.createElement(Cooperate, { settings: {}, instanceKey: "coop-test", standalone: true }),

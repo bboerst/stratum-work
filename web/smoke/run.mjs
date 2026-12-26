@@ -30,6 +30,8 @@ const CONSOLE_ALLOW = [
 const RESPONSE_ALLOW = [
   { match: /^\/api\/template-providers(\?|$)/, status: 404, noData: true,
     reason: "no difficulty epoch is counted yet; the Template providers page shows its empty state" },
+  { match: /^\/api\/template-providers\/evidence(\?|$)/, status: 404, noData: true,
+    reason: "no difficulty epoch is counted yet; the Threshold visual shows its empty state" },
   { match: /^\/api\/fee-revenue(\?|$)/, status: 404, noData: true,
     reason: "no coinbase value is counted yet; the Fee revenue visual shows its empty state" },
   { match: /^\/api\/connections(\?|$)/, status: 404, noData: true,
@@ -121,9 +123,12 @@ const PAGE_SAMPLES = {
   "/forks/[height]": (c) => s(`/forks/${c.fork?.height ?? FALLBACK_HEIGHT}`, !!c.fork),
   "/forks/[height]/[kind]": (c) => s(c.fork ? `/forks/${c.fork.height}/${c.fork.kind}` : `/forks/${FALLBACK_HEIGHT}/race`, !!c.fork),
   "/template/[poolName]": (c) => s(`/template/${encodeURIComponent(c.pool ?? "Unknown")}`, true),
-  // /v/[id]: visuals linked from /v are crawled too, and /v/cooperate is sampled explicitly so it isn't cut off by
-  // the 5-link dynamic cap.
-  "/v/[id]": () => s("/v/cooperate", true),
+  // /v/[id]: visuals linked from /v are crawled too, and newer visuals are sampled explicitly so they aren't cut off
+  // by the 5-link dynamic cap.
+  "/v/[id]": () => [
+    { path: "/v/cooperate", data: true },
+    { path: "/v/threshold", data: true },
+  ],
 };
 
 const ZERO_TXID = "0".repeat(64);

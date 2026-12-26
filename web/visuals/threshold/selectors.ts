@@ -155,8 +155,11 @@ export interface ThresholdSweep {
     operators: number;
     siteK50: number | null;
     siteK33: number | null;
-    matchesSite: boolean;
+    /** True/false when site k50 is known; null when neither column nor evidence carries site coalition data. */
+    matchesSite: boolean | null;
   };
+  /** True when GroupColumn was absent and miner-built / not-on-our-feeds blocks fell back to 1-block units. */
+  usedUnitFallback: boolean;
   plateau50: ThresholdPlateau;
   coverage: ThresholdCoverage;
 }
@@ -316,9 +319,9 @@ export function buildTickGroups(pairs: readonly ComparablePair[], maxMarks = MAX
         if (p.exactShare < minShare) minShare = p.exactShare;
         if (p.exactShare > maxShare) maxShare = p.exactShare;
       }
-      // Use maxShare as the representative share so any tick with a pair >= threshold highlights cleanly at the boundary
+      // Place binned mark at its true midpoint (exact share when all pairs in the bin share one value)
       out.push({
-        share: maxShare,
+        share: (minShare + maxShare) / 2,
         minShare,
         maxShare,
         count: list.length,
@@ -333,6 +336,55 @@ export function buildTickGroups(pairs: readonly ComparablePair[], maxMarks = MAX
     if (grouped.length <= maxMarks || res === 100) return grouped;
   }
   return binWith(100);
+}
+
+/**
+ * Split any binned tick that straddles the active threshold ratio `t` into separate `< t` and `>= t`
+ * marks so a mixed bin never colours pairs on the wrong side of the line. Fast-path returns `tickGroups`
+ * unchanged when no bin straddles `t`.
+ */
+export function ticksForThreshold(
+  pairs: readonly ComparablePair[],
+  tickGroups: readonly TickGroup[],
+  thresholdRatio: number,
+): readonly TickGroup[] {
+  const hasStraddle = tickGroups.some((tg) => tg.minShare < thresholdRatio && tg.maxShare >= thresholdRatio);
+  if (!hasStraddle) return tickGroups;
+
+  const makeGroup = (list: ComparablePair[]): TickGroup => {
+    list.sort((x, y) => y.minSets - x.minSets || y.exactShare - x.exactShare || x.a - y.a || x.b - y.b);
+    let minShare = list[0].exactShare;
+    let maxShare = list[0].exactShare;
+    for (const p of list) {
+      if (p.exactShare < minShare) minShare = p.exactShare;
+      if (p.exactShare > maxShare) maxShare = p.exactShare;
+    }
+    return {
+      share: (minShare + maxShare) / 2,
+      minShare,
+      maxShare,
+      count: list.length,
+      samplePairs: list.slice(0, TICK_SAMPLE_LIMIT),
+    };
+  };
+
+  const out: TickGroup[] = [];
+  for (const tg of tickGroups) {
+    if (!(tg.minShare < thresholdRatio && tg.maxShare >= thresholdRatio)) {
+      out.push(tg);
+      continue;
+    }
+    const below: ComparablePair[] = [];
+    const above: ComparablePair[] = [];
+    for (const p of pairs) {
+      if (p.exactShare < tg.minShare || p.exactShare > tg.maxShare) continue;
+      if (p.exactShare < thresholdRatio) below.push(p);
+      else above.push(p);
+    }
+    if (below.length > 0) out.push(makeGroup(below));
+    if (above.length > 0) out.push(makeGroup(above));
+  }
+  return out;
 }
 
 /**
@@ -624,8 +676,9 @@ export function computeThresholdSweep(
       operators: st80?.operators ?? 0,
       siteK50,
       siteK33,
-      matchesSite: siteK50 === null || st80?.k50 === siteK50,
+      matchesSite: siteK50 === null || st80?.k50 === null || st80?.k50 === undefined ? null : st80.k50 === siteK50,
     },
+    usedUnitFallback: column === null && (other.miner_built > 0 || other.not_on_our_feeds > 0),
     plateau50,
     coverage: {
       totalBlocks: tot,

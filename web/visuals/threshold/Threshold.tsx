@@ -22,6 +22,7 @@ import {
   pairsAtOrAbove,
   selectableEpochs,
   stepAtThreshold,
+  ticksForThreshold,
   type K50Segment,
   type TickGroup,
 } from "./selectors";
@@ -52,7 +53,13 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
   const s = settings as Settings;
   const minSets = Number(s.minSets) || 500;
 
-  const { data: providersData, missing: providersMissing, error: providersError } = useTemplateProviders();
+  const {
+    data: providersData,
+    loading: providersLoading,
+    missing: providersMissing,
+    error: providersError,
+    retry: retryProviders,
+  } = useTemplateProviders();
   const allEpochOptions = useMemo(
     () => (providersData ? availableEpochs(providersData.columns) : []),
     [providersData],
@@ -86,7 +93,7 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
     loading: evidenceLoading,
     missing: evidenceMissing,
     error: evidenceError,
-    retry,
+    retry: retryEvidence,
   } = useProvidersEvidence(requestedEpoch);
 
   const activeColumn = useMemo(() => {
@@ -94,12 +101,32 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
     return allEpochOptions.find((o) => o.epoch === evidence.epoch)?.column ?? null;
   }, [evidence, allEpochOptions]);
 
+  // Wait for both /api/template-providers and /api/template-providers/evidence to settle
+  // so activeColumn's miner-creator and unplaced-pool splits are present before computing k50.
+  const combinedError = providersError ?? evidenceError;
+  const isMissing = !combinedError && (providersMissing || evidenceMissing);
+  const isLoading = !combinedError && !isMissing && (providersLoading || evidenceLoading || !providersData || !evidence);
+
   const sweep = useMemo(
-    () => (evidence ? computeThresholdSweep(evidence, activeColumn, minSets) : null),
-    [evidence, activeColumn, minSets],
+    () => (!providersLoading && providersData && evidence ? computeThresholdSweep(evidence, activeColumn, minSets) : null),
+    [providersLoading, providersData, evidence, activeColumn, minSets],
   );
 
-  const isLoading = !sweep && !evidenceMissing && !providersMissing && !evidenceError && (evidenceLoading || !providersData);
+  const thresholdRatio = thresholdPct / 100;
+  const visibleTicks = useMemo(
+    () => (sweep ? ticksForThreshold(sweep.nonzeroComparablePairs, sweep.tickGroups, thresholdRatio) : []),
+    [sweep, thresholdRatio],
+  );
+
+  const handleRetry = useCallback(() => {
+    if (providersError) retryProviders();
+    if (evidenceError) retryEvidence();
+    if (!providersError && !evidenceError) {
+      retryProviders();
+      retryEvidence();
+    }
+  }, [providersError, evidenceError, retryProviders, retryEvidence]);
+
   usePerfGate("threshold", !isLoading);
 
   const plotW = Math.max(260, width);
@@ -148,7 +175,7 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
       const svgY = ((e.clientY - rect.top) / rect.height) * SVG_HEIGHT;
 
       if (svgY >= TICK_TOP - 8 && svgY <= TICK_BOTTOM + 6) {
-        const hit = nearestTickAtX(sweep.tickGroups, sweep.zeroComparablePairs, svgX, xOf, 12);
+        const hit = nearestTickAtX(visibleTicks, sweep.zeroComparablePairs, svgX, xOf, 12);
         if (!hit) {
           setHover(null);
         } else if (hit.kind === "zero") {
@@ -173,7 +200,7 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
       }
       setHover(null);
     },
-    [pctFromClientX, sweep, plotW, xOf, innerW],
+    [pctFromClientX, sweep, visibleTicks, plotW, xOf, innerW],
   );
 
   const endDrag = useCallback((e: React.PointerEvent<SVGSVGElement>) => {
@@ -210,15 +237,15 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
     );
   }
 
-  if (evidenceError) {
+  if (combinedError) {
     return (
       <div ref={ref} className="w-full">
         <VisualMessage>
           <div className="flex flex-col items-center gap-2 text-center" role="alert">
-            <span>{evidenceError}</span>
+            <span>{combinedError}</span>
             <button
               type="button"
-              onClick={retry}
+              onClick={handleRetry}
               className="border border-sw-line-2 px-2.5 py-1 text-xs text-foreground hover:bg-muted"
             >
               Retry
@@ -229,7 +256,7 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
     );
   }
 
-  if (!sweep || providersMissing || evidenceMissing || sweep.blocks === 0) {
+  if (!sweep || isMissing || sweep.blocks === 0) {
     return (
       <div ref={ref} className="w-full">
         <VisualMessage>
@@ -239,7 +266,6 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
     );
   }
 
-  const thresholdRatio = thresholdPct / 100;
   const currentStep = stepAtThreshold(sweep.steps, thresholdRatio);
   const activePairsCount = pairsAtOrAbove(sweep, thresholdRatio);
   const utcRange = formatUtcDateRange(sweep.firstBlockMs, sweep.lastBlockMs);
@@ -266,6 +292,9 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
     sweep.coverage.siteK50Hi !== null &&
     sweep.coverage.siteK50Lo !== sweep.coverage.siteK50Hi
       ? `Site 80% error band (>50%): ${sweep.coverage.siteK50Lo}–${sweep.coverage.siteK50Hi} modelled operators (accounting for unplaced blocks and partially sharing pairs).`
+      : null,
+    sweep.usedUnitFallback
+      ? `Note: this epoch was not present in the template-providers column list, so miner-built and not-on-our-feeds blocks were counted as 1-block units.`
       : null,
     `Modelled grouping: identical transaction sets across feeds, never shared ownership or operator identity.`,
   ]
@@ -387,7 +416,7 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
           viewBox={`0 0 ${plotW} ${SVG_HEIGHT}`}
           width="100%"
           height={SVG_HEIGHT}
-          role="img"
+          role="group"
           aria-label={`Identical transaction-set sharing between ${fmtInt(sweep.totalComparablePairs)} comparable feed pairs in epoch ${sweep.epoch}, and the modelled operator count for over half of blocks across thresholds from 0% to 100%`}
           className={`block w-full overflow-visible ${isDragging ? "cursor-grabbing" : "cursor-ew-resize"}`}
           style={{ touchAction: "none" }}
@@ -456,9 +485,9 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
           )}
 
           {/* Nonzero pair ticks */}
-          {sweep.tickGroups.map((tg, idx) => {
+          {visibleTicks.map((tg, idx) => {
             const x = xOf(tg.share);
-            const active = tg.share >= thresholdRatio;
+            const active = tg.minShare >= thresholdRatio;
             const isHovered = hover?.kind === "tick" && hover.index === idx;
             return (
               <line
@@ -677,7 +706,7 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
                   </div>
                 )}
                 <div className="border-t border-sw-line pt-1 text-sw-muted">
-                  {hover.tick.share >= thresholdRatio
+                  {hover.tick.minShare >= thresholdRatio
                     ? `Joined at ${thresholdPct}% line (modelled shared work, not ownership).`
                     : `Separate at ${thresholdPct}% line.`}
                 </div>
@@ -725,14 +754,14 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
         </div>
 
         <div>
-          <div className="text-[11px] text-sw-muted">Operators for &gt;50%</div>
+          <div className="text-[11px] text-sw-muted">Modelled operators for &gt;50%</div>
           <div className="text-lg font-semibold text-sw-text">
             {currentStep?.k50 ?? "–"}
           </div>
           <div className="text-[11px] text-sw-muted">
             &gt;1/3: {currentStep?.k33 ?? "–"}
             {currentStep ? ` · ${fmtInt(currentStep.operators)} units` : ""}
-            {handleAtDefault && !sweep.at80.matchesSite && sweep.at80.siteK50 !== null
+            {handleAtDefault && sweep.at80.matchesSite === false && sweep.at80.siteK50 !== null
               ? ` (site ≥${sweep.siteSetsMin}: ${sweep.at80.siteK50})`
               : ""}
           </div>
@@ -773,6 +802,9 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
         </span>{" "}
         The plateau is specific to this epoch&apos;s block distribution and collection coverage; identical transaction
         sets show shared work, not ownership.
+        {sweep.usedUnitFallback
+          ? " Epoch column splits were unavailable, so miner-built and not-on-our-feeds blocks were counted as 1-block units."
+          : ""}
       </p>
     </div>
   );

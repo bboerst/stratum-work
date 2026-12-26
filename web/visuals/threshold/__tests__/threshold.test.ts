@@ -27,6 +27,7 @@ import {
   pairsAtOrAbove,
   selectableEpochs,
   stepAtThreshold,
+  ticksForThreshold,
   type ComparablePair,
 } from "../selectors";
 
@@ -366,9 +367,18 @@ describe("computeThresholdSweep: full 0–100% accuracy and parity with cooperat
     expect(sweep.totalComparablePairs).toBe(0);
     expect(sweep.tickGroups).toEqual([]);
     expect(sweep.at80.k50).toBeNull();
+    expect(sweep.at80.matchesSite).toBeNull();
     expect(sweep.plateau50.k50).toBeNull();
     expect(pairsAtOrAbove(sweep, 0.8)).toBe(0);
     expect(pairsAtOrAbove(sweep, 0)).toBe(0);
+  });
+
+  it("sets matchesSite to null when site k50 is unavailable rather than falsely true", () => {
+    const ev = makeSyntheticEvidence({ coalition: undefined });
+    const sweep = computeThresholdSweep(ev, null, 500);
+    expect(sweep.at80.siteK50).toBeNull();
+    expect(sweep.at80.matchesSite).toBeNull();
+    expect(sweep.usedUnitFallback).toBe(true);
   });
 });
 
@@ -397,6 +407,17 @@ describe("tick grouping, hit testing, and formatting helpers", () => {
     for (const g of groups) {
       expect(g.samplePairs.length).toBeGreaterThan(0);
       expect(g.samplePairs.length).toBeLessThanOrEqual(6);
+      expect(g.share).toBeCloseTo((g.minShare + g.maxShare) / 2, 10);
+    }
+
+    // Splitting at a threshold that falls inside a multi-pair bin keeps every rendered tick pure on one side
+    const straddling = groups.find((g) => g.minShare < g.maxShare)!;
+    const midThreshold = (straddling.minShare + straddling.maxShare) / 2;
+    const split = ticksForThreshold(pairs, groups, midThreshold);
+    expect(split.length).toBe(groups.length + 1);
+    expect(split.reduce((s, g) => s + g.count, 0)).toBe(800);
+    for (const g of split) {
+      expect(g.maxShare < midThreshold || g.minShare >= midThreshold).toBe(true);
     }
   });
 
@@ -436,7 +457,7 @@ describe("Threshold component rendering", () => {
     mockUseProvidersEvidence.mockReset();
   });
 
-  it("renders the SVG chart, accessible slider, readouts, and coverage note when loaded", () => {
+  it("renders the SVG chart with role='group', accessible slider, modelled copy, and coverage note when loaded", () => {
     const ev = makeSyntheticEvidence();
     mockUseTemplateProviders.mockReturnValue({
       data: {
@@ -454,8 +475,10 @@ describe("Threshold component rendering", () => {
         from_height: ev.first_height,
         heights_counted: EPOCH_BLOCKS,
       },
+      loading: false,
       missing: false,
       error: null,
+      retry: () => {},
     });
     mockUseProvidersEvidence.mockReturnValue({
       data: ev,
@@ -472,32 +495,86 @@ describe("Threshold component rendering", () => {
         standalone: true,
       }),
     );
-    expect(html).toContain('role="img"');
+    expect(html).toContain('role="group"');
+    expect(html).not.toContain('role="img"');
     expect(html).toContain("<desc>");
     expect(html).toContain('role="slider"');
     expect(html).toContain('aria-valuenow="80"');
     expect(html).toContain('aria-live="polite"');
+    expect(html).toContain("Modelled operators for &gt;50%");
     expect(html).toContain("80% plateau");
     expect(html).toContain("30 unplaced");
     expect(html).toContain("1 low-set excluded");
   });
 
-  it("renders loading, empty, and error states cleanly", () => {
-    mockUseTemplateProviders.mockReturnValue({ data: null, missing: false, error: null });
+  it("waits for /api/template-providers (activeColumn) before rendering k50 even after evidence arrives", () => {
+    const ev = makeSyntheticEvidence();
+    mockUseTemplateProviders.mockReturnValue({
+      data: null,
+      loading: true,
+      missing: false,
+      error: null,
+      retry: () => {},
+    });
+    mockUseProvidersEvidence.mockReturnValue({
+      data: ev,
+      loading: false,
+      missing: false,
+      error: null,
+      retry: () => {},
+    });
+
+    const html = renderToStaticMarkup(
+      React.createElement(Threshold, { settings: { minSets: "500" }, instanceKey: "t-wait", standalone: true }),
+    );
+    expect(html).toContain("Loading epoch template-sharing evidence");
+    expect(html).not.toContain('role="slider"');
+    expect(html).not.toContain("80% plateau");
+  });
+
+  it("surfaces /api/template-providers errors with Retry rather than hanging on loading", () => {
+    const retryProviders = vi.fn();
+    const retryEvidence = vi.fn();
+    mockUseTemplateProviders.mockReturnValue({
+      data: null,
+      loading: false,
+      missing: false,
+      error: "Couldn't load the template providers (HTTP 502)",
+      retry: retryProviders,
+    });
+    mockUseProvidersEvidence.mockReturnValue({
+      data: null,
+      loading: false,
+      missing: false,
+      error: null,
+      retry: retryEvidence,
+    });
+
+    const html = renderToStaticMarkup(
+      React.createElement(Threshold, { settings: { minSets: "500" }, instanceKey: "t-perr", standalone: true }),
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Couldn&#x27;t load the template providers (HTTP 502)");
+    expect(html).toContain("Retry");
+    expect(html).not.toContain("Loading epoch template-sharing evidence");
+  });
+
+  it("renders loading, empty, and evidence error states cleanly", () => {
+    mockUseTemplateProviders.mockReturnValue({ data: null, loading: true, missing: false, error: null, retry: () => {} });
     mockUseProvidersEvidence.mockReturnValue({ data: null, loading: true, missing: false, error: null, retry: () => {} });
     const loadingHtml = renderToStaticMarkup(
       React.createElement(Threshold, { settings: { minSets: "500" }, instanceKey: "t1", standalone: true }),
     );
     expect(loadingHtml).toContain("Loading epoch template-sharing evidence");
 
-    mockUseTemplateProviders.mockReturnValue({ data: null, missing: true, error: null });
+    mockUseTemplateProviders.mockReturnValue({ data: null, loading: false, missing: true, error: null, retry: () => {} });
     mockUseProvidersEvidence.mockReturnValue({ data: null, loading: false, missing: true, error: null, retry: () => {} });
     const emptyHtml = renderToStaticMarkup(
       React.createElement(Threshold, { settings: { minSets: "500" }, instanceKey: "t2", standalone: true }),
     );
     expect(emptyHtml).toContain("No counted difficulty epoch evidence is available yet");
 
-    mockUseTemplateProviders.mockReturnValue({ data: null, missing: false, error: null });
+    mockUseTemplateProviders.mockReturnValue({ data: null, loading: false, missing: false, error: null, retry: () => {} });
     mockUseProvidersEvidence.mockReturnValue({
       data: null,
       loading: false,

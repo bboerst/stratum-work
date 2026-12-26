@@ -428,9 +428,12 @@ export function useEpochProviders({ epochs }: { epochs: number }): EpochProvider
 export interface TemplateProvidersView {
   /** The whole answer of /api/template-providers?range=all (every counted epoch); null until read or when missing. */
   data: TemplateProviders | null;
+  /** True until the initial read (or an explicit retry) finishes. */
+  loading: boolean;
   /** The deployment counts no transaction sets (404), so there is nothing to show. */
   missing: boolean;
   error: string | null;
+  retry: () => void;
 }
 
 /**
@@ -438,23 +441,48 @@ export interface TemplateProvidersView {
  * All history is one read of about 0.2 MB, so there is no range to choose; re-read as useEpochProviders.
  */
 export function useTemplateProviders(): TemplateProvidersView {
-  const [view, setView] = useState<TemplateProvidersView>({ data: null, missing: false, error: null });
+  const [state, setState] = useState<{
+    attempt: number;
+    data: TemplateProviders | null;
+    missing: boolean;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+
   useEffect(() => {
     let live = true;
     const read = () => fetchWithRetry("/api/template-providers?range=all")
       .then(async r => {
         if (!live) return;
-        if (r.status === 404) { setView({ data: null, missing: true, error: null }); return; }
+        if (r.status === 404) { setState({ attempt, data: null, missing: true, error: null }); return; }
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const b = await r.json() as TemplateProviders;
-        if (live) setView({ data: b, missing: false, error: null });
+        if (live) setState({ attempt, data: b, missing: false, error: null });
       })
-      .catch(e => { if (live) setView(v => ({ ...v, error: `Couldn't load the template providers (${e instanceof Error ? e.message : String(e)})` })); });
+      .catch(e => {
+        if (live) {
+          setState(v => ({
+            attempt,
+            data: v?.attempt === attempt ? v.data : null,
+            missing: false,
+            error: `Couldn't load the template providers (${e instanceof Error ? e.message : String(e)})`,
+          }));
+        }
+      });
     read();
     const t = setInterval(read, PROVIDERS_REFRESH_MS);
     return () => { live = false; clearInterval(t); };
-  }, []);
-  return view;
+  }, [attempt]);
+
+  const current = state?.attempt === attempt ? state : null;
+  return {
+    data: current?.data ?? null,
+    loading: current === null,
+    missing: current?.missing ?? false,
+    error: current?.error ?? null,
+    retry,
+  };
 }
 
 /** The address → pool map for labelling coinbase outputs (#344); null until loaded. */

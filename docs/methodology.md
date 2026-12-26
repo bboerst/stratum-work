@@ -373,10 +373,10 @@ providers](#template-providers) columns (the current epoch counts its blocks so 
 - **One band per provider name.** A provider whose templates several pools pay ("X +2") and a provider named X are
   one band, X.
 - **Blocks whose template we didn't collect** (pools none of our feeds pay, "not on our feeds") are drawn **hatched**
-  in the band of the provider whose pools or paying pools include the pool each block paid, in that epoch, else in a
-  band of that pool's own name (**inferred**: credited to the pool the block paid, not to a measured provider).
-  Ambiguous multi-provider matches ("several providers"), unidentified blocks, and miner-built blocks each sit in
-  their own distinct band at the top.
+  in the band of the provider whose templates pay the pool each block paid, in that epoch, else in a band of that
+  pool's own name (**inferred**: credited to the pool the block paid, not to a measured provider). Ambiguous
+  multi-provider matches ("several providers"), unidentified blocks, and miner-built blocks each sit in their own
+  distinct band at the top.
 - **Fixed bands.** Every band with more than 1% of all blocks shown keeps its own band and colour, in one order for
   every column (most blocks over the whole history first, at the bottom); the rest is one "others" band. A pool's
   colour is fixed by its name (never orange or red, which mark the winning block and invalid work in the Forks tile)

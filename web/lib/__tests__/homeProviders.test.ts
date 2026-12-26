@@ -10,6 +10,21 @@ function g(kind: TemplateGroup["kind"], name: string, n: number, o: Partial<Temp
   return { name, n, colour: "#123456", hatched: false, pools: [name], payers: [name], feeds: [], kind, creators: [], via: [], ...o };
 }
 const col = (label: string, groups: TemplateGroup[]): GroupColumn => ({ label, title: label, tot: groups.reduce((s, x) => s + x.n, 0), groups });
+const mkCol = (
+  epoch: number,
+  groups: TemplateGroup[],
+  extra: Partial<GroupColumn> = {},
+): GroupColumn => {
+  const start = epoch * 2016;
+  const label = start.toLocaleString("en-US");
+  return {
+    label,
+    title: `blocks ${label}–${(start + 2015).toLocaleString("en-US")}`,
+    tot: groups.reduce((s, x) => s + x.n, 0),
+    groups,
+    ...extra,
+  };
+};
 
 describe("provider bands", () => {
   it("strips the payer count from a group's name", () => {
@@ -191,22 +206,6 @@ describe("segment hover", () => {
 });
 
 describe("feed-loss detection and copy", () => {
-  const mkCol = (
-    epoch: number,
-    groups: TemplateGroup[],
-    extra: Partial<GroupColumn> = {},
-  ): GroupColumn => {
-    const start = epoch * 2016;
-    const label = start.toLocaleString("en-US");
-    return {
-      label,
-      title: `blocks ${label}–${(start + 2015).toLocaleString("en-US")}`,
-      tot: groups.reduce((s, x) => s + x.n, 0),
-      groups,
-      ...extra,
-    };
-  };
-
   it("marks a major (>=10%) previously collected pool drop with a break at the transition only, carrying since_height into continuing epochs", () => {
     const e0 = mkCol(484, [g("producer", "PA", 450), g("producer", "PB", 350), g("producer", "PC", 200)]);
     const e1 = mkCol(485, [
@@ -425,5 +424,125 @@ describe("feed-loss detection and copy", () => {
     expect(coalitionTipText(openChart.columns[1])).toContain(
       "PC not on our feeds since block 981,089 — collection gap, not a change on Bitcoin",
     );
+  });
+});
+
+describe("uncollected pool band mapping", () => {
+  it("keeps an uncollected pool's hatched blocks in its own band and rank even when unrelated providers match 1–2 of its blocks", () => {
+    const since = 484 * 2016 + 1900;
+    const e0 = mkCol(484, [
+      g("producer", "PoolAlpha", 600),
+      g("producer", "PoolBeta", 400),
+      g("producer", "PoolGamma", 200),
+      g("producer", "PoolDelta", 100),
+    ]);
+    // PoolAlpha is no longer on our feeds (600 hatched blocks), while PoolBeta and PoolGamma each matched 1 block
+    // paying PoolAlpha by exact tx set (so PoolAlpha appears in their `pools`, NOT their `payers`).
+    const e1 = mkCol(485, [
+      g("producer", "PoolBeta", 400, { pools: ["PoolBeta", "PoolAlpha"], pool_n: [399, 1], payers: ["PoolBeta"] }),
+      g("producer", "PoolGamma", 200, { pools: ["PoolGamma", "PoolAlpha"], pool_n: [199, 1], payers: ["PoolGamma"] }),
+      g("producer", "PoolDelta", 100),
+      g("other", NOT_ON_FEEDS, 600, { pools: [NOT_ON_FEEDS], payers: [], via: [["PoolAlpha", 600]] }),
+    ], { uncollected_since: { PoolAlpha: since } });
+    // Next epoch: only PoolGamma matches 1 PoolAlpha block; PoolAlpha must stay in its own band (never jump colours).
+    const e2 = mkCol(486, [
+      g("producer", "PoolBeta", 400),
+      g("producer", "PoolGamma", 200, { pools: ["PoolGamma", "PoolAlpha"], pool_n: [199, 1], payers: ["PoolGamma"] }),
+      g("producer", "PoolDelta", 100),
+      g("other", NOT_ON_FEEDS, 600, { pools: [NOT_ON_FEEDS], payers: [], via: [["PoolAlpha", 600]] }),
+    ], { uncollected_since: { PoolAlpha: since } });
+
+    const chart = providerChart([e0, e1, e2]);
+    // Global bottom-up band order stays ranked by collected + own-uncollected blocks: PoolAlpha (1800) stays #1.
+    expect(chart.bands).toEqual(["PoolAlpha", "PoolBeta", "PoolGamma", "PoolDelta"]);
+
+    for (const colIdx of [1, 2]) {
+      expect(chart.columns[colIdx].segments).toEqual([
+        { band: "PoolAlpha", kind: "provider", n: 600, notCollected: true },
+        { band: "PoolBeta", kind: "provider", n: 400, notCollected: false },
+        { band: "PoolGamma", kind: "provider", n: 200, notCollected: false },
+        { band: "PoolDelta", kind: "provider", n: 100, notCollected: false },
+      ]);
+    }
+
+    // Hover details on epoch 485 (transition) and 486 (continuing): PoolAlpha hatched segment carries its pools & feed loss.
+    const alpha1 = segmentInfo(chart, 1, 0)!;
+    expect(alpha1).toMatchObject({
+      name: "PoolAlpha",
+      kind: "provider",
+      notCollected: true,
+      n: 600,
+      pools: [["PoolAlpha", 600]],
+      feeds: [],
+    });
+    expect(alpha1.delta).toBeCloseTo(0);
+    expect(alpha1.segmentFeedLosses).toEqual([expect.objectContaining({
+      pool: "PoolAlpha",
+      blocks: 600,
+      sinceHeight: since,
+      transition: true,
+    })]);
+
+    const alpha2 = segmentInfo(chart, 2, 0)!;
+    expect(alpha2).toMatchObject({
+      name: "PoolAlpha",
+      notCollected: true,
+      n: 600,
+      pools: [["PoolAlpha", 600]],
+    });
+    expect(alpha2.segmentFeedLosses).toEqual([expect.objectContaining({
+      pool: "PoolAlpha",
+      blocks: 600,
+      sinceHeight: since,
+      transition: false,
+    })]);
+
+    // Unrelated providers keep their exact-matched PoolAlpha block in collected pools without hijacking hatched blocks or feed losses.
+    const beta1 = segmentInfo(chart, 1, 1)!;
+    expect(beta1).toMatchObject({
+      name: "PoolBeta",
+      notCollected: false,
+      n: 400,
+      pools: [["PoolBeta", 399], ["PoolAlpha", 1]],
+      segmentFeedLosses: [],
+    });
+    const gamma1 = segmentInfo(chart, 1, 2)!;
+    expect(gamma1).toMatchObject({
+      name: "PoolGamma",
+      notCollected: false,
+      n: 200,
+      pools: [["PoolGamma", 199], ["PoolAlpha", 1]],
+      segmentFeedLosses: [],
+    });
+  });
+
+  it("keeps a never-collected pool ranked #1 at the bottom and puts sub-1% uncollected pools in 'others' despite cross-pool exact matches", () => {
+    const single = mkCol(490, [
+      g("producer", "PoolBeta", 500, { pools: ["PoolBeta", "PoolAlpha", "PoolTiny"], pool_n: [498, 1, 1], payers: ["PoolBeta"] }),
+      g("producer", "PoolGamma", 295, { pools: ["PoolGamma", "PoolAlpha"], pool_n: [294, 1], payers: ["PoolGamma"] }),
+      g("other", NOT_ON_FEEDS, 605, { pools: [NOT_ON_FEEDS], payers: [], via: [["PoolAlpha", 600], ["PoolTiny", 5]] }),
+    ]);
+
+    const chart = providerChart([single]);
+    expect(chart.bands).toEqual(["PoolAlpha", "PoolBeta", "PoolGamma"]);
+    expect(chart.columns[0].segments).toEqual([
+      { band: "PoolAlpha", kind: "provider", n: 600, notCollected: true },
+      { band: "PoolBeta", kind: "provider", n: 500, notCollected: false },
+      { band: "PoolGamma", kind: "provider", n: 295, notCollected: false },
+      { band: "others", kind: "others", n: 5, notCollected: true },
+    ]);
+    expect(segmentInfo(chart, 0, 0)).toMatchObject({
+      name: "PoolAlpha",
+      notCollected: true,
+      n: 600,
+      pools: [["PoolAlpha", 600]],
+    });
+    expect(segmentInfo(chart, 0, 3)).toMatchObject({
+      name: "Other providers",
+      kind: "others",
+      notCollected: true,
+      n: 5,
+      pools: [["PoolTiny", 5]],
+    });
   });
 });

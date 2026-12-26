@@ -121,7 +121,9 @@ const PAGE_SAMPLES = {
   "/forks/[height]": (c) => s(`/forks/${c.fork?.height ?? FALLBACK_HEIGHT}`, !!c.fork),
   "/forks/[height]/[kind]": (c) => s(c.fork ? `/forks/${c.fork.height}/${c.fork.kind}` : `/forks/${FALLBACK_HEIGHT}/race`, !!c.fork),
   "/template/[poolName]": (c) => s(`/template/${encodeURIComponent(c.pool ?? "Unknown")}`, true),
-  // /v/[id]: every visual is linked from /v (found while crawling).
+  // /v/[id]: visuals linked from /v are crawled too, and /v/cooperate is sampled explicitly so it isn't cut off by
+  // the 5-link dynamic cap.
+  "/v/[id]": () => s("/v/cooperate", true),
 };
 
 const ZERO_TXID = "0".repeat(64);

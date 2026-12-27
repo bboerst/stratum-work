@@ -216,12 +216,6 @@
   font-size: 10px;
   fill: var(--sw-warn);
 }
-/* collection-gap break line between epochs where a previously collected major pool stopped appearing on our feeds */
-.feedBreak {
-  stroke: var(--sw-text-2);
-  stroke-width: 1.5;
-  stroke-dasharray: 3 2;
-}
 /* a column the Template providers page lets you pick (components/redesign/ProvidersChart.tsx) */
 .pickCol {
   cursor: pointer;
@@ -259,7 +253,12 @@
   flex: none;
 }
 .tipHead i.tipHatch {
-  background-image: repeating-linear-gradient(45deg, transparent 0 2px, var(--sw-card) 2px 3px) !important;
+  opacity: 0.82;
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 4px,
+    color-mix(in srgb, var(--sw-card) 30%, transparent) 4px 5px
+  );
 }
 .tipShare {
   margin-left: auto;
@@ -275,13 +274,11 @@
   color: var(--sw-muted);
 }
 .tipBreakNote {
-  margin-top: 5px;
-  padding-left: 7px;
-  border-left: 2px solid var(--sw-warn);
-  color: var(--sw-text-2);
+  margin-top: 4px;
+  color: var(--sw-muted);
 }
 .tipBreakFoot {
-  color: var(--sw-text-2);
+  color: var(--sw-muted);
 }
 .tipList {
   display: grid;

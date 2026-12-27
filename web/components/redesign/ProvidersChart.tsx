@@ -4,7 +4,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "reac
 import { coalitionTipText, columnStart, feedLossNote, placeTip, segmentInfo, type ProviderChart, type Segment, type SegmentInfo } from "@/lib/homeProviders";
 import { countText, marginText } from "@/lib/cooperate";
 import { MINER_BUILT_COLOUR, poolColour, poolFill } from "@/lib/poolPalette";
-import { indexAt, pathsByKey, type Box } from "@/lib/svgBands";
+import { columnAt, pathsByKey, type Box } from "@/lib/svgBands";
 import { svgTipAttrs } from "@/lib/touchTooltip";
 import s from "./home/Home.module.css";
 
@@ -91,9 +91,6 @@ export const PROVIDERS_CHART_MIN_W = 120;
 export const PROVIDERS_CHART_MIN_H = 80;
 /** Width of the "template not collected" hatch swatch + label in the SVG key. */
 const HATCH_KEY_W = 140;
-/** Width of the "feed lost" vertical-break swatch + label in the SVG key (shown only when a chart has a break). */
-const BREAK_KEY_W = 68;
-const KEY_GAP = 14;
 const HATCH_KEY_H = 11;
 
 export interface CountLabelLayout {
@@ -104,47 +101,29 @@ export interface CountLabelLayout {
   w: number;
 }
 
-export interface BreakMarkerLayout {
-  /** Column index immediately to the right of the collection-gap break line. */
-  i: number;
-  /** Center X of the vertical dashed break line between column i-1 and column i. */
-  x: number;
-  y1: number;
-  y2: number;
-  /** Gap span [gapLeft, gapRight] between column i-1 and column i. */
-  gapLeft: number;
-  gapRight: number;
-  /** Bounding box of the vertical break marker (for collision checks). */
-  box: Box;
-}
-
 export interface ProvidersChartLayout {
   L: number;
   top: number;
   ch: number;
   gap: number;
   cw: number;
-  /** Left X edge of each column (accounts for extra gap width at feed-loss breaks). */
+  /** Left X edge of each column (uniform `gap` spacing across all columns). */
   colX: number[];
   y50: number;
   axisY: number;
   keyX: number;
   keyY: number;
   keyBox: Box;
-  breakKeyX: number | null;
-  breakKeyBox: Box | null;
   countLabels: CountLabelLayout[];
-  breakMarkers: BreakMarkerLayout[];
 }
 
 /**
- * Pure geometry for ProvidersChart's bars, collection-gap break markers, top-row coalition counts, bottom axis labels,
- * and bottom key ("template not collected", plus "feed lost" when any break is present). On narrow viewports
- * (`w < 480`), the key moves onto its own row below the axis labels so it never overlaps axis labels, break markers,
- * or top-row `>50%` coalition count/range labels.
+ * Pure geometry for ProvidersChart's bars, top-row coalition counts, bottom axis labels, and bottom key ("template not
+ * collected"). On narrow viewports (`w < 480`), the key moves onto its own row below the axis labels so it never
+ * overlaps axis labels or top-row `>50%` coalition count/range labels.
  */
 export function layoutProvidersChart(
-  columns: readonly { k: number | null; kLabel: string; feedLossBreak?: boolean }[],
+  columns: readonly { k: number | null; kLabel: string }[],
   w: number,
   h: number,
 ): ProvidersChartLayout {
@@ -155,45 +134,17 @@ export function layoutProvidersChart(
   const bottom = narrow ? 34 : 20;
   const ch = Math.max(1, h - top - bottom);
   const gap = n > 60 ? 1 : 2;
-  const breakIndices: number[] = [];
-  for (let i = 1; i < n; i++) if (columns[i].feedLossBreak) breakIndices.push(i);
   const avail = w - L - gap * Math.max(0, n - 1);
-  const targetBreakExtra = narrow ? 4 : 6;
-  const breakExtra = breakIndices.length > 0
-    ? Math.min(targetBreakExtra, Math.max(0, Math.floor((avail - n) / breakIndices.length)))
-    : 0;
-  const cw = n > 0 ? Math.max(1, (avail - breakIndices.length * breakExtra) / n) : 0;
-
-  const colX: number[] = [];
-  let cursor = L;
-  for (let i = 0; i < n; i++) {
-    if (i > 0) cursor += gap + (columns[i].feedLossBreak ? breakExtra : 0);
-    colX.push(cursor);
-    cursor += cw;
-  }
+  const cw = n > 0 ? Math.max(1, avail / n) : 0;
+  const colX = Array.from({ length: n }, (_, i) => L + i * (cw + gap));
 
   const y50 = top + ch / 2;
   const axisY = top + ch + 16;
   const keyY = narrow ? h - 4 : axisY;
-  const hasBreaks = breakIndices.length > 0;
-  const totalKeyW = hasBreaks ? HATCH_KEY_W + KEY_GAP + BREAK_KEY_W : HATCH_KEY_W;
   const keyX = narrow
     ? L
-    : Math.max(L, Math.min(w - totalKeyW, L + (w - L) / 2 - totalKeyW / 2));
+    : Math.max(L, Math.min(w - HATCH_KEY_W, L + (w - L) / 2 - HATCH_KEY_W / 2));
   const keyBox: Box = { x: keyX, y: keyY - HATCH_KEY_H + 2, w: HATCH_KEY_W, h: HATCH_KEY_H };
-  const breakKeyX = hasBreaks ? keyX + HATCH_KEY_W + KEY_GAP : null;
-  const breakKeyBox: Box | null = breakKeyX !== null
-    ? { x: breakKeyX, y: keyY - HATCH_KEY_H + 2, w: BREAK_KEY_W, h: HATCH_KEY_H }
-    : null;
-
-  const breakMarkers: BreakMarkerLayout[] = breakIndices.map(i => {
-    const gapLeft = colX[i - 1] + cw;
-    const gapRight = colX[i];
-    const x = (gapLeft + gapRight) / 2;
-    const y1 = top;
-    const y2 = top + ch + 3;
-    return { i, x, y1, y2, gapLeft, gapRight, box: { x: x - 1, y: y1, w: 2, h: y2 - y1 } };
-  });
 
   const countLabels: CountLabelLayout[] = [];
   let prevLabel: string | null = null;
@@ -211,24 +162,7 @@ export function layoutProvidersChart(
     prevLabel = c.k !== null ? c.kLabel : null;
   });
 
-  return { L, top, ch, gap, cw, colX, y50, axisY, keyX, keyY, keyBox, breakKeyX, breakKeyBox, countLabels, breakMarkers };
-}
-
-/** Find the column index under `x` for a chart layout with variable break gaps. */
-export function columnAtLayout(x: number, layout: Pick<ProvidersChartLayout, "colX" | "cw" | "gap">, inGaps = false): number {
-  const { colX, cw, gap } = layout;
-  const n = colX.length;
-  if (n === 0 || !(cw > 0)) return -1;
-  if (!inGaps) {
-    const i = indexAt(colX, x);
-    return i >= 0 && x <= colX[i] + cw ? i : -1;
-  }
-  if (x < colX[0] - gap / 2 || x > colX[n - 1] + cw + gap / 2) return -1;
-  const i = indexAt(colX, x);
-  if (i < 0) return 0;
-  if (x <= colX[i] + cw || i === n - 1) return i;
-  const mid = (colX[i] + cw + colX[i + 1]) / 2;
-  return x < mid ? i : i + 1;
+  return { L, top, ch, gap, cw, colX, y50, axisY, keyX, keyY, keyBox, countLabels };
 }
 
 export default function ProvidersChart({ chart, w, h, selected = null, onPick }: {
@@ -271,7 +205,7 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
   const n = chart.columns.length;
   if (!n || w < PROVIDERS_CHART_MIN_W || h < PROVIDERS_CHART_MIN_H) return null;
   const layout = layoutProvidersChart(chart.columns, w, h);
-  const { L, top, ch, gap, cw, colX, y50, axisY, keyX, keyY, breakKeyX, countLabels, breakMarkers } = layout;
+  const { L, top, ch, gap, cw, colX, y50, axisY, keyX, keyY, countLabels } = layout;
   // one hatch pattern per fill: the fill with thin card-coloured diagonal lines
   const patterns = new Map<string, string>();
   const hatch = (fill: string) => {
@@ -343,8 +277,8 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
         onPointerMove={e => {
           if (e.pointerType === "touch" || e.pointerType === "pen") return;
           const p = at(e);
-          const i = columnAtLayout(p.x, layout), j = segAt(i, p.y);
-          const pick = columnAtLayout(p.x, layout, true);
+          const i = columnAt(p.x, L, cw, gap, n), j = segAt(i, p.y);
+          const pick = columnAt(p.x, L, cw, gap, n, true);
           setHover(cur => providersChartTipTransition(cur, { type: "hover_move", i, j, pick, x: p.x, y: p.y }).next);
         }}
         onPointerLeave={e => {
@@ -353,8 +287,8 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
         }}
         onClick={e => {
           const p = at(e);
-          const i = columnAtLayout(p.x, layout), j = segAt(i, p.y);
-          const pick = columnAtLayout(p.x, layout, true);
+          const i = columnAt(p.x, L, cw, gap, n), j = segAt(i, p.y);
+          const pick = columnAt(p.x, L, cw, gap, n, true);
           const first = pickable(pick);
           if (lastPointerType.current === "touch" || lastPointerType.current === "pen") {
             const { next, openEpoch } = providersChartTipTransition(hover, {
@@ -377,26 +311,13 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
         aria-label={`Template providers' share of blocks per difficulty epoch since ${first}`}>
         <defs>
           {[...patterns].map(([fill, id]) => (
-            <pattern key={id} id={id} width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-              <rect width="4" height="4" style={{ fill }} />
-              <rect width="1" height="4" style={{ fill: "var(--sw-card)" }} opacity="0.45" />
+            <pattern key={id} id={id} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <rect width="5" height="5" style={{ fill }} opacity="0.82" />
+              <rect width="1" height="5" style={{ fill: "var(--sw-card)" }} opacity="0.30" />
             </pattern>
           ))}
         </defs>
         {cols}
-        {breakMarkers.map(b => {
-          const col = chart.columns[b.i];
-          const tip = feedLossNote(col.feedLosses);
-          const hitW = Math.max(0, b.gapRight - b.gapLeft);
-          return (
-            <g key={`brk${b.i}`}>
-              <line x1={b.x} x2={b.x} y1={b.y1} y2={b.y2} className={s.feedBreak} pointerEvents="none" />
-              {hitW > 0 && (
-                <rect x={b.gapLeft} y={b.y1} width={hitW} height={b.y2 - b.y1} fill="transparent" {...svgTipAttrs(tip)} />
-              )}
-            </g>
-          );
-        })}
         {selX !== null && (
           <rect x={selX - 2.5} y={top - 2.5} width={cw + 5} height={ch + 5} fill="none" stroke="var(--sw-text)" strokeWidth={1} pointerEvents="none" />
         )}
@@ -410,12 +331,6 @@ export default function ProvidersChart({ chart, w, h, selected = null, onPick }:
         <text x={w} y={axisY} textAnchor="end" className={s.chartDim}>now</text>
         <rect x={keyX} y={keyY - 8} width={9} height={9} style={{ fill: key }} />
         <text x={keyX + 14} y={keyY} className={s.chartDim}>template not collected</text>
-        {breakKeyX !== null && (
-          <g {...svgTipAttrs("Collection break: a previously collected pool (>= 10% of epoch blocks, or >= 5% when widening the > 1/2 range) stopped appearing on our feeds here")}>
-            <line x1={breakKeyX + 3} x2={breakKeyX + 3} y1={keyY - 8} y2={keyY + 1} className={s.feedBreak} />
-            <text x={breakKeyX + 10} y={keyY} className={s.chartDim}>feed lost</text>
-          </g>
-        )}
       </svg>
       {info && hover && (
         <ChartTip
@@ -464,7 +379,7 @@ function ChartTip({ tipRef, info, fill, x, y, w, h, pick, pinned, onOpenEpoch }:
       role="tooltip"
     >
       <div className={s.tipHead}>
-        <i style={{ background: fill }} className={info.notCollected ? s.tipHatch : undefined} />
+        <i style={{ backgroundColor: fill }} className={info.notCollected ? s.tipHatch : undefined} />
         <b>{info.name}</b>
         <span className={s.tipShare}>{info.share.toFixed(1)}%</span>
       </div>

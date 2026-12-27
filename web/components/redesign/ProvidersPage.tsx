@@ -3,7 +3,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useTemplateProviders } from "@/visuals/framework/data";
 import { coalition, countText, marginText, rangeReason, type Coalition, type ThresholdCoalition } from "@/lib/cooperate";
-import { baseName, columnStart, feedLossNote, providerChart, type FeedLossEvent } from "@/lib/homeProviders";
+import { baseName, providerChart } from "@/lib/homeProviders";
+import { poolColour } from "@/lib/poolPalette";
 import { NOT_ON_FEEDS, SEVERAL_PROVIDERS } from "@/lib/templateProviders";
 import {
   defaultEpoch, epochColumns, epochDates, epochDetail, epochHeights, epochPath, pct, plural,
@@ -85,25 +86,62 @@ const OTHER_TEXT: Record<string, string> = {
   unidentified: "No pool identified in the coinbase",
 };
 
-/** A row's colour, as the chart draws it: a provider kept as its own band in its pool colour, the rest in neutrals. */
-function rowFill(r: ProviderRow, bands: ReadonlySet<string>): string {
+/** Minimum epoch block share for an uncollected pool without a chart band to get its own row in epoch details. */
+export const UNCOLLECTED_DETAIL_MIN_SHARE = 0.05;
+
+/**
+ * Pool colour map for `epochDetail(col, colours)`: every pool with a chart band plus any uncollected pool in
+ * "not on our feeds" with at least 5% of this epoch's blocks, so major uncollected pools always appear in share
+ * order rather than disappearing into the generic "not on our feeds" row.
+ */
+export function epochBandColours(col: EpochColumn, bands: Iterable<string>): Map<string, string> {
+  const colours = new Map<string, string>();
+  for (const b of bands) colours.set(b, poolColour(b));
+  if (col.blocks > 0) {
+    const uncollectedByPool = new Map<string, number>();
+    for (const g of col.groups) {
+      if (g.kind !== "other" || g.name !== NOT_ON_FEEDS) continue;
+      for (const [pool, n] of g.via) {
+        if (n > 0) uncollectedByPool.set(pool, (uncollectedByPool.get(pool) ?? 0) + n);
+      }
+    }
+    for (const [pool, n] of uncollectedByPool) {
+      if (!colours.has(pool) && n / col.blocks >= UNCOLLECTED_DETAIL_MIN_SHARE) {
+        colours.set(pool, poolColour(pool));
+      }
+    }
+  }
+  return colours;
+}
+
+/** Calm hover/tap tooltip for a pool row whose templates were not collected in this epoch. */
+export function uncollectedRowTip(sinceHeight: number | null): string {
+  const base = "Templates not collected from this pool; blocks are credited by coinbase pool rather than a measured template provider.";
+  return sinceHeight !== null ? `${base} Not on our feeds since block ${fmt(sinceHeight)}.` : base;
+}
+
+/** A row's colour, as the chart draws it: a provider or uncollected pool in its pool colour, the rest in neutrals. */
+export function rowFill(r: ProviderRow, bands: ReadonlySet<string>): string {
   if (r.kind === "producer") return bands.has(baseName(r.name)) ? bandFill("provider", baseName(r.name)) : bandFill("others", "");
+  if (r.kind === "uncollected") return bandFill("provider", r.name);
   if (r.kind === "miner") return bandFill("miner", "");
   if (r.name === NOT_ON_FEEDS) return bandFill("others", "");
   if (r.name === SEVERAL_PROVIDERS) return bandFill("several", "");
   return bandFill("unidentified", "");
 }
 
-function Row({ r, fill }: { r: ProviderRow; fill: string }) {
-  const hatched = r.kind === "other" && r.name === NOT_ON_FEEDS;
+function Row({ r, fill, sinceHeight }: { r: ProviderRow; fill: string; sinceHeight: number | null }) {
+  const hatched = r.kind === "uncollected" || (r.kind === "other" && r.name === NOT_ON_FEEDS);
+  const uncollectedTip = r.kind === "uncollected" ? uncollectedRowTip(sinceHeight) : undefined;
+  const nameTip = r.kind === "producer" ? PROVIDER_HINT : r.kind === "uncollected" ? uncollectedTip : OTHER_TEXT[r.name];
   return (
     <tr>
-      <td className={`${h.pool} ${p.name}`} {...tipAttrs(r.kind === "producer" ? PROVIDER_HINT : OTHER_TEXT[r.name])}>
-        <i className={`${p.sq} ${hatched ? p.hatch : ""}`} style={{ background: hatched ? undefined : fill, color: fill }} />{r.name}
+      <td className={`${h.pool} ${p.name}`} {...tipAttrs(nameTip)}>
+        <i className={`${p.sq} ${hatched ? p.hatch : ""}`} style={{ backgroundColor: fill }} />{r.name}
       </td>
       <td className={h.sh} {...tipAttrs(`${plural(r.blocks, "block")}, ${r.share} of the epoch's blocks`)}>
         <span className={h.share}>
-          <span className={h.bar} style={{ width: `${Math.max(1, r.width * 60)}px`, background: fill }} />
+          <span className={`${h.bar} ${hatched ? p.hatch : ""}`} style={{ width: `${Math.max(1, r.width * 60)}px`, backgroundColor: fill }} />
           <span className={p.pc}>{r.share}</span><span className={`${h.dim} ${p.cnt}`}>{plural(r.blocks, "block")}</span>
         </span>
       </td>
@@ -113,6 +151,13 @@ function Row({ r, fill }: { r: ProviderRow; fill: string }) {
             {r.feeds.length === 0 ? <InfoTip text={NO_FEED_HINT} className={h.dim}>—</InfoTip> : r.feeds.join(", ")}
           </td>
           <td className={`${h.fee} ${p.pays}`}>{r.pays.join(", ") || "—"}</td>
+        </>
+      ) : r.kind === "uncollected" ? (
+        <>
+          <td className={`${h.feeds} ${p.feeds} ${p.uncollectedText}`} {...tipAttrs(uncollectedTip)}>
+            not on our feeds{sinceHeight !== null ? ` · since block ${fmt(sinceHeight)}` : ""}
+          </td>
+          <td className={`${h.fee} ${p.pays}`} {...tipAttrs(uncollectedTip)}>{r.name}</td>
         </>
       ) : r.kind === "miner" ? (
         <td className={`${h.feeds} ${p.feeds}`} colSpan={2}>
@@ -128,17 +173,16 @@ function Row({ r, fill }: { r: ProviderRow; fill: string }) {
   );
 }
 
-function EpochCard({ col, prev, next, bands, feedLosses, onPick }: {
+export function EpochCard({ col, prev, next, bands, onPick }: {
   col: EpochColumn; prev: EpochColumn | undefined; next: EpochColumn | undefined; bands: ReadonlySet<string>;
-  feedLosses: readonly FeedLossEvent[];
   onPick: (first: number) => void;
 }) {
-  const d = useMemo(() => epochDetail(col), [col]);
+  const bandColours = useMemo(() => epochBandColours(col, bands), [col, bands]);
+  const d = useMemo(() => epochDetail(col, bandColours), [col, bandColours]);
   const c = useMemo(() => coalition({
     tot: col.blocks, groups: col.groups, proven: col.proven, tiebreak: col.tiebreak, by_name: col.by_name, partial_pairs: col.partial_pairs,
   }), [col]);
   const unplaced = c.notCollected + c.unidentified + c.several;
-  const feedLossLine = feedLosses.length > 0 ? feedLossNote(feedLosses) : null;
   const step = (to: EpochColumn | undefined, label: string, glyph: string) => (
     <button type="button" className={p.step} disabled={!to} onClick={() => to && onPick(to.first)} aria-label={label} title={label}>{glyph}</button>
   );
@@ -164,7 +208,6 @@ function EpochCard({ col, prev, next, bands, feedLosses, onPick }: {
           unplaced {pct(unplaced, c.tot)}
         </InfoTip>
       </p>
-      {feedLossLine && <p className={p.feedLossNote}>{feedLossLine}.</p>}
       <table className={`${h.tbl} ${p.tbl}`}>
         <thead>
           <tr>
@@ -172,7 +215,11 @@ function EpochCard({ col, prev, next, bands, feedLosses, onPick }: {
           </tr>
         </thead>
         <tbody>
-          {d.rows.map(r => <Row key={r.key} r={r} fill={rowFill(r, bands)} />)}
+          {d.rows.map(r => {
+            const rawSince = r.kind === "uncollected" ? col.uncollected_since?.[r.name] : undefined;
+            const sinceHeight = typeof rawSince === "number" && Number.isFinite(rawSince) ? rawSince : null;
+            return <Row key={r.key} r={r} fill={rowFill(r, bands)} sinceHeight={sinceHeight} />;
+          })}
         </tbody>
       </table>
     </section>
@@ -189,11 +236,6 @@ export default function ProvidersPage({ first = null }: { first?: number | null 
   const pickedCol = picked !== null ? cols.find(c => c.first === picked) ?? null : null;
   const shown = pickedCol ?? defaultEpoch(cols);
   const at = shown ? cols.indexOf(shown) : -1;
-  const shownFeedLosses = useMemo(() => {
-    if (!shown || !chart) return [];
-    const match = chart.columns.find(c => columnStart(c.label) === shown.first);
-    return match?.feedLosses ?? [];
-  }, [shown, chart]);
   const note = data && picked !== null && !pickedCol && cols.length ? `No transaction sets are counted for the epoch at ${fmt(picked)}.` : null;
   const { ref: boxRef, w: boxW, h: boxH } = useBox<HTMLDivElement>();
 
@@ -252,7 +294,7 @@ export default function ProvidersPage({ first = null }: { first?: number | null 
             </div>
             {note && <p className={h.note}>{note}</p>}
           </section>
-          <EpochCard col={shown!} prev={cols[at - 1]} next={cols[at + 1]} bands={bands} feedLosses={shownFeedLosses} onPick={setPicked} />
+          <EpochCard col={shown!} prev={cols[at - 1]} next={cols[at + 1]} bands={bands} onPick={setPicked} />
         </>
       )}
     </main>

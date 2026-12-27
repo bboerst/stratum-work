@@ -292,4 +292,22 @@ describe('templates not collected', () => {
     expect(m.rest).toMatch(/^4 more providers .* Pool C \(templates not collected\) /);
     expect(providersCard(column(many), true, colours).rows).toHaveLength(CARD_ROWS);   // nothing to name: all 8 rows
   });
+
+  it('ranks an uncollected largest pool first with width 1 and omits "not on our feeds" when all pools are promoted', () => {
+    const major = column([
+      group({ name: 'Pool B', n: 400, colour: PALETTE[2] }),
+      group({ name: 'Pool C', n: 200, colour: PALETTE[1] }),
+      group({ name: 'not on our feeds', n: 647, kind: 'other', colour: OTHER_COLOUR, feeds: [], payers: [], via: [['Pool A', 647]] }),
+    ]);
+    const promoted = new Map([['Pool A', PALETTE[0]], ['Pool B', PALETTE[2]], ['Pool C', PALETTE[1]]]);
+    const d = epochDetail(major, promoted);
+    expect(d.rows.map(r => [r.kind, r.name, r.blocks, r.share])).toEqual([
+      ['uncollected', 'Pool A', 647, pct(647, 1247)],
+      ['producer', 'Pool B', 400, pct(400, 1247)],
+      ['producer', 'Pool C', 200, pct(200, 1247)],
+    ]);
+    expect(d.rows[0].width).toBe(1);
+    expect(d.rows[1].width).toBeCloseTo(400 / 647);
+    expect(d.rows.some(r => r.name === 'not on our feeds')).toBe(false);
+  });
 });

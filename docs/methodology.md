@@ -385,14 +385,14 @@ providers](#template-providers) columns (the current epoch counts its blocks so 
   band ([Who would have to cooperate](#who-would-have-to-cooperate)). Hover or tap a count for > 1/3, the top `k − 1`
   margin to 50%, and the share of blocks proven by an exact template match. Heights on the axis, dates only in the
   hovers.
-- **Collection breaks (feed loss).** When a previously collected pool stops appearing on our feeds in an epoch (zero
+- **Collection gaps (feed loss).** When a previously collected pool stops appearing on our feeds in an epoch (zero
   collected feeds paying it, at least 5 uncollected blocks in an epoch of at least 36 blocks, and either at least 10%
   of the epoch's blocks or at least 5% while widening the `> 1/2` coalition range), the counting rule stays unchanged
-  — its blocks remain under "not on our feeds" and still widen the worst-case bound — and the chart marks the
-  transition boundary with a vertical dashed break line. The hover and the Template providers epoch summary name the
-  pool and the block height since which it stopped appearing on our feeds (`uncollected_since`, derived from the pool's
-  last counted height in `template_set_feeds`, or the epoch's first height when only epoch-level data is available), so
-  a collection gap is not mistaken for a change on Bitcoin.
+  — its blocks remain under "not on our feeds" and still widen the worst-case bound — and its blocks stay softly
+  hatched in its own band on the chart. The chart hover names the pool and the block height since which it stopped
+  appearing on our feeds (`uncollected_since`, derived from the pool's last counted height in `template_set_feeds`,
+  or the epoch's first height when only epoch-level data is available), so a collection gap is not mistaken for a
+  change on Bitcoin.
 
 ### Who would have to cooperate
 
@@ -1068,9 +1068,7 @@ keys) selects its epoch; unless another is picked, it opens on the current epoch
 full one (a day's blocks are too few for shares to mean much; `/providers/<height>` is the epoch holding that height).
 Below the chart, that epoch's providers are listed in the chart's colours, most blocks first, with the blocks, the
 feeds each serves, the pools its templates pay, and the operator coalition counts for > 1/2 and > 1/3 of that epoch's
-blocks with their error band and exact-match proven coverage ([Who would have to cooperate](#who-would-have-to-cooperate)). "Not on our feeds" stays one row
-there, listing the pools it paid; the chart draws those blocks hatched in the band of the provider whose templates pay
-each pool. A provider's name is a label — the pool with the most blocks among the pools its templates pay (falling
+blocks with their error band and exact-match proven coverage ([Who would have to cooperate](#who-would-have-to-cooperate)). Any uncollected pool with a chart band (or at least 5% of the epoch's blocks) appears in its share rank, softly hatched in its pool colour and labelled "not on our feeds" (with `since block <H>` when previously collected), credited by coinbase pool rather than as a measured template provider; smaller uncollected pools stay together in the "not on our feeds" row at the bottom. A provider's name is a label — the pool with the most blocks among the pools its templates pay (falling
 back to its paid pool, another identified pool, or its first feed, never "unidentified") — never an operator; a
 provider with no block in the epoch isn't listed. A template creator whose name is a Bitcoin address is counted but not named: the page and its
 link-preview image show no payout address or script.

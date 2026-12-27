@@ -42,13 +42,6 @@
   color: var(--sw-dim);
   font-size: 12px;
 }
-.feedLossNote {
-  margin: 0 18px 8px;
-  padding: 2px 0 2px 8px;
-  border-left: 2px solid var(--sw-warn);
-  color: var(--sw-text-2);
-  font-size: 12px;
-}
 
 /* the rows: provider, share, feeds, pools paid (Home's table) */
 .tbl td.name {
@@ -61,9 +54,14 @@
   margin-right: 8px;
   vertical-align: -1px;
 }
-/* not on our feeds: the chart's "template not collected" hatch, in grey */
-.hatch {
-  background: repeating-linear-gradient(45deg, currentColor 0 2px, transparent 2px 3.2px);
+/* template not collected: soft diagonal hatch matching ProvidersChart's SVG pattern */
+.tbl .hatch {
+  opacity: 0.82;
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 4px,
+    color-mix(in srgb, var(--sw-card) 30%, transparent) 4px 5px
+  );
 }
 .pc {
   min-width: 44px;
@@ -73,6 +71,9 @@
   width: 50%;
   white-space: normal;
   color: var(--sw-text-2);
+}
+.tbl td.uncollectedText {
+  color: var(--sw-muted);
 }
 .tbl td.pays {
   width: 50%;

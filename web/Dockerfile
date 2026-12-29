@@ -1,5 +1,5 @@
 # Stage 1: Build the Next.js app
-FROM node:24.23.0-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS builder
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS builder
 
 WORKDIR /app
 
@@ -16,7 +16,7 @@ ARG ENVIRONMENT=production
 RUN if [ "$ENVIRONMENT" = "production" ]; then npm run build; else mkdir -p .next; fi
 
 # Stage 2: Run the application
-FROM node:24.23.0-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54 AS runner
+FROM node:24.24.0-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS runner
 
 WORKDIR /app
 

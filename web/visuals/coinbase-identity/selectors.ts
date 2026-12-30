@@ -1,12 +1,10 @@
 import {
   DAY_MS,
   HOUR_MS,
-  analyzeFeedTransitions,
   bucketIndexForTime,
   type CoinbaseIdentityResponse,
   type ConnectionIdentitySeries,
   type FeedIdentitySeries,
-  type TimedIdentitySpan,
 } from "@/lib/coinbaseIdentity";
 import { poolColor } from "../framework/poolColors";
 
@@ -229,6 +227,7 @@ export function bucketizeConnection(
       total_templates: conn.total_templates,
       identities: [],
       switches: 0,
+      switch_buckets: [],
       changed: false,
       split: false,
       unmatched_templates: 0,
@@ -301,31 +300,25 @@ export function filterAndSortFeeds(
 }
 
 /**
- * Compute per-bucket lists of feed names whose coinbase identity transitioned in that bucket, for the top bar hover.
- * Uses the exact same chronological per-connection + handover transition rule as `assembleCoinbaseIdentity`.
+ * Per-bucket lists of feed names whose coinbase identity transitioned in that bucket, read directly from the
+ * server-computed `feed.switch_buckets` array (O(feeds × switches), 100% consistent with `bucket_switches`).
  */
 export function bucketSwitchingFeeds(data: CoinbaseIdentityResponse): string[][] {
   const safeBuckets = Math.max(1, data.buckets);
-  const bucketMs = Math.max(1, (data.to - data.from) / safeBuckets);
-  const out: Set<string>[] = Array.from({ length: safeBuckets }, () => new Set());
+  const out: string[][] = Array.from({ length: safeBuckets }, () => []);
 
   for (const feed of data.feeds) {
-    if (!feed.changed && feed.switches === 0) continue;
-    const spansByConn: TimedIdentitySpan[][] = feed.connections.map((conn, connIdx) =>
-      conn.segments
-        .filter((seg) => !seg.unparsed && seg.to >= data.from && seg.from < data.to)
-        .map((seg) => ({
-          connIdx,
-          from: Math.max(data.from, seg.from),
-          to: Math.min(data.to - 1, Math.max(data.from, seg.to)),
-          identity: seg.identity,
-        }))
-        .sort((a, b) => a.from - b.from || a.to - b.to),
-    );
-    const { switchBuckets } = analyzeFeedTransitions(spansByConn, data.from, bucketMs, safeBuckets);
-    for (const b of switchBuckets) out[b].add(feed.feed);
+    if (!Array.isArray(feed.switch_buckets) || feed.switch_buckets.length === 0) continue;
+    for (const b of feed.switch_buckets) {
+      if (Number.isInteger(b) && b >= 0 && b < safeBuckets) {
+        out[b].push(feed.feed);
+      }
+    }
   }
-  return out.map((s) => [...s].sort((a, b) => a.localeCompare(b)));
+  for (const list of out) {
+    if (list.length > 1) list.sort((a, b) => a.localeCompare(b));
+  }
+  return out;
 }
 
 /** Top matched identities across visible feeds, sorted by total template volume across segments. */

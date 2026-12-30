@@ -100,6 +100,8 @@ export interface FeedIdentitySeries {
   identities: string[];
   /** Number of time buckets in which this feed transitioned identity (per connection or across a connection handover). */
   switches: number;
+  /** Sorted 0-based bucket indices where this feed transitioned identity (length equals `switches`). */
+  switch_buckets: number[];
   /** True when the feed switched identity or had connections disagreeing simultaneously. */
   changed: boolean;
   /** True when two or more connections of this feed disagreed on identity at the same time. */
@@ -283,86 +285,125 @@ function identityKey(identity: string | null): string {
   return identity === null ? "__unmatched__" : `id:${identity}`;
 }
 
-export interface TimedIdentitySpan {
+export interface HourlyConnState {
   connIdx: number;
-  from: number;
-  to: number;
-  identity: string | null;
+  hourIdx: number;
+  firstKey: string;
+  lastKey: string;
+  firstMs: number;
+  transitionMs: number;
 }
 
 /**
- * Analyze a feed's non-unparsed timed spans across all its connections:
- * - Per-connection chronological transitions (each A -> B transition assigned to `B.from`'s bucket)
- * - Feed-level handover transitions via elementary sweep-line intervals (when old connection(s) stop and a new
- *   connection starts with a different identity)
- * - True concurrent `split` detection (two distinct connections active at the same timestamp with different identities;
- *   synchronized A -> B transitions across connections do NOT set `split`).
+ * O(hours × connections) per-UTC-hour transition and split analyzer for one feed:
+ * - Per-connection chronological transitions (mid-hour `firstKey !== lastKey`, or cross-hour `firstKey !== prevLastKey`),
+ *   deduplicated into one feed-level transition per bucket so synchronized multi-connection switches count once.
+ * - Handover switches only when all connections carrying the previous uniform identity have ended and a replacement
+ *   connection starts on a different identity (brief gaps during a steady split never fire phantom switches).
+ * - Split detection compares `(firstKey, lastKey)` pairs within each UTC hour so jittered millisecond midpoints on a
+ *   shared A -> B transition stay `split: false`, while genuine concurrent disagreement flags `split: true`.
  */
 export function analyzeFeedTransitions(
-  spansByConn: readonly (readonly TimedIdentitySpan[])[],
+  hourlyByConn: readonly (readonly HourlyConnState[])[],
   fromMs: number,
   bucketMs: number,
   buckets: number,
-): { switchBuckets: Set<number>; split: boolean } {
-  const switchBuckets = new Set<number>();
-  const allSpans: TimedIdentitySpan[] = [];
+): { switchBuckets: number[]; split: boolean } {
+  const switchSet = new Set<number>();
+  const byHour = new Map<number, HourlyConnState[]>();
 
-  // 1. Per-connection chronological transitions
-  for (const connSpans of spansByConn) {
-    let prevKey: string | null = null;
-    for (const sp of connSpans) {
-      allSpans.push(sp);
-      const curKey = identityKey(sp.identity);
-      if (prevKey !== null && prevKey !== curKey) {
-        switchBuckets.add(bucketIndexForTime(sp.from, fromMs, bucketMs, buckets));
+  // 1. Per-connection chronological transitions + index by UTC hour
+  for (const connHours of hourlyByConn) {
+    let prevLastKey: string | null = null;
+    for (const hr of connHours) {
+      let list = byHour.get(hr.hourIdx);
+      if (!list) {
+        list = [];
+        byHour.set(hr.hourIdx, list);
       }
-      prevKey = curKey;
+      list.push(hr);
+
+      if (prevLastKey !== null && hr.firstKey !== prevLastKey) {
+        switchSet.add(bucketIndexForTime(hr.firstMs, fromMs, bucketMs, buckets));
+      }
+      if (hr.firstKey !== hr.lastKey) {
+        switchSet.add(bucketIndexForTime(hr.transitionMs, fromMs, bucketMs, buckets));
+      }
+      prevLastKey = hr.lastKey;
     }
   }
 
-  if (allSpans.length === 0) {
-    return { switchBuckets, split: false };
+  if (byHour.size === 0) {
+    return { switchBuckets: [], split: false };
   }
 
-  // 2. Sweep-line over elementary intervals [t_k, t_{k+1}) using half-open [from, to + 1)
-  const eventSet = new Set<number>();
-  for (const sp of allSpans) {
-    eventSet.add(sp.from);
-    eventSet.add(sp.to + 1);
-  }
-  const points = [...eventSet].sort((a, b) => a - b);
+  const sortedHours = [...byHour.keys()].sort((a, b) => a - b);
+  const hourSummaries = sortedHours.map((hourIdx) => {
+    const active = byHour.get(hourIdx)!;
+    const startIds = new Set<string>();
+    const endIds = new Set<string>();
+    let minFirstMs = Infinity;
+    for (const hr of active) {
+      startIds.add(hr.firstKey);
+      endIds.add(hr.lastKey);
+      if (hr.firstMs < minFirstMs) minFirstMs = hr.firstMs;
+    }
+    return { hourIdx, active, startIds, endIds, minFirstMs };
+  });
 
+  // 2. Per-UTC-hour handover switch detection & concurrent split detection
   let split = false;
-  let lastUniformKey: string | null = null;
+  let prevUniformEndId: string | null = null;
 
-  for (let i = 0; i < points.length - 1; i++) {
-    const start = points[i];
-    const end = points[i + 1];
-    if (end <= start) continue;
+  for (let i = 0; i < hourSummaries.length; i++) {
+    const cur = hourSummaries[i];
 
-    // Collect distinct identities and distinct connections active across [start, end)
-    const activeIds = new Set<string>();
-    const activeConns = new Set<number>();
-    for (const sp of allSpans) {
-      if (sp.from <= start && sp.to + 1 >= end) {
-        activeIds.add(identityKey(sp.identity));
-        activeConns.add(sp.connIdx);
+    // Handover: only when previous state was uniform (all active conns agreed) and current hour starts & ends uniform
+    // on a different identity (all connections on the old identity have ended).
+    if (cur.endIds.size === 1) {
+      const onlyEnd = cur.endIds.values().next().value as string;
+      if (cur.startIds.size === 1) {
+        const onlyStart = cur.startIds.values().next().value as string;
+        if (prevUniformEndId !== null && onlyStart !== prevUniformEndId) {
+          switchSet.add(bucketIndexForTime(cur.minFirstMs, fromMs, bucketMs, buckets));
+        }
       }
+      prevUniformEndId = onlyEnd;
+    } else {
+      // Split hour: do not fire a handover, and clear uniform state so brief gaps during a steady split cannot fire
+      // phantom transitions.
+      prevUniformEndId = null;
     }
-    if (activeIds.size === 0) continue;
 
-    if (activeIds.size > 1 && activeConns.size > 1) {
-      split = true;
-    } else if (activeIds.size === 1) {
-      const onlyKey = activeIds.values().next().value as string;
-      if (lastUniformKey !== null && lastUniformKey !== onlyKey) {
-        switchBuckets.add(bucketIndexForTime(start, fromMs, bucketMs, buckets));
+    // Split: requires >= 2 active connections in this UTC hour disagreeing
+    if (!split && cur.active.length >= 2) {
+      if (cur.startIds.size > 1 && cur.endIds.size > 1) {
+        split = true;
+      } else if (cur.startIds.size === 1 && cur.endIds.size > 1) {
+        // One connection transitioned while another stayed on the start identity: only non-split if the next adjacent
+        // hour converges uniformly to a single end identity (boundary-straddling synced switch).
+        const next = hourSummaries[i + 1];
+        const converged =
+          next !== undefined &&
+          next.hourIdx === cur.hourIdx + 1 &&
+          next.endIds.size === 1 &&
+          cur.endIds.has(next.endIds.values().next().value as string);
+        if (!converged) split = true;
+      } else if (cur.startIds.size > 1 && cur.endIds.size === 1) {
+        // Connections started different but ended on the same identity: only non-split if the immediately preceding
+        // hour started uniformly (boundary-straddling synced switch completing in this hour).
+        const prev = hourSummaries[i - 1];
+        const fromBoundarySwitch =
+          prev !== undefined &&
+          prev.hourIdx === cur.hourIdx - 1 &&
+          prev.startIds.size === 1 &&
+          cur.startIds.has(prev.startIds.values().next().value as string);
+        if (!fromBoundarySwitch) split = true;
       }
-      lastUniformKey = onlyKey;
     }
   }
 
-  return { switchBuckets, split };
+  return { switchBuckets: [...switchSet].sort((a, b) => a - b), split };
 }
 
 /**
@@ -390,9 +431,12 @@ export function assembleCoinbaseIdentity(
   const mergeGapMs = Math.max(bucketMs * 1.5, 2 * HOUR_MS);
 
   // Group entries by feed -> connection key ("site\0replica")
+  interface ClipEntry extends HourConnectionEntry {
+    hour_idx: number;
+  }
   const byFeed = new Map<
     string,
-    Map<string, { site: string; replica: string; entries: HourConnectionEntry[] }>
+    Map<string, { site: string; replica: string; entries: ClipEntry[] }>
   >();
 
   for (const s of samples) {
@@ -408,10 +452,12 @@ export function assembleCoinbaseIdentity(
       conn = { site: s.site, replica: s.replica, entries: [] };
       conns.set(connKey, conn);
     }
+    const sampleHourIdx = Math.floor(s.hour_ms / HOUR_MS);
     for (const e of s.entries) {
       if (e.count <= 0) continue;
       if (e.to_ms < fromMs || e.from_ms >= toMs) continue;
       conn.entries.push({
+        hour_idx: sampleHourIdx,
         from_ms: Math.max(fromMs, e.from_ms),
         to_ms: Math.min(toMs - 1, Math.max(fromMs, e.to_ms)),
         count: e.count,
@@ -435,7 +481,7 @@ export function assembleCoinbaseIdentity(
     const sortedConns = [...connMap.values()].sort(
       (a, b) => a.site.localeCompare(b.site) || a.replica.localeCompare(b.replica),
     );
-    const spansByConn: TimedIdentitySpan[][] = [];
+    const hourlyByConn: HourlyConnState[][] = [];
 
     sortedConns.forEach((conn, connIdx) => {
       if (conn.entries.length === 0) return;
@@ -443,7 +489,7 @@ export function assembleCoinbaseIdentity(
 
       // Build run-length segments, breaking whenever there is an empty bucket gap or a > mergeGapMs break.
       const segments: IdentitySegment[] = [];
-      const connSpans: TimedIdentitySpan[] = [];
+      const hourMap = new Map<number, HourlyConnState>();
       let connTotal = 0;
 
       for (const e of conn.entries) {
@@ -481,11 +527,35 @@ export function assembleCoinbaseIdentity(
         }
 
         if (!e.unparsed) {
-          connSpans.push({ connIdx, from: e.from_ms, to: e.to_ms, identity: e.identity });
+          const key = identityKey(e.identity);
+          const hStart = Math.floor(e.from_ms / HOUR_MS);
+          const hEnd = Math.floor(e.to_ms / HOUR_MS);
+          const loH = Math.min(e.hour_idx, hStart);
+          const hiH = Math.max(e.hour_idx, hEnd);
+          for (let h = loH; h <= hiH; h++) {
+            const existing = hourMap.get(h);
+            if (!existing) {
+              const firstInH = Math.max(e.from_ms, h * HOUR_MS);
+              hourMap.set(h, {
+                connIdx,
+                hourIdx: h,
+                firstKey: key,
+                lastKey: key,
+                firstMs: firstInH,
+                transitionMs: firstInH,
+              });
+            } else {
+              if (existing.lastKey !== key) {
+                existing.transitionMs = Math.max(existing.firstMs, e.from_ms);
+              }
+              existing.lastKey = key;
+            }
+          }
         }
       }
 
-      spansByConn.push(connSpans);
+      const connHours = [...hourMap.values()].sort((a, b) => a.hourIdx - b.hourIdx);
+      hourlyByConn.push(connHours);
       connections.push({
         site: conn.site,
         replica: conn.replica,
@@ -496,17 +566,18 @@ export function assembleCoinbaseIdentity(
 
     if (connections.length === 0) continue;
 
-    const { switchBuckets, split } = analyzeFeedTransitions(spansByConn, fromMs, bucketMs, safeBuckets);
+    const { switchBuckets, split } = analyzeFeedTransitions(hourlyByConn, fromMs, bucketMs, safeBuckets);
     for (const b of switchBuckets) {
       bucketSwitchFeeds[b].add(feedName);
     }
-    const switches = switchBuckets.size;
+    const switches = switchBuckets.length;
 
     feeds.push({
       feed: feedName,
       total_templates: totalTemplates,
       identities: [...matchedIdentities].sort((a, b) => a.localeCompare(b)),
       switches,
+      switch_buckets: switchBuckets,
       changed: switches > 0 || split,
       split,
       unmatched_templates: unmatchedTemplates,

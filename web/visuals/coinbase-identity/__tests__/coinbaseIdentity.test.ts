@@ -37,6 +37,7 @@ function makeFeed(overrides: Partial<FeedIdentitySeries> & { feed: string }): Fe
     total_templates: 100,
     identities: ["Pool Alpha"],
     switches: 0,
+    switch_buckets: [],
     changed: false,
     split: false,
     unmatched_templates: 0,
@@ -181,6 +182,7 @@ describe("coinbase-identity selectors", () => {
           feed: "Feed Switch",
           changed: true,
           switches: 1,
+          switch_buckets: [2],
           identities: ["Pool Alpha", "Pool Beta"],
           connections: [
             {
@@ -210,6 +212,7 @@ describe("coinbase-identity selectors", () => {
           feed: "Feed Handover",
           changed: true,
           switches: 1,
+          switch_buckets: [4],
           identities: ["Pool Alpha", "Pool Beta"],
           connections: [
             {
@@ -279,6 +282,7 @@ describe("CoinbaseIdentity SSR rendering", () => {
           feed: "Feed Alpha",
           changed: true,
           switches: 1,
+          switch_buckets: [2],
           identities: ["Pool Alpha", "Pool Beta"],
           connections: [
             {

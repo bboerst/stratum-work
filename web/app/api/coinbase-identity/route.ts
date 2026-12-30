@@ -61,6 +61,7 @@ const POOL_RULES_TTL_MS = 10 * 60_000;
 const TIP_TTL_MS = 60_000;
 const ERROR_BACKOFF_MS = 15_000;
 const MAX_CACHED_HOURS = 2_400;
+const LOAD_ERROR_MESSAGE = "Temporarily unable to load older history slices.";
 
 interface CachedHour {
   fetchedAt: number;
@@ -187,6 +188,11 @@ async function ensureHoursLoaded(
 
   const prev = st.inflight ?? Promise.resolve();
   const work = prev.then(async () => {
+    // Re-check backoff once queued work runs so a burst of concurrent requests doesn't immediately retry a failing DB.
+    if (st.lastBatchError && Date.now() - st.lastBatchError.at < ERROR_BACKOFF_MS) {
+      batchError = st.lastBatchError.message;
+      return;
+    }
     const todo = missingNow();
     if (todo.length === 0) return;
     const batches = batchMissingHours(todo, recentCutoffHour);
@@ -220,10 +226,9 @@ async function ensureHoursLoaded(
         }
         pruneHourCache(st.hours);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : "Database error while loading coinbase identity history";
         console.error(`Coinbase-identity batch ${bLo}-${bHi} failed:`, err);
-        st.lastBatchError = { at: Date.now(), message: msg };
-        batchError = msg;
+        st.lastBatchError = { at: Date.now(), message: LOAD_ERROR_MESSAGE };
+        batchError = LOAD_ERROR_MESSAGE;
         break;
       }
     }
@@ -352,7 +357,7 @@ export async function GET(request: Request) {
 
     if (loadError && hoursLoaded === 0 && hourIndices.length > 0) {
       return NextResponse.json(
-        { error: `Failed to load coinbase identity history (${loadError})` },
+        { error: loadError },
         { status: 503, headers: { "Cache-Control": "no-store" } },
       );
     }

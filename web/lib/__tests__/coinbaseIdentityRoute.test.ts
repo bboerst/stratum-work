@@ -207,6 +207,9 @@ describe("GET /api/coinbase-identity", () => {
 
     const r1 = await GET(req(`from=${from}&to=${to}&buckets=24`));
     expect(r1.status).toBe(503);
+    const b1 = await r1.json();
+    expect(b1.error).toBe("Temporarily unable to load older history slices.");
+    expect(b1.error).not.toContain("statement timeout");
     expect(mocks.loadHours).toHaveBeenCalledTimes(1);
 
     // Immediate retry within backoff window does not re-hit DB
@@ -214,14 +217,14 @@ describe("GET /api/coinbase-identity", () => {
     expect(r2.status).toBe(503);
     expect(mocks.loadHours).toHaveBeenCalledTimes(1);
 
-    // Case B: After backoff, first batch succeeds and second batch fails -> returns 200 with partial data + load_error
+    // Case B: After backoff, first batch succeeds and second batch fails -> returns 200 with partial data + sanitized load_error
     vi.advanceTimersByTime(16_000);
     mocks.failAfterCalls = 2; // 1 prior call + 1 succeeding batch = call #3 fails
     const r3 = await GET(req(`from=${from}&to=${to}&buckets=24`));
     expect(r3.status).toBe(200);
     const b3 = await r3.json();
     expect(b3.complete).toBe(false);
-    expect(b3.load_error).toContain("statement timeout");
+    expect(b3.load_error).toBe("Temporarily unable to load older history slices.");
     expect(b3.hours_loaded).toBeGreaterThan(0);
     expect(r3.headers.get("Cache-Control")).toBe("no-store");
   });

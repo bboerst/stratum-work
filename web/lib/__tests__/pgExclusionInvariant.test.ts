@@ -297,6 +297,8 @@ function cases(): Record<string, Case[]> {
     'tx': [{ qs: `txids=${TXID}`, noPoolData: 'mempool transactions: no pool fields' }],
     'tx/[txid]': [{ params: { txid: TXID }, noPoolData: 'mempool transactions: no pool fields' }],
     'unknown-parents': [{ qs: 'range=all', allow: [STALE_MINER, ...FORKS_SUMMARY], aboveTip: excludedOn(UA) }],
+    // rolled version-bit classes per pool per epoch (#323): public on-chain mined blocks from blocks_best, history only
+    'version-bits': [{ qs: 'range=all', allow: [{ path: '$.epochs[*].pools[*].pool', why: BLOCK_MINER.why }] }],
   };
 }
 
@@ -378,7 +380,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop', '__versionBits', '__versionBitsEpochs']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',
@@ -469,7 +471,7 @@ function elementText(node: unknown): string {
 async function callNonApi(route: string, c: NonApiCase, blacklist: string): Promise<{ status: number; text: string }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop', '__versionBits', '__versionBitsEpochs']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',

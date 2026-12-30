@@ -15,6 +15,7 @@ from integrations import store, publish_to_rabbitmq, rabbitmq_manager   # store:
 from integrations.rabbitmq import start_heartbeat_thread
 from header_fill import block_header_fields   # new blocks and the header fill share one mapping
 import metrics   # /metrics (metrics.py)
+from resolver import release_memory
 
 # Global mining pool definitions cache
 pools_cache: Dict[str, Dict[str, Any]] = {}
@@ -125,13 +126,27 @@ RESOLVER_LOOKBACK = int(os.getenv("RESOLVER_LOOKBACK", "144"))
 RESOLVER_INTERVAL_S = float(os.getenv("RESOLVER_INTERVAL_S", "3600"))
 
 # --- Connections ---
+_rpc_ssl_contexts: Dict[str, ssl.SSLContext] = {}
+_rpc_ssl_lock = Lock()
+
+
+def _get_rpc_ssl_context(ca_file: str) -> ssl.SSLContext:
+    """Reuse one SSLContext per CA bundle instead of reloading OpenSSL X509 stores on every RPC call."""
+    with _rpc_ssl_lock:
+        ctx = _rpc_ssl_contexts.get(ca_file)
+        if ctx is None:
+            ctx = ssl.create_default_context(cafile=ca_file)
+            _rpc_ssl_contexts[ca_file] = ctx
+        return ctx
+
+
 def new_rpc_proxy(url=None, timeout=None):
     """AuthServiceProxy that verifies https endpoints against RPC_CA_FILE when one is configured."""
     url = url or RPC_URL
     timeout = RPC_TIMEOUT if timeout is None else timeout
     if url.startswith("https://") and RPC_CA_FILE:
         parsed = urllib.parse.urlparse(url)
-        context = ssl.create_default_context(cafile=RPC_CA_FILE)
+        context = _get_rpc_ssl_context(RPC_CA_FILE)
         connection = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=timeout, context=context)
         return AuthServiceProxy(url, timeout=timeout, connection=connection)
     return AuthServiceProxy(url, timeout=timeout)
@@ -207,16 +222,30 @@ class RPCConnectionPool:
             conn = new_rpc_proxy(self.url, self.rpc_timeout)
             yield conn
         finally:
-            # No persistent connection to return; allow garbage collection
+            if conn is not None:
+                http_conn = getattr(conn, "_AuthServiceProxy__conn", None)
+                if http_conn is not None:
+                    try:
+                        http_conn.close()
+                    except Exception:
+                        pass
             conn = None
 
 # Create the connection pool
 rpc_pool = RPCConnectionPool(RPC_URL)
 
 # --- RPC Helper Functions ---
-def get_block(conn, block_hash, verbosity=2):
-    """Get a block with the specified verbosity level"""
-    return conn.getblock(block_hash, verbosity)
+def get_block(conn, block_hash, verbosity=None):
+    """Get a block. When verbosity is None (the default for block ingestion), fetch verbosity 1 (header + txid list)
+    plus only the verbose coinbase transaction via getrawtransaction(..., True, block_hash), avoiding downloading and
+    parsing thousands of non-coinbase transactions that build_block_doc discards."""
+    if verbosity is not None:
+        return conn.getblock(block_hash, verbosity)
+    block = conn.getblock(block_hash, 1)
+    txs = block.get("tx")
+    if txs and isinstance(txs[0], str):
+        block["tx"][0] = conn.getrawtransaction(txs[0], True, block_hash)
+    return block
 
 def get_best_block_hash(conn):
     """Get the hash of the best (tip) block in the most-work fully-validated chain"""
@@ -371,6 +400,7 @@ def process_block(block_hash: str, is_new_block: bool = False, seen_at: Optional
 def process_block_status(block_hash: str, is_new_block: bool = False, seen_at: Optional[datetime] = None,
                          seen_via: Optional[str] = None) -> str:
     """process_block, returning "ok", "pruned" (the node no longer has the block's data) or "error"."""
+    doc = rabbitmq_doc = None
     try:
         doc = build_block_doc(block_hash)
         height = doc["height"]
@@ -406,9 +436,13 @@ def process_block_status(block_hash: str, is_new_block: bool = False, seen_at: O
     except Exception as e:
         logger.error("Error processing block %s: %s", block_hash, e)
         return "error"
+    finally:
+        doc = rabbitmq_doc = None
+        release_memory()
 
 def reprocess_block_full(block_hash: str, publish_update: bool = False) -> str:
     """Rebuild one block from RPC. Returns "ok", "pruned" or "error"."""
+    doc = rabbitmq_doc = None
     try:
         doc = build_block_doc(block_hash)
         height = doc["height"]
@@ -434,6 +468,9 @@ def reprocess_block_full(block_hash: str, publish_update: bool = False) -> str:
     except Exception as e:
         logger.error("Error fully reprocessing block %s: %s", block_hash, e)
         return "error"
+    finally:
+        doc = rabbitmq_doc = None
+        release_memory()
 
 # --- Reindexing (#135) ---
 # At most one reindex runs at a time. A pool-definition change only re-runs pool identification from the data already
@@ -523,6 +560,8 @@ def reidentify_pools() -> Dict[str, int]:
         if stats["checked"] % 10000 == 0:
             logger.info("Pool re-identification: %s", stats)
     logger.info("Completed pool re-identification: %s", stats)
+    if stats["checked"] > 0:
+        release_memory()
     return stats
 
 
@@ -601,7 +640,8 @@ def sync_blocks():
         best_block = retry_rpc(
             get_block,
             f"getblock({best_block_hash})",
-            best_block_hash
+            best_block_hash,
+            1
         )
         best_height = best_block["height"]
         
@@ -1049,19 +1089,21 @@ def start_template_sets_filler():
 
 # --- Template positions 1-15 (resolver.py) ---
 def start_resolver():
-    """After the startup sync: one run, then one every RESOLVER_INTERVAL_S, on its own thread and connection."""
+    """After the startup sync: one run, then one every RESOLVER_INTERVAL_S, each cycle in a short-lived subprocess so
+    freed mempool-batch memory returns completely to the OS when the child exits."""
     if not (RESOLVER_ENABLED and store.enabled):
         logger.info("Resolver off (RESOLVER_ENABLED=%s, storage enabled=%s)", RESOLVER_ENABLED, store.enabled)
         return
     try:
-        from resolver import Resolver
-        resolver = Resolver(type(store).from_env(), lookback=RESOLVER_LOOKBACK, interval_s=RESOLVER_INTERVAL_S,
-                            on_progress=metrics.resolver_height.set)
+        from resolver import SubprocessResolver
+        resolver = SubprocessResolver(lookback=RESOLVER_LOOKBACK, interval_s=RESOLVER_INTERVAL_S,
+                                      on_progress=metrics.resolver_height.set)
     except Exception as e:
         logger.error("Resolver not started: %s", e)
         return
     threading.Thread(target=resolver.run_forever, daemon=True, name="resolver").start()
-    logger.info("Resolver started (lookback %d heights, every %.0f s)", RESOLVER_LOOKBACK, RESOLVER_INTERVAL_S)
+    logger.info("Resolver started (lookback %d heights, every %.0f s, subprocess mode)",
+                RESOLVER_LOOKBACK, RESOLVER_INTERVAL_S)
 
 
 def sync_then_fill_gaps():

@@ -54,7 +54,9 @@ import logging
 import os
 import pathlib
 import resource
+import subprocess
 import sys
+import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
@@ -68,6 +70,7 @@ logger = logging.getLogger("backend.resolver")
 
 _LIBC_UNSET = object()
 _libc_trim: Any = _LIBC_UNSET
+_libc_lock = threading.Lock()
 
 
 def current_rss_mb(statm_path: str = "/proc/self/statm") -> Optional[float]:
@@ -109,7 +112,9 @@ def malloc_trim(libc: Any = None) -> bool:
             return False
     global _libc_trim
     if _libc_trim is _LIBC_UNSET:
-        _libc_trim = _load_malloc_trim()
+        with _libc_lock:
+            if _libc_trim is _LIBC_UNSET:
+                _libc_trim = _load_malloc_trim()
     if _libc_trim is None:
         return False
     try:
@@ -119,9 +124,14 @@ def malloc_trim(libc: Any = None) -> bool:
 
 
 def _release_memory() -> bool:
-    """Collect cyclic references and return freed glibc heap pages after a resolver batch."""
+    """Collect cyclic references and return freed glibc heap pages after heavy batch work."""
     gc.collect()
     return malloc_trim()
+
+
+def release_memory() -> bool:
+    """Collect cyclic references and return freed glibc heap pages to the OS."""
+    return _release_memory()
 
 # A mempool row as the candidate list needs it: (txid, first_seen, removed_at, ancestor_count, ...). Rows are given
 # in candidate order (highest score first, ties by txid).
@@ -385,6 +395,62 @@ class Resolver:
             time.sleep(self.interval_s)
 
 
+class SubprocessResolver:
+    """Runs each scheduled resolver cycle in a short-lived child process (`python -m resolver --run-due`) so the OS
+    reclaims 100% of the batch's pages (pymalloc arenas, glibc heaps, THPs) when the child exits instead of retaining
+    fragmented memory in the long-lived backend process."""
+
+    def __init__(self, lookback: int = LOOKBACK, batch: int = BATCH, interval_s: float = INTERVAL_S,
+                 log: logging.Logger = logger, on_progress: Optional[Callable[[int], None]] = None,
+                 python_executable: Optional[str] = None, runner: Callable[..., Any] = subprocess.run,
+                 cwd: Optional[str] = None):
+        self.lookback, self.batch, self.interval_s = lookback, batch, interval_s
+        self.log, self.on_progress = log, on_progress
+        self.python_executable = python_executable or sys.executable
+        self.runner = runner
+        self.cwd = cwd or str(pathlib.Path(__file__).resolve().parent)
+
+    def _command(self) -> List[str]:
+        return [
+            self.python_executable, "-m", "resolver", "--run-due",
+            "--lookback", str(self.lookback),
+            "--batch", str(self.batch),
+        ]
+
+    def run_once(self) -> int:
+        proc = self.runner(
+            self._command(),
+            cwd=self.cwd,
+            stdout=subprocess.PIPE,
+            stderr=None,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f"resolver subprocess exited with code {proc.returncode}")
+        raw = (proc.stdout or "").strip()
+        if not raw:
+            raise RuntimeError("resolver subprocess produced empty output")
+        data = json.loads(raw)
+        due = int(data.get("due", 0))
+        highest = data.get("highest_height")
+        if highest is not None and self.on_progress:
+            self.on_progress(int(highest))
+        if due:
+            parent_rss = current_rss_mb()
+            rss_note = f", parent rss {parent_rss:.0f} MB" if parent_rss is not None else ""
+            self.log.info("Resolver subprocess finished: %d height(s) up to %s%s", due, highest, rss_note)
+        return due
+
+    def run_forever(self) -> None:
+        while True:
+            try:
+                self.run_once()
+            except Exception as e:
+                self.log.error("Resolver failed (retried on the next run): %s", e)
+            time.sleep(self.interval_s)
+
+
 # --- CLI -----------------------------------------------------------------------------------------------------------
 def _postgres_store() -> Any:
     # integrations/__init__.py connects to the configured store and to RabbitMQ at import; this needs neither.
@@ -408,37 +474,59 @@ def tsv_writer(f) -> Callable[[int, int, List[tuple]], None]:
 def main(argv: Optional[List[str]] = None, store: Any = None) -> int:
     p = argparse.ArgumentParser(prog="python -m resolver", description=__doc__.split("\n\n")[0])
     p.add_argument("--backfill", action="store_true", help="read heights [--from-height, --to-height]")
+    p.add_argument("--run-due", action="store_true", help="read every due height of the last --lookback below the tip")
+    p.add_argument("--lookback", type=int, default=LOOKBACK,
+                   help=f"heights below the tip checked with --run-due (default {LOOKBACK})")
     p.add_argument("--from-height", type=int, help="first height (default: the highest closed height - LOOKBACK)")
     p.add_argument("--to-height", type=int, help="last height (default: the highest whose window has closed)")
     p.add_argument("--batch", type=int, default=BATCH, help=f"heights per mempool read (default {BATCH})")
     p.add_argument("--out", help="write rows to this file (tab-separated) instead of the database")
     args = p.parse_args(argv)
-    if not args.backfill:
+    if args.backfill == args.run_due or (args.run_due and args.out):
         p.print_help(sys.stderr)
         return 2
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s", stream=sys.stderr)
+    owned_store = store is None
     store = store or _postgres_store()
-    hi = store.template_set_height_bounds()[1]
-    h_to = args.to_height if args.to_height is not None else hi
-    h_from = args.from_height if args.from_height is not None else (h_to - LOOKBACK if h_to is not None else None)
-    if h_from is None or h_to is None or h_to < h_from:
-        print(json.dumps({"heights": 0, "note": "nothing to read", "from_height": h_from, "to_height": h_to}))
+    try:
+        if args.run_due:
+            due = store.resolver_heights_due(args.lookback)
+            stats = resolve(store, due, args.batch) if due else []
+            print(json.dumps({
+                "due": len(due),
+                "highest_height": due[-1] if due else None,
+                "batches": len(stats),
+                "sets": sum(s["sets"] for s in stats),
+                "db_s": round(sum(s["db_s"] for s in stats), 1),
+                "cpu_s": round(sum(s["cpu_s"] for s in stats), 1),
+                "rss_mb": stats[-1]["rss_mb"] if stats else current_rss_mb(),
+                "max_rss_mb": max((s["max_rss_mb"] for s in stats), default=0),
+            }, indent=2))
+            return 0
+        hi = store.template_set_height_bounds()[1]
+        h_to = args.to_height if args.to_height is not None else hi
+        h_from = args.from_height if args.from_height is not None else (h_to - LOOKBACK if h_to is not None else None)
+        if h_from is None or h_to is None or h_to < h_from:
+            print(json.dumps({"heights": 0, "note": "nothing to read", "from_height": h_from, "to_height": h_to}))
+            return 0
+        if hi is None or h_to > hi:
+            print(f"--to-height {h_to} is above the highest closed height ({hi}): its templates may still arrive",
+                  file=sys.stderr)
+            return 2
+        if args.out:
+            with open(args.out, "w") as f:
+                stats = resolve(store, range(h_from, h_to + 1), args.batch, write=tsv_writer(f))
+        else:
+            stats = resolve(store, range(h_from, h_to + 1), args.batch)
+        print(json.dumps({"from_height": h_from, "to_height": h_to, "batches": len(stats),
+                          "sets": sum(s["sets"] for s in stats), "db_s": round(sum(s["db_s"] for s in stats), 1),
+                          "cpu_s": round(sum(s["cpu_s"] for s in stats), 1),
+                          "rss_mb": stats[-1]["rss_mb"] if stats else current_rss_mb(),
+                          "max_rss_mb": max((s["max_rss_mb"] for s in stats), default=0)}, indent=2))
         return 0
-    if hi is None or h_to > hi:
-        print(f"--to-height {h_to} is above the highest closed height ({hi}): its templates may still arrive",
-              file=sys.stderr)
-        return 2
-    if args.out:
-        with open(args.out, "w") as f:
-            stats = resolve(store, range(h_from, h_to + 1), args.batch, write=tsv_writer(f))
-    else:
-        stats = resolve(store, range(h_from, h_to + 1), args.batch)
-    print(json.dumps({"from_height": h_from, "to_height": h_to, "batches": len(stats),
-                      "sets": sum(s["sets"] for s in stats), "db_s": round(sum(s["db_s"] for s in stats), 1),
-                      "cpu_s": round(sum(s["cpu_s"] for s in stats), 1),
-                      "rss_mb": stats[-1]["rss_mb"] if stats else current_rss_mb(),
-                      "max_rss_mb": max((s["max_rss_mb"] for s in stats), default=0)}, indent=2))
-    return 0
+    finally:
+        if owned_store and hasattr(store, "close"):
+            store.close()
 
 
 if __name__ == "__main__":

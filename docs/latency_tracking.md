@@ -166,8 +166,10 @@ method = "tcp"
 
 `tcp` is preferred for direct connections because it measures the network
 transport layer and does not include Stratum server request processing time. It
-is also passive once the connection has traffic: the collector samples the
-kernel's current view after sends.
+is sampled after outbound sends and when probe responses arrive, with an
+optional short burst of initial probes after connect/reconnect (off by default)
+so the kernel's smoothed RTT estimate can converge quickly before settling into
+the steady-state probe cadence.
 
 Limitations of `tcp`:
 

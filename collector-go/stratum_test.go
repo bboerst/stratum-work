@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1173,5 +1174,335 @@ func TestLastNotifyHeightTracksParsedBIP34Height(t *testing.T) {
 	}
 	if h := m.LastNotifyHeight.Load(); h != 0 {
 		t.Errorf("height after unparseable cb1 = %d, want 0", h)
+	}
+}
+
+func TestNextProbeDelay(t *testing.T) {
+	directWarmupWant := 2 * time.Second
+	if !tcpInfoSupported {
+		directWarmupWant = 60 * time.Second
+	}
+	cases := []struct {
+		name       string
+		cfg        StratumConfig
+		warmupLeft int
+		want       time.Duration
+	}{
+		{
+			name:       "direct-warmup-active",
+			cfg:        StratumConfig{ProbeInterval: 60 * time.Second, WarmupProbes: 5, WarmupInterval: 2 * time.Second},
+			warmupLeft: 5,
+			want:       directWarmupWant,
+		},
+		{
+			name:       "warmup-finished",
+			cfg:        StratumConfig{ProbeInterval: 60 * time.Second, WarmupProbes: 5, WarmupInterval: 2 * time.Second},
+			warmupLeft: 0,
+			want:       60 * time.Second,
+		},
+		{
+			name:       "warmup-probes-zero",
+			cfg:        StratumConfig{ProbeInterval: 60 * time.Second, WarmupProbes: 0, WarmupInterval: 2 * time.Second},
+			warmupLeft: 5,
+			want:       60 * time.Second,
+		},
+		{
+			name:       "proxied-skips-warmup",
+			cfg:        StratumConfig{UseProxy: true, ProbeInterval: 60 * time.Second, WarmupProbes: 5, WarmupInterval: 2 * time.Second},
+			warmupLeft: 5,
+			want:       60 * time.Second,
+		},
+		{
+			name:       "warmup-interval-zero",
+			cfg:        StratumConfig{ProbeInterval: 60 * time.Second, WarmupProbes: 5, WarmupInterval: 0},
+			warmupLeft: 5,
+			want:       60 * time.Second,
+		},
+		{
+			name:       "warmup-never-slower-than-probe-interval",
+			cfg:        StratumConfig{ProbeInterval: 200 * time.Millisecond, WarmupProbes: 5, WarmupInterval: 2 * time.Second},
+			warmupLeft: 5,
+			want:       200 * time.Millisecond,
+		},
+	}
+	for _, tc := range cases {
+		c := &Collector{cfg: tc.cfg}
+		if got := c.nextProbeDelay(tc.warmupLeft); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Direct connections with warmup enabled send a rate-limited burst of warmup probes on initial connect and again
+// after every reconnect, then settle into the steady-state ProbeInterval.
+func TestWarmupProbesOnConnectAndReconnect(t *testing.T) {
+	if !tcpInfoSupported {
+		t.Skip("TCP_INFO warmup is Linux-only")
+	}
+	pool := newFakePool(t)
+	c, docs, m, cancel := testCollector(t, poolURL(pool), func(s *StratumConfig) {
+		s.ProbeInterval = 250 * time.Millisecond
+		s.WarmupProbes = 4
+		s.WarmupInterval = 25 * time.Millisecond
+		s.RetryDelay = 20 * time.Millisecond
+	})
+	defer cancel()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go c.Run(ctx)
+
+	expectWarmupThenSteady := func(f *fakeConn, label string) {
+		t.Helper()
+		f.handshake(t)
+		start := time.Now()
+		for i := 0; i < 4; i++ {
+			probe, raw := f.readReq(t)
+			if !strings.Contains(raw, `"method": "mining.subscribe"`) {
+				t.Fatalf("%s probe %d: expected mining.subscribe, got %q", label, i, raw)
+			}
+			f.send(t, subResult(reqID(probe)))
+		}
+		elapsed := time.Since(start)
+		if elapsed < 60*time.Millisecond {
+			t.Errorf("%s: 4 warmup probes finished too fast (%v); expected rate-limiting at ~25ms", label, elapsed)
+		}
+		if elapsed > 1500*time.Millisecond {
+			t.Errorf("%s: 4 warmup probes took %v, expected well below steady-state cadence", label, elapsed)
+		}
+		// After WarmupProbes, cadence must switch to steady-state ProbeInterval (250 ms) and continue probing.
+		afterWarmup := time.Now()
+		steady, raw := f.readReq(t)
+		steadyGap := time.Since(afterWarmup)
+		if !strings.Contains(raw, `"method": "mining.subscribe"`) {
+			t.Fatalf("%s steady probe: expected mining.subscribe, got %q", label, raw)
+		}
+		if steadyGap < 150*time.Millisecond {
+			t.Errorf("%s: 5th probe arrived too soon (%v); expected steady-state ProbeInterval ~250ms", label, steadyGap)
+		}
+		if steadyGap > 1500*time.Millisecond {
+			t.Errorf("%s: 5th probe took %v, expected ~250ms", label, steadyGap)
+		}
+		f.send(t, subResult(reqID(steady)))
+	}
+
+	// Initial connect.
+	f1 := pool.accept(t)
+	expectWarmupThenSteady(f1, "connect")
+	f1.send(t, notifyLine("warm1"))
+	d := nextDoc(t, docs)
+	if d.Params[pJobID].s != "warm1" || !d.HasLatency {
+		t.Fatalf("warm1: job=%q hasLatency=%v", d.Params[pJobID].s, d.HasLatency)
+	}
+	if m.Templates.Load() != 1 {
+		t.Errorf("templates = %d, want 1 (warmup replies must not be treated as templates)", m.Templates.Load())
+	}
+
+	// Disconnect and verify warmup runs again on reconnect, followed by steady-state probing.
+	f1.Close()
+	f2 := pool.accept(t)
+	expectWarmupThenSteady(f2, "reconnect")
+	f2.send(t, notifyLine("warm2"))
+	if d := nextDoc(t, docs); d.Params[pJobID].s != "warm2" || !d.HasLatency {
+		t.Fatalf("warm2: job=%q hasLatency=%v", d.Params[pJobID].s, d.HasLatency)
+	}
+}
+
+// Warmup probes must not fire when probing is disabled (ProbeInterval == 0), warmup is off by default, or through
+// a SOCKS5 proxy.
+func TestWarmupDisabledWhenProbesOffOrProxied(t *testing.T) {
+	t.Run("probes-disabled", func(t *testing.T) {
+		pool := newFakePool(t)
+		c, _, _, cancel := testCollector(t, poolURL(pool), func(s *StratumConfig) {
+			s.ProbeInterval = 0
+			s.WarmupProbes = 4
+			s.WarmupInterval = 20 * time.Millisecond
+		})
+		defer cancel()
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		go c.Run(ctx)
+
+		f := pool.accept(t)
+		f.handshake(t)
+		_ = f.SetReadDeadline(time.Now().Add(120 * time.Millisecond))
+		if line, err := f.r.ReadString('\n'); err == nil {
+			t.Fatalf("unexpected probe with ProbeInterval=0: %q", line)
+		} else if !isTimeout(err) {
+			t.Fatalf("expected timeout, got %v", err)
+		}
+	})
+
+	t.Run("default-off", func(t *testing.T) {
+		pool := newFakePool(t)
+		c, _, _, cancel := testCollector(t, poolURL(pool), func(s *StratumConfig) {
+			s.ProbeInterval = 5 * time.Second
+			s.WarmupProbes = 0
+			s.WarmupInterval = 20 * time.Millisecond
+		})
+		defer cancel()
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		go c.Run(ctx)
+
+		f := pool.accept(t)
+		f.handshake(t)
+		_ = f.SetReadDeadline(time.Now().Add(120 * time.Millisecond))
+		if line, err := f.r.ReadString('\n'); err == nil {
+			t.Fatalf("unexpected warmup probe with WarmupProbes=0: %q", line)
+		} else if !isTimeout(err) {
+			t.Fatalf("expected timeout, got %v", err)
+		}
+	})
+
+	t.Run("proxied", func(t *testing.T) {
+		pool := newFakePool(t)
+		reqs := make(chan []byte, 4)
+		proxy := fakeSOCKS5(t, pool.ln.Addr().String(), reqs)
+		ph, pp, _ := net.SplitHostPort(proxy)
+		port, _ := strconv.Atoi(pp)
+		_, poolPort, _ := net.SplitHostPort(pool.ln.Addr().String())
+		c, _, _, cancel := testCollector(t, "stratum+tcp://pool.invalid:"+poolPort, func(s *StratumConfig) {
+			s.UseProxy, s.ProxyHost, s.ProxyPort = true, ph, port
+			s.ProbeInterval = 5 * time.Second
+			s.WarmupProbes = 4
+			s.WarmupInterval = 20 * time.Millisecond
+		})
+		defer cancel()
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		go c.Run(ctx)
+
+		f := pool.accept(t)
+		<-reqs
+		f.handshake(t)
+		_ = f.SetReadDeadline(time.Now().Add(120 * time.Millisecond))
+		if line, err := f.r.ReadString('\n'); err == nil {
+			t.Fatalf("unexpected warmup probe through SOCKS5 proxy: %q", line)
+		} else if !isTimeout(err) {
+			t.Fatalf("expected timeout, got %v", err)
+		}
+	})
+}
+
+// Disconnecting or shutting down mid-warmup stops the session background goroutine cleanly with no leaks.
+func TestWarmupCleanShutdownMidBurstAndNoGoroutineLeaks(t *testing.T) {
+	if !tcpInfoSupported {
+		t.Skip("TCP_INFO warmup is Linux-only")
+	}
+	pool := newFakePool(t)
+	c, _, _, cancel := testCollector(t, poolURL(pool), func(s *StratumConfig) {
+		s.ProbeInterval = 5 * time.Second
+		s.WarmupProbes = 20
+		s.WarmupInterval = 20 * time.Millisecond
+		s.RetryDelay = 15 * time.Millisecond
+	})
+	defer cancel()
+
+	// Warm up runtime and record goroutine count with only the fakePool listener running.
+	runtime.GC()
+	baseGoroutines := runtime.NumGoroutine()
+
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		c.Run(ctx)
+		close(done)
+	}()
+
+	// Repeatedly disconnect mid-warmup burst across several reconnects.
+	for cycle := 0; cycle < 5; cycle++ {
+		f := pool.accept(t)
+		f.handshake(t)
+		for i := 0; i < 2; i++ {
+			probe, _ := f.readReq(t)
+			f.send(t, subResult(reqID(probe)))
+		}
+		f.Close()
+	}
+
+	// Cancel context mid-warmup on one more session and verify Run exits promptly.
+	f := pool.accept(t)
+	f.handshake(t)
+	probe, _ := f.readReq(t)
+	f.send(t, subResult(reqID(probe)))
+	stop()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not exit promptly when cancelled mid-warmup")
+	}
+
+	// Allow runtime scheduler to settle and verify no sessionBackground goroutines leaked.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		runtime.GC()
+		if runtime.NumGoroutine() <= baseGoroutines+2 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("goroutine leak: got %d, baseline %d", runtime.NumGoroutine(), baseGoroutines)
+}
+
+// On Linux direct connections, resolving a probe response samples TCP_INFO immediately (so the updated kernel
+// tcpi_rtt from that probe's ACK is visible to the very next template without waiting for the next outbound write).
+func TestSampleTCPRTTUpdatedOnResponseReceipt(t *testing.T) {
+	if !tcpInfoSupported {
+		t.Skip("TCP_INFO is Linux-only")
+	}
+	pool := newFakePool(t)
+	c, docs, _, cancel := testCollector(t, poolURL(pool), func(s *StratumConfig) {
+		s.ProbeInterval = 5 * time.Second
+		s.WarmupProbes = 1
+		s.WarmupInterval = 80 * time.Millisecond
+	})
+	defer cancel()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go c.Run(ctx)
+
+	f := pool.accept(t)
+	f.handshake(t)
+	// Barrier: receiving "sync" proves handshake() (and its sampleTCPRTT calls) finished and the read loop is active.
+	f.send(t, notifyLine("sync"))
+	if d := nextDoc(t, docs); d.Params[pJobID].s != "sync" {
+		t.Fatalf("got job %q, want sync", d.Params[pJobID].s)
+	}
+
+	// Plant a sentinel before the warmup probe fires so we can wait until send()'s post-write sampleTCPRTT finishes.
+	const sentinelNs int64 = 29_000_000_000
+	c.tracker.mu.Lock()
+	c.tracker.tcpRTT = sentinelNs
+	c.tracker.mu.Unlock()
+
+	probe, _ := f.readReq(t)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		c.tracker.mu.Lock()
+		cur := c.tracker.tcpRTT
+		c.tracker.mu.Unlock()
+		if cur != sentinelNs {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("send() did not finish post-write sampleTCPRTT")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Now send()'s sampleTCPRTT is guaranteed complete and no further send() will run for ProbeInterval (5 s).
+	c.tracker.mu.Lock()
+	c.tracker.tcpRTT = 0
+	c.tracker.mu.Unlock()
+
+	// Send the probe reply immediately followed by a notify: only response-receipt sampling can repopulate tcpRTT.
+	f.send(t, subResult(reqID(probe))+notifyLine("after-reply"))
+	d := nextDoc(t, docs)
+	if d.Params[pJobID].s != "after-reply" {
+		t.Fatalf("got job %q, want after-reply", d.Params[pJobID].s)
+	}
+	if !d.HasLatency || d.LatencyMethod != "tcp" || d.LatencyMs <= 0 {
+		t.Errorf("expected tcp latency sampled on probe reply, got has=%v method=%q ms=%v",
+			d.HasLatency, d.LatencyMethod, d.LatencyMs)
 	}
 }

@@ -116,6 +116,8 @@ type StratumConfig struct {
 	RetryDelay        time.Duration // between connection attempts (Python: 5 s)
 	StartDelay        time.Duration // before the first connection (replica stagger; 0 = none)
 	ProbeInterval     time.Duration // latency probes; 0 disables
+	WarmupProbes      int           // initial direct-TCP probes after connect/reconnect to converge TCP_INFO.tcpi_rtt; 0 disables
+	WarmupInterval    time.Duration // interval between warmup probes (capped by ProbeInterval); 0 disables
 	KeepAlive         bool          // re-subscribe every KeepAliveEvery
 	KeepAliveEvery    time.Duration
 	TCPInfoEvery      time.Duration // TCP connection facts in ingest_events (conninfo.go); 0 disables
@@ -144,11 +146,9 @@ type Collector struct {
 	// When the current session last received a valid template (or subscribed, if none yet); read-goroutine state.
 	lastNotify time.Time
 
-	sendMu  sync.Mutex
-	nextID  int64
-	conn    net.Conn  // current pool connection, nil between connections (guarded by sendMu)
-	connAt  time.Time // when conn was connected (guarded by sendMu)
-	lastSub time.Time
+	sendMu sync.Mutex
+	nextID int64
+	conn   net.Conn // current pool connection, nil between connections (guarded by sendMu)
 
 	// Read-goroutine state (Python Watcher attributes).
 	extranonce1 pyValue
@@ -197,7 +197,7 @@ func NewCollector(cfg StratumConfig, log *slog.Logger, m *Metrics, emit func(*Do
 		return nil, err
 	}
 	c := &Collector{cfg: cfg, host: host, port: port, log: log, metrics: m, emit: emit, nextID: 1,
-		tracker: NewLatencyTracker(cfg.UseProxy), lastSub: time.Now(), sv2Authority: authority}
+		tracker: NewLatencyTracker(cfg.UseProxy), sv2Authority: authority}
 	c.resetExtranonce()
 	return c, nil
 }
@@ -232,15 +232,19 @@ func (c *Collector) dial(ctx context.Context) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", net.JoinHostPort(c.host, strconv.Itoa(c.port)))
 }
 
-func (c *Collector) setConn(conn net.Conn, at time.Time) {
+func (c *Collector) setConn(conn net.Conn) {
 	c.sendMu.Lock()
-	c.conn, c.connAt = conn, at
+	c.conn = conn
 	c.sendMu.Unlock()
 }
 
 // send writes one JSON-RPC request (the same bytes as Python's json.dumps) and records it for latency matching.
-func (c *Collector) send(method string, params pyValue) (int64, error) {
+func (c *Collector) send(ctx context.Context, method string, params pyValue) (int64, error) {
 	c.sendMu.Lock()
+	if err := ctx.Err(); err != nil {
+		c.sendMu.Unlock()
+		return 0, err
+	}
 	conn := c.conn
 	if conn == nil {
 		c.sendMu.Unlock()
@@ -251,10 +255,18 @@ func (c *Collector) send(method string, params pyValue) (int64, error) {
 	req := pyDictOf("id", pyIntOf(id), "method", pyString(method), "params", params)
 	payload := append(pyDumps(req), '\n')
 	c.tracker.RecordSend(id, monoNs())
-	_ = conn.SetWriteDeadline(time.Now().Add(c.cfg.HandshakeTimeout))
+	if c.cfg.HandshakeTimeout > 0 {
+		_ = conn.SetWriteDeadline(time.Now().Add(c.cfg.HandshakeTimeout))
+	}
+	if err := ctx.Err(); err != nil {
+		c.sendMu.Unlock()
+		return 0, err
+	}
 	_, err := conn.Write(payload)
 	c.sendMu.Unlock()
-	c.sampleTCPRTT(conn)
+	if err == nil {
+		c.sampleTCPRTT(conn)
+	}
 	return id, err
 }
 
@@ -300,10 +312,11 @@ type pendingMsg struct {
 	l   line
 }
 
-// call sends a request and waits (up to the handshake timeout) for the response with its id. Probe responses are
-// consumed; everything else is queued for processing after the handshake, with its own receipt timestamp.
-func (c *Collector) call(r *lineReader, method string, params pyValue, pending *[]pendingMsg) (pyValue, error) {
-	id, err := c.send(method, params)
+// call sends a request and waits (up to the handshake timeout) for the response with its id. Any other tracked
+// responses are consumed (refreshing TCP RTT); everything else is queued for processing after the handshake, with
+// its own receipt timestamp.
+func (c *Collector) call(ctx context.Context, r *lineReader, method string, params pyValue, pending *[]pendingMsg) (pyValue, error) {
+	id, err := c.send(ctx, method, params)
 	if err != nil {
 		return pyValue{}, err
 	}
@@ -325,11 +338,13 @@ func (c *Collector) call(r *lineReader, method string, params pyValue, pending *
 			if idv, ok := msg.get("id"); ok {
 				if k, ok := pyIDKey(idv); ok && k == id {
 					c.tracker.TryResolve(msg, l.mono)
+					c.sampleTCPRTT(r.conn)
 					return msg, nil
 				}
 			}
 		}
 		if c.tracker.TryResolve(msg, l.mono) {
+			c.sampleTCPRTT(r.conn)
 			continue
 		}
 		c.log.Info("queued server message while awaiting response", "method", method)
@@ -353,15 +368,15 @@ func isTimeout(err error) bool {
 }
 
 // handshake is connect_to_stratum after the TCP connect: subscribe, authorize.
-func (c *Collector) handshake(r *lineReader) ([]pendingMsg, error) {
+func (c *Collector) handshake(ctx context.Context, r *lineReader) ([]pendingMsg, error) {
 	var pending []pendingMsg
 	start := time.Now()
 	if c.cfg.Configure != nil {
-		if err := c.configure(r, &pending); err != nil {
+		if err := c.configure(ctx, r, &pending); err != nil {
 			return nil, err
 		}
 	}
-	sub, err := c.call(r, "mining.subscribe", c.subscribeParams(), &pending)
+	sub, err := c.call(ctx, r, "mining.subscribe", c.subscribeParams(), &pending)
 	if err != nil {
 		return nil, fmt.Errorf("mining.subscribe: %w", err)
 	}
@@ -380,7 +395,7 @@ func (c *Collector) handshake(r *lineReader) ([]pendingMsg, error) {
 	} else {
 		c.log.Warn("subscribe response missing result", "resp", string(pyDumps(sub)))
 	}
-	auth, err := c.call(r, "mining.authorize", c.authorizeParams(), &pending)
+	auth, err := c.call(ctx, r, "mining.authorize", c.authorizeParams(), &pending)
 	if err != nil {
 		return nil, fmt.Errorf("mining.authorize: %w", err)
 	}
@@ -396,10 +411,10 @@ func (c *Collector) handshake(r *lineReader) ([]pendingMsg, error) {
 
 // configure sends mining.configure and records it with the reply. A pool that doesn't answer (some ignore the
 // method) is recorded as no reply and the handshake goes on; only a connection error fails the attempt.
-func (c *Collector) configure(r *lineReader, pending *[]pendingMsg) error {
+func (c *Collector) configure(ctx context.Context, r *lineReader, pending *[]pendingMsg) error {
 	sent := time.Now()
 	params := eventValueCap(*c.cfg.Configure, detailCap)
-	resp, err := c.call(r, "mining.configure", *c.cfg.Configure, pending)
+	resp, err := c.call(ctx, r, "mining.configure", *c.cfg.Configure, pending)
 	var nr *noResponseError
 	if errors.As(err, &nr) {
 		c.log.Warn("no response to mining.configure, continuing", "within", nr.timeout)
@@ -587,8 +602,6 @@ func (c *Collector) Run(ctx context.Context) {
 	session := c.session
 	if c.sv2Authority != nil {
 		session = c.sv2Session // no latency probes or keep-alives: SV2 has no mining.subscribe
-	} else {
-		go c.background(ctx)
 	}
 	if c.cfg.StartDelay > 0 {
 		c.log.Info("staggered start", "in", c.cfg.StartDelay)
@@ -647,15 +660,30 @@ func (c *Collector) session(ctx context.Context) (err error) {
 	r := newLineReader(conn)
 	c.metrics.KernelTimestamps.Store(r.rx != nil)
 	c.log.Info("connected", "kernel_rx_timestamps", r.rx != nil)
-	c.setConn(conn, connected)
-	defer c.setConn(nil, time.Time{})
+	c.setConn(conn)
+	defer c.setConn(nil)
 
-	pending, err := c.handshake(r)
+	pending, err := c.handshake(ctx, r)
 	if err != nil {
 		return err
 	}
 	subscribed = time.Now()
 	c.lastNotify = subscribed
+
+	sctx, stopSession := context.WithCancel(ctx)
+	var bgWG sync.WaitGroup
+	bgWG.Add(1)
+	go func() {
+		defer bgWG.Done()
+		c.sessionBackground(sctx, conn, connected)
+	}()
+	defer func() {
+		stopSession()
+		// Expire any blocked probe write without closing conn before the deferred "end" TCP_INFO snapshot runs.
+		_ = conn.SetWriteDeadline(time.Now())
+		bgWG.Wait()
+	}()
+
 	for _, p := range pending {
 		c.processMsg(p.msg, p.l, true)
 	}
@@ -677,6 +705,9 @@ func (c *Collector) session(ctx context.Context) (err error) {
 			continue
 		}
 		if c.tracker.TryResolve(msg, l.mono) {
+			// Sample TCP_INFO right after a probe/keep-alive response arrives: the kernel updates tcpi_rtt when
+			// the ACK for our outbound request arrives, whereas sampling at write time still saw the previous RTT.
+			c.sampleTCPRTT(conn)
 			// Response to a latency probe or keep-alive: other extranonce values are recorded, not applied.
 			// (Compared only here: during the handshake the values in force may still be the previous connection's.)
 			c.checkResubscribe(msg, l)
@@ -686,44 +717,82 @@ func (c *Collector) session(ctx context.Context) (err error) {
 	}
 }
 
-// background sends latency probes (Python _latency_probe_loop) and keep-alive re-subscribes. Both are plain
-// mining.subscribe requests whose responses the read loop consumes by id.
-func (c *Collector) background(ctx context.Context) {
-	period := time.Second
-	if c.cfg.ProbeInterval > 0 && c.cfg.ProbeInterval < 2*period {
-		period = c.cfg.ProbeInterval / 2
+// warmupEnabled reports whether this collector should run initial TCP_INFO.tcpi_rtt warmup probes after each
+// connect/reconnect (direct Linux connections with probing and warmup explicitly configured).
+func (c *Collector) warmupEnabled() bool {
+	return tcpInfoSupported && !c.cfg.UseProxy && c.cfg.WarmupProbes > 0 &&
+		c.cfg.WarmupInterval > 0 && c.cfg.WarmupInterval < c.cfg.ProbeInterval
+}
+
+// nextProbeDelay returns the delay before the next latency probe. Direct TCP connections with warmup enabled start
+// each session with WarmupProbes probes spaced by WarmupInterval (when shorter than ProbeInterval) so Linux
+// TCP_INFO.tcpi_rtt (1/8 EWMA, updated only on outbound segments) converges from any initial handshake RTT spike in
+// seconds rather than ~15-20 minutes at the steady-state ProbeInterval.
+func (c *Collector) nextProbeDelay(warmupLeft int) time.Duration {
+	if warmupLeft > 0 && c.warmupEnabled() {
+		return c.cfg.WarmupInterval
 	}
-	tick := time.NewTicker(period)
-	defer tick.Stop()
-	nextProbe := time.Now().Add(c.cfg.ProbeInterval)
-	nextTCP := time.Now().Add(c.cfg.TCPInfoEvery)
+	return c.cfg.ProbeInterval
+}
+
+// sessionBackground runs per-session periodic tasks after the handshake succeeds: latency probes (with optional
+// cold-start TCP RTT warmup on direct connections), periodic TCP_INFO snapshots, and keep-alive re-subscribes. Both
+// probes and keep-alives are plain mining.subscribe requests whose responses the read loop consumes by id.
+func (c *Collector) sessionBackground(ctx context.Context, conn net.Conn, connected time.Time) {
+	var probeTimer *time.Timer
+	var probeC <-chan time.Time
+	warmupLeft := 0
+	if c.cfg.ProbeInterval > 0 {
+		if c.warmupEnabled() {
+			warmupLeft = c.cfg.WarmupProbes
+		}
+		probeTimer = time.NewTimer(c.nextProbeDelay(warmupLeft))
+		defer probeTimer.Stop()
+		probeC = probeTimer.C
+	}
+
+	var tcpTicker *time.Ticker
+	var tcpC <-chan time.Time
+	if c.tcpInfoOn() {
+		tcpTicker = time.NewTicker(c.cfg.TCPInfoEvery)
+		defer tcpTicker.Stop()
+		tcpC = tcpTicker.C
+	}
+
+	var kaTicker *time.Ticker
+	var kaC <-chan time.Time
+	if c.cfg.KeepAlive && c.cfg.KeepAliveEvery > 0 {
+		kaTicker = time.NewTicker(c.cfg.KeepAliveEvery)
+		defer kaTicker.Stop()
+		kaC = kaTicker.C
+	}
+
+	if probeC == nil && tcpC == nil && kaC == nil {
+		return
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case now := <-tick.C:
-			if c.cfg.ProbeInterval > 0 && !now.Before(nextProbe) {
-				nextProbe = now.Add(c.cfg.ProbeInterval)
-				if _, err := c.send("mining.subscribe", c.subscribeParams()); err == nil {
-					c.tracker.PrunePending(monoNs(), int64(2*c.cfg.ProbeInterval))
-				} else {
-					c.log.Debug("latency probe send failed", "err", err)
-				}
+		case <-probeC:
+			if warmupLeft > 0 {
+				warmupLeft--
 			}
-			if c.tcpInfoOn() && !now.Before(nextTCP) {
-				nextTCP = now.Add(c.cfg.TCPInfoEvery)
-				c.sendMu.Lock()
-				conn, at := c.conn, c.connAt
-				c.sendMu.Unlock()
-				if conn != nil && !at.IsZero() {
-					c.tcpEvent(conn, at, "sample", nil)
-				}
+			if _, err := c.send(ctx, "mining.subscribe", c.subscribeParams()); err == nil {
+				c.tracker.PrunePending(monoNs(), int64(2*c.cfg.ProbeInterval))
+			} else if ctx.Err() == nil {
+				c.log.Debug("latency probe send failed", "err", err)
 			}
-			if c.cfg.KeepAlive && now.Sub(c.lastSub) > c.cfg.KeepAliveEvery {
-				c.lastSub = now
-				if _, err := c.send("mining.subscribe", c.subscribeParams()); err == nil {
-					c.log.Info("keep-alive subscribe sent")
-				}
+			if ctx.Err() != nil {
+				return
+			}
+			probeTimer.Reset(c.nextProbeDelay(warmupLeft))
+		case <-tcpC:
+			c.tcpEvent(conn, connected, "sample", nil)
+		case <-kaC:
+			if _, err := c.send(ctx, "mining.subscribe", c.subscribeParams()); err == nil {
+				c.log.Info("keep-alive subscribe sent")
 			}
 		}
 	}
@@ -831,8 +900,8 @@ func (c *Collector) relaySession(ctx context.Context, client net.Conn) (err erro
 		c.event(e)
 	}()
 	defer pool.Close()
-	c.setConn(pool, time.Time{}) // no "tcp" records in relay mode
-	defer c.setConn(nil, time.Time{})
+	c.setConn(pool)
+	defer c.setConn(nil)
 	sctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	context.AfterFunc(sctx, func() { pool.Close(); client.Close() })

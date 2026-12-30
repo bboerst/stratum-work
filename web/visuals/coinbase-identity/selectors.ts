@@ -1,10 +1,12 @@
 import {
   DAY_MS,
   HOUR_MS,
+  analyzeFeedTransitions,
   bucketIndexForTime,
   type CoinbaseIdentityResponse,
   type ConnectionIdentitySeries,
   type FeedIdentitySeries,
+  type TimedIdentitySpan,
 } from "@/lib/coinbaseIdentity";
 import { poolColor } from "../framework/poolColors";
 
@@ -299,7 +301,8 @@ export function filterAndSortFeeds(
 }
 
 /**
- * Compute per-bucket lists of feed names whose coinbase identity changed in that bucket, for the top bar hover.
+ * Compute per-bucket lists of feed names whose coinbase identity transitioned in that bucket, for the top bar hover.
+ * Uses the exact same chronological per-connection + handover transition rule as `assembleCoinbaseIdentity`.
  */
 export function bucketSwitchingFeeds(data: CoinbaseIdentityResponse): string[][] {
   const safeBuckets = Math.max(1, data.buckets);
@@ -308,26 +311,19 @@ export function bucketSwitchingFeeds(data: CoinbaseIdentityResponse): string[][]
 
   for (const feed of data.feeds) {
     if (!feed.changed && feed.switches === 0) continue;
-    for (const conn of feed.connections) {
-      const perB: Set<string>[] = Array.from({ length: safeBuckets }, () => new Set());
-      for (const seg of conn.segments) {
-        if (seg.unparsed || seg.to < data.from || seg.from >= data.to) continue;
-        const b0 = bucketIndexForTime(Math.max(data.from, seg.from), data.from, bucketMs, safeBuckets);
-        const b1 = bucketIndexForTime(Math.min(data.to - 1, seg.to), data.from, bucketMs, safeBuckets);
-        const key = seg.identity === null ? "__unmatched__" : `id:${seg.identity}`;
-        for (let b = b0; b <= b1; b++) perB[b].add(key);
-      }
-      let prevSig: string | null = null;
-      for (let b = 0; b < safeBuckets; b++) {
-        if (perB[b].size === 0) continue;
-        const sorted = [...perB[b]].sort();
-        const sig = sorted.join("\0");
-        if (sorted.length > 1 || (prevSig !== null && prevSig !== sig)) {
-          out[b].add(feed.feed);
-        }
-        prevSig = sig;
-      }
-    }
+    const spansByConn: TimedIdentitySpan[][] = feed.connections.map((conn, connIdx) =>
+      conn.segments
+        .filter((seg) => !seg.unparsed && seg.to >= data.from && seg.from < data.to)
+        .map((seg) => ({
+          connIdx,
+          from: Math.max(data.from, seg.from),
+          to: Math.min(data.to - 1, Math.max(data.from, seg.to)),
+          identity: seg.identity,
+        }))
+        .sort((a, b) => a.from - b.from || a.to - b.to),
+    );
+    const { switchBuckets } = analyzeFeedTransitions(spansByConn, data.from, bucketMs, safeBuckets);
+    for (const b of switchBuckets) out[b].add(feed.feed);
   }
   return out.map((s) => [...s].sort((a, b) => a.localeCompare(b)));
 }
@@ -458,7 +454,11 @@ export function formatFeedBucketTooltip(
   for (const s of cell.slices) {
     const pct = Math.round(s.share * 100);
     const label = identityLabel(s.identity, s.unparsed);
-    const suffix = s.identity === null && !s.unparsed ? " (no pool tag match)" : "";
+    const suffix = s.unparsed
+      ? ""
+      : s.identity === null
+        ? " (no pool tag match)"
+        : " (inferred)";
     lines.push(
       `${label}${suffix}: ${pct}% (${s.count.toLocaleString("en-US")} templates, ${s.connections} ${s.connections === 1 ? "conn" : "conns"})`,
     );

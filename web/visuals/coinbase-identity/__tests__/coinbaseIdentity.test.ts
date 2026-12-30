@@ -147,6 +147,12 @@ describe("coinbase-identity selectors", () => {
     expect(tip).toContain("Unmatched (no pool tag match)");
     expect(tip).toContain("Raw tag: <b>custom-tag</b>");
 
+    // Matched pool identities explicitly state "(inferred)" in hover tooltip
+    const matchedFeed = makeFeed({ feed: "Feed Matched" });
+    const matchedCells = bucketizeFeed(matchedFeed, T0, T_END, 10);
+    const matchedTip = formatFeedBucketTooltip(matchedFeed, matchedCells[0], T0, T0 + DAY_MS);
+    expect(matchedTip).toContain("Pool Alpha (inferred):");
+
     const gapTip = formatFeedBucketTooltip(feed, cells[5], T0 + 5 * DAY_MS, T0 + 6 * DAY_MS);
     expect(gapTip).toContain("gap");
   });
@@ -193,7 +199,38 @@ describe("coinbase-identity selectors", () => {
     };
     const perB = bucketSwitchingFeeds(payload);
     expect(perB[2]).toEqual(["Feed Switch"]);
+    expect(perB[3]).toEqual([]);
     expect(formatSwitchBucketTooltip(1, perB[2], T0 + 2 * HOUR_MS, T0 + 3 * HOUR_MS)).toContain("Feed Switch");
+
+    // Handover switch across two connections is also reflected in bucketSwitchingFeeds
+    const handoverPayload: CoinbaseIdentityResponse = {
+      ...payload,
+      feeds: [
+        makeFeed({
+          feed: "Feed Handover",
+          changed: true,
+          switches: 1,
+          identities: ["Pool Alpha", "Pool Beta"],
+          connections: [
+            {
+              site: "site-a",
+              replica: "a",
+              total_templates: 10,
+              segments: [{ identity: "Pool Alpha", from: T0, to: T0 + 2 * HOUR_MS - 1, count: 10 }],
+            },
+            {
+              site: "site-b",
+              replica: "a",
+              total_templates: 10,
+              segments: [{ identity: "Pool Beta", from: T0 + 4 * HOUR_MS, to: T0 + 6 * HOUR_MS - 1, count: 10 }],
+            },
+          ],
+        }),
+      ],
+    };
+    const handoverPerB = bucketSwitchingFeeds(handoverPayload);
+    expect(handoverPerB[4]).toEqual(["Feed Handover"]);
+    expect(handoverPerB.flat()).toEqual(["Feed Handover"]);
 
     const legend = buildLegendIdentities(payload.feeds);
     expect(legend.identities).toEqual(["Pool Alpha", "Pool Beta"]);
@@ -296,5 +333,21 @@ describe("CoinbaseIdentity SSR rendering", () => {
     );
     expect(mobileHtml).toContain('width="320"');
     expect(mobileHtml).toContain("Feeds changing per bucket");
+    expect(mobileHtml).not.toContain("bg-popover");
+
+    // Partial-load error state shows inline alert + Retry while keeping chart visible
+    mockUseCoinbaseIdentity.mockReturnValue({
+      data: { ...payload, complete: false, load_error: "statement timeout" },
+      loading: false,
+      error: "Partial history loaded (120/240 h): statement timeout",
+      retry: () => {},
+    });
+    const partialErrHtml = renderToStaticMarkup(
+      React.createElement(CoinbaseIdentity, { settings: defaultSettings, instanceKey: "cb-part", standalone: true }),
+    );
+    expect(partialErrHtml).toContain('role="alert"');
+    expect(partialErrHtml).toContain("Partial history loaded");
+    expect(partialErrHtml).toContain("Retry");
+    expect(partialErrHtml).not.toContain("Loading history");
   });
 });

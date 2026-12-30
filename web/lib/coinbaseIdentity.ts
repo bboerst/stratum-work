@@ -5,9 +5,11 @@ import { coinbaseTagText, parseCoinbase, type ParsedCoinbase } from "../utils/co
  * (#227; docs/methodology.md, "Coinbase identity").
  *
  * Raw coinbase tag strings are too fragmented to colour directly (counters, nonces, regional suffixes). Matching the
- * parsed scriptSig text against the public pool tag list (mempool `pools-v2.json`: literal tags, then regexes) maps
- * each template to a pool identity or marks it unmatched. Unmatched tags keep a sanitized plain-text sample for hover
- * inspection (never HTML), and unparseable coinbases are counted explicitly instead of being dropped silently.
+ * whole parsed scriptSig decoded as UTF-8 (with extranonce bytes zeroed out so per-connection bytes never match)
+ * against the public pool tag list (mempool `pools-v2.json`: literal tags, then regexes) maps each template to a pool
+ * identity or marks it unmatched. Unmatched tags keep a sanitized plain-text sample (`coinbaseTagText`) for hover
+ * inspection (never HTML), matched entries drop `raw_tag` to keep memory small, and unparseable coinbases are counted
+ * explicitly instead of being dropped silently.
  */
 
 export const HOUR_MS = 3_600_000;
@@ -21,6 +23,7 @@ export const DEFAULT_BUCKETS = 120;
 export const MAX_RAW_TAG_LEN = 80;
 const MAX_REGEX_LEN = 200;
 const REPAIR_MAX_EXTRANONCE2 = 16;
+const UTF8 = new TextDecoder("utf-8", { fatal: false });
 
 export interface PoolTagRule {
   id: number;
@@ -40,7 +43,7 @@ export interface CoinbaseIdentityResult {
   ok: boolean;
   /** Matched pool name from the pool list, or null when unmatched / unparsed. */
   identity: string | null;
-  /** Sanitized plain-text ASCII tag sample (<= 80 chars, control chars stripped), or null if absent. */
+  /** Sanitized plain-text ASCII tag sample (<= 80 chars, control chars stripped), kept only when unmatched. */
   rawTag: string | null;
   /** True when strict parsing succeeded only via unique extranonce2_length repair (0..16). */
   repaired: boolean;
@@ -53,6 +56,7 @@ export interface HourConnectionEntry {
   to_ms: number;
   count: number;
   identity: string | null;
+  /** Kept only when `identity === null && !unparsed` to keep hourly cache RAM small. */
   raw_tag: string | null;
   unparsed?: boolean;
 }
@@ -94,11 +98,11 @@ export interface FeedIdentitySeries {
   total_templates: number;
   /** Distinct matched pool identities observed on this feed (excluding null). */
   identities: string[];
-  /** Number of time buckets in which at least one connection of this feed changed identity. */
+  /** Number of time buckets in which this feed transitioned identity (per connection or across a connection handover). */
   switches: number;
-  /** True when the feed switched identity or had connections disagreeing within a bucket. */
+  /** True when the feed switched identity or had connections disagreeing simultaneously. */
   changed: boolean;
-  /** True when two or more connections of this feed disagreed on identity in the same bucket. */
+  /** True when two or more connections of this feed disagreed on identity at the same time. */
   split: boolean;
   unmatched_templates: number;
   unparsed_templates: number;
@@ -116,7 +120,9 @@ export interface CoinbaseIdentityResponse {
   complete: boolean;
   hours_loaded: number;
   hours_total: number;
-  /** Per-bucket count of distinct feeds whose coinbase identity changed in that bucket. */
+  /** Set when a background/warmup batch failed so clients stop endless polling and can show a retry state. */
+  load_error?: string;
+  /** Per-bucket count of distinct feeds whose coinbase identity transitioned in that bucket. */
   bucket_switches: number[];
   feeds: FeedIdentitySeries[];
   generated_at: number;
@@ -149,6 +155,12 @@ export function sanitizeRawTag(text: string | null | undefined, maxLen = MAX_RAW
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
 }
 
+function hexToBytes(hex: string): Uint8Array {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
 /** Parse a coinbase strictly; if stored extranonce2Length fails, try unique repair across 0..16. */
 export function parseCoinbaseStrictOrRepair(
   coinbase1Hex: string,
@@ -178,64 +190,53 @@ export function parseCoinbaseStrictOrRepair(
 }
 
 /**
- * Decode non-structural scriptSig segments (`data` and `tag` only — skipping height, auxpow, extranonce1, extranonce2,
- * pushed time, and push headers) as UTF-8 so non-ASCII or short pool tags in `pools-v2.json` still match cleanly.
+ * Decode the whole coinbase scriptSig as UTF-8 with extranonce1/extranonce2 byte ranges zeroed out first, matching
+ * `createPoolIdentifier` in `lib/coinbasePayer.ts` (so tags inside auxpow bytes, after random push-header bytes, or
+ * mixing ASCII and non-ASCII characters all match, while per-connection extranonce bytes never can).
  */
-function scriptSigPayloadUtf8(
+function scriptSigUtf8WithoutExtranonce(
   coinbase1Hex: string,
   extranonce1Hex: string,
   extranonce2Length: number,
   coinbase2Hex: string,
   parsed: ParsedCoinbase,
 ): string {
-  const segs = parsed.scriptSig?.segments;
-  if (!segs || segs.length === 0) return "";
-  const payloadSegs = segs.filter((s) => s.kind === "data" || s.kind === "tag");
-  if (payloadSegs.length === 0) return "";
-  const fullHex = coinbase1Hex + extranonce1Hex + "00".repeat(extranonce2Length) + coinbase2Hex;
-  const parts: string[] = [];
-  for (const s of payloadSegs) {
-    const sliceHex = fullHex.slice(s.start * 2, s.end * 2);
-    if (sliceHex.length >= 2) {
-      parts.push(Buffer.from(sliceHex, "hex").toString("utf8").replace(/\r?\n/g, ""));
-    }
-  }
-  return parts.join(" ");
+  const sig = parsed.scriptSig;
+  if (!sig || sig.end <= sig.start) return "";
+  const rawHex = coinbase1Hex + extranonce1Hex + "00".repeat(extranonce2Length) + coinbase2Hex;
+  const sigHex = rawHex.slice(sig.start * 2, sig.end * 2);
+  if (!sigHex) return "";
+  const sigBytes = hexToBytes(sigHex);
+  const zeroRange = (r: { start: number; end: number }) => {
+    const lo = Math.max(sig.start, r.start) - sig.start;
+    const hi = Math.min(sig.end, r.end) - sig.start;
+    for (let i = lo; i < hi; i++) sigBytes[i] = 0;
+  };
+  zeroRange(parsed.extranonce1);
+  zeroRange(parsed.extranonce2);
+  return UTF8.decode(sigBytes).replace(/\n/g, "");
 }
 
-/** Match tag text against compiled pool rules: literal `tags` first, then `regexes`, in pool id order. */
+/** Match scriptSig UTF-8 text against compiled pool rules: literal `tags` first, then `regexes`, in pool id order. */
 export function matchPoolTagText(
-  asciiText: string,
-  utf8FallbackText: string | null,
+  scriptSigText: string,
   matcher: readonly CompiledPoolTagRule[],
 ): string | null {
-  if (asciiText) {
-    for (const rule of matcher) {
-      for (const tag of rule.tags) {
-        if (asciiText.includes(tag)) return rule.name;
-      }
-    }
-  }
-  if (utf8FallbackText && utf8FallbackText !== asciiText) {
-    for (const rule of matcher) {
-      for (const tag of rule.tags) {
-        if (utf8FallbackText.includes(tag)) return rule.name;
-      }
-    }
-  }
-  const regexInputs = utf8FallbackText && utf8FallbackText !== asciiText ? [asciiText, utf8FallbackText] : [asciiText];
+  if (!scriptSigText) return null;
   for (const rule of matcher) {
-    if (rule.regexes.length === 0) continue;
+    for (const tag of rule.tags) {
+      if (scriptSigText.includes(tag)) return rule.name;
+    }
+  }
+  for (const rule of matcher) {
     for (const re of rule.regexes) {
-      for (const text of regexInputs) {
-        if (text && re.test(text)) return rule.name;
-      }
+      if (re.test(scriptSigText)) return rule.name;
     }
   }
   return null;
 }
 
-/** Parse one template's coinbase and match its scriptSig tag against the compiled pool list. */
+/** Parse one template's coinbase and match its scriptSig (UTF-8, extranonce zeroed) against the compiled pool list. */
 export function identifyCoinbaseTag(
   coinbase1Hex: string,
   extranonce1Hex: string,
@@ -252,15 +253,16 @@ export function identifyCoinbaseTag(
   if (!parsed.ok) {
     return { ok: false, identity: null, rawTag: null, repaired: false, unparsed: true };
   }
-  const fullAscii = coinbaseTagText(parsed, 512);
-  let identity = matchPoolTagText(fullAscii, null, matcher);
-  if (identity === null) {
-    const utf8 = scriptSigPayloadUtf8(coinbase1Hex, extranonce1Hex, usedEn2Len, coinbase2Hex, parsed);
-    if (utf8 && utf8 !== fullAscii) {
-      identity = matchPoolTagText(fullAscii, utf8, matcher);
-    }
-  }
-  const rawTag = sanitizeRawTag(coinbaseTagText(parsed, MAX_RAW_TAG_LEN + 8), MAX_RAW_TAG_LEN);
+  const scriptSigText = scriptSigUtf8WithoutExtranonce(
+    coinbase1Hex,
+    extranonce1Hex,
+    usedEn2Len,
+    coinbase2Hex,
+    parsed,
+  );
+  const identity = matchPoolTagText(scriptSigText, matcher);
+  // Drop rawTag for matched entries to keep hourly cache RAM small; keep sanitized coinbaseTagText for unmatched display.
+  const rawTag = identity === null ? sanitizeRawTag(coinbaseTagText(parsed, MAX_RAW_TAG_LEN + 8), MAX_RAW_TAG_LEN) : null;
   return { ok: true, identity, rawTag, repaired, unparsed: false };
 }
 
@@ -275,6 +277,92 @@ export function bucketIndexForTime(ms: number, fromMs: number, bucketMs: number,
 
 function sameRunKind(a: IdentitySegment, b: HourConnectionEntry): boolean {
   return a.identity === b.identity && Boolean(a.unparsed) === Boolean(b.unparsed);
+}
+
+function identityKey(identity: string | null): string {
+  return identity === null ? "__unmatched__" : `id:${identity}`;
+}
+
+export interface TimedIdentitySpan {
+  connIdx: number;
+  from: number;
+  to: number;
+  identity: string | null;
+}
+
+/**
+ * Analyze a feed's non-unparsed timed spans across all its connections:
+ * - Per-connection chronological transitions (each A -> B transition assigned to `B.from`'s bucket)
+ * - Feed-level handover transitions via elementary sweep-line intervals (when old connection(s) stop and a new
+ *   connection starts with a different identity)
+ * - True concurrent `split` detection (two distinct connections active at the same timestamp with different identities;
+ *   synchronized A -> B transitions across connections do NOT set `split`).
+ */
+export function analyzeFeedTransitions(
+  spansByConn: readonly (readonly TimedIdentitySpan[])[],
+  fromMs: number,
+  bucketMs: number,
+  buckets: number,
+): { switchBuckets: Set<number>; split: boolean } {
+  const switchBuckets = new Set<number>();
+  const allSpans: TimedIdentitySpan[] = [];
+
+  // 1. Per-connection chronological transitions
+  for (const connSpans of spansByConn) {
+    let prevKey: string | null = null;
+    for (const sp of connSpans) {
+      allSpans.push(sp);
+      const curKey = identityKey(sp.identity);
+      if (prevKey !== null && prevKey !== curKey) {
+        switchBuckets.add(bucketIndexForTime(sp.from, fromMs, bucketMs, buckets));
+      }
+      prevKey = curKey;
+    }
+  }
+
+  if (allSpans.length === 0) {
+    return { switchBuckets, split: false };
+  }
+
+  // 2. Sweep-line over elementary intervals [t_k, t_{k+1}) using half-open [from, to + 1)
+  const eventSet = new Set<number>();
+  for (const sp of allSpans) {
+    eventSet.add(sp.from);
+    eventSet.add(sp.to + 1);
+  }
+  const points = [...eventSet].sort((a, b) => a - b);
+
+  let split = false;
+  let lastUniformKey: string | null = null;
+
+  for (let i = 0; i < points.length - 1; i++) {
+    const start = points[i];
+    const end = points[i + 1];
+    if (end <= start) continue;
+
+    // Collect distinct identities and distinct connections active across [start, end)
+    const activeIds = new Set<string>();
+    const activeConns = new Set<number>();
+    for (const sp of allSpans) {
+      if (sp.from <= start && sp.to + 1 >= end) {
+        activeIds.add(identityKey(sp.identity));
+        activeConns.add(sp.connIdx);
+      }
+    }
+    if (activeIds.size === 0) continue;
+
+    if (activeIds.size > 1 && activeConns.size > 1) {
+      split = true;
+    } else if (activeIds.size === 1) {
+      const onlyKey = activeIds.values().next().value as string;
+      if (lastUniformKey !== null && lastUniformKey !== onlyKey) {
+        switchBuckets.add(bucketIndexForTime(start, fromMs, bucketMs, buckets));
+      }
+      lastUniformKey = onlyKey;
+    }
+  }
+
+  return { switchBuckets, split };
 }
 
 /**
@@ -292,6 +380,7 @@ export function assembleCoinbaseIdentity(
     complete: boolean;
     hoursLoaded: number;
     hoursTotal: number;
+    loadError?: string;
     generatedAt?: number;
   },
 ): CoinbaseIdentityResponse {
@@ -327,7 +416,7 @@ export function assembleCoinbaseIdentity(
         to_ms: Math.min(toMs - 1, Math.max(fromMs, e.to_ms)),
         count: e.count,
         identity: e.identity,
-        raw_tag: e.raw_tag,
+        raw_tag: e.identity === null && !e.unparsed ? e.raw_tag : null,
         unparsed: e.unparsed,
       });
     }
@@ -343,13 +432,10 @@ export function assembleCoinbaseIdentity(
     let unmatchedTemplates = 0;
     let unparsedTemplates = 0;
 
-    // Per bucket: map of connection index -> set of observed non-unparsed identity keys ("id:Name" or "unmatched")
-    const feedBucketConnIds: Map<number, Set<string>>[] = Array.from({ length: safeBuckets }, () => new Map());
-    const feedSwitchBuckets = new Set<number>();
-
     const sortedConns = [...connMap.values()].sort(
       (a, b) => a.site.localeCompare(b.site) || a.replica.localeCompare(b.replica),
     );
+    const spansByConn: TimedIdentitySpan[][] = [];
 
     sortedConns.forEach((conn, connIdx) => {
       if (conn.entries.length === 0) return;
@@ -357,6 +443,7 @@ export function assembleCoinbaseIdentity(
 
       // Build run-length segments, breaking whenever there is an empty bucket gap or a > mergeGapMs break.
       const segments: IdentitySegment[] = [];
+      const connSpans: TimedIdentitySpan[] = [];
       let connTotal = 0;
 
       for (const e of conn.entries) {
@@ -393,40 +480,12 @@ export function assembleCoinbaseIdentity(
           segments.push(seg);
         }
 
-        // Track bucket-level identity sets for switch & split detection (skip unparsed parse errors)
         if (!e.unparsed) {
-          const idKey = e.identity === null ? "__unmatched__" : `id:${e.identity}`;
-          const b0 = bucketIndexForTime(e.from_ms, fromMs, bucketMs, safeBuckets);
-          const b1 = bucketIndexForTime(e.to_ms, fromMs, bucketMs, safeBuckets);
-          for (let b = b0; b <= b1; b++) {
-            let set = feedBucketConnIds[b].get(connIdx);
-            if (!set) {
-              set = new Set();
-              feedBucketConnIds[b].set(connIdx, set);
-            }
-            set.add(idKey);
-          }
+          connSpans.push({ connIdx, from: e.from_ms, to: e.to_ms, identity: e.identity });
         }
       }
 
-      // Walk active buckets for this connection to detect switches
-      let prevKey: string | null = null;
-      for (let b = 0; b < safeBuckets; b++) {
-        const set = feedBucketConnIds[b].get(connIdx);
-        if (!set || set.size === 0) continue;
-        const sorted = [...set].sort();
-        const sig = sorted.join("\0");
-        if (sorted.length > 1) {
-          // Switched inside this bucket
-          feedSwitchBuckets.add(b);
-          bucketSwitchFeeds[b].add(feedName);
-        } else if (prevKey !== null && prevKey !== sig) {
-          feedSwitchBuckets.add(b);
-          bucketSwitchFeeds[b].add(feedName);
-        }
-        prevKey = sig;
-      }
-
+      spansByConn.push(connSpans);
       connections.push({
         site: conn.site,
         replica: conn.replica,
@@ -437,20 +496,12 @@ export function assembleCoinbaseIdentity(
 
     if (connections.length === 0) continue;
 
-    // Detect connection disagreement ("split") within any single bucket
-    let split = false;
-    for (let b = 0; b < safeBuckets; b++) {
-      const m = feedBucketConnIds[b];
-      if (m.size < 2) continue;
-      const union = new Set<string>();
-      for (const s of m.values()) for (const id of s) union.add(id);
-      if (union.size > 1) {
-        split = true;
-        break;
-      }
+    const { switchBuckets, split } = analyzeFeedTransitions(spansByConn, fromMs, bucketMs, safeBuckets);
+    for (const b of switchBuckets) {
+      bucketSwitchFeeds[b].add(feedName);
     }
+    const switches = switchBuckets.size;
 
-    const switches = feedSwitchBuckets.size;
     feeds.push({
       feed: feedName,
       total_templates: totalTemplates,
@@ -472,7 +523,7 @@ export function assembleCoinbaseIdentity(
       a.feed.localeCompare(b.feed),
   );
 
-  return {
+  const response: CoinbaseIdentityResponse = {
     enabled: true,
     from: fromMs,
     to: toMs,
@@ -487,6 +538,8 @@ export function assembleCoinbaseIdentity(
     feeds,
     generated_at: meta.generatedAt ?? Date.now(),
   };
+  if (meta.loadError) response.load_error = meta.loadError;
+  return response;
 }
 
 /**

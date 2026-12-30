@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   HOUR_MS,
   assembleCoinbaseIdentity,
@@ -9,6 +9,8 @@ import {
   type HourConnectionSample,
   type PoolTagRule,
 } from "../coinbaseIdentity";
+import { resetConnectionMaskForTests } from "../connectionMask";
+import { redactCoinbasePartsForIdentity } from "../db/coinbase-identity";
 
 /** Build a minimal valid synthetic coinbase (coinbase1 + en1 + en2 zeros + coinbase2) embedding `tagBytes` in scriptSig. */
 function makeCoinbase(tagBytes: Buffer, en1Hex = "c0ffee01", en2Len = 4): {
@@ -38,18 +40,26 @@ function makeCoinbase(tagBytes: Buffer, en1Hex = "c0ffee01", en2Len = 4): {
 const SYNTHETIC_RULES: PoolTagRule[] = [
   { id: 1, name: "Pool Alpha", tags: ["/Alpha/", "AlphaMine"], regexes: [] },
   { id: 2, name: "Pool Beta", tags: ["/Beta/"], regexes: ["beta[_-]west\\d+"] },
-  { id: 3, name: "Pool CJK", tags: ["测试矿池"], regexes: [] },
-  { id: 4, name: "Bad Regex Pool", tags: ["/GoodTag/"], regexes: ["[invalid("] },
+  { id: 3, name: "Pool CJK", tags: ["测试矿池", "/测试池 testpool.example/"], regexes: [] },
+  { id: 4, name: "Pool Fish", tags: ["🐟"], regexes: [] },
+  { id: 5, name: "Pool Slash", tags: ["/slush-synth/"], regexes: [] },
+  { id: 6, name: "Bad Regex Pool", tags: ["/GoodTag/"], regexes: ["[invalid("] },
 ];
 
 describe("compilePoolTagRules & identifyCoinbaseTag", () => {
   const matcher = compilePoolTagRules(SYNTHETIC_RULES);
 
-  it("matches literal tags in pool id order and ignores malformed regexes safely", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    resetConnectionMaskForTests();
+  });
+
+  it("matches literal tags in pool id order, drops rawTag on match, and ignores malformed regexes safely", () => {
     const cb = makeCoinbase(Buffer.from("/Alpha/job-12345/", "ascii"));
     const res = identifyCoinbaseTag(cb.cb1, cb.en1, cb.en2, cb.cb2, matcher);
     expect(res.ok).toBe(true);
     expect(res.identity).toBe("Pool Alpha");
+    expect(res.rawTag).toBeNull();
     expect(res.unparsed).toBe(false);
     expect(res.repaired).toBe(false);
   });
@@ -59,10 +69,31 @@ describe("compilePoolTagRules & identifyCoinbaseTag", () => {
     const res = identifyCoinbaseTag(cb.cb1, cb.en1, cb.en2, cb.cb2, matcher);
     expect(res.ok).toBe(true);
     expect(res.identity).toBe("Pool Beta");
+    expect(res.rawTag).toBeNull();
   });
 
-  it("matches UTF-8 non-ASCII tags inside non-structural scriptSig payload bytes", () => {
-    const cb = makeCoinbase(Buffer.from("测试矿池", "utf8"));
+  it("matches UTF-8 emoji/tag embedded inside auxpow bytes (whole scriptSig UTF-8)", () => {
+    // AuxPoW magic fabe6d6d + 32-byte root containing UTF-8 🐟 bytes (f0 9f 90 9f) + 8-byte size/nonce
+    const fishBytes = Buffer.from("🐟", "utf8");
+    const auxRoot = Buffer.concat([fishBytes, Buffer.alloc(32 - fishBytes.length, 0xaa)]);
+    const auxpow = Buffer.concat([Buffer.from("fabe6d6d", "hex"), auxRoot, Buffer.alloc(8, 0x01)]);
+    const cb = makeCoinbase(auxpow);
+    const res = identifyCoinbaseTag(cb.cb1, cb.en1, cb.en2, cb.cb2, matcher);
+    expect(res.ok).toBe(true);
+    expect(res.identity).toBe("Pool Fish");
+  });
+
+  it("matches tags preceded by random bytes that tokenizeScript misreads as push headers", () => {
+    // Random byte 0x04 followed by 4 bytes, then 0x2f ('/' = push 47!) right at the start of "/slush-synth/"
+    const tagBuf = Buffer.concat([Buffer.from([0x04, 0xde, 0xad, 0xbe, 0xef]), Buffer.from("/slush-synth/", "ascii")]);
+    const cb = makeCoinbase(tagBuf);
+    const res = identifyCoinbaseTag(cb.cb1, cb.en1, cb.en2, cb.cb2, matcher);
+    expect(res.ok).toBe(true);
+    expect(res.identity).toBe("Pool Slash");
+  });
+
+  it("matches mixed ASCII + non-ASCII CJK tags cleanly", () => {
+    const cb = makeCoinbase(Buffer.from("/测试池 testpool.example/", "utf8"));
     const res = identifyCoinbaseTag(cb.cb1, cb.en1, cb.en2, cb.cb2, matcher);
     expect(res.ok).toBe(true);
     expect(res.identity).toBe("Pool CJK");
@@ -93,8 +124,8 @@ describe("compilePoolTagRules & identifyCoinbaseTag", () => {
     expect(res.unparsed).toBe(true);
   });
 
-  it("does not read extranonce bytes as pool tags", () => {
-    // Put ASCII "/Alpha/" ONLY inside extranonce1; scriptSig payload has only "/OtherPool/"
+  it("zeroes extranonce bytes before UTF-8 matching so extranonce never matches pool tags", () => {
+    // Put ASCII "/Alpha/" ONLY inside extranonce1; scriptSig payload has only "/OtherTag/"
     const alphaHex = Buffer.from("/Alpha/", "ascii").toString("hex");
     const cb = makeCoinbase(Buffer.from("/OtherTag/", "ascii"), alphaHex, 4);
     const res = identifyCoinbaseTag(cb.cb1, cb.en1, cb.en2, cb.cb2, matcher);
@@ -102,6 +133,26 @@ describe("compilePoolTagRules & identifyCoinbaseTag", () => {
     expect(res.identity).toBeNull();
     expect(res.rawTag).toContain("/OtherTag/");
     expect(res.rawTag).not.toContain("/Alpha/");
+  });
+
+  it("applies COINBASE_REDACT before tag matching so redacted account strings never match or leak", () => {
+    vi.stubEnv("COINBASE_REDACT", "FeedSecret=/Alpha/,FeedSecret=secretacct");
+    vi.stubEnv("EXTRANONCE1_MASK_KEY", "test-redact-key");
+    resetConnectionMaskForTests();
+
+    const cb = makeCoinbase(Buffer.from("mined by secretacct /Alpha/", "ascii"));
+    const redacted = redactCoinbasePartsForIdentity(
+      "FeedSecret",
+      Buffer.from(cb.cb1, "hex"),
+      Buffer.from(cb.cb2, "hex"),
+      Buffer.from(cb.en1, "hex"),
+    );
+    const res = identifyCoinbaseTag(redacted.cb1Hex, redacted.en1Hex, cb.en2, redacted.cb2Hex, matcher);
+    expect(res.ok).toBe(true);
+    expect(res.identity).toBeNull();
+    expect(res.rawTag).not.toContain("secretacct");
+    expect(res.rawTag).not.toContain("/Alpha/");
+    expect(res.rawTag).toContain("*******");
   });
 });
 
@@ -124,16 +175,16 @@ describe("assembleCoinbaseIdentity", () => {
     const samples: HourConnectionSample[] = [
       {
         source_id: 1, feed: "Feed Alpha", site: "site-a", replica: "a", hour_ms: T0,
-        entries: [{ from_ms: T0 + 1000, to_ms: T0 + 3500_000, count: 10, identity: "Pool Alpha", raw_tag: "/Alpha/" }],
+        entries: [{ from_ms: T0 + 1000, to_ms: T0 + 3500_000, count: 10, identity: "Pool Alpha", raw_tag: null }],
       },
       {
         source_id: 1, feed: "Feed Alpha", site: "site-a", replica: "a", hour_ms: T0 + HOUR_MS,
-        entries: [{ from_ms: T0 + HOUR_MS + 1000, to_ms: T0 + 2 * HOUR_MS - 1000, count: 12, identity: "Pool Alpha", raw_tag: "/Alpha/" }],
+        entries: [{ from_ms: T0 + HOUR_MS + 1000, to_ms: T0 + 2 * HOUR_MS - 1000, count: 12, identity: "Pool Alpha", raw_tag: null }],
       },
       // Hours 2 and 3 empty (gap!) -> Hour 4 resumes Pool Alpha as a distinct segment
       {
         source_id: 1, feed: "Feed Alpha", site: "site-a", replica: "a", hour_ms: T0 + 4 * HOUR_MS,
-        entries: [{ from_ms: T0 + 4 * HOUR_MS + 1000, to_ms: T0 + 5 * HOUR_MS - 1000, count: 8, identity: "Pool Alpha", raw_tag: "/Alpha/" }],
+        entries: [{ from_ms: T0 + 4 * HOUR_MS + 1000, to_ms: T0 + 5 * HOUR_MS - 1000, count: 8, identity: "Pool Alpha", raw_tag: null }],
       },
     ];
 
@@ -149,6 +200,7 @@ describe("assembleCoinbaseIdentity", () => {
     const feed = res.feeds[0];
     expect(feed.changed).toBe(false);
     expect(feed.switches).toBe(0);
+    expect(feed.split).toBe(false);
     expect(feed.connections).toHaveLength(1);
     expect(feed.connections[0].segments).toHaveLength(2);
     expect(feed.connections[0].segments[0].count).toBe(22);
@@ -156,9 +208,81 @@ describe("assembleCoinbaseIdentity", () => {
     expect(res.bucket_switches.every((n) => n === 0)).toBe(true);
   });
 
-  it("counts simultaneous cross-feed switches in bucket_switches and detects per-connection splits", () => {
+  it("counts a single shared mid-bucket A->B switch across connections as switches=1 and split=false", () => {
+    // 12 hours split into 2 buckets of 6 hours each: bucket 0 = [h0..h5], bucket 1 = [h6..h11].
+    // Both connections switch Pool Alpha -> Pool Beta together at hour 3 (mid-bucket 0), staying Pool Beta through bucket 1.
+    const samples: HourConnectionSample[] = [];
+    for (const [source_id, replica] of [[1, "a"], [2, "b"]] as const) {
+      for (let h = 0; h < 12; h++) {
+        samples.push({
+          source_id,
+          feed: "Feed Synced",
+          site: "site-a",
+          replica,
+          hour_ms: T0 + h * HOUR_MS,
+          entries: [
+            {
+              from_ms: T0 + h * HOUR_MS + 1000,
+              to_ms: T0 + (h + 1) * HOUR_MS - 1000,
+              count: 10,
+              identity: h < 3 ? "Pool Alpha" : "Pool Beta",
+              raw_tag: null,
+            },
+          ],
+        });
+      }
+    }
+
+    const res = assembleCoinbaseIdentity(samples, T0, T_END, 2, {
+      earliestMs: T0,
+      tipHeight: 900_000,
+      complete: true,
+      hoursLoaded: 12,
+      hoursTotal: 12,
+    });
+
+    expect(res.feeds).toHaveLength(1);
+    const feed = res.feeds[0];
+    expect(feed.switches).toBe(1);
+    expect(feed.split).toBe(false);
+    expect(feed.changed).toBe(true);
+    expect(res.bucket_switches).toEqual([1, 0]);
+  });
+
+  it("detects a connection-handover switch when old connection stops and replacement starts with a new identity", () => {
     const samples: HourConnectionSample[] = [
-      // Feed One switches Pool Alpha -> Pool Beta at hour 4 on replica a, while replica b stays Pool Alpha (split!)
+      // site-a/a runs Pool Alpha hours 0..2 then stops
+      {
+        source_id: 1, feed: "Feed Handover", site: "site-a", replica: "a", hour_ms: T0,
+        entries: [{ from_ms: T0 + 1000, to_ms: T0 + 3 * HOUR_MS - 1000, count: 15, identity: "Pool Alpha", raw_tag: null }],
+      },
+      // site-b/a starts at hour 4 with Pool Beta
+      {
+        source_id: 2, feed: "Feed Handover", site: "site-b", replica: "a", hour_ms: T0 + 4 * HOUR_MS,
+        entries: [{ from_ms: T0 + 4 * HOUR_MS + 1000, to_ms: T0 + 8 * HOUR_MS - 1000, count: 20, identity: "Pool Beta", raw_tag: null }],
+      },
+    ];
+
+    const res = assembleCoinbaseIdentity(samples, T0, T_END, 12, {
+      earliestMs: T0,
+      tipHeight: 900_000,
+      complete: true,
+      hoursLoaded: 12,
+      hoursTotal: 12,
+    });
+
+    expect(res.feeds).toHaveLength(1);
+    const feed = res.feeds[0];
+    expect(feed.switches).toBe(1);
+    expect(feed.split).toBe(false);
+    expect(feed.changed).toBe(true);
+    expect(res.bucket_switches[4]).toBe(1);
+    expect(res.bucket_switches.reduce((a, b) => a + b, 0)).toBe(1);
+  });
+
+  it("counts simultaneous cross-feed switches in bucket_switches and marks split only on genuine concurrent disagreement", () => {
+    const samples: HourConnectionSample[] = [
+      // Feed One switches Pool Alpha -> Pool Beta at hour 4 on replica a, while replica b stays Pool Alpha (true overlap split!)
       {
         source_id: 1, feed: "Feed One", site: "site-a", replica: "a", hour_ms: T0 + 3 * HOUR_MS,
         entries: [{ from_ms: T0 + 3 * HOUR_MS + 100, to_ms: T0 + 4 * HOUR_MS - 100, count: 5, identity: "Pool Alpha", raw_tag: null }],

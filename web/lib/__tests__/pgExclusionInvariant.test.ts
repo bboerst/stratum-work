@@ -626,6 +626,8 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
     await tpl(EXCLUDED, H, NOW - 1150, B1);
     await tpl(CONTROL, H, NOW - 1140, B1, { cb1: cb1(tagHex) });            // the control feed pays the excluded pool
     await tpl(CONTROL, H, NOW - 1100, B1, { cb1: cb1(tagHex), branch: '22'.repeat(32) });
+    // Earliest template on sidB[CONTROL] carries tagHex so hourly first() deterministically observes the identity
+    await tpl(CONTROL, H, NOW - 1140, B1, { cb1: cb1(tagHex), source: sidB[CONTROL] });
     for (const feed of [EXCLUDED, CONTROL]) {
       await tpl(feed, H, NOW - 1180, S);
       await tpl(feed, H, NOW - 1000, U);

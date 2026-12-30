@@ -307,13 +307,30 @@ export default function CoinbaseIdentity({ settings, instanceKey }: VisualProps<
           >
             Changed only{data ? ` (${totalChangedFeeds})` : ""}
           </button>
-          {data && !data.complete && (
+          {data && !data.complete && !error && (
             <span className="text-muted-foreground tabular-nums">
               Loading history… {data.hours_loaded}/{data.hours_total}h
             </span>
           )}
         </div>
       </div>
+
+      {/* Partial-load error banner when some slices loaded before a failure or retry cap */}
+      {error && data && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={retry}
+            className="rounded border border-border bg-card px-2.5 py-0.5 text-xs text-foreground hover:bg-muted"
+          >
+            Retry
+          </button>
+        </div>
+      )}
 
       {/* Status states */}
       {loading && !data ? (
@@ -646,7 +663,7 @@ export default function CoinbaseIdentity({ settings, instanceKey }: VisualProps<
             {hover && hoverText && (
               <div
                 role="status"
-                className="pointer-events-none absolute z-20 max-w-[min(320px,calc(100%-16px))] rounded-md border border-border bg-popover px-2.5 py-2 text-xs text-popover-foreground shadow-md whitespace-pre-line break-words"
+                className="pointer-events-none absolute z-20 max-w-[min(320px,calc(100%-16px))] rounded-md border border-border bg-card text-card-foreground px-2.5 py-2 text-xs shadow-md whitespace-pre-line break-words"
                 style={{
                   left: Math.max(8, Math.min(hover.clientX + 12, Math.max(8, (width || 360) - 280))),
                   top: Math.max(8, hover.clientY - 12),

@@ -34,7 +34,7 @@ export const dynamic = "force-dynamic";
  *
  *   GET /api/coinbase-identity[?from=<epoch_ms>&to=<epoch_ms>&buckets=<12..180>]
  *       { enabled, from, to, buckets, bucket_ms, earliest_ms, tip_height, complete, hours_loaded, hours_total,
- *         bucket_switches: number[],
+ *         load_error?, bucket_switches: number[],
  *         feeds: [{ feed, total_templates, identities, switches, changed, split, unmatched_templates,
  *                   unparsed_templates,
  *                   connections: [{ site, replica, total_templates,
@@ -42,15 +42,15 @@ export const dynamic = "force-dynamic";
  *         generated_at }
  *
  * Caching & pool protection:
- * - Parses hourly first/last coinbase samples per connection server-side, cached per UTC hour in `st.hours`
- *   (capped at MAX_CACHED_HOURS = 2,400 = 100 days).
+ * - Parses hourly first/last coinbase samples per connection server-side, cached per UTC hour in an LRU map
+ *   (`MAX_CACHED_HOURS = 2,400`, > 90-day max span so panning into older history never evicts the current window).
  * - Settled hours (ended >= 10 min ago and >= 2 h before tip when POOL_BLACKLIST is active) are immutable;
  *   recent hours refresh after LIVE_HOUR_TTL_MS (5 min).
- * - Missing/stale hours load newest-first in bounded batches (<= 3 h within recent uncompressed chunks,
- *   <= 24 h on older compressed chunks) serialized through a single-flight chain so at most one DB connection
- *   is used at any instant.
- * - Cold requests wait up to COLD_WAIT_MS before returning loaded hours (`complete: false`, `Cache-Control: no-store`)
- *   while background warmup finishes.
+ * - Missing/stale hours inside `[earliest_ms, now]` load newest-first in bounded batches (<= 3 h within recent
+ *   uncompressed chunks, <= 24 h on older compressed chunks) serialized through a single-flight chain so at most one
+ *   DB connection is used at any instant.
+ * - Batch failures record a short backoff (`ERROR_BACKOFF_MS`) and surface `load_error` (or 503 when 0 hours loaded)
+ *   so clients never spin in endless `complete: false` polling loops.
  */
 const COLD_WAIT_MS = 4_500;
 const LIVE_HOUR_TTL_MS = 5 * 60_000;
@@ -59,6 +59,7 @@ const BLACKLIST_SETTLED_MARGIN_MS = 2 * HOUR_MS;
 const RECENT_UNCOMPRESSED_DAYS = 8;
 const POOL_RULES_TTL_MS = 10 * 60_000;
 const TIP_TTL_MS = 60_000;
+const ERROR_BACKOFF_MS = 15_000;
 const MAX_CACHED_HOURS = 2_400;
 
 interface CachedHour {
@@ -68,10 +69,12 @@ interface CachedHour {
 }
 
 interface Store {
+  /** Insertion-ordered LRU map keyed by UTC hour index (most recently used at the tail). */
   hours: Map<number, CachedHour>;
   poolRules: { at: number; matcher: CompiledPoolTagRule[] } | null;
   tip: { at: number; value: TemplateTipAndBounds } | null;
   inflight: Promise<void> | null;
+  lastBatchError: { at: number; message: string } | null;
 }
 
 const g = globalThis as unknown as { __coinbaseIdentity?: Store };
@@ -81,14 +84,30 @@ function store(): Store {
     poolRules: null,
     tip: null,
     inflight: null,
+    lastBatchError: null,
   });
 }
 
-function pruneHourCache(cache: Map<number, CachedHour>) {
-  if (cache.size <= MAX_CACHED_HOURS) return;
-  const sorted = [...cache.keys()].sort((a, b) => a - b);
-  const drop = cache.size - MAX_CACHED_HOURS;
-  for (let i = 0; i < drop; i++) cache.delete(sorted[i]);
+function lruGet(cache: Map<number, CachedHour>, hourIdx: number): CachedHour | undefined {
+  const hit = cache.get(hourIdx);
+  if (hit !== undefined) {
+    cache.delete(hourIdx);
+    cache.set(hourIdx, hit);
+  }
+  return hit;
+}
+
+function lruSet(cache: Map<number, CachedHour>, hourIdx: number, entry: CachedHour): void {
+  cache.delete(hourIdx);
+  cache.set(hourIdx, entry);
+}
+
+function pruneHourCache(cache: Map<number, CachedHour>): void {
+  while (cache.size > MAX_CACHED_HOURS) {
+    const lruKey = cache.keys().next().value;
+    if (lruKey === undefined) break;
+    cache.delete(lruKey);
+  }
 }
 
 async function getMatcher(now: number): Promise<CompiledPoolTagRule[]> {
@@ -141,12 +160,31 @@ async function ensureHoursLoaded(
   blacklisted: readonly string[],
   tip: TemplateTipAndBounds,
   now: number,
-): Promise<boolean> {
+  requestHours: Map<number, HourConnectionSample[]>,
+): Promise<{ complete: boolean; loadError?: string }> {
   const st = store();
-  const missingNow = () => hourIndices.filter((h) => !isHourFresh(st.hours.get(h), now));
-  if (missingNow().length === 0) return true;
+  const missingNow = () =>
+    hourIndices.filter((h) => !requestHours.has(h) && !isHourFresh(st.hours.get(h), now));
+
+  // Populate requestHours from any already-fresh cached hours (touching LRU order so they stay pinned)
+  for (const h of hourIndices) {
+    const hit = lruGet(st.hours, h);
+    if (isHourFresh(hit, now) && hit) {
+      requestHours.set(h, hit.samples);
+    }
+  }
+
+  if (missingNow().length === 0) return { complete: true };
+
+  // Respect short error backoff so failing DB queries aren't hammered on every poll
+  if (st.lastBatchError && now - st.lastBatchError.at < ERROR_BACKOFF_MS && st.inflight === null) {
+    return { complete: false, loadError: st.lastBatchError.message };
+  }
 
   const recentCutoffHour = Math.floor((now - RECENT_UNCOMPRESSED_DAYS * DAY_MS) / HOUR_MS);
+  const reqSet = new Set(hourIndices);
+  let batchError: string | undefined;
+
   const prev = st.inflight ?? Promise.resolve();
   const work = prev.then(async () => {
     const todo = missingNow();
@@ -171,16 +209,21 @@ async function ensureHoursLoaded(
           BATCH_TIMEOUT_MS,
         );
         const fetchedAt = Date.now();
+        st.lastBatchError = null;
         for (const [h, samples] of loaded) {
-          st.hours.set(h, {
+          lruSet(st.hours, h, {
             fetchedAt,
             settled: isHourSettled(h, fetchedAt, blacklisted.length > 0, tip.tip_ms),
             samples,
           });
+          if (reqSet.has(h)) requestHours.set(h, samples);
         }
         pruneHourCache(st.hours);
       } catch (err) {
+        const msg = err instanceof Error ? err.message : "Database error while loading coinbase identity history";
         console.error(`Coinbase-identity batch ${bLo}-${bHi} failed:`, err);
+        st.lastBatchError = { at: Date.now(), message: msg };
+        batchError = msg;
         break;
       }
     }
@@ -200,7 +243,17 @@ async function ensureHoursLoaded(
   ]);
   if (timer) clearTimeout(timer);
 
-  return missingNow().length === 0;
+  // Pull any additional hours populated by an already-running chain into requestHours
+  for (const h of hourIndices) {
+    if (requestHours.has(h)) continue;
+    const hit = lruGet(st.hours, h);
+    if (hit) requestHours.set(h, hit.samples);
+  }
+
+  const remaining = hourIndices.filter((h) => !requestHours.has(h));
+  if (remaining.length === 0) return { complete: true };
+  const errMsg = batchError ?? (st.lastBatchError && Date.now() - st.lastBatchError.at < ERROR_BACKOFF_MS ? st.lastBatchError.message : undefined);
+  return { complete: false, loadError: errMsg };
 }
 
 function parseIntParam(raw: string | null): number | null {
@@ -254,41 +307,54 @@ export async function GET(request: Request) {
       getTipAndBoundsCached(now, blacklisted.length > 0),
     ]);
 
-    const firstHour = Math.floor(fromMs / HOUR_MS);
-    const lastHour = Math.floor((toMs - 1) / HOUR_MS);
+    // Clamp DB-queryable hours to stored history [earliest_ms, now] so pre-history or far-future windows never poll forever.
+    const requestedFirstHour = Math.floor(fromMs / HOUR_MS);
+    const requestedLastHour = Math.floor((toMs - 1) / HOUR_MS);
+    const minAvailableHour = tip.earliest_ms !== null ? Math.floor(tip.earliest_ms / HOUR_MS) : requestedFirstHour;
+    const maxAvailableHour = Math.floor(now / HOUR_MS);
+    const effectiveFirstHour = Math.max(requestedFirstHour, minAvailableHour);
+    const effectiveLastHour = Math.min(requestedLastHour, maxAvailableHour);
+
     const hourIndices: number[] = [];
-    for (let h = firstHour; h <= lastHour; h++) hourIndices.push(h);
+    for (let h = effectiveFirstHour; h <= effectiveLastHour; h++) hourIndices.push(h);
 
-    let samples: HourConnectionSample[];
-    let hoursLoaded: number;
-    let complete: boolean;
+    const samples: HourConnectionSample[] = [];
+    let hoursLoaded = 0;
+    let complete = true;
+    let loadError: string | undefined;
 
-    // Fail-closed blacklist mode when tip is unknown: bypass shared hour cache and read directly with tip = null.
-    if (blacklisted.length > 0 && tip.tip_height === null) {
-      const recentCutoffHour = Math.floor((now - RECENT_UNCOMPRESSED_DAYS * DAY_MS) / HOUR_MS);
-      const batches = batchMissingHours(hourIndices, recentCutoffHour);
-      samples = [];
-      hoursLoaded = 0;
-      complete = true;
-      for (const [lo, hi] of batches) {
-        const map = await loadCoinbaseIdentityHours(lo, hi, matcher, blacklisted, null, null, BATCH_TIMEOUT_MS);
-        for (const list of map.values()) {
-          hoursLoaded++;
-          for (const s of list) samples.push(s);
+    if (hourIndices.length > 0) {
+      // Fail-closed blacklist mode when tip is unknown: bypass shared hour cache and read directly with tip = null.
+      if (blacklisted.length > 0 && tip.tip_height === null) {
+        const recentCutoffHour = Math.floor((now - RECENT_UNCOMPRESSED_DAYS * DAY_MS) / HOUR_MS);
+        const batches = batchMissingHours(hourIndices, recentCutoffHour);
+        for (const [lo, hi] of batches) {
+          const map = await loadCoinbaseIdentityHours(lo, hi, matcher, blacklisted, null, null, BATCH_TIMEOUT_MS);
+          for (const list of map.values()) {
+            hoursLoaded++;
+            for (const s of list) samples.push(s);
+          }
+        }
+      } else {
+        const requestHours = new Map<number, HourConnectionSample[]>();
+        const result = await ensureHoursLoaded(hourIndices, matcher, blacklisted, tip, now, requestHours);
+        complete = result.complete;
+        loadError = result.loadError;
+        for (const h of hourIndices) {
+          const list = requestHours.get(h);
+          if (list !== undefined) {
+            hoursLoaded++;
+            for (const s of list) samples.push(s);
+          }
         }
       }
-    } else {
-      complete = await ensureHoursLoaded(hourIndices, matcher, blacklisted, tip, now);
-      const st = store();
-      samples = [];
-      hoursLoaded = 0;
-      for (const h of hourIndices) {
-        const hit = st.hours.get(h);
-        if (hit) {
-          hoursLoaded++;
-          for (const s of hit.samples) samples.push(s);
-        }
-      }
+    }
+
+    if (loadError && hoursLoaded === 0 && hourIndices.length > 0) {
+      return NextResponse.json(
+        { error: `Failed to load coinbase identity history (${loadError})` },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
     }
 
     const body: CoinbaseIdentityResponse = assembleCoinbaseIdentity(samples, fromMs, toMs, buckets, {
@@ -297,11 +363,12 @@ export async function GET(request: Request) {
       complete,
       hoursLoaded,
       hoursTotal: hourIndices.length,
+      loadError,
       generatedAt: Date.now(),
     });
 
     return NextResponse.json(body, {
-      headers: { "Cache-Control": body.complete ? "public, max-age=60" : "no-store" },
+      headers: { "Cache-Control": body.complete && !body.load_error ? "public, max-age=60" : "no-store" },
     });
   } catch (error: unknown) {
     if (["42P01", "42883"].includes((error as { code?: string })?.code ?? "")) {

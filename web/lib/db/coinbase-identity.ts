@@ -7,7 +7,7 @@
  * - Every read of `templates` passes literal `timestamptz` parameters for `received_at >= $1 AND received_at < $2` so
  *   TimescaleDB prunes chunks at plan time, and runs inside `BEGIN READ ONLY` with a bounded `statement_timeout`.
  * - Uses TimescaleDB `first()` / `last()` aggregates in a single pass per `(source_id, hour)` (~400 ms per compressed
- *   day on prod, vs >5 s for multi-pass window/DISTINCT ON queries).
+ *   day, vs >5 s for multi-pass window/DISTINCT ON queries).
  * - Enforces `POOL_BLACKLIST` in SQL: excluded feeds' templates above our active-chain tip (or received after the tip
  *   block, or everywhere while the tip is unknown) are left out; historical work at or below the tip stays.
  */
@@ -119,7 +119,8 @@ interface RawHourRow {
   last_en2: number;
 }
 
-function redactAndHex(
+/** Apply `COINBASE_REDACT` / `maskTemplate` before converting coinbase parts to hex for tag identification. */
+export function redactCoinbasePartsForIdentity(
   feed: string,
   cb1: Buffer,
   cb2: Buffer,
@@ -209,7 +210,7 @@ export async function loadCoinbaseIdentityHours(
       const lastMs = Number(r.last_ms);
       const cnt = Number(r.cnt);
 
-      const fHex = redactAndHex(r.feed, r.first_cb1, r.first_cb2, r.first_en1);
+      const fHex = redactCoinbasePartsForIdentity(r.feed, r.first_cb1, r.first_cb2, r.first_en1);
       const firstId = identifyCoinbaseTag(fHex.cb1Hex, fHex.en1Hex, Number(r.first_en2), fHex.cb2Hex, matcher);
 
       const entries: HourConnectionEntry[] = [];
@@ -225,11 +226,11 @@ export async function loadCoinbaseIdentityHours(
           to_ms: lastMs,
           count: cnt,
           identity: firstId.identity,
-          raw_tag: firstId.rawTag,
+          raw_tag: firstId.identity === null && !firstId.unparsed ? firstId.rawTag : null,
           unparsed: firstId.unparsed || undefined,
         });
       } else {
-        const lHex = redactAndHex(r.feed, r.last_cb1, r.last_cb2, r.last_en1);
+        const lHex = redactCoinbasePartsForIdentity(r.feed, r.last_cb1, r.last_cb2, r.last_en1);
         const lastId = identifyCoinbaseTag(lHex.cb1Hex, lHex.en1Hex, Number(r.last_en2), lHex.cb2Hex, matcher);
         if (firstId.identity === lastId.identity && firstId.unparsed === lastId.unparsed) {
           entries.push({
@@ -237,7 +238,7 @@ export async function loadCoinbaseIdentityHours(
             to_ms: lastMs,
             count: cnt,
             identity: firstId.identity,
-            raw_tag: firstId.rawTag ?? lastId.rawTag,
+            raw_tag: firstId.identity === null && !firstId.unparsed ? (firstId.rawTag ?? lastId.rawTag) : null,
             unparsed: firstId.unparsed || undefined,
           });
         } else {
@@ -250,7 +251,7 @@ export async function loadCoinbaseIdentityHours(
             to_ms: Math.max(firstMs, midMs),
             count: firstCount,
             identity: firstId.identity,
-            raw_tag: firstId.rawTag,
+            raw_tag: firstId.identity === null && !firstId.unparsed ? firstId.rawTag : null,
             unparsed: firstId.unparsed || undefined,
           });
           entries.push({
@@ -258,7 +259,7 @@ export async function loadCoinbaseIdentityHours(
             to_ms: lastMs,
             count: lastCount,
             identity: lastId.identity,
-            raw_tag: lastId.rawTag,
+            raw_tag: lastId.identity === null && !lastId.unparsed ? lastId.rawTag : null,
             unparsed: lastId.unparsed || undefined,
           });
         }

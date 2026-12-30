@@ -34,6 +34,7 @@ details are in the other files in [`docs/`](./).
 - [Fee revenue](#fee-revenue)
 - [Connections](#connections)
 - [Collection coverage](#collection-coverage)
+- [Coinbase identity](#coinbase-identity)
 - [Reported hashrate](#reported-hashrate)
 - [Height digest](#height-digest)
 - [Older history](#older-history)
@@ -1427,19 +1428,23 @@ claim over time, and when do feeds switch?
 - **Identity matching (inferred):** raw coinbase tag text varies from job to job (counters, stray bytes, per-region
   suffixes). The server (`/api/coinbase-identity`, `web/lib/coinbaseIdentity.ts`) applies `COINBASE_REDACT`
   (`web/lib/connectionMask.ts`), parses each sampled coinbase with the shared parser (`web/utils/coinbaseParser.ts`,
-  with unique `extranonce2_length` repair in `0..16` for historical stale-extranonce templates), and matches the
-  scriptSig tag text against the public pool list (`pools` / mempool `pools-v2.json`: literal `tags` first, including
-  non-ASCII scriptSig payload segments outside height/AuxPoW/extranonce/time, then `regexes`). A tag that matches no
-  listed pool is shown as **Unmatched** in a neutral colour with a sanitized plain-text sample (at most 80 characters,
-  never HTML) on hover; templates that fail strict parsing are shown and counted separately as **Unparsed** rather than
-  dropped silently.
-- **Hourly first/last sampling and run-length segments:** to keep multi-week reads bounded on compressed TimescaleDB
+  with unique `extranonce2_length` repair in `0..16` for historical stale-extranonce templates), zeroes out the
+  extranonce byte ranges inside `scriptSig`, decodes the full `scriptSig` as UTF-8 (matching `web/lib/coinbasePayer.ts`
+  so tags inside AuxPoW bytes, after random push-header bytes, or mixing ASCII and non-ASCII characters still match),
+  and checks it against the public pool list (`pools` / mempool `pools-v2.json`: literal `tags` first, then `regexes`).
+  A tag that matches no listed pool is shown as **Unmatched** in a neutral colour with a sanitized plain-text sample
+  from `coinbaseTagText` (at most 80 characters, never HTML) on hover; templates that fail strict parsing are shown and
+  counted separately as **Unparsed** rather than dropped silently.
+- **Hourly first/last sampling, switches, and splits:** to keep multi-week reads bounded on compressed TimescaleDB
   chunks, the server reads the first and last template (plus exact template count) per `(source_id, UTC hour)` in a
-  single pass, caching settled hours in memory. When the first and last template of an hour match different identities,
-  both are emitted so mid-hour switches remain visible; a switch that begins and reverts strictly between the first and
-  last template of one hour is not seen. Adjacent buckets with the same identity merge into run-length segments per
-  connection while empty buckets stay visible as gaps. When a feed's connections disagree within a bucket, the strip
-  splits proportionally by connection share, and the top bar counts how many feeds changed identity per bucket.
+  single pass, caching settled hours in an LRU cache. When the first and last template of an hour match different
+  identities, both are emitted so mid-hour switches remain visible; a switch that begins and reverts strictly between
+  the first and last template of one hour is not seen. Switches are counted chronologically per connection and across
+  connection handovers (each transition assigned once to the bucket where it occurred); a feed is marked **split** only
+  when two of its connections simultaneously carry different identities, not when all connections transition together.
+  Adjacent buckets with the same identity merge into run-length segments per connection while empty buckets stay visible
+  as gaps. When a feed's connections disagree within a bucket, the strip splits proportionally by connection share, and
+  the top bar counts how many feeds transitioned identity per bucket.
 - **What it does not claim:** a coinbase tag is only what a pool writes in its scriptSig (**inferred**). It does not
   prove who chose the transactions (template provider) or who owns or operates the pool. Excluded pools' historical
   templates at or below our active chain's tip are included like any other feed; templates above our tip, received

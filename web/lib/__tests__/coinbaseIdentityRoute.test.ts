@@ -1,6 +1,7 @@
 /**
- * /api/coinbase-identity route: parameter validation, disabled flag, hourly cache reuse across requests,
- * fail-closed POOL_BLACKLIST when tip is unknown, and graceful 42P01 fallback.
+ * /api/coinbase-identity route: parameter validation, disabled flag, LRU hourly cache reuse across requests
+ * (including panning into older history without self-eviction), clamping pre-history/future ranges, batch error
+ * surfacing + backoff, fail-closed POOL_BLACKLIST when tip is unknown, and graceful 42P01 fallback.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DAY_MS, HOUR_MS, type HourConnectionSample, type PoolTagRule } from "../coinbaseIdentity";
@@ -17,9 +18,11 @@ const mocks = vi.hoisted(() => {
     tip: {
       tip_height: 981_490 as number | null,
       tip_ms: (baseNow - 120_000) as number | null,
-      earliest_ms: (baseNow - 60 * dayMs) as number | null,
+      earliest_ms: (baseNow - 200 * dayMs) as number | null,
     },
     rulesError: null as (Error & { code?: string }) | null,
+    batchError: null as Error | null,
+    failAfterCalls: null as number | null,
     rules: [
       { id: 1, name: "Pool Alpha", tags: ["/Alpha/"], regexes: [] },
       { id: 2, name: "Pool Beta", tags: ["/Beta/"], regexes: [] },
@@ -34,6 +37,9 @@ const mocks = vi.hoisted(() => {
         tipMs: number | null,
       ) => Promise<Map<number, HourConnectionSample[]>>
     >(async (lo, hi, _matcher, blacklisted, tipHeight) => {
+      if (mocks.batchError && (mocks.failAfterCalls === null || mocks.loadHours.mock.calls.length > mocks.failAfterCalls)) {
+        throw mocks.batchError;
+      }
       const out = new Map<number, HourConnectionSample[]>();
       for (let h = lo; h <= hi; h++) {
         const hMs = h * hourMs;
@@ -95,9 +101,11 @@ describe("GET /api/coinbase-identity", () => {
     mocks.tip = {
       tip_height: 981_490,
       tip_ms: BASE_NOW_MS - 120_000,
-      earliest_ms: BASE_NOW_MS - 60 * DAY_MS,
+      earliest_ms: BASE_NOW_MS - 200 * DAY_MS,
     };
     mocks.rulesError = null;
+    mocks.batchError = null;
+    mocks.failAfterCalls = null;
     mocks.loadHours.mockClear();
   });
 
@@ -142,6 +150,80 @@ describe("GET /api/coinbase-identity", () => {
     const b2 = await r2.json();
     expect(b2.buckets).toBe(48);
     expect(mocks.loadHours.mock.calls.length).toBe(callsAfterFirst);
+  });
+
+  it("uses LRU eviction so panning into older 90-day history never evicts the hours it just fetched", async () => {
+    const GET = await loadGet();
+    // 1. Load recent 90 days (2,160 hours)
+    const rRecent = await GET(req(`from=${BASE_NOW_MS - 90 * DAY_MS}&to=${BASE_NOW_MS}&buckets=90`));
+    expect(rRecent.status).toBe(200);
+    expect((await rRecent.json()).complete).toBe(true);
+
+    // 2. Pan backward to an older 90-day window (180d..90d ago); total hours across both exceed MAX_CACHED_HOURS (2,400)
+    const oldTo = BASE_NOW_MS - 90 * DAY_MS;
+    const oldFrom = oldTo - 90 * DAY_MS;
+    const rOld = await GET(req(`from=${oldFrom}&to=${oldTo}&buckets=90`));
+    expect(rOld.status).toBe(200);
+    const bOld = await rOld.json();
+    expect(bOld.complete).toBe(true);
+    expect(bOld.hours_loaded).toBe(bOld.hours_total);
+
+    // Re-reading the older window hits LRU cache with 0 additional DB queries
+    const callsBefore = mocks.loadHours.mock.calls.length;
+    const rOld2 = await GET(req(`from=${oldFrom}&to=${oldTo}&buckets=60`));
+    expect(rOld2.status).toBe(200);
+    expect((await rOld2.json()).complete).toBe(true);
+    expect(mocks.loadHours.mock.calls.length).toBe(callsBefore);
+  });
+
+  it("clamps far-future and pre-history ranges to complete=true without querying DB", async () => {
+    const GET = await loadGet();
+    const futureFrom = BASE_NOW_MS + 10 * DAY_MS;
+    const futureTo = BASE_NOW_MS + 40 * DAY_MS;
+    const rFuture = await GET(req(`from=${futureFrom}&to=${futureTo}&buckets=30`));
+    expect(rFuture.status).toBe(200);
+    const bFuture = await rFuture.json();
+    expect(bFuture.complete).toBe(true);
+    expect(bFuture.hours_total).toBe(0);
+    expect(bFuture.feeds).toEqual([]);
+    expect(mocks.loadHours).not.toHaveBeenCalled();
+
+    const preTo = BASE_NOW_MS - 210 * DAY_MS;
+    const preFrom = preTo - 30 * DAY_MS;
+    const rPre = await GET(req(`from=${preFrom}&to=${preTo}&buckets=30`));
+    expect(rPre.status).toBe(200);
+    const bPre = await rPre.json();
+    expect(bPre.complete).toBe(true);
+    expect(bPre.hours_total).toBe(0);
+    expect(mocks.loadHours).not.toHaveBeenCalled();
+  });
+
+  it("surfaces batch errors with 503 / load_error and backoff instead of endless complete=false polling", async () => {
+    const GET = await loadGet();
+    // Case A: First batch fails (0 hours loaded) -> 503 + backoff skips immediate retry
+    mocks.batchError = new Error("statement timeout");
+    const to = BASE_NOW_MS - 20 * DAY_MS;
+    const from = to - 48 * HOUR_MS;
+
+    const r1 = await GET(req(`from=${from}&to=${to}&buckets=24`));
+    expect(r1.status).toBe(503);
+    expect(mocks.loadHours).toHaveBeenCalledTimes(1);
+
+    // Immediate retry within backoff window does not re-hit DB
+    const r2 = await GET(req(`from=${from}&to=${to}&buckets=24`));
+    expect(r2.status).toBe(503);
+    expect(mocks.loadHours).toHaveBeenCalledTimes(1);
+
+    // Case B: After backoff, first batch succeeds and second batch fails -> returns 200 with partial data + load_error
+    vi.advanceTimersByTime(16_000);
+    mocks.failAfterCalls = 2; // 1 prior call + 1 succeeding batch = call #3 fails
+    const r3 = await GET(req(`from=${from}&to=${to}&buckets=24`));
+    expect(r3.status).toBe(200);
+    const b3 = await r3.json();
+    expect(b3.complete).toBe(false);
+    expect(b3.load_error).toContain("statement timeout");
+    expect(b3.hours_loaded).toBeGreaterThan(0);
+    expect(r3.headers.get("Cache-Control")).toBe("no-store");
   });
 
   it("fails closed when POOL_BLACKLIST is set and tip is unknown", async () => {

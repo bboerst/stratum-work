@@ -1286,6 +1286,7 @@ export function useProvidersEvidence(epoch: number | "last" | "current" | null):
 const COINBASE_ID_REFRESH_MS = 5 * 60_000;
 const COINBASE_ID_RECHECK_MS = 3_000;
 const COINBASE_ID_TIMEOUT_MS = 20_000;
+const COINBASE_ID_MAX_INCOMPLETE_POLLS = 15;
 
 export interface CoinbaseIdentityView {
   data: CoinbaseIdentityResponse | null;
@@ -1296,8 +1297,9 @@ export interface CoinbaseIdentityView {
 
 /**
  * Coinbase-tag identity segments per feed and connection over `[from, to)` (/api/coinbase-identity).
- * Re-polls every 3 s while cold server-side slices are warming (`complete: false`), then every 5 min when viewing
- * the live edge.
+ * Re-polls every 3 s while cold server-side slices are warming (`complete: false`), capped at
+ * `COINBASE_ID_MAX_INCOMPLETE_POLLS` retries and halting immediately on server `load_error` so a failing query never
+ * spins forever.
  */
 export function useCoinbaseIdentity({
   from,
@@ -1324,6 +1326,7 @@ export function useCoinbaseIdentity({
     let live = true;
     let activeCtl: AbortController | null = null;
     let recheckTimer: ReturnType<typeof setTimeout> | null = null;
+    let incompletePolls = 0;
     const read = () => {
       activeCtl?.abort();
       if (recheckTimer) { clearTimeout(recheckTimer); recheckTimer = null; }
@@ -1354,10 +1357,32 @@ export function useCoinbaseIdentity({
             return;
           }
           const resp = b as CoinbaseIdentityResponse;
-          setState({ key, attempt, data: resp, error: null });
-          if (!resp.complete) {
-            recheckTimer = setTimeout(read, COINBASE_ID_RECHECK_MS);
+          if (resp.load_error) {
+            setState({
+              key,
+              attempt,
+              data: resp,
+              error: `Partial history loaded (${resp.hours_loaded}/${resp.hours_total} h): ${resp.load_error}`,
+            });
+            return;
           }
+          if (!resp.complete) {
+            incompletePolls += 1;
+            if (incompletePolls >= COINBASE_ID_MAX_INCOMPLETE_POLLS) {
+              setState({
+                key,
+                attempt,
+                data: resp,
+                error: `Timed out waiting for older history slices (${resp.hours_loaded}/${resp.hours_total} h loaded).`,
+              });
+              return;
+            }
+            setState({ key, attempt, data: resp, error: null });
+            recheckTimer = setTimeout(read, COINBASE_ID_RECHECK_MS);
+            return;
+          }
+          incompletePolls = 0;
+          setState({ key, attempt, data: resp, error: null });
         })
         .catch((e) => {
           if (!live) return;

@@ -33,6 +33,7 @@ import type { CoverageRange, CoverageResponse } from "@/lib/coverage";
 import type { OffMempoolRange, OffRow } from "@/lib/offMempool";
 import type { TemplateTopRange, TemplateTopResponse } from "@/lib/templateTop";
 import type { ProvidersEvidence } from "@/lib/providersEvidence";
+import type { TipDisagreement } from "@/lib/tipDisagreement";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -1278,4 +1279,74 @@ export function useProvidersEvidence(epoch: number | "last" | "current" | null):
     error: current?.error ?? null,
     retry,
   };
+}
+
+// --- per-pool connection tip disagreement (/api/tip-disagreement; lib/tipDisagreement.ts) ----------------------------
+
+export interface TipDisagreementView {
+  data: TipDisagreement | null;
+  loading: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+/** Re-read every 5 minutes, matching the API's cache window. */
+const TIP_DISAGREEMENT_REFRESH_MS = 5 * 60_000;
+/** Cap a single fetch so cold multi-chunk reads never hang indefinitely on "Loading…". */
+const TIP_DISAGREEMENT_TIMEOUT_MS = 30_000;
+
+/** Per-pool connection tip disagreements over the last `n` blocks (/api/tip-disagreement; lib/tipDisagreement.ts). */
+export function useTipDisagreement(n: number): TipDisagreementView {
+  const [state, setState] = useState<{
+    n: number;
+    attempt: number;
+    data: TipDisagreement | null;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+  useEffect(() => {
+    let live = true;
+    let activeCtl: AbortController | null = null;
+    const read = () => {
+      activeCtl?.abort();
+      const ctl = new AbortController();
+      activeCtl = ctl;
+      const timer = setTimeout(() => ctl.abort(), TIP_DISAGREEMENT_TIMEOUT_MS);
+      fetchWithRetry(`/api/tip-disagreement?n=${n}`, { signal: ctl.signal })
+        .then(async (r) => {
+          const limited = rateLimitedMessage(r);
+          if (limited) throw new Error(limited);
+          if (r.status === 404) return null;
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return (await r.json()) as TipDisagreement;
+        })
+        .then((b) => {
+          if (!live) return;
+          setState({
+            n,
+            attempt,
+            data: b && Array.isArray(b.pools) ? b : null,
+            error: b ? null : "No tip disagreement data recorded yet",
+          });
+        })
+        .catch((e) => {
+          if (!live) return;
+          const msg = ctl.signal.aborted
+            ? "Request timed out while loading tip disagreements"
+            : `Couldn't load tip disagreements (${e instanceof Error ? e.message : String(e)})`;
+          setState((s) => ({ n, attempt, data: s?.n === n ? s.data : null, error: msg }));
+        })
+        .finally(() => clearTimeout(timer));
+    };
+    read();
+    const t = setInterval(read, TIP_DISAGREEMENT_REFRESH_MS);
+    return () => {
+      live = false;
+      activeCtl?.abort();
+      clearInterval(t);
+    };
+  }, [n, attempt]);
+  const current = state?.n === n && state.attempt === attempt ? state : null;
+  return { data: current?.data ?? null, loading: current === null, error: current?.error ?? null, retry };
 }

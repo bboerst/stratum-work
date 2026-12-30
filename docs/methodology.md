@@ -34,6 +34,7 @@ details are in the other files in [`docs/`](./).
 - [Fee revenue](#fee-revenue)
 - [Connections](#connections)
 - [Collection coverage](#collection-coverage)
+- [Tip disagreement](#tip-disagreement)
 - [Reported hashrate](#reported-hashrate)
 - [Height digest](#height-digest)
 - [Older history](#older-history)
@@ -1414,6 +1415,45 @@ which connections fail?
   templates (or built only on another parent) therefore appears here as a 1-height non-empty gap, not necessarily a
   collector disconnect. Rows are feeds (our collector label for each pool endpoint), not template providers or
   operators. Excluded pools count here like any other feed: every height served is closed history at or below our tip.
+
+## Tip disagreement
+
+[/v/tip-disagreement](https://stratum.work/v/tip-disagreement). When do a pool's collector connections disagree about
+the current chain tip, sending fresh old-tip work after another connection — or the same connection — has already moved
+on?
+
+- **Read over every connection** (**observed**): unlike the single-stream views
+  ([Several connections per pool](#several-connections-per-pool)), this read checks every collector connection to each
+  pool across the last 24, 72 or 144 blocks of our active chain (`blocks_best`, read in bounded chunks of at most 24
+  heights through `templates_copies()` within each height's [window](#which-templates-belong-to-a-height)). Only
+  templates whose `prev_hash` matches a known Bitcoin parent at `height − 1` (`bitcoin_parents`: active or recorded
+  stale blocks) enter, so other chains' templates never trigger Bitcoin tip disagreements.
+- **What is flagged**:
+  - **Reversion** (**observed**): a connection receives a fresh template at height `h − 1` strictly after that same
+    connection has already received a template at height `h` (strict `>` avoids flagging two templates delivered in one
+    kernel read).
+  - **Old-tip lag** (**modelled threshold**): a timeable connection that has not yet moved to height `h` receives a
+    fresh template at height `h − 1` at least **2 seconds** after another timeable connection of the same pool has
+    already received a template at height `h`. The 2-second threshold separates persistent old-tip work from ordinary
+    block-transition propagation and delivery spread; templates arriving under 2 seconds are not flagged and are counted
+    in the footer.
+  - **Stale-parent split**: at height `h`, a connection receives a fresh template on a competing recorded stale Bitcoin
+    block at `h − 1` after that connection itself (or, at least 2 seconds earlier, another timeable connection of the
+    same pool) has already moved to the active chain's block at `h − 1`.
+- **False-positive guards** (counted in the footer, never dropped silently):
+  - **Stuck re-sends**: a template repeating an already-seen `(job_id, ntime)` on that connection, or with a
+    non-advancing `ntime` without `clean_jobs = true`, is excluded from fresh old-tip counts.
+  - **Reconnects**: a template immediately following a change of `extranonce1` on that connection (a new Stratum
+    session) is excluded as a reconnect catch-up job.
+- **VPN connections** (`timing_source()` false): a VPN connection's receive times include a tunnel and never set a
+  pool's move time, never trigger cross-connection old-tip lag, and never report a lag duration. Only an
+  intra-connection reversion on the same TCP stream is counted, drawn hollow and marked untimed.
+- **Coverage and limits**: connections are named only by their per-pool letters (`a`, `b`, …), never by site, host or
+  replica; `job_id`, `extranonce1` and coinbase bytes never leave the database. A pool with only one timeable
+  connection in the window can show same-connection reversions but cannot show cross-connection lag, and is drawn with
+  a dashed track; unobserved heights appear as gaps. Why connections disagreed (for example, separate pool servers or
+  delayed block propagation) is an inference and is not measured here. Excluded pools count at mined heights at or
+  below our tip (history, not live work); when our tip is unknown, reads fail closed.
 
 ## Reported hashrate
 

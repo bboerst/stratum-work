@@ -133,6 +133,8 @@ const COVERAGE_HISTORY = 'collection coverage is counted per closed height at or
   + 'work, so every feed is measured like any other (the Collection coverage visual; docs/methodology.md, "Collection coverage")';
 const TEMPLATE_TOP_HISTORY = 'decoded template positions 1–15 are read only for closed heights at or below our tip: '
   + 'history, not live work (the Template top visual; docs/methodology.md, "Template positions 1-15")';
+const TIP_DISAGREEMENT_HISTORY = 'per-connection tip disagreement is measured at mined heights at or below our tip: '
+  + 'history, not live work, so excluded feeds count like any other (the Tip disagreement visual; docs/methodology.md, "Tip disagreement")';
 const FORKS_SUMMARY: Allowed[] = [
   { path: '$.episodes[*].pools[*].pool', why: FORKS_HISTORY },
   { path: '$.episodes[*].invalid_coinbase.pools[*].pool', why: FORKS_HISTORY },
@@ -294,6 +296,8 @@ function cases(): Record<string, Case[]> {
     ].map(path => ({ path, why: PROVIDERS_HISTORY })) }],
     // per-feed template-top positions 1-15 (#334): closed heights <= tip only, history like template providers
     'template-top': [{ qs: 'range=36', allow: [{ path: '$.feeds[*].feed', why: TEMPLATE_TOP_HISTORY }] }],
+    // per-connection tip disagreement over mined heights <= tip: history, never above the tip (and fails closed when tip is unknown)
+    'tip-disagreement': [{ allow: [{ path: '$.pools[*].pool', why: TIP_DISAGREEMENT_HISTORY }] }],
     'tx': [{ qs: `txids=${TXID}`, noPoolData: 'mempool transactions: no pool fields' }],
     'tx/[txid]': [{ params: { txid: TXID }, noPoolData: 'mempool transactions: no pool fields' }],
     'unknown-parents': [{ qs: 'range=all', allow: [STALE_MINER, ...FORKS_SUMMARY], aboveTip: excludedOn(UA) }],
@@ -378,7 +382,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop', '__connections', '__feeRevenue', '__tipDisagreement', '__tipDisagreementHeights']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',

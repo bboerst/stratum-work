@@ -807,7 +807,7 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
               </dl>
 
               {selectedFeed.gaps.length > 0 ? (
-                <div className="mt-2 max-h-48 overflow-y-auto">
+                <div className="mt-2 max-h-48 overflow-auto">
                   {selectedFeed.gap_count > selectedFeed.gaps.length && (
                     <p className="mb-1 text-muted-foreground">
                       Showing {selectedFeed.gaps.length} largest of {selectedFeed.gap_count.toLocaleString("en-US")} gaps.
@@ -863,7 +863,7 @@ export default function Coverage({ settings, instanceKey }: VisualProps<typeof c
                 .
               </p>
               {data.all_feeds.outages.length > 0 ? (
-                <div className="mt-2 max-h-48 overflow-y-auto">
+                <div className="mt-2 max-h-48 overflow-auto">
                   {data.all_feeds.outage_run_count > data.all_feeds.outages.length && (
                     <p className="mb-1 text-muted-foreground">
                       Showing {data.all_feeds.outages.length} of{" "}

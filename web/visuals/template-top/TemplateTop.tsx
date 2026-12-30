@@ -41,9 +41,9 @@ const FOCUS_ROW_H = 28;
 const FOCUS_TOP = 24;
 const FOCUS_BOTTOM = 28;
 const FOCUS_LABEL_W = 136;
-const FOCUS_LABEL_W_NARROW = 92;
+const FOCUS_LABEL_W_NARROW = 84;
 const FOCUS_SUM_W = 184;
-const FOCUS_SUM_W_NARROW = 128;
+const FOCUS_SUM_W_NARROW = 96;
 const NARROW = 560;
 
 const HONESTY_TIP =
@@ -350,8 +350,8 @@ function FocusedPositionView({
   const narrow = width < NARROW;
   const labelW = narrow ? FOCUS_LABEL_W_NARROW : FOCUS_LABEL_W;
   const sumW = narrow ? FOCUS_SUM_W_NARROW : FOCUS_SUM_W;
-  const maxLabel = narrow ? 12 : 18;
-  const innerW = Math.max(120, width - labelW - sumW);
+  const maxLabel = narrow ? 11 : 18;
+  const innerW = Math.max(96, width - labelW - sumW);
   const plotH = feeds.length * FOCUS_ROW_H;
   const chartH = FOCUS_TOP + plotH + FOCUS_BOTTOM;
   const x = useMemo(() => d3.scaleLog().domain(domain).range([0, innerW]).clamp(true), [domain, innerW]);
@@ -753,7 +753,7 @@ export default function TemplateTop({ settings, instanceKey }: VisualProps<typeo
           data={data}
           feeds={feeds}
           pos={focusedPos}
-          width={Math.max(300, width)}
+          width={Math.max(240, width)}
           instanceKey={instanceKey}
         />
       )}

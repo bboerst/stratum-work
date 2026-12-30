@@ -46,9 +46,9 @@ export function VisualFrame<S extends SettingsSchema>({ visual, standalone = tru
   return (
     <section ref={ref} className="w-full rounded-lg border bg-card p-4 overflow-auto" aria-labelledby={`${instanceKey}-title`}>
       <header className="flex items-start justify-between gap-4 mb-3">
-        <div>
+        <div className="min-w-0">
           <Heading id={`${instanceKey}-title`} className={`${standalone ? "text-xl" : "text-base"} font-bold flex items-center gap-2`}>
-            <Icon className="h-5 w-5" aria-hidden="true" />
+            <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
             {visual.title}
             <StatusBadge status={visual.status} />
           </Heading>

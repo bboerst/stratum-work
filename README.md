@@ -129,6 +129,8 @@ These are local development credentials: don't expose the ports to an untrusted 
 | `COLLECTOR_NODE` | *(empty)* | The machine whose clock stamps `received_at`, recorded in its `ingest_events` `start` row (in Kubernetes, the pod's `spec.nodeName`) |
 | `COLLECTOR_NOTIFY_TIMEOUT` | `600` | Seconds without a `mining.notify` (or activated SV2 template) before a direct collector reconnects, even when non-notify traffic (`mining.ping`, probe replies) arrives; `0` = off (`--notify-timeout`) |
 | `COLLECTOR_RELAY_MINER_TIMEOUT` | `600` | Seconds without data from the miner in relay mode (`--enable-stratum-client`) before ending the session so a dead miner does not block new connections; `0` = off (`--relay-miner-timeout`) |
+| `COLLECTOR_LATENCY_WARMUP_PROBES` | `0` | Optional initial direct-TCP latency probes sent after connect/reconnect so kernel `TCP_INFO.tcpi_rtt` converges in seconds (`0`–`60`; `0` = off; `--latency-warmup-probes`) |
+| `COLLECTOR_LATENCY_WARMUP_INTERVAL` | `2` | Seconds between initial latency warmup probes when `COLLECTOR_LATENCY_WARMUP_PROBES > 0` (`>= 0.5`, capped by `--latency-probe-interval`; `--latency-warmup-interval`) |
 | `STREAM_POOL_RATE` / `STREAM_POOL_BURST` | `5` / `20` | Per-pool live display limit (every template is still stored) |
 | `HEIGHT_RATE_LIMIT` / `_WINDOW_S` / `_BURST` | *(off)* / `600` / the limit | Web: past heights each client may read per window from the per-height template routes, up to `_BURST` at once ([public API](#public-api)); unset or `0` = no limit |
 | `EXTRANONCE1_MASK_KEY` | *(random per start)* | Key for masking extranonce1 in everything the web serves, and for the hashed last part of template ids (job ids are never served) |

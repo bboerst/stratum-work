@@ -1,0 +1,181 @@
+.root {
+  width: 100%;
+  min-width: 0;
+  font-family: var(--font-ui);
+  color: var(--sw-text);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  margin-bottom: 10px;
+}
+
+.epochGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.epochLabel {
+  font-size: 11.5px;
+  color: var(--sw-muted);
+}
+
+.epochControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.epochSelect {
+  height: 28px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--sw-text);
+  background: var(--sw-card);
+  border: 1px solid var(--sw-line-2);
+  border-radius: 0;
+  cursor: pointer;
+}
+
+.stepBtn,
+.clearBtn {
+  height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--sw-text);
+  background: var(--sw-card);
+  border: 1px solid var(--sw-line-2);
+  border-radius: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.stepBtn:hover:not(:disabled),
+.clearBtn:hover:not(:disabled) {
+  background: var(--sw-raise);
+}
+
+.stepBtn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.epochSelect:focus-visible,
+.stepBtn:focus-visible,
+.clearBtn:focus-visible {
+  outline: 2px solid var(--sw-text);
+  outline-offset: 2px;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-bottom: 10px;
+  font-size: 11.5px;
+  color: var(--sw-muted);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+}
+
+.swatchOther {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  border: 1px solid var(--sw-line-2);
+}
+
+.caveat {
+  margin: 0 0 12px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--sw-muted);
+}
+
+.chartBlock {
+  width: 100%;
+  min-width: 0;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.trendSection {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sw-line);
+}
+
+.trendHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 6px;
+}
+
+.trendTitle {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sw-text);
+}
+
+.trendHint {
+  font-size: 11.5px;
+  color: var(--sw-muted);
+}
+
+.pinnedPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--sw-text);
+}
+
+.coverage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--sw-line-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--sw-muted);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}

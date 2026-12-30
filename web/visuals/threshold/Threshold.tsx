@@ -320,18 +320,18 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
     <div ref={ref} className="w-full space-y-3 text-xs">
       {/* Controls row: epoch picker (Bitcoin time) + filter indicator + reset */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
           <label htmlFor={`${instanceKey}-epoch`} className="text-sw-muted">
             Epoch
           </label>
-          <div className="inline-flex items-center">
+          <div className="inline-flex min-w-0 max-w-full items-center">
             <button
               type="button"
               onClick={() => olderEpoch && setSelectedEpoch(olderEpoch.epoch)}
               disabled={!olderEpoch}
               title={olderEpoch ? `Older epoch (${olderEpoch.label})` : "Oldest available epoch"}
               aria-label="Older epoch"
-              className="border border-sw-line-2 bg-sw-card px-1.5 py-1 text-sw-text hover:bg-sw-raise disabled:cursor-not-allowed disabled:opacity-40"
+              className="shrink-0 border border-sw-line-2 bg-sw-card px-1.5 py-1 text-sw-text hover:bg-sw-raise disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -339,7 +339,7 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
               id={`${instanceKey}-epoch`}
               value={sweep.epoch}
               onChange={(e) => setSelectedEpoch(Number(e.target.value))}
-              className="border-y border-sw-line-2 bg-sw-card px-2 py-1 text-xs text-sw-text tabular-nums focus-visible:outline focus-visible:outline-1 focus-visible:outline-sw-text"
+              className="min-w-0 max-w-full flex-1 border-y border-sw-line-2 bg-sw-card px-1.5 py-1 text-xs text-sw-text tabular-nums sm:px-2 focus-visible:outline focus-visible:outline-1 focus-visible:outline-sw-text"
               {...tipAttrs(utcRange ? `Blocks ${fmtInt(sweep.firstHeight)}–${fmtInt(sweep.lastHeight)} (${utcRange})` : undefined)}
             >
               {epochOptions.length > 0 ? (
@@ -360,7 +360,7 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
               disabled={!newerEpoch}
               title={newerEpoch ? `Newer epoch (${newerEpoch.label})` : "Newest available epoch"}
               aria-label="Newer epoch"
-              className="border border-sw-line-2 bg-sw-card px-1.5 py-1 text-sw-text hover:bg-sw-raise disabled:cursor-not-allowed disabled:opacity-40"
+              className="shrink-0 border border-sw-line-2 bg-sw-card px-1.5 py-1 text-sw-text hover:bg-sw-raise disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -375,7 +375,7 @@ export default function Threshold({ settings, instanceKey }: VisualProps<typeof 
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <span
             className="text-[11px] text-sw-muted tabular-nums"
             {...tipAttrs(filterTip, { focusable: true })}

@@ -29,11 +29,13 @@ import { changeEvent, pushEvents, type ChangeEvent } from "@/lib/changeFeed";
 import type { ReportedHashrate } from "@/lib/reportedHashrate";
 import type { FeeRevenue } from "@/lib/feeRevenue";
 import type { Connections } from "@/lib/connections";
+import type { CoinbaseIdentityResponse } from "@/lib/coinbaseIdentity";
 import type { CoverageRange, CoverageResponse } from "@/lib/coverage";
 import type { OffMempoolRange, OffRow } from "@/lib/offMempool";
 import type { TemplateTopRange, TemplateTopResponse } from "@/lib/templateTop";
 import type { DeliverySpreadResponse, DeliverySpreadWindow } from "@/lib/deliverySpread";
 import type { ProvidersEvidence } from "@/lib/providersEvidence";
+import type { VersionBitsRange, VersionBitsResponse } from "@/lib/versionBits";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -1276,6 +1278,225 @@ export function useProvidersEvidence(epoch: number | "last" | "current" | null):
     data: current?.data ?? null,
     loading: current === null,
     missing: current?.missing ?? false,
+    error: current?.error ?? null,
+    retry,
+  };
+}
+
+// --- rolled BIP320 version-bit classes per pool per epoch (/api/version-bits; lib/versionBits.ts) --------------------
+
+const VERSION_BITS_REFRESH_MS = 5 * 60_000;
+const VERSION_BITS_TIMEOUT_MS = 20_000;
+
+export interface VersionBitsView {
+  data: VersionBitsResponse | null;
+  loading: boolean;
+  /** True when the server returned 404 (no blocks stored yet, or historical data disabled). */
+  missing: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+/** Rolled BIP320 version-bit class counts per pool per 2,016-block epoch from active-chain block headers. */
+export function useVersionBits(range: VersionBitsRange = "all"): VersionBitsView {
+  const [state, setState] = useState<{
+    range: VersionBitsRange;
+    attempt: number;
+    data: VersionBitsResponse | null;
+    missing: boolean;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+
+  useEffect(() => {
+    let live = true;
+    let activeCtl: AbortController | null = null;
+    const read = () => {
+      activeCtl?.abort();
+      const ctl = new AbortController();
+      activeCtl = ctl;
+      const timer = setTimeout(() => ctl.abort(), VERSION_BITS_TIMEOUT_MS);
+      fetchWithRetry(`/api/version-bits?range=${encodeURIComponent(range)}`, { signal: ctl.signal })
+        .then(async (r) => {
+          const limited = rateLimitedMessage(r);
+          if (limited) throw new Error(limited);
+          if (r.status === 404) return null;
+          const body = (await r.json()) as Partial<VersionBitsResponse> & { error?: string };
+          if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
+          if (!Array.isArray(body.epochs)) throw new Error("Unexpected version-bits response");
+          return body as VersionBitsResponse;
+        })
+        .then((body) => {
+          if (!live) return;
+          setState({
+            range,
+            attempt,
+            data: body,
+            missing: body === null,
+            error: null,
+          });
+        })
+        .catch((e) => {
+          if (!live) return;
+          const msg = ctl.signal.aborted
+            ? "Request timed out while loading version-bit classes."
+            : `Couldn't load version-bit classes (${e instanceof Error ? e.message : String(e)})`;
+          setState((s) => ({
+            range,
+            attempt,
+            data: s?.range === range ? s.data : null,
+            missing: false,
+            error: msg,
+          }));
+        })
+        .finally(() => clearTimeout(timer));
+    };
+    read();
+    const t = setInterval(read, VERSION_BITS_REFRESH_MS);
+    return () => {
+      live = false;
+      activeCtl?.abort();
+      clearInterval(t);
+    };
+  }, [range, attempt]);
+
+  const current = state?.range === range && state.attempt === attempt ? state : null;
+  return {
+    data: current?.data ?? null,
+    loading: current === null,
+    missing: current?.missing ?? false,
+    error: current?.error ?? null,
+    retry,
+  };
+}
+
+// --- coinbase identity over time per feed (/api/coinbase-identity; lib/coinbaseIdentity.ts) -------------------------
+
+const COINBASE_ID_REFRESH_MS = 5 * 60_000;
+const COINBASE_ID_RECHECK_MS = 3_000;
+const COINBASE_ID_TIMEOUT_MS = 20_000;
+const COINBASE_ID_MAX_INCOMPLETE_POLLS = 15;
+
+export interface CoinbaseIdentityView {
+  data: CoinbaseIdentityResponse | null;
+  loading: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+/**
+ * Coinbase-tag identity segments per feed and connection over `[from, to)` (/api/coinbase-identity).
+ * Re-polls every 3 s while cold server-side slices are warming (`complete: false`), capped at
+ * `COINBASE_ID_MAX_INCOMPLETE_POLLS` retries and halting immediately on server `load_error` so a failing query never
+ * spins forever.
+ */
+export function useCoinbaseIdentity({
+  from,
+  to,
+  buckets,
+  liveEdge = true,
+}: {
+  from: number;
+  to: number;
+  buckets: number;
+  liveEdge?: boolean;
+}): CoinbaseIdentityView {
+  const key = `${from}:${to}:${buckets}`;
+  const [state, setState] = useState<{
+    key: string;
+    attempt: number;
+    data: CoinbaseIdentityResponse | null;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+
+  useEffect(() => {
+    let live = true;
+    let activeCtl: AbortController | null = null;
+    let recheckTimer: ReturnType<typeof setTimeout> | null = null;
+    let incompletePolls = 0;
+    const read = () => {
+      activeCtl?.abort();
+      if (recheckTimer) { clearTimeout(recheckTimer); recheckTimer = null; }
+      const ctl = new AbortController();
+      activeCtl = ctl;
+      const timer = setTimeout(() => ctl.abort(), COINBASE_ID_TIMEOUT_MS);
+      fetchWithRetry(`/api/coinbase-identity?from=${from}&to=${to}&buckets=${buckets}`, { signal: ctl.signal })
+        .then(async (r) => {
+          const limited = rateLimitedMessage(r);
+          if (limited) throw new Error(limited);
+          if (r.status === 404) return null;
+          const b = (await r.json()) as Partial<CoinbaseIdentityResponse> & { error?: string };
+          if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
+          return b;
+        })
+        .then((b) => {
+          if (!live) return;
+          if (b === null) {
+            setState({ key, attempt, data: null, error: "Coinbase identity history isn't available here yet." });
+            return;
+          }
+          if (b.enabled === false) {
+            setState({ key, attempt, data: null, error: "Historical data is disabled on this deployment." });
+            return;
+          }
+          if (!Array.isArray(b.feeds) || !Array.isArray(b.bucket_switches)) {
+            setState({ key, attempt, data: null, error: "Unexpected coinbase identity response." });
+            return;
+          }
+          const resp = b as CoinbaseIdentityResponse;
+          if (resp.load_error) {
+            setState({
+              key,
+              attempt,
+              data: resp,
+              error: `Partial history loaded (${resp.hours_loaded}/${resp.hours_total} h): ${resp.load_error}`,
+            });
+            return;
+          }
+          if (!resp.complete) {
+            incompletePolls += 1;
+            if (incompletePolls >= COINBASE_ID_MAX_INCOMPLETE_POLLS) {
+              setState({
+                key,
+                attempt,
+                data: resp,
+                error: `Timed out waiting for older history slices (${resp.hours_loaded}/${resp.hours_total} h loaded).`,
+              });
+              return;
+            }
+            setState({ key, attempt, data: resp, error: null });
+            recheckTimer = setTimeout(read, COINBASE_ID_RECHECK_MS);
+            return;
+          }
+          incompletePolls = 0;
+          setState({ key, attempt, data: resp, error: null });
+        })
+        .catch((e) => {
+          if (!live) return;
+          const msg = ctl.signal.aborted
+            ? "Request timed out while loading coinbase identity history."
+            : `Couldn't load coinbase identity (${e instanceof Error ? e.message : String(e)})`;
+          setState((s) => ({ key, attempt, data: s?.key === key ? s.data : null, error: msg }));
+        })
+        .finally(() => clearTimeout(timer));
+    };
+    read();
+    const t = liveEdge ? setInterval(read, COINBASE_ID_REFRESH_MS) : undefined;
+    return () => {
+      live = false;
+      activeCtl?.abort();
+      if (t) clearInterval(t);
+      if (recheckTimer) clearTimeout(recheckTimer);
+    };
+  }, [key, from, to, buckets, liveEdge, attempt]);
+
+  const current = state?.key === key && state.attempt === attempt ? state : null;
+  return {
+    data: current?.data ?? null,
+    loading: current === null,
     error: current?.error ?? null,
     retry,
   };

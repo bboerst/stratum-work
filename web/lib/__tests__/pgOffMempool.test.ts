@@ -68,11 +68,17 @@ describe.skipIf(!enabled)("lib/db/off-mempool (real database)", () => {
         [internal(best[0]), h, T0, randomBytes(32), pos],
       );
     }
-    // a resync at T0 + 1000 closed a row
+    // a resync at T0 + 1000 closed a row (legacy mempool_txs)
     await admin.query(
       `INSERT INTO mempool_txs (first_seen, first_seen_src, txid, removed_at, removal, removed_src)
        VALUES (to_timestamp($1), 'zmq', $2, to_timestamp($3), 'unknown', 'resync')`,
       [T0 - 100, randomBytes(32), T0 + 1000],
+    );
+    // explicit mempool_syncs rows (#331), including one that closed no mempool_txs rows
+    await admin.query(
+      `INSERT INTO mempool_syncs (last_event_at, finished_at, reason)
+       VALUES (NULL, to_timestamp($1), 'startup'), (to_timestamp($2), to_timestamp($3), 'zmq_gap')`,
+      [T0 - 10, T0 + 400, T0 + 500],
     );
   }, 120_000);
 
@@ -80,6 +86,7 @@ describe.skipIf(!enabled)("lib/db/off-mempool (real database)", () => {
     await admin?.query(`DELETE FROM mempool_offmempool WHERE height BETWEEN $1 AND $2`, [h, h + 3]);
     await admin?.query(`DELETE FROM mempool_blocks WHERE height BETWEEN $1 AND $2`, [h, h + 3]);
     await admin?.query(`DELETE FROM mempool_txs WHERE removed_src = 'resync' AND removed_at = to_timestamp($1)`, [T0 + 1000]);
+    await admin?.query(`DELETE FROM mempool_syncs WHERE finished_at IN (to_timestamp($1), to_timestamp($2))`, [T0 - 10, T0 + 500]);
     await admin?.query(`DELETE FROM stale_blocks WHERE height BETWEEN $1 AND $2`, [h, h + 3]);
     await admin?.query(`DELETE FROM blocks WHERE height BETWEEN $1 AND $2`, [h, h + 3]);
     await admin?.end();
@@ -102,9 +109,18 @@ describe.skipIf(!enabled)("lib/db/off-mempool (real database)", () => {
     expect(rec.has(lost)).toBe(true); // read, but assembly keys off the active chain
   });
 
-  it("reads resync times since a bound, and positions by height", async () => {
+  it("reads resync times since a bound, mempool_syncs facts, and positions by height", async () => {
     expect(await db.getResyncTimes(T0 * 1000)).toContain((T0 + 1000) * 1000);
     expect(await db.getResyncTimes((T0 + 1001) * 1000)).not.toContain((T0 + 1000) * 1000);
+    const allSyncs = await db.getMempoolSyncs((T0 - 10) * 1000);
+    expect(allSyncs.firstSyncMs).not.toBeNull();
+    expect(allSyncs.firstSyncMs!).toBeLessThanOrEqual((T0 - 10) * 1000);
+    expect(allSyncs.times).toContain((T0 - 10) * 1000);
+    expect(allSyncs.times).toContain((T0 + 500) * 1000);
+    const bounded = await db.getMempoolSyncs(T0 * 1000, (T0 + 501) * 1000);
+    expect(bounded.times).toContain((T0 + 500) * 1000);
+    expect(bounded.times).not.toContain((T0 - 10) * 1000);
+    expect((await db.getMempoolSyncs((T0 + 501) * 1000)).times).not.toContain((T0 + 500) * 1000);
     expect(await db.getOffPositions(h)).toEqual([1, 2, 5]);
     expect(await db.getOffPositions(h + 1)).toEqual([]);
     expect(await db.getRecordFrom()).not.toBeNull();

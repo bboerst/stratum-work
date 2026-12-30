@@ -505,6 +505,16 @@ describe("Threshold component rendering", () => {
     expect(html).toContain("80% plateau");
     expect(html).toContain("30 unplaced");
     expect(html).toContain("1 low-set excluded");
+
+    // Epoch picker stays constrained inside VisualFrame on narrow (360px) screens
+    const selectTag = html.match(/<select[^>]*id="threshold-test-epoch"[^>]*>/)?.[0] ?? "";
+    expect(selectTag).toContain("min-w-0");
+    expect(selectTag).toContain("max-w-full");
+    expect(selectTag).toContain("flex-1");
+    const olderBtn = html.match(/<button[^>]*aria-label="Older epoch"[^>]*>/)?.[0] ?? "";
+    const newerBtn = html.match(/<button[^>]*aria-label="Newer epoch"[^>]*>/)?.[0] ?? "";
+    expect(olderBtn).toContain("shrink-0");
+    expect(newerBtn).toContain("shrink-0");
   });
 
   it("waits for /api/template-providers (activeColumn) before rendering k50 even after evidence arrives", () => {

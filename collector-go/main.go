@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/url"
 	"os"
 	"os/signal"
@@ -16,6 +17,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+)
+
+const (
+	maxWarmupProbes       = 60
+	minWarmupIntervalSecs = 0.5
 )
 
 var version = "dev" // set with -ldflags "-X main.version=..."
@@ -40,6 +46,8 @@ type Config struct {
 	SourceKind                                                      string   // sources.kind label; "" = none
 	Configure                                                       *pyValue // mining.configure params sent on connect; nil = none
 	ProbeInterval                                                   float64
+	WarmupProbes                                                    int
+	WarmupInterval                                                  float64
 	TCPInfoInterval                                                 float64
 	HandshakeTimeout, ReadTimeout, NotifyTimeout, RelayMinerTimeout float64
 	ReplicaStagger                                                  float64
@@ -144,6 +152,10 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 	}
 	str(&rpcPassFlag, []string{"bitcoin-rpc-password"}, "", "not accepted (and no longer used)")
 	fs.Float64Var(&c.ProbeInterval, "latency-probe-interval", 60.0, "seconds between latency probes (0 disables)")
+	fs.IntVar(&c.WarmupProbes, "latency-warmup-probes", envInt("COLLECTOR_LATENCY_WARMUP_PROBES", 0),
+		"optional initial direct-TCP latency probes after connect/reconnect so kernel TCP_INFO.tcpi_rtt converges quickly (0-60; 0 = off; env COLLECTOR_LATENCY_WARMUP_PROBES)")
+	fs.Float64Var(&c.WarmupInterval, "latency-warmup-interval", envFloat("COLLECTOR_LATENCY_WARMUP_INTERVAL", 2.0),
+		"seconds between initial latency warmup probes when --latency-warmup-probes > 0 (>= 0.5, capped by --latency-probe-interval; env COLLECTOR_LATENCY_WARMUP_INTERVAL)")
 	fs.Float64Var(&c.TCPInfoInterval, "tcp-info-interval", envFloat("COLLECTOR_TCP_INFO_INTERVAL", 0),
 		"seconds between snapshots of the pool connection's kernel TCP state, recorded in ingest_events (kind tcp) with one at connect and one at the end; direct connections only; 0 = off (env COLLECTOR_TCP_INFO_INTERVAL)")
 	integer(&c.BurstThreshold, []string{"burst-threshold"}, envInt("COLLECTOR_BURST_THRESHOLD", defaultBurstConfig.Threshold),
@@ -227,6 +239,15 @@ func parseConfig(args []string, stderr io.Writer) (*Config, error) {
 	}
 	if c.Replica == "" {
 		return nil, errors.New("--collector-replica must not be empty")
+	}
+	if c.WarmupProbes < 0 || c.WarmupProbes > maxWarmupProbes {
+		return nil, fmt.Errorf("--latency-warmup-probes must be between 0 and %d", maxWarmupProbes)
+	}
+	if c.WarmupInterval < 0 || math.IsNaN(c.WarmupInterval) || math.IsInf(c.WarmupInterval, 0) {
+		return nil, errors.New("--latency-warmup-interval must be >= 0")
+	}
+	if c.WarmupProbes > 0 && c.WarmupInterval < minWarmupIntervalSecs {
+		return nil, fmt.Errorf("--latency-warmup-interval must be >= %.1f when --latency-warmup-probes > 0", minWarmupIntervalSecs)
 	}
 	c.RabbitPassword = os.Getenv("RABBITMQ_PASSWORD")
 	c.PGPassword = os.Getenv("PG_PASSWORD")
@@ -321,8 +342,11 @@ func run(cfg *Config) int {
 		UseProxy: cfg.UseProxy, ProxyHost: cfg.ProxyHost, ProxyPort: cfg.ProxyPort,
 		HandshakeTimeout: secs(cfg.HandshakeTimeout), ReadTimeout: secs(cfg.ReadTimeout), NotifyTimeout: secs(cfg.NotifyTimeout),
 		RelayMinerTimeout: secs(cfg.RelayMinerTimeout), RetryDelay: 5 * time.Second,
-		StartDelay:    replicaStartDelay(cfg.Replica, secs(cfg.ReplicaStagger)),
-		ProbeInterval: secs(cfg.ProbeInterval), KeepAlive: cfg.KeepAlive, KeepAliveEvery: 480 * time.Second,
+		StartDelay:     replicaStartDelay(cfg.Replica, secs(cfg.ReplicaStagger)),
+		ProbeInterval:  secs(cfg.ProbeInterval),
+		WarmupProbes:   cfg.WarmupProbes,
+		WarmupInterval: secs(cfg.WarmupInterval),
+		KeepAlive:      cfg.KeepAlive, KeepAliveEvery: 480 * time.Second,
 		Configure: cfg.Configure, TCPInfoEvery: secs(cfg.TCPInfoInterval),
 	}, log, metrics, toSinks)
 	if err != nil {

@@ -35,6 +35,8 @@ details are in the other files in [`docs/`](./).
 - [Connections](#connections)
 - [Delivery spread](#delivery-spread)
 - [Collection coverage](#collection-coverage)
+- [Rolled version-bit classes](#rolled-version-bit-classes)
+- [Coinbase identity](#coinbase-identity)
 - [Reported hashrate](#reported-hashrate)
 - [Height digest](#height-digest)
 - [Older history](#older-history)
@@ -179,7 +181,7 @@ Limits:
 
 - The round trip is measured to whatever ends the connection on the pool's side, which may be a proxy rather than the
   server that builds the job.
-- It is refreshed about once a minute, not per template.
+- It is refreshed about once a minute (with an optional short warmup burst on direct connect/reconnect), not per template.
 - Templates without an estimate are shown unadjusted. Turn the setting off to see arrival times exactly as recorded.
 - A template shown at its first-seen time (the earliest of its exact copies on the pool's connections, see below) is
   adjusted with the estimate of the connection that received that copy, never another connection's. If that copy has
@@ -1317,13 +1319,14 @@ transaction's position in the block is kept too (`mempool_offmempool`).
   - **After a gap:** the first 6 recorded blocks after any of the above, after a resync, and after the start of the
     record. Transactions broadcast while our node or the recorder wasn't following are missing from `mempool_txs`, so
     the next blocks would otherwise count them as never seen (the first ~3 blocks after a gap show inflated shares; 6
-    is about twice that). Resync times are read from rows closed with `removed_src = 'resync'`.
+    is about twice that). Sync times come directly from `mempool_syncs` (recorded on every startup, ZMQ gap, failed
+    block fetch, or size mismatch); for earlier history before `mempool_syncs` began, resync times fall back to rows
+    closed with `removed_src = 'resync'`.
   - **Coinbase only:** a block with no transactions besides the coinbase has no share (0 of 0).
-- **Limits:** a resync that closed no rows leaves no trace in `mempool_txs`, so the 6 blocks after it show as measured
-  (recording each sync explicitly is tracked in #331). Resync scans run in bounded 5-day chunks (caching immutable
-  history older than 15 days and refreshing the active 15-day tail every 10 minutes), so a block just after a new
-  resync can show as measured for up to 10 minutes; if a cold scan is still completing or times out, the API returns
-  `resync_checked: false` and the visual re-checks shortly. A low-fee transaction broadcast during a gap
+- **Limits:** for earlier history before `mempool_syncs` began, a resync that closed no rows leaves no trace in
+  `mempool_txs`, so the 6 blocks after it show as measured, and legacy resync scans run in bounded 5-day chunks
+  (caching immutable history older than 15 days; if a cold legacy scan is still completing or times out, the API
+  returns `resync_checked: false` and the visual re-checks shortly). A low-fee transaction broadcast during a gap
   and mined much later still counts as never seen in that later block. Only active-chain blocks are shown; excluded
   pools count here because mined blocks and template providers are history, not live work.
 
@@ -1462,6 +1465,69 @@ receive its first new-block work (`clean_jobs = true`), and does one connection 
   templates (or built only on another parent) therefore appears here as a 1-height non-empty gap, not necessarily a
   collector disconnect. Rows are feeds (our collector label for each pool endpoint), not template providers or
   operators. Excluded pools count here like any other feed: every height served is closed history at or below our tip.
+
+## Rolled version-bit classes
+
+[/v/version-bits](https://stratum.work/v/version-bits). What share of each pool's active-chain blocks falls into exact
+BIP320 rolled version-bit classes in each 2,016-block difficulty epoch (`/api/version-bits`, `web/lib/versionBits.ts`)?
+
+- **What is read** (**observed**): active-chain blocks from `blocks_best` (`height`, `version`, `block_time`, and
+  `mining_pool`). No template data is read; no database migration is required.
+- **Rolled bits** (**observed**): BIP320 general-purpose version rolling uses bits 13–28 of the 32-bit block header
+  `nVersion`, extracted as an unsigned 16-bit integer `r = (version >>> 13) & 0xffff` (65,536 possible values). Every
+  versioned block falls into exactly one of four mutually exclusive classes:
+  - **Boundary masks** (`boundary`): `r ∈ {0x0000, 0x0007, 0xfff8, 0xffff}` — 4 values (0.0061% uniform chance).
+  - **Top 4 bits only** (`top4`): `r = k · 4096` for `k = 1..15`, i.e. `(r & 0x0fff) === 0` and `r !== 0` — 15 values
+    (0.0229% uniform chance).
+  - **Single low bit** (`single_low`): `r = 2^i` for `i = 0..11`, i.e. `r > 0 && r < 0x1000 && (r & (r - 1)) === 0` —
+    12 values (0.0183% uniform chance).
+  - **Other** (`other`): all remaining 65,505 values (99.9527% uniform chance), always shown explicitly so the four
+    classes sum to 100% of versioned blocks.
+- **Grouping & coverage:** blocks are grouped by 2,016-block difficulty epoch (`floor(height / 2016)`) and by the
+  block's identified mining pool (**inferred** from the coinbase against the pool list at identification time,
+  [Blocks](#blocks)). Blocks whose pool was not identified count explicitly under `Unknown`; blocks without a stored
+  header `version` are counted separately (`missing_version`) rather than dropped or treated as 0%. Pools below the
+  selected minimum-block threshold for an epoch are combined into an explicit "Smaller pools" row rather than omitted.
+  In the per-epoch trend strip, filtering to a single pool marks epochs where that pool mined zero blocks as gaps
+  rather than 0%.
+- **What it does not claim:** what produces each version-bit class (ASIC hardware, firmware, mining proxy, or stratum
+  server configuration) is untested. The visual shows observed header version-bit patterns only — never hardware,
+  firmware, or operator attribution. Excluded pools count here like any other pool: `blocks_best` holds public mined
+  on-chain blocks, which are history rather than live work ([the rule](#pools-excluded-from-the-live-site)).
+
+## Coinbase identity
+
+[/v/coinbase-identity](https://stratum.work/v/coinbase-identity). Which pool identity does each feed's coinbase tag
+claim over time, and when do feeds switch?
+
+- **Why receive time and raw connections:** every collector connection is read separately from raw `templates` across
+  all chains (not the one-stream-per-pool deduplicated views), so an identity switch on a single connection is visible
+  rather than hidden. A shared UTC receive-time axis is used instead of block height because templates from other
+  chains carry unrelated heights, and spotting simultaneous switches across feeds requires one clock.
+- **Identity matching (inferred):** raw coinbase tag text varies from job to job (counters, stray bytes, per-region
+  suffixes). The server (`/api/coinbase-identity`, `web/lib/coinbaseIdentity.ts`) applies `COINBASE_REDACT`
+  (`web/lib/connectionMask.ts`), parses each sampled coinbase with the shared parser (`web/utils/coinbaseParser.ts`,
+  with unique `extranonce2_length` repair in `0..16` for historical stale-extranonce templates), zeroes out the
+  extranonce byte ranges inside `scriptSig`, decodes the full `scriptSig` as UTF-8 (matching `web/lib/coinbasePayer.ts`
+  so tags inside AuxPoW bytes, after random push-header bytes, or mixing ASCII and non-ASCII characters still match),
+  and checks it against the public pool list (`pools` / mempool `pools-v2.json`: literal `tags` first, then `regexes`).
+  A tag that matches no listed pool is shown as **Unmatched** in a neutral colour with a sanitized plain-text sample
+  from `coinbaseTagText` (at most 80 characters, never HTML) on hover; templates that fail strict parsing are shown and
+  counted separately as **Unparsed** rather than dropped silently.
+- **Hourly first/last sampling, switches, and splits:** to keep multi-week reads bounded on compressed TimescaleDB
+  chunks, the server reads the first and last template (plus exact template count) per `(source_id, UTC hour)` in a
+  single pass, caching settled hours in an LRU cache. When the first and last template of an hour match different
+  identities, both are emitted so mid-hour switches remain visible; a switch that begins and reverts strictly between
+  the first and last template of one hour is not seen. Switches are counted chronologically per connection and across
+  connection handovers (each transition assigned once to the bucket where it occurred); a feed is marked **split** only
+  when two of its connections simultaneously carry different identities, not when all connections transition together.
+  Adjacent buckets with the same identity merge into run-length segments per connection while empty buckets stay visible
+  as gaps. When a feed's connections disagree within a bucket, the strip splits proportionally by connection share, and
+  the top bar counts how many feeds transitioned identity per bucket.
+- **What it does not claim:** a coinbase tag is only what a pool writes in its scriptSig (**inferred**). It does not
+  prove who chose the transactions (template provider) or who owns or operates the pool. Excluded pools' historical
+  templates at or below our active chain's tip are included like any other feed; templates above our tip, received
+  after the tip block, or while the tip is unknown are excluded (`POOL_BLACKLIST`).
 
 ## Reported hashrate
 

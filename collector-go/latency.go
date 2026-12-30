@@ -9,7 +9,7 @@ import (
 )
 
 // Port of collector/latency.py: pool -> collector latency, estimated as RTT/2.
-//   - Direct connections: the kernel's smoothed TCP RTT (TCP_INFO tcpi_rtt), sampled right after we send data.
+//   - Direct connections: the kernel's smoothed TCP RTT (TCP_INFO tcpi_rtt), sampled after sends and probe replies.
 //   - SOCKS-proxied connections: application-level RTT of id-matched stratum requests (the kernel RTT would only
 //     measure the hop to the local proxy); the minimum over the last 8 samples.
 

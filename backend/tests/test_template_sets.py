@@ -16,6 +16,7 @@ import sys
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tests"))
@@ -364,6 +365,18 @@ class HistoryWalkTests(unittest.TestCase):
         with self.assertRaises(Stop):
             f.run_forever()
         self.assertEqual(waits, [7, 7, 7, None, None])   # three chunks; then done, so only blocks wake it
+
+    def test_run_once_releases_memory_after_work_and_skips_when_idle(self):
+        store = self.store()
+        f = ts.TemplateSetsFiller(store, log=LOG)
+        with mock.patch("template_sets.release_memory") as rel:
+            f.run_once()
+        self.assertEqual(rel.call_count, 1)
+
+        idle = FakeStore([], due=[], bounds=(100, 151))
+        with mock.patch("template_sets.release_memory") as rel:
+            ts.TemplateSetsFiller(idle, log=LOG).run_once()
+        self.assertEqual(rel.call_count, 0)
 
 
 @unittest.skipUnless(os.getenv("PG_TEST_HOST"), "set PG_TEST_HOST etc. to run against a migrated Postgres")

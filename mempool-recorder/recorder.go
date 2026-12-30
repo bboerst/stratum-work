@@ -52,7 +52,26 @@ const (
 	srcZMQ     = "zmq"     // first_seen / removed_at observed on the ZMQ feed (receipt time, µs)
 	srcMempool = "mempool" // first_seen = the node's entry time from getrawmempool (whole seconds), at a sync
 	srcResync  = "resync"  // removed_at = time of the sync that found it gone (an upper bound)
+
+	syncReasonStartup      = "startup"
+	syncReasonZMQGap       = "zmq_gap"
+	syncReasonBlockFetch   = "block_fetch"
+	syncReasonSizeMismatch = "size_mismatch"
 )
+
+// dbSyncReason maps the recorder's metric cause to the mempool_syncs.reason value.
+func dbSyncReason(cause string) string {
+	switch cause {
+	case "gap":
+		return syncReasonZMQGap
+	case "drift":
+		return syncReasonSizeMismatch
+	case "block_fetch":
+		return syncReasonBlockFetch
+	default:
+		return syncReasonStartup
+	}
+}
 
 var removalReasons = []string{reasonMined, reasonReplaced, reasonConflict, reasonReorg, reasonExpired, reasonEvicted,
 	reasonUnknown}
@@ -116,10 +135,17 @@ type BlockRow struct {
 	Checked     bool    // false: we weren't fully synced, so Candidates aren't recorded as off-mempool
 }
 
+type SyncRow struct {
+	LastEventAt int64  // µs; 0 = unknown (stored as NULL)
+	FinishedAt  int64  // µs
+	Reason      string // startup, zmq_gap, block_fetch, size_mismatch
+}
+
 type Op struct {
 	Insert *TxRow
 	Remove *Removal
 	Block  *BlockRow
+	Sync   *SyncRow
 }
 
 // ── Dependencies ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -140,11 +166,12 @@ type OpenTx struct {
 	Inputs    []byte
 }
 
-// Store gives the recorder its previous state after a restart: rows still open (removed_at IS NULL) and the last
-// block it recorded.
+// Store gives the recorder its previous state after a restart: rows still open (removed_at IS NULL), the last
+// block it recorded, and the timestamp of the last event written before the restart.
 type Store interface {
 	OpenTxs(ctx context.Context, since time.Time) ([]OpenTx, error)
 	LastBlock(ctx context.Context) (Hash, int, bool, error)
+	LastEvent(ctx context.Context, since time.Time) (int64, bool, error)
 }
 
 // ── State ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -725,7 +752,8 @@ func (r *Recorder) Resync(ctx context.Context) error {
 	cause := r.resyncCause
 	r.finalize()
 	if !r.loaded && r.store != nil {
-		open, err := r.store.OpenTxs(ctx, time.Now().Add(-r.cfg.OpenLookback))
+		since := time.Now().Add(-r.cfg.OpenLookback)
+		open, err := r.store.OpenTxs(ctx, since)
 		if err != nil {
 			return fmt.Errorf("loading open transactions: %w", err)
 		}
@@ -737,6 +765,11 @@ func (r *Recorder) Resync(ctx context.Context) error {
 		}
 		if h, height, ok, err := r.store.LastBlock(ctx); err == nil && ok {
 			r.tipHash, r.tipHeight, r.haveTip = h, height, true
+		}
+		if lastAt, ok, err := r.store.LastEvent(ctx, since); err != nil {
+			r.log.Warn("loading last event time failed", "err", err)
+		} else if ok {
+			r.lastSeqEvent = lastAt
 		}
 		r.txs, r.spends = prev, make(map[uint64]Hash, len(prev)*2)
 		for txid, st := range prev {
@@ -899,6 +932,11 @@ func (r *Recorder) Resync(ctx context.Context) error {
 			r.tipHash, r.tipHeight, r.haveTip = h, tip, true
 		}
 	}
+	lastEvent := r.lastSeqEvent
+	if lastEvent > syncAt {
+		lastEvent = syncAt
+	}
+	r.emit(Op{Sync: &SyncRow{LastEventAt: lastEvent, FinishedAt: syncAt, Reason: dbSyncReason(cause)}})
 	r.M.Resyncs.Add(cause, 1)
 	r.publish()
 	r.log.Info("mempool synced", "cause", cause, "mempool_sequence", seq, "txs", len(r.txs), "new_rows", len(fresh),

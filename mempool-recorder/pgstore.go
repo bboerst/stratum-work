@@ -153,6 +153,7 @@ func (s *PGStore) Write(ctx context.Context, ops []Op, keepRaw bool) error {
 func (s *PGStore) write(ctx context.Context, ops []Op, keepRaw bool) error {
 	var ins, inp, raw, rm [][]any
 	var blocks []*BlockRow
+	var syncs []*SyncRow
 	minFirst := int64(1<<63 - 1)
 	for _, op := range ops {
 		switch {
@@ -175,6 +176,8 @@ func (s *PGStore) write(ctx context.Context, ops []Op, keepRaw bool) error {
 			minFirst = min(minFirst, x.FirstSeen)
 		case op.Block != nil:
 			blocks = append(blocks, op.Block)
+		case op.Sync != nil:
+			syncs = append(syncs, op.Sync)
 		}
 	}
 	tx, err := s.conn.Begin(ctx)
@@ -247,6 +250,17 @@ func (s *PGStore) write(ctx context.Context, ops []Op, keepRaw bool) error {
 			return fmt.Errorf("block row: %w", err)
 		}
 	}
+	for _, sr := range syncs {
+		var lastEvent any
+		if sr.LastEventAt > 0 {
+			lastEvent = ts(min(sr.LastEventAt, sr.FinishedAt)) // clocks: never after finished_at (a CHECK)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO mempool_syncs (last_event_at, finished_at, reason)
+			VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+			lastEvent, ts(sr.FinishedAt), sr.Reason); err != nil {
+			return fmt.Errorf("sync row: %w", err)
+		}
+	}
 	return tx.Commit(ctx)
 }
 
@@ -317,4 +331,18 @@ func (s *PGStore) LastBlock(ctx context.Context) (Hash, int, bool, error) {
 		return nil
 	})
 	return h, int(height), found, err
+}
+
+// LastEvent returns the timestamp (µs) of the latest transaction or block recorded before a restart.
+func (s *PGStore) LastEvent(ctx context.Context, since time.Time) (int64, bool, error) {
+	var t *time.Time
+	err := s.withConn(ctx, func(c *pgx.Conn) error {
+		return c.QueryRow(ctx, `SELECT GREATEST(
+			(SELECT first_seen FROM mempool_txs WHERE first_seen >= $1 ORDER BY first_seen DESC LIMIT 1),
+			(SELECT seen_at FROM mempool_blocks ORDER BY seen_at DESC LIMIT 1))`, since).Scan(&t)
+	})
+	if err != nil || t == nil {
+		return 0, false, err
+	}
+	return t.UnixMicro(), true, nil
 }

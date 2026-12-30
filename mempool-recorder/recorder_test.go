@@ -97,11 +97,16 @@ type fakeStore struct {
 	lastHash  Hash
 	lastH     int
 	haveBlock bool
+	lastEv    int64
+	haveEv    bool
 }
 
 func (s *fakeStore) OpenTxs(context.Context, time.Time) ([]OpenTx, error) { return s.open, nil }
 func (s *fakeStore) LastBlock(context.Context) (Hash, int, bool, error) {
 	return s.lastHash, s.lastH, s.haveBlock, nil
+}
+func (s *fakeStore) LastEvent(context.Context, time.Time) (int64, bool, error) {
+	return s.lastEv, s.haveEv, nil
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -227,6 +232,16 @@ func (h *harness) blockRow(hash Hash, event string) *BlockRow {
 	}
 	h.t.Fatalf("no %s row for block %s", event, hash)
 	return nil
+}
+
+func (h *harness) syncRows() []*SyncRow {
+	var out []*SyncRow
+	for _, op := range h.ops {
+		if op.Sync != nil {
+			out = append(out, op.Sync)
+		}
+	}
+	return out
 }
 
 func wantReason(t *testing.T, rm *Removal, reason string, by *Hash) {
@@ -477,6 +492,11 @@ func TestGapTriggersResync(t *testing.T) {
 	if h.r.M.Resyncs.Get("gap") != 1 {
 		t.Fatal("resync not counted")
 	}
+	syncs := h.syncRows()
+	if len(syncs) != 2 || syncs[0].Reason != syncReasonStartup || syncs[1].Reason != syncReasonZMQGap ||
+		syncs[1].LastEventAt != h.inserts(a.Txid)[0].FirstSeen || syncs[1].FinishedAt != h.clock {
+		t.Fatalf("sync rows after gap: %+v %+v (clock=%d)", syncs[0], syncs[1], h.clock)
+	}
 }
 
 func TestRestartFromStore(t *testing.T) {
@@ -572,6 +592,129 @@ func TestDriftTriggersResync(t *testing.T) {
 	if h.r.synced || h.r.resyncCause != "drift" {
 		t.Fatal("drift didn't trigger a resync")
 	}
+}
+
+func TestSyncRowsAllReasons(t *testing.T) {
+	t.Run("startup_empty", func(t *testing.T) {
+		h := newHarness(t, &fakeStore{})
+		h.sync()
+		syncs := h.syncRows()
+		if len(syncs) != 1 {
+			t.Fatalf("got %d sync rows, want 1", len(syncs))
+		}
+		if syncs[0].Reason != syncReasonStartup || syncs[0].LastEventAt != 0 || syncs[0].FinishedAt != h.clock {
+			t.Fatalf("startup sync row: %+v", syncs[0])
+		}
+	})
+
+	t.Run("startup_restart_uses_store_last_event", func(t *testing.T) {
+		t0 := int64(1_699_999_000_000_000)
+		store := &fakeStore{lastEv: t0, haveEv: true}
+		h := newHarness(t, store)
+		h.sync()
+		syncs := h.syncRows()
+		if len(syncs) != 1 {
+			t.Fatalf("got %d sync rows, want 1", len(syncs))
+		}
+		if syncs[0].Reason != syncReasonStartup || syncs[0].LastEventAt != t0 || syncs[0].FinishedAt != h.clock {
+			t.Fatalf("restart startup sync row: %+v", syncs[0])
+		}
+	})
+
+	t.Run("startup_clamps_future_last_event", func(t *testing.T) {
+		h := newHarness(t, &fakeStore{lastEv: 1_700_000_500_000_000, haveEv: true})
+		h.sync()
+		syncs := h.syncRows()
+		if len(syncs) != 1 || syncs[0].LastEventAt != syncs[0].FinishedAt {
+			t.Fatalf("expected clamped last_event_at == finished_at, got %+v", syncs)
+		}
+	})
+
+	t.Run("zmq_gap_even_when_nothing_closed", func(t *testing.T) {
+		h := newHarness(t, nil)
+		h.sync()
+		a := mkTx("a", coin(1))
+		h.add(a)
+		lastBeforeGap := h.clock
+		h.zseq += 3
+		h.node.snap = []MempoolEntry{entry(a, lastBeforeGap/1_000_000)}
+		h.node.snapSeq = h.mseq + 1
+		h.clock += 10_000
+		b := mkTx("b", coin(2))
+		h.add(b) // detects gap, does not advance lastSeqEvent
+		h.clock += 50_000
+		h.sync()
+		syncs := h.syncRows()
+		if len(syncs) != 2 {
+			t.Fatalf("got %d sync rows, want 2", len(syncs))
+		}
+		s := syncs[1]
+		if s.Reason != syncReasonZMQGap || s.LastEventAt != lastBeforeGap || s.FinishedAt != h.clock {
+			t.Fatalf("zmq_gap sync row: %+v (want last=%d finished=%d)", s, lastBeforeGap, h.clock)
+		}
+	})
+
+	t.Run("block_fetch", func(t *testing.T) {
+		h := newHarness(t, nil)
+		h.sync()
+		a := mkTx("a", coin(1))
+		h.add(a)
+		blk := h.node.addBlock(10, a)
+		h.node.failBlock = true
+		h.ev('C', blk)
+		blockEventAt := h.clock
+		if h.r.synced {
+			t.Fatal("expected unsynced after block fetch failure")
+		}
+		h.node.failBlock = false
+		h.node.snap, h.node.snapSeq = nil, h.mseq
+		prevBlk := h.node.addBlock(9)
+		h.r.tipHash, h.r.tipHeight, h.r.haveTip = prevBlk, 9, true
+		h.clock += 2_000_000
+		h.sync()
+		syncs := h.syncRows()
+		if len(syncs) != 2 {
+			t.Fatalf("got %d sync rows, want 2", len(syncs))
+		}
+		s := syncs[1]
+		if s.Reason != syncReasonBlockFetch || s.LastEventAt != blockEventAt || s.FinishedAt != h.clock {
+			t.Fatalf("block_fetch sync row: %+v (want last=%d finished=%d)", s, blockEventAt, h.clock)
+		}
+		if h.r.M.Resyncs.Get("block_fetch") != 1 {
+			t.Fatalf("expected block_fetch metric 1, got %d", h.r.M.Resyncs.Get("block_fetch"))
+		}
+	})
+
+	t.Run("size_mismatch", func(t *testing.T) {
+		h := newHarness(t, nil)
+		h.sync()
+		a := mkTx("a", coin(1))
+		h.add(a)
+		lastEv := h.clock
+		h.node.info.Size = 1000
+		for range 3 {
+			h.clock += 31_000_000
+			h.r.Tick(context.Background())
+		}
+		if h.r.synced {
+			t.Fatal("expected unsynced after 3 drift strikes")
+		}
+		h.node.snap = []MempoolEntry{entry(a, lastEv/1_000_000)}
+		h.node.snapSeq = h.mseq + 1
+		h.clock += 5_000_000
+		h.sync()
+		syncs := h.syncRows()
+		if len(syncs) != 2 {
+			t.Fatalf("got %d sync rows, want 2", len(syncs))
+		}
+		s := syncs[1]
+		if s.Reason != syncReasonSizeMismatch || s.LastEventAt != lastEv || s.FinishedAt != h.clock {
+			t.Fatalf("size_mismatch sync row: %+v (want last=%d finished=%d)", s, lastEv, h.clock)
+		}
+		if h.r.M.Resyncs.Get("drift") != 1 {
+			t.Fatalf("expected drift metric 1, got %d", h.r.M.Resyncs.Get("drift"))
+		}
+	})
 }
 
 func TestBlockFetchFailureResyncs(t *testing.T) {

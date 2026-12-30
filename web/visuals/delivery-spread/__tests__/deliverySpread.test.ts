@@ -191,6 +191,7 @@ describe("formatting and domains", () => {
 
     expect(consistencyLabel({ medianMs: 8, topConn: "a", topFirstShare: 0.7, topClearShare: 0.1 }, 15)).toBe("≤15 ms");
     expect(consistencyLabel({ medianMs: 42, topConn: "a", topFirstShare: 0.96, topClearShare: 0.92 }, 15)).toBe("a 96%");
+    expect(consistencyLabel({ medianMs: 50, topConn: "a+b", topFirstShare: 1, topClearShare: 1 }, 15)).toBe("a+b 100%");
     // High raw first share but <75% clear (>15 ms) wins still renders as mixed
     expect(consistencyLabel({ medianMs: 25, topConn: "a", topFirstShare: 0.8, topClearShare: 0.4 }, 15)).toBe("mixed (a 80%)");
     expect(consistencyLabel({ medianMs: 120, topConn: "b", topFirstShare: 0.55, topClearShare: 0.45 }, 15)).toBe("mixed (b 55%)");
@@ -319,7 +320,7 @@ describe("DeliverySpread component SSR & 360px containment", () => {
     expect(emptyHtml).toContain("No multi-connection template timing recorded yet.");
   });
 
-  it("keeps loaded chart visible alongside inline alert + Retry when background refresh or partial load fails", () => {
+  it("keeps loaded chart visible alongside inline alert + Retry and hides loading indicator when polling stops on error", () => {
     const resp = makeResponse([makePool({ pool: "Pool Alpha" })], { complete: false, heights_loaded: 24 });
     mockUseDeliverySpread.mockReturnValue({
       data: resp,
@@ -335,6 +336,7 @@ describe("DeliverySpread component SSR & 360px containment", () => {
     expect(html).toContain("Retry");
     expect(html).toContain("Pool Alpha");
     expect(html).toContain('role="img"');
+    expect(html).not.toContain("loading heights");
   });
 
   it("renders hollow dots with valid --sw-card token (never bare --card) and fits within 360px", () => {

@@ -66,7 +66,7 @@ function dotTooltip(pool: string, dot: ShapedDot, scope: SpreadScope, timing: Sp
     `${timing === "raw" ? "Observed" : "Modelled (−RTT/2)"} spread (${scopeLabel}): ${fmtMs(dot.value)}${dot.clipped === -1 ? " (below axis floor)" : dot.clipped === 1 ? " (off right edge)" : ""}`,
     `Template copy across connections: ${dot.sameTemplate ? "same template" : "different templates"}`,
   ];
-  if (dot.leader) lines.push(`Earliest connection: ${dot.leader}`);
+  if (dot.leader) lines.push(`${scope === "cross_site" ? "Earliest site" : "Earliest connection"}: ${dot.leader}`);
   const ss = timing === "raw" ? pt.sr : pt.sa;
   const cs = timing === "raw" ? pt.cr : pt.ca;
   if (ss !== null || cs !== null) {
@@ -88,8 +88,9 @@ function rowTooltip(r: ShapedPoolRow, scope: SpreadScope, timing: SpreadTiming, 
     `Within ±${clockBoundMs} ms clock bound (${scopeDesc}): ${fmtPct(r.withinClockShare)}`,
   ];
   if (r.topConn) {
+    const unit = scope === "cross_site" ? "site" : "connection";
     lines.push(
-      `Most frequent first arrival (${scopeDesc}): connection ${r.topConn} (${fmtPct(r.topFirstShare)} earliest; ${fmtPct(r.topClearShare)} ahead by >${clockBoundMs} ms)`,
+      `Most frequent first ${unit} (${scopeDesc}): ${r.topConn} (${fmtPct(r.topFirstShare)} earliest; ${fmtPct(r.topClearShare)} ahead by >${clockBoundMs} ms)`,
     );
   }
   lines.push(
@@ -245,7 +246,7 @@ function PoolDetailPanel({
       {pool.pairs.length > 0 && (
         <div className="mt-3">
           <div className="mb-1 font-medium text-foreground">
-            Pairwise signed gaps (positive = first-listed connection arrived earlier)
+            Pairwise signed gaps (positive = the connection after the minus sign arrived earlier)
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs tabular-nums">
@@ -481,7 +482,7 @@ export default function DeliverySpread({ settings, instanceKey }: VisualProps<ty
           </span>
           <InfoTip text={CLOCK_TIP}>±{data.clock_bound_ms} ms clock bound</InfoTip>
           {timing === "adj" && <InfoTip text={LATENCY_TIP}>modelled (RTT/2)</InfoTip>}
-          {!data.complete && (
+          {!data.complete && !error && (
             <span className="text-amber-600 dark:text-amber-400 tabular-nums">
               loading heights ({data.heights_loaded}/{data.heights_in_window})…
             </span>

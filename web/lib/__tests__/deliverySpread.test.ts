@@ -172,6 +172,61 @@ describe("aggregateDeliverySpread", () => {
     expect(p.points.every((pt) => pt.ceq === false && pt.clr === "c")).toBe(true);
   });
 
+  it("credits the leading site (not a single alternating replica) in cross_site scope", () => {
+    // Pool MultiSite: site-1 has 2 replicas (a, b) that alternate 50/50 within 2 ms of each other,
+    // while site-2 has 1 connection (c) arriving 50 ms later on every single height (4 heights).
+    // Cross-site scope MUST credit site-1 (`a+b`) at 100% first & 100% clear (NOT `mixed (a 50%)`)!
+    const heights: HeightDeliveryData[] = [400, 401, 402, 403].map((h, i) => {
+      const t0 = BASE_US + i * 600_000_000;
+      const aFirst = i % 2 === 0;
+      return {
+        height: h,
+        final: true,
+        vpn_sources_by_pool: {},
+        rows: [
+          mkRow({ height: h, source_id: 1, pool: "Pool MultiSite", site: "site-1", replica: "0", label: "a", received_us: t0 + (aFirst ? 0 : 2_000), latency_ms: 5, tpl_key: "k1" }),
+          mkRow({ height: h, source_id: 2, pool: "Pool MultiSite", site: "site-1", replica: "1", label: "b", received_us: t0 + (aFirst ? 2_000 : 0), latency_ms: 5, tpl_key: "k1" }),
+          mkRow({ height: h, source_id: 3, pool: "Pool MultiSite", site: "site-2", replica: "0", label: "c", received_us: t0 + 50_000, latency_ms: 5, tpl_key: "k1" }),
+        ],
+      };
+    });
+
+    const res = aggregateDeliverySpread(heights, 24, 403, 400, 403, true);
+    const p = res.pools[0];
+
+    // All-direct sees a and b splitting 50/50 (within 2 ms of each other)
+    expect(p.raw.all.top_conn_first_share).toBe(0.5);
+    expect(p.raw.all.top_conn_clear_share).toBe(0);
+
+    // Cross-site credits site-1 as `a+b` at 100% earliest AND 100% clear (>15 ms ahead of site-2)
+    expect(p.raw.cross_site.top_conn).toBe("a+b");
+    expect(p.raw.cross_site.top_conn_first_share).toBe(1);
+    expect(p.raw.cross_site.top_conn_clear_share).toBe(1);
+    expect(p.points.every((pt) => pt.clr === "a+b" && pt.cla === "a+b")).toBe(true);
+
+    // Also verify 60% split (30% a / 30% b) vs 40% c still credits `a+b` at 60%, never `c` at 40%
+    const splitHeights: HeightDeliveryData[] = [410, 411, 412, 413, 414].map((h, i) => {
+      const t0 = BASE_US + i * 600_000_000;
+      // Heights 0, 1: a leads; Height 2: b leads (site-1 wins 3/5 = 60%); Heights 3, 4: c leads (site-2 wins 2/5 = 40%)
+      const [ta, tb, tc] =
+        i < 2 ? [0, 2_000, 40_000] : i === 2 ? [2_000, 0, 40_000] : [40_000, 42_000, 0];
+      return {
+        height: h,
+        final: true,
+        vpn_sources_by_pool: {},
+        rows: [
+          mkRow({ height: h, source_id: 1, pool: "Pool SplitSite", site: "site-1", replica: "0", label: "a", received_us: t0 + ta, latency_ms: 5, tpl_key: "k1" }),
+          mkRow({ height: h, source_id: 2, pool: "Pool SplitSite", site: "site-1", replica: "1", label: "b", received_us: t0 + tb, latency_ms: 5, tpl_key: "k1" }),
+          mkRow({ height: h, source_id: 3, pool: "Pool SplitSite", site: "site-2", replica: "0", label: "c", received_us: t0 + tc, latency_ms: 5, tpl_key: "k1" }),
+        ],
+      };
+    });
+    const res2 = aggregateDeliverySpread(splitHeights, 24, 414, 410, 414, true);
+    expect(res2.pools[0].raw.cross_site.top_conn).toBe("a+b");
+    expect(res2.pools[0].raw.cross_site.top_conn_first_share).toBe(0.6);
+    expect(res2.pools[0].raw.cross_site.top_conn_clear_share).toBe(0.6);
+  });
+
   it("tracks within-clock ties, missing latency rows, skipped rows, single-connection vs uncomparable multi-connection feeds", () => {
     const heights: HeightDeliveryData[] = [
       {

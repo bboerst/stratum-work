@@ -563,7 +563,8 @@ function evaluateMode(
     sameSiteLeader = ssLeaders.join("=");
   }
 
-  // 4. Cross-site scope: only connections that participate in at least one cross-site pair at this height.
+  // 4. Cross-site scope: group arrivals by site (earliest direct connection per site) so a multi-replica site
+  //    whose replicas alternate is credited as one site rather than splitting its first-arrival share.
   let crossSiteMed: number | null = null;
   let crossSiteLeader: string | null = null;
   if (crossAbs.length > 0) {
@@ -573,22 +574,25 @@ function evaluateMode(
     if (crossSiteSameTpl) crossScope.sameTemplate++;
 
     const crossList = [...crossIndices].sort((a, b) => a - b);
-    const crossMin = Math.min(...crossList.map((idx) => times[idx]));
-    const csLeaders: string[] = [];
+    const siteMin = new Map<string, number>();
     for (const idx of crossList) {
-      if (times[idx] === crossMin) {
-        const mySite = rows[idx].site;
-        // Clear cross-site lead: earliest connection beats every other-site connection by > CLOCK_BOUND_MS.
-        const minOtherSite = Math.min(
-          ...crossList.filter((j) => rows[j].site !== mySite).map((j) => times[j]),
-        );
-        csLeaders.push(rows[idx].label);
-        bump(crossScope.firstCount, rows[idx].label);
-        if (minOtherSite - crossMin > CLOCK_BOUND_MS) bump(crossScope.clearCount, rows[idx].label);
+      const site = rows[idx].site;
+      const cur = siteMin.get(site);
+      if (cur === undefined || times[idx] < cur) siteMin.set(site, times[idx]);
+    }
+    const siteTimes = [...siteMin.values()].sort((a, b) => a - b);
+    const bestSiteTime = siteTimes[0];
+    const secondSiteTime = siteTimes[1] ?? Infinity;
+    const winningSites: string[] = [];
+    for (const [site, t] of siteMin) {
+      if (t === bestSiteTime) {
+        winningSites.push(site);
+        bump(crossScope.firstCount, site);
+        if (secondSiteTime - bestSiteTime > CLOCK_BOUND_MS) bump(crossScope.clearCount, site);
       }
     }
-    csLeaders.sort(labelOrder);
-    crossSiteLeader = csLeaders.join("=");
+    winningSites.sort();
+    crossSiteLeader = winningSites.join("=");
   }
 
   return {
@@ -601,20 +605,20 @@ function evaluateMode(
   };
 }
 
-function summarizeScope(scope: ScopeAccum): ScopeSpreadStats {
+function summarizeScope(scope: ScopeAccum, formatKey: (k: string) => string = (k) => k): ScopeSpreadStats {
   const n = scope.spreads.length;
-  let topConn: string | null = null;
+  let topKey: string | null = null;
   let topFirst = -1;
   let topClear = 0;
 
-  const labels = [...scope.firstCount.keys()].sort(labelOrder);
-  for (const label of labels) {
-    const fc = scope.firstCount.get(label) ?? 0;
-    const cc = scope.clearCount.get(label) ?? 0;
+  const keys = [...scope.firstCount.keys()].sort((a, b) => labelOrder(formatKey(a), formatKey(b)));
+  for (const key of keys) {
+    const fc = scope.firstCount.get(key) ?? 0;
+    const cc = scope.clearCount.get(key) ?? 0;
     if (fc > topFirst || (fc === topFirst && cc > topClear)) {
       topFirst = fc;
       topClear = cc;
-      topConn = label;
+      topKey = key;
     }
   }
 
@@ -625,21 +629,45 @@ function summarizeScope(scope: ScopeAccum): ScopeSpreadStats {
     spread_p75_ms: round1(quantile(scope.spreads, 0.75)),
     spread_p90_ms: round1(quantile(scope.spreads, 0.9)),
     within_clock_share: n > 0 ? round4(scope.withinClock / n) : null,
-    top_conn: n > 0 && topFirst > 0 ? topConn : null,
+    top_conn: n > 0 && topFirst > 0 && topKey !== null ? formatKey(topKey) : null,
     top_conn_first_share: n > 0 && topFirst > 0 ? round4(topFirst / n) : null,
     top_conn_clear_share: n > 0 && topFirst > 0 ? round4(topClear / n) : null,
     same_template_heights: scope.sameTemplate,
   };
 }
 
-function summarizeMode(acc: PoolAccum, mode: "raw" | "adj"): ModeSpreadSummary {
+function siteGroupLabelMap(acc: PoolAccum): Map<string, string> {
+  const labelsBySite = new Map<string, string[]>();
+  for (const c of acc.conns.values()) {
+    const list = labelsBySite.get(c.site);
+    if (list) list.push(c.label);
+    else labelsBySite.set(c.site, [c.label]);
+  }
+  const out = new Map<string, string>();
+  for (const [site, labels] of labelsBySite) {
+    labels.sort(labelOrder);
+    out.set(site, labels.join("+"));
+  }
+  return out;
+}
+
+function formatSiteLeader(rawSites: string | null, siteLabels: Map<string, string>): string | null {
+  if (!rawSites) return null;
+  return rawSites
+    .split("=")
+    .map((s) => siteLabels.get(s) ?? s)
+    .sort(labelOrder)
+    .join("=");
+}
+
+function summarizeMode(acc: PoolAccum, mode: "raw" | "adj", siteLabels: Map<string, string>): ModeSpreadSummary {
   const all = summarizeScope(mode === "raw" ? acc.rawAll : acc.adjAll);
   return {
     heights_compared: all.heights_compared,
     heights_missing_latency: mode === "adj" ? acc.adjMissingHeights : 0,
     all,
     same_site: summarizeScope(mode === "raw" ? acc.rawSameSite : acc.adjSameSite),
-    cross_site: summarizeScope(mode === "raw" ? acc.rawCrossSite : acc.adjCrossSite),
+    cross_site: summarizeScope(mode === "raw" ? acc.rawCrossSite : acc.adjCrossSite, (site) => siteLabels.get(site) ?? site),
   };
 }
 
@@ -864,6 +892,12 @@ export function aggregateDeliverySpread(
         }));
 
       const sites = [...new Set(connections.map((c) => c.site))].sort();
+      const siteLabels = siteGroupLabelMap(acc);
+      const formattedPoints = acc.points.map((pt) => ({
+        ...pt,
+        clr: formatSiteLeader(pt.clr, siteLabels),
+        cla: formatSiteLeader(pt.cla, siteLabels),
+      }));
 
       pools.push({
         pool: acc.pool,
@@ -877,9 +911,9 @@ export function aggregateDeliverySpread(
         empty_first_heights: acc.emptyFirstHeights,
         skipped_non_clean: acc.skippedNonClean,
         skipped_unestablished: acc.skippedUnestablished,
-        raw: summarizeMode(acc, "raw"),
-        adj: summarizeMode(acc, "adj"),
-        points: acc.points,
+        raw: summarizeMode(acc, "raw", siteLabels),
+        adj: summarizeMode(acc, "adj", siteLabels),
+        points: formattedPoints,
       });
     } else if (acc.seenDirect.size === 1) {
       const only = [...acc.seenDirect.values()][0];

@@ -1391,11 +1391,16 @@ receive its first new-block work (`clean_jobs = true`), and does one connection 
   direct connections for a pool, the visual computes the overall spread (`latest − earliest`), the median `|gap|` across
   same-site and cross-site connection pairs, each connection's offset after the pool's earliest direct connection, and
   which connection arrived first.
-- **Clock error band:** across two separate collector machines, routine steady-state chrony clock uncertainty is
-  ~13–16 ms (median 13.2–14.5 ms, 99th percentile 15.3–16.1 ms; [Clocks](#clocks)), marked as a shaded ±15 ms band.
-  Differences inside ±15 ms across machines are not meaningful, and rare transient clock steps can briefly exceed the
-  steady-state band. A connection's "ahead >15 ms" count counts only heights where it beat the runner-up by more than
-  15 ms.
+- **Clock error band & leader consistency:** across two separate collector machines, routine steady-state chrony clock
+  uncertainty is ~13–16 ms (median 13.2–14.5 ms, 99th percentile 15.3–16.1 ms; [Clocks](#clocks)), marked as a shaded
+  ±15 ms band. Differences inside ±15 ms across machines are not meaningful, and rare transient clock steps can briefly
+  exceed the steady-state band. Each scope credits leadership strictly within that scope: **All direct** credits the
+  earliest direct connection, **Same-site** credits the earliest replica within a site, and **Cross-site** groups
+  arrivals by collection site (taking each site's fastest connection, labelled by that site's connection letters such as
+  `a+b`, so two replicas alternating at the same site do not split their site's share). A pool shows a consistent leader
+  badge (e.g. `a 96%` or `a+b 100%`) only when its median spread exceeds 15 ms and one connection or site beats its
+  scope peer by more than 15 ms on at least 75% of compared heights (a modelled display threshold); otherwise rows above
+  15 ms read `mixed`.
 - **Same template vs. different templates** (**observed**): dots are filled when every participating connection in the
   selected scope received the exact same template copy (matching `prev_hash`, `merkle_branches`, `version`, `nbits`,
   and `ntime`) and hollow when connections received different templates as their first new-block job. A large spread on

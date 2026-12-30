@@ -56,6 +56,53 @@ export async function getRecordedBlocks(from: number, to: number): Promise<Map<s
   return out;
 }
 
+export interface MempoolSyncsResult {
+  /** Earliest `finished_at` (ms) recorded in `mempool_syncs`, or null if empty / migration pending. */
+  firstSyncMs: number | null;
+  /** Sorted `finished_at` timestamps (ms) in `[since_ms, beforeMs)`. */
+  times: number[];
+}
+
+/**
+ * Sync completion timestamps recorded directly in `mempool_syncs` (#331). Returns `{ firstSyncMs: null, times: [] }`
+ * when the table is empty or the migration has not yet run (`42P01`), so callers fall back cleanly to scanning
+ * `mempool_txs` (`removed_src = 'resync'`).
+ */
+export async function getMempoolSyncs(since_ms: number, beforeMs?: number): Promise<MempoolSyncsResult> {
+  const params: number[] = [since_ms];
+  const conds = [`finished_at >= to_timestamp($1 / 1000.0)`];
+  if (beforeMs !== undefined) {
+    params.push(beforeMs);
+    conds.push(`finished_at < to_timestamp($${params.length} / 1000.0)`);
+  }
+  try {
+    const { rows } = await getPgPool().query<{ first_ms: string | null; times: (string | number)[] }>(
+      `SELECT (SELECT (extract(epoch FROM min(finished_at)) * 1000)::bigint FROM mempool_syncs) AS first_ms,
+              COALESCE(
+                ARRAY(
+                  SELECT (extract(epoch FROM finished_at) * 1000)::bigint
+                    FROM mempool_syncs
+                   WHERE ${conds.join(' AND ')}
+                   ORDER BY finished_at
+                ),
+                ARRAY[]::bigint[]
+              ) AS times`,
+      params,
+    );
+    const row = rows[0];
+    if (!row || row.first_ms === null) return { firstSyncMs: null, times: [] };
+    return {
+      firstSyncMs: Number(row.first_ms),
+      times: (row.times ?? []).map(Number),
+    };
+  } catch (err: unknown) {
+    if ((err as { code?: string })?.code === '42P01') {
+      return { firstSyncMs: null, times: [] };
+    }
+    throw err;
+  }
+}
+
 export interface ResyncQueryOptions {
   /** Upper bound (exclusive, ms) on first_seen so TimescaleDB prunes chunks to one bounded slice. */
   firstSeenToMs?: number;

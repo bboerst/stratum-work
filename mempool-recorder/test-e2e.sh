@@ -91,6 +91,7 @@ start_rec() { docker run -d --name "$REC" --network "$NET" --env-file "$TMP/env"
 PRE=$(w sendtoaddress "$(w getnewaddress)" 0.1)
 start_rec
 check "recorder syncs at startup"         'wait_for 30 "docker logs $REC 2>&1 | grep -q \"mempool synced\""'
+check "startup sync recorded in mempool_syncs" 'wait_for 10 "[ \"\$(psql_ \"SELECT reason || '"'"':'"'"' || (last_event_at IS NULL)::text FROM mempool_syncs ORDER BY finished_at LIMIT 1\")\" = \"startup:true\" ]"'
 check "pre-existing tx from the snapshot"  'wait_for 10 "[ \"\$(psql_ \"SELECT first_seen_src FROM mempool_txs WHERE txid = hash_from_display('"'"'$PRE'"'"')\")\" = mempool ]"'
 
 echo "== sends, RBF, mined"
@@ -177,6 +178,7 @@ WHILE=$(w sendtoaddress "$(w getnewaddress)" 0.11)              # added while do
 docker logs "$REC" > "$TMP/rec1.log" 2>&1; docker rm -f "$REC" >/dev/null
 start_rec
 check "restart: resynced"                   'wait_for 30 "docker logs $REC 2>&1 | grep -q \"mempool synced\""'
+check "restart: second startup sync records last_event_at" 'wait_for 10 "[ \"\$(psql_ \"SELECT count(*) FROM mempool_syncs WHERE reason = '"'"'startup'"'"' AND last_event_at IS NOT NULL AND last_event_at <= finished_at\")\" = 1 ]"'
 AFTER=$(w sendtoaddress "$(w getnewaddress)" 0.12)
 settle
 check "tables match the node after restart" 'consistent'

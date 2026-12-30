@@ -4,6 +4,7 @@ import { enableHistoricalData } from "../../../lib/db/blocks";
 import { getBestTipHeight } from "../../../lib/db/unknown-parents";
 import {
   getChainBlocks,
+  getMempoolSyncs,
   getOffPositions,
   getRecordedBlocks,
   getRecordFrom,
@@ -54,10 +55,11 @@ export const dynamic = "force-dynamic";
  *       transactions of the active-chain block at that height, as runs of consecutive positions.
  *
  * Blocks are shown with their miner, excluded pools too: a block's miner and its template provider are history
- * (lib/poolBlacklist.ts). Summaries use true single-flight stale-while-revalidate per range (SUMMARY_MS); resync times
- * are scanned sequentially in bounded 5-day `first_seen` chunks (caching immutable chunks > 15 days old forever, and
- * refreshing the active 15-day tail every SYNCS_MS with the full RESYNC_LOOKBACK_MS lookback so multi-hour/multi-day
- * recorder downtimes are never missed); template providers refresh every PROVIDERS_MS.
+ * (lib/poolBlacklist.ts). Summaries use true single-flight stale-while-revalidate per range (SUMMARY_MS); sync times
+ * come directly from `mempool_syncs` (#331) for all history from its first recorded sync onward, with a backwards-
+ * compatible fallback to bounded 5-day `first_seen` chunk scans of `mempool_txs` (`removed_src = 'resync'`) for
+ * earlier history before `mempool_syncs` began (caching immutable chunks > 15 days old forever); template providers
+ * refresh every PROVIDERS_MS.
  */
 const SUMMARY_MS = 60_000;
 const SYNCS_MS = 10 * 60_000;
@@ -168,25 +170,34 @@ function mergeSorted(lists: readonly (readonly number[])[]): number[] {
   return [...s].sort((a, b) => a - b);
 }
 
-/** Historical 5-day first_seen chunk ids strictly before `activeBoundaryMs` (chunk-aligned <= now - 15d). */
-function historicalChunkIds(sinceMs: number, activeBoundaryMs: number): number[] {
+/** Historical 5-day first_seen chunk ids strictly before `activeBoundaryMs` (and capped by `beforeMs` when set). */
+function historicalChunkIds(sinceMs: number, activeBoundaryMs: number, beforeMs?: number): number[] {
   const lookbackStart = Math.max(0, sinceMs - RESYNC_LOOKBACK_MS);
-  if (lookbackStart >= activeBoundaryMs) return [];
+  const upperMs = beforeMs !== undefined ? Math.min(activeBoundaryMs, beforeMs) : activeBoundaryMs;
+  if (lookbackStart >= upperMs) return [];
   const firstId = Math.floor(lookbackStart / RESYNC_CHUNK_MS);
-  const lastId = Math.floor(activeBoundaryMs / RESYNC_CHUNK_MS) - 1;
+  const lastId = Math.min(
+    Math.floor(activeBoundaryMs / RESYNC_CHUNK_MS) - 1,
+    Math.floor((upperMs - 1) / RESYNC_CHUNK_MS),
+  );
   const out: number[] = [];
   // newest-first so recent history fills first
   for (let id = lastId; id >= firstId; id--) out.push(id);
   return out;
 }
 
-function collectCachedResyncs(rs: ResyncState, sinceMs: number, histIds: readonly number[]): number[] {
+function collectCachedResyncs(
+  rs: ResyncState,
+  sinceMs: number,
+  histIds: readonly number[],
+  beforeMs?: number,
+): number[] {
   const lists: (readonly number[])[] = [rs.tailTimes];
   for (const id of histIds) {
     const chunk = rs.immutableChunks.get(id);
     if (chunk) lists.push(chunk);
   }
-  return mergeSorted(lists).filter((t) => t >= sinceMs);
+  return mergeSorted(lists).filter((t) => t >= sinceMs && (beforeMs === undefined || t < beforeMs));
 }
 
 /** Split `[fromMs, toMs)` into bounded 5-day `[start, end)` chunks (final chunk omits `end` when `openEnd` is true). */
@@ -204,25 +215,35 @@ function tailChunks(fromMs: number, toMs: number, openEnd: boolean): { start: nu
 }
 
 /**
- * Resync timestamps at or after `sinceMs`, backed by:
+ * Legacy fallback: resync timestamps inferred from `mempool_txs` (`removed_src = 'resync'`) in `[sinceMs, beforeMs)`,
+ * backed by:
  *  - immutable 5-day `first_seen` bucket cache for history older than 15 days (never rescanned once loaded);
  *  - active 15-day tail refreshed every SYNCS_MS with full RESYNC_LOOKBACK_MS (15-day) `first_seen` lookback
- *    in bounded 5-day chunks (so >1h or multi-day downtimes never miss a resync);
+ *    in bounded 5-day chunks (frozen once scanned up to `beforeMs` when `mempool_syncs` covers everything after);
  *  - strict single-flight serialization (at most 1 pool connection used at any instant);
  *  - bounded cold wait (RESYNC_COLD_WAIT_MS) + non-fatal timeout/error handling returning `checked: false` instead of 500.
  */
-async function resyncTimesSince(sinceMs: number): Promise<{ times: number[]; checked: boolean }> {
+async function legacyResyncTimesSince(
+  sinceMs: number,
+  beforeMs?: number,
+): Promise<{ times: number[]; checked: boolean }> {
   const rs = store().resyncs;
   const now = Date.now();
   // Chunk-aligned boundary <= now - 15 days: every chunk strictly before it is fully immutable.
   const activeBoundaryMs = Math.floor(Math.max(0, now - RESYNC_LOOKBACK_MS) / RESYNC_CHUNK_MS) * RESYNC_CHUNK_MS;
-  const histIds = historicalChunkIds(sinceMs, activeBoundaryMs);
+  const histIds = historicalChunkIds(sinceMs, activeBoundaryMs, beforeMs);
+  const needTail = beforeMs === undefined || beforeMs > activeBoundaryMs;
 
   const missingHist = () => histIds.filter((id) => !rs.immutableChunks.has(id));
-  const tailFresh = () => rs.checkedUntilMs !== null && Date.now() - rs.checkedAt <= SYNCS_MS;
+  const tailFresh = () => {
+    if (!needTail) return true;
+    if (rs.checkedUntilMs === null) return false;
+    if (beforeMs !== undefined) return rs.checkedUntilMs >= beforeMs;
+    return Date.now() - rs.checkedAt <= SYNCS_MS;
+  };
 
   if (missingHist().length === 0 && tailFresh()) {
-    return { times: collectCachedResyncs(rs, sinceMs, histIds), checked: true };
+    return { times: collectCachedResyncs(rs, sinceMs, histIds, beforeMs), checked: true };
   }
 
   let scanError = false;
@@ -231,18 +252,19 @@ async function resyncTimesSince(sinceMs: number): Promise<{ times: number[]; che
   const work = prev.then(async () => {
     const readAt = Date.now();
     // 1. Refresh active tail with FULL 15-day first_seen lookback (covers arbitrarily long recorder downtimes).
-    if (rs.checkedUntilMs === null || readAt - rs.checkedAt > SYNCS_MS) {
+    if (needTail && !tailFresh()) {
       const removedFrom = rs.checkedUntilMs ?? Math.min(activeBoundaryMs, sinceMs);
       const tailFrom = rs.checkedUntilMs === null
         ? Math.min(activeBoundaryMs, Math.max(0, sinceMs - RESYNC_LOOKBACK_MS))
         : Math.max(0, rs.checkedUntilMs - RESYNC_LOOKBACK_MS);
-      const chunks = tailChunks(tailFrom, readAt, true);
+      const tailEnd = beforeMs !== undefined ? Math.min(beforeMs, readAt) : readAt;
+      const chunks = tailChunks(tailFrom, tailEnd, beforeMs === undefined);
       const found: number[][] = [rs.tailTimes];
       let tailOk = true;
       for (const ch of chunks) {
         try {
           found.push(
-            await getResyncTimes(removedFrom, ch.start, undefined, {
+            await getResyncTimes(removedFrom, ch.start, beforeMs, {
               firstSeenToMs: ch.end,
               timeoutMs: RESYNC_CHUNK_TIMEOUT_MS,
             }),
@@ -256,7 +278,7 @@ async function resyncTimesSince(sinceMs: number): Promise<{ times: number[]; che
       }
       if (tailOk) {
         rs.tailTimes = mergeSorted(found);
-        rs.checkedUntilMs = readAt;
+        rs.checkedUntilMs = beforeMs !== undefined ? Math.max(rs.checkedUntilMs ?? 0, beforeMs) : readAt;
         rs.checkedAt = readAt;
       }
     }
@@ -296,7 +318,24 @@ async function resyncTimesSince(sinceMs: number): Promise<{ times: number[]; che
   if (timer) clearTimeout(timer);
 
   const complete = !timedOut && !scanError && missingHist().length === 0 && tailFresh();
-  return { times: collectCachedResyncs(rs, sinceMs, histIds), checked: complete };
+  return { times: collectCachedResyncs(rs, sinceMs, histIds, beforeMs), checked: complete };
+}
+
+/**
+ * Sync completion timestamps at or after `sinceMs`: reads explicit rows from `mempool_syncs` (#331) directly, and
+ * falls back to scanning `mempool_txs` (`removed_src = 'resync'`) only for history strictly before `mempool_syncs`
+ * began (or when `mempool_syncs` is empty / not yet migrated).
+ */
+async function resyncTimesSince(sinceMs: number): Promise<{ times: number[]; checked: boolean }> {
+  const direct = await getMempoolSyncs(sinceMs);
+  if (direct.firstSyncMs !== null && sinceMs >= direct.firstSyncMs) {
+    return { times: direct.times, checked: true };
+  }
+  const legacy = await legacyResyncTimesSince(sinceMs, direct.firstSyncMs ?? undefined);
+  return {
+    times: mergeSorted([legacy.times, direct.times]),
+    checked: legacy.checked,
+  };
 }
 
 /** Each row's template provider (all history counted, excluded pools too: a block's provider is history). */

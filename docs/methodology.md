@@ -178,7 +178,7 @@ Limits:
 
 - The round trip is measured to whatever ends the connection on the pool's side, which may be a proxy rather than the
   server that builds the job.
-- It is refreshed about once a minute, not per template.
+- It is refreshed about once a minute (with an optional short warmup burst on direct connect/reconnect), not per template.
 - Templates without an estimate are shown unadjusted. Turn the setting off to see arrival times exactly as recorded.
 - A template shown at its first-seen time (the earliest of its exact copies on the pool's connections, see below) is
   adjusted with the estimate of the connection that received that copy, never another connection's. If that copy has
@@ -1316,13 +1316,14 @@ transaction's position in the block is kept too (`mempool_offmempool`).
   - **After a gap:** the first 6 recorded blocks after any of the above, after a resync, and after the start of the
     record. Transactions broadcast while our node or the recorder wasn't following are missing from `mempool_txs`, so
     the next blocks would otherwise count them as never seen (the first ~3 blocks after a gap show inflated shares; 6
-    is about twice that). Resync times are read from rows closed with `removed_src = 'resync'`.
+    is about twice that). Sync times come directly from `mempool_syncs` (recorded on every startup, ZMQ gap, failed
+    block fetch, or size mismatch); for earlier history before `mempool_syncs` began, resync times fall back to rows
+    closed with `removed_src = 'resync'`.
   - **Coinbase only:** a block with no transactions besides the coinbase has no share (0 of 0).
-- **Limits:** a resync that closed no rows leaves no trace in `mempool_txs`, so the 6 blocks after it show as measured
-  (recording each sync explicitly is tracked in #331). Resync scans run in bounded 5-day chunks (caching immutable
-  history older than 15 days and refreshing the active 15-day tail every 10 minutes), so a block just after a new
-  resync can show as measured for up to 10 minutes; if a cold scan is still completing or times out, the API returns
-  `resync_checked: false` and the visual re-checks shortly. A low-fee transaction broadcast during a gap
+- **Limits:** for earlier history before `mempool_syncs` began, a resync that closed no rows leaves no trace in
+  `mempool_txs`, so the 6 blocks after it show as measured, and legacy resync scans run in bounded 5-day chunks
+  (caching immutable history older than 15 days; if a cold legacy scan is still completing or times out, the API
+  returns `resync_checked: false` and the visual re-checks shortly). A low-fee transaction broadcast during a gap
   and mined much later still counts as never seen in that later block. Only active-chain blocks are shown; excluded
   pools count here because mined blocks and template providers are history, not live work.
 

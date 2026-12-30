@@ -49,6 +49,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from resolver import release_memory
+
 LOOKBACK = 1008        # heights below the tip checked after each block (a week)
 CHUNK = 144            # heights per read (backfill)
 FILLER_CHUNK = 24      # heights per read in the backend (a deploy's first run counts up to LOOKBACK in these)
@@ -383,10 +385,19 @@ class TemplateSetsFiller:
 
     def run_once(self) -> Dict[str, Any]:
         """One cycle: the live heights, then at most one history chunk."""
-        identify = PoolIdentifier(self.store.load_pools())
-        live = self.run_live(identify)
-        history = self.run_history_chunk(identify) if not self.backfill_done else None
-        return {**live, "history": history}
+        identify = None
+        had_work = False
+        try:
+            identify = PoolIdentifier(self.store.load_pools())
+            live = self.run_live(identify)
+            history = self.run_history_chunk(identify) if not self.backfill_done else None
+            had_work = live["heights"] > 0 or history is not None
+            return {**live, "history": history}
+        finally:
+            used_cache = identify is not None and bool(identify._by_addresses or identify._by_script_sig)
+            identify = None
+            if had_work or used_cache:
+                release_memory()
 
     def run_forever(self) -> None:
         while True:

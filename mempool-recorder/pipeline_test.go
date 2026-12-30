@@ -72,8 +72,9 @@ func TestPipelineEnrichesInOrder(t *testing.T) {
 	p.Submit(Op{Insert: &TxRow{Txid: b.Txid, NeedFees: true}}) // left before getmempoolentry
 	p.Submit(Op{Remove: &Removal{Txid: b.Txid, Reason: reasonReplaced}})
 	p.Submit(Op{Insert: &TxRow{Txid: c.Txid, NeedFees: true, NeedRaw: true}})
+	p.Submit(Op{Sync: &SyncRow{LastEventAt: 100, FinishedAt: 200, Reason: syncReasonStartup}})
 	p.Close(5 * time.Second)
-	if len(w.ops) != 4 {
+	if len(w.ops) != 5 {
 		t.Fatalf("%d ops written (one failed write must be retried)", len(w.ops))
 	}
 	if w.ops[0].Insert.Entry == nil || w.ops[1].Insert.Entry != nil || w.ops[2].Remove == nil {
@@ -82,8 +83,11 @@ func TestPipelineEnrichesInOrder(t *testing.T) {
 	if r := w.ops[3].Insert; r.Entry == nil || len(r.Inputs) != OutpointLen || !r.HaveWtxid || r.Size != 200 {
 		t.Fatalf("raw enrichment: %+v", r)
 	}
+	if s := w.ops[4].Sync; s == nil || s.Reason != syncReasonStartup || s.LastEventAt != 100 || s.FinishedAt != 200 {
+		t.Fatalf("sync op: %+v", s)
+	}
 	st := p.Stats()
-	if st["db_errors"] != 1 || st["fees_missing"] != 1 || st["fees_enriched"] != 2 || st["raw_enriched"] != 1 || st["inserts_written"] != 3 {
+	if st["db_errors"] != 1 || st["fees_missing"] != 1 || st["fees_enriched"] != 2 || st["raw_enriched"] != 1 || st["inserts_written"] != 3 || st["syncs_written"] != 1 {
 		t.Fatalf("stats %v", st)
 	}
 }

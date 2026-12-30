@@ -19,9 +19,13 @@ const mocks = vi.hoisted(() => ({
   chain: [] as ChainBlock[],
   recorded: new Map<string, RecordedBlock>(),
   syncs: [] as number[],
+  mempoolSyncs: { firstSyncMs: null as number | null, times: [] as number[] },
   positions: [] as number[],
   providerInputs: { counted: [] as { epoch: number; heights: number }[], nodes: [] as never[], pairs: [] as never[], blocks: [] as never[], poolNames: new Map<number, string>() },
   providerError: null as (Error & { code?: string }) | null,
+  getMempoolSyncs: vi.fn<
+    (since: number, before?: number) => Promise<{ firstSyncMs: number | null; times: number[] }>
+  >(async () => ({ firstSyncMs: null, times: [] })),
   getResyncTimes: vi.fn<
     (since: number, from?: number, before?: number, opts?: { firstSeenToMs?: number; timeoutMs?: number }) => Promise<number[]>
   >(async () => []),
@@ -39,6 +43,7 @@ vi.mock("../db/off-mempool", () => ({
   getRecordFrom: vi.fn(async () => mocks.recordFrom),
   getChainBlocks: mocks.getChainBlocks,
   getRecordedBlocks: mocks.getRecordedBlocks,
+  getMempoolSyncs: mocks.getMempoolSyncs,
   getResyncTimes: mocks.getResyncTimes,
   getOffPositions: mocks.getOffPositions,
 }));
@@ -77,9 +82,14 @@ describe("GET /api/off-mempool", () => {
       mocks.chain.map((b, i) => [b.hash, { hash: b.hash, seen_ms: (baseSec + i * 600) * 1000, tx_count: 101, off_mempool: i, checked: true }]),
     );
     mocks.syncs = [];
+    mocks.mempoolSyncs = { firstSyncMs: null, times: [] };
     mocks.positions = [1, 2, 3, 9];
     mocks.providerInputs = { counted: [], nodes: [], pairs: [], blocks: [], poolNames: new Map() };
     mocks.providerError = null;
+    mocks.getMempoolSyncs.mockReset().mockImplementation(async (since) => ({
+      firstSyncMs: mocks.mempoolSyncs.firstSyncMs,
+      times: mocks.mempoolSyncs.times.filter((t) => t >= since),
+    }));
     mocks.getResyncTimes.mockReset().mockImplementation(async () => mocks.syncs);
     mocks.getChainBlocks.mockClear();
     mocks.getRecordedBlocks.mockClear();
@@ -228,5 +238,67 @@ describe("GET /api/off-mempool", () => {
     } finally {
       errSpy.mockRestore();
     }
+  });
+
+  it("reads syncs directly from mempool_syncs without scanning mempool_txs when the window is covered", async () => {
+    const firstSeenMs = mocks.recorded.get(hash(978_000))!.seen_ms;
+    const midSyncMs = mocks.recorded.get(hash(978_008))!.seen_ms - 5_000; // between 978_007 and 978_008
+    mocks.mempoolSyncs = {
+      firstSyncMs: firstSeenMs - 60_000,
+      times: [firstSeenMs - 60_000, midSyncMs],
+    };
+    const GET = await loadGet();
+    const res = await GET(req("range=1e"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.resync_checked).toBe(true);
+    // Must not scan mempool_txs at all when mempool_syncs covers the entire window
+    expect(mocks.getResyncTimes).not.toHaveBeenCalled();
+    expect(mocks.getMempoolSyncs).toHaveBeenCalledWith(firstSeenMs);
+    // 978_000..978_005: start gap; 978_006..978_007: measured; 978_008..978_010: afterGap from midSyncMs
+    expect(body.rows.slice(6, 8).every((r: unknown[]) => r[4] === OFF_STATE.measured)).toBe(true);
+    expect(body.rows.slice(8).every((r: unknown[]) => r[4] === OFF_STATE.afterGap && r[3] === null)).toBe(true);
+  });
+
+  it("merges legacy mempool_txs resyncs before firstSyncMs with mempool_syncs after, bounding and freezing the legacy tail", async () => {
+    // 25 blocks so we can observe both an older legacy resync and a newer mempool_syncs row cleanly
+    const baseSec = Math.floor((BASE_NOW_MS - 25 * 600_000) / 1000);
+    mocks.tip = 978_024;
+    mocks.recordFrom = 978_000;
+    mocks.chain = Array.from({ length: 25 }, (_, i) => ({
+      height: 978_000 + i,
+      hash: hash(978_000 + i),
+      pool: "Pool A",
+      time_s: baseSec + i * 600,
+    }));
+    mocks.recorded = new Map(
+      mocks.chain.map((b, i) => [b.hash, { hash: b.hash, seen_ms: (baseSec + i * 600) * 1000, tx_count: 101, off_mempool: 2, checked: true }]),
+    );
+    const legacySyncMs = mocks.recorded.get(hash(978_008))!.seen_ms - 1_000;
+    const directSyncMs = mocks.recorded.get(hash(978_018))!.seen_ms - 1_000;
+    mocks.syncs = [legacySyncMs];
+    mocks.mempoolSyncs = { firstSyncMs: directSyncMs, times: [directSyncMs] };
+
+    const GET = await loadGet();
+    const res = await GET(req("range=1e"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.resync_checked).toBe(true);
+    // Every legacy getResyncTimes call is bounded above by beforeMs = firstSyncMs
+    expect(mocks.getResyncTimes).toHaveBeenCalled();
+    expect(mocks.getResyncTimes.mock.calls.every((c) => c[2] === directSyncMs)).toBe(true);
+    // 978_006..978_007 measured, 978_008..978_013 afterGap (legacy), 978_014..978_017 measured, 978_018..978_023 afterGap (mempool_syncs), 978_024 measured
+    expect(body.rows[7][4]).toBe(OFF_STATE.measured);
+    expect(body.rows.slice(8, 14).every((r: unknown[]) => r[4] === OFF_STATE.afterGap && r[3] === null)).toBe(true);
+    expect(body.rows.slice(14, 18).every((r: unknown[]) => r[4] === OFF_STATE.measured)).toBe(true);
+    expect(body.rows.slice(18, 24).every((r: unknown[]) => r[4] === OFF_STATE.afterGap && r[3] === null)).toBe(true);
+    expect(body.rows[24][4]).toBe(OFF_STATE.measured);
+
+    // Advance past SYNCS_MS (10 min): the legacy tail up to directSyncMs is frozen, so mempool_txs is not rescanned
+    mocks.getResyncTimes.mockClear();
+    vi.setSystemTime(BASE_NOW_MS + 11 * 60_000);
+    await GET(req("range=1e"));
+    await vi.runOnlyPendingTimersAsync();
+    expect(mocks.getResyncTimes).not.toHaveBeenCalled();
   });
 });

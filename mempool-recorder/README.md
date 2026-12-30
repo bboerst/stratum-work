@@ -9,6 +9,7 @@ Follows a Bitcoin Core node's mempool and records every transaction it accepts, 
 | `mempool_tx_inputs` | One per input (prevout txid + vout) of each row, **kept forever** like the rows (30 days until #329): the recorder needs them for replacement/conflict detection (a tx stays at most 14 days) and the restart reload; the resolver and analyses need every transaction's parent links. |
 | `mempool_blocks` | Every block connect and disconnect seen on the feed, with how many of its transactions came from our mempool and how many didn't. |
 | `mempool_offmempool` | Per block, the transactions that were never in our mempool (no row in the lookback window), with their position in the block. |
+| `mempool_syncs` | Every completed sync (`startup`, `zmq_gap`, `block_fetch`, `size_mismatch`), with when the recorder last saw an event before the gap and when the sync finished. |
 | `mempool_tx_raw` | Raw transactions, only with `--store-raw` (~300 MB/day on mainnet; dropped after 14 days). |
 
 Schema: [`db/migrations/20261116000001_mempool.sql`](../db/migrations/20261116000001_mempool.sql). Useful queries:
@@ -34,7 +35,7 @@ ZMQ `R` messages carry no reason, and mined transactions get no `R` at all (the 
 | `unknown` | anything else, and transactions found gone at a resync that no recent block mined (`removed_src = 'resync'`) | |
 
 ## Sync
-Subscribe to `sequence` and `rawtx` first, then `getrawmempool false true` (txids with the mempool sequence `N`), entries via batched `getmempoolentry`, then apply the buffered `A`/`R` events with sequence `N` or more. A gap in a topic's ZMQ message counter (the 4-byte third frame) on `sequence`, a block that can't be fetched, or a tracked set that keeps differing from `getmempoolinfo.size` triggers the same resync. After a restart, rows still open in the database are the previous state: transactions still in the mempool keep their row, departed ones are closed (`mined` if a block since the last recorded one has them).
+Subscribe to `sequence` and `rawtx` first, then `getrawmempool false true` (txids with the mempool sequence `N`), entries via batched `getmempoolentry`, then apply the buffered `A`/`R` events with sequence `N` or more. A gap in a topic's ZMQ message counter (the 4-byte third frame) on `sequence`, a block that can't be fetched, or a tracked set that keeps differing from `getmempoolinfo.size` triggers the same resync. Each completed sync writes a row to `mempool_syncs` (`startup`, `zmq_gap`, `block_fetch`, `size_mismatch`) with the last pre-gap event time and finish time. After a restart, rows still open in the database are the previous state: transactions still in the mempool keep their row, departed ones are closed (`mined` if a block since the last recorded one has them).
 
 ## Configuration
 Flags with environment fallbacks (`-h` lists all). Passwords come from the environment only.

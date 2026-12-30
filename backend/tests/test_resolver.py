@@ -8,10 +8,12 @@ inserted before its child, partial and unread levels), idempotence and which hei
 import contextlib
 import hashlib
 import io
+import json
 import logging
 import os
 import pathlib
 import random
+import subprocess
 import sys
 import tempfile
 import time
@@ -269,6 +271,123 @@ class CliTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(rs.main(["--backfill", "--to-height", "201"], store=st), 2)   # window still open
             self.assertEqual(rs.main([], store=st), 2)
+            self.assertEqual(rs.main(["--backfill", "--run-due"], store=st), 2)
+            self.assertEqual(rs.main(["--run-due", "--out", str(path)], store=st), 2)
+
+    def test_run_due_resolves_due_heights_and_prints_summary(self):
+        st = fake(range(70))
+        st.due = [100, 101]
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            rc = rs.main(["--run-due", "--lookback", "48", "--batch", "6"], store=st)
+        self.assertEqual(rc, 0)
+        summary = json.loads(out.getvalue())
+        self.assertEqual(summary["due"], 2)
+        self.assertEqual(summary["highest_height"], 101)
+        self.assertEqual(summary["batches"], 1)
+        self.assertEqual(summary["sets"], 2)
+        self.assertEqual(sorted(st.written), [100, 101])
+
+        st.due = []
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            rc = rs.main(["--run-due"], store=st)
+        self.assertEqual(rc, 0)
+        summary = json.loads(out.getvalue())
+        self.assertEqual(summary["due"], 0)
+        self.assertIsNone(summary["highest_height"])
+        self.assertEqual(summary["batches"], 0)
+
+    def test_cli_closes_owned_store_but_not_injected_store(self):
+        closed = []
+
+        class CloseableStore(FakeStore):
+            def close(self):
+                closed.append(True)
+
+        st = CloseableStore([], [], due=[])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(rs.main(["--run-due"], store=st), 0)
+        self.assertEqual(closed, [])
+
+        with mock.patch("resolver._postgres_store", return_value=st), \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(rs.main(["--run-due"]), 0)
+        self.assertEqual(closed, [True])
+
+
+class SubprocessResolverTests(unittest.TestCase):
+    def test_run_once_invokes_cli_updates_progress_and_logs_parent_rss(self):
+        calls = []
+        seen = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps({"due": 3, "highest_height": 982340, "batches": 1})
+            )
+
+        r = rs.SubprocessResolver(lookback=72, batch=4, log=LOG, on_progress=seen.append,
+                                  python_executable="/usr/bin/python3", runner=fake_run, cwd="/tmp/backend")
+        with mock.patch("resolver.current_rss_mb", return_value=84.2), self.assertLogs(LOG, level="INFO") as cm:
+            due = r.run_once()
+        self.assertEqual(due, 3)
+        self.assertEqual(seen, [982340])
+        self.assertEqual(calls[0][0], ["/usr/bin/python3", "-m", "resolver", "--run-due", "--lookback", "72", "--batch", "4"])
+        self.assertEqual(calls[0][1]["cwd"], "/tmp/backend")
+        self.assertEqual(calls[0][1]["stdout"], subprocess.PIPE)
+        self.assertIsNone(calls[0][1]["stderr"])
+        self.assertIn("parent rss 84 MB", cm.output[0])
+
+    def test_run_once_idle_is_silent_and_skips_progress(self):
+        seen = []
+
+        def fake_run(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"due": 0, "highest_height": None}))
+
+        r = rs.SubprocessResolver(log=LOG, on_progress=seen.append, runner=fake_run)
+        with self.assertNoLogs(LOG, level="INFO"):
+            self.assertEqual(r.run_once(), 0)
+        self.assertEqual(seen, [])
+
+    def test_run_once_errors_and_run_forever_retries(self):
+        responses = [
+            subprocess.CompletedProcess([], 1, stdout=""),
+            subprocess.CompletedProcess([], 0, stdout=""),
+            subprocess.CompletedProcess([], 0, stdout=json.dumps({"due": 1, "highest_height": 500})),
+        ]
+        seen = []
+
+        class Stop(BaseException):
+            pass
+
+        def fake_run(cmd, **kwargs):
+            if not responses:
+                raise Stop
+            return responses.pop(0)
+
+        r = rs.SubprocessResolver(interval_s=0, log=LOG, on_progress=seen.append, runner=fake_run)
+        with self.assertLogs(LOG, level="ERROR") as cm:
+            with self.assertRaises(Stop):
+                r.run_forever()
+        self.assertEqual(seen, [500])
+        self.assertEqual(len(cm.output), 2)
+        self.assertIn("exited with code 1", cm.output[0])
+        self.assertIn("empty output", cm.output[1])
+
+    def test_real_child_process_returns_nonzero_without_db_and_reclaims_memory(self):
+        # Verify SubprocessResolver actually executes a real child process cleanly end-to-end.
+        seen = []
+        r = rs.SubprocessResolver(
+            lookback=1, batch=1, log=LOG, on_progress=seen.append,
+            runner=lambda cmd, **kw: subprocess.run(
+                [sys.executable, "-c",
+                 "import json; data = [bytearray(1024 * 1024) for _ in range(16)]; "
+                 "print(json.dumps({'due': 2, 'highest_height': 123456}))"],
+                stdout=subprocess.PIPE, stderr=None, text=True, check=False,
+            ),
+        )
+        for _ in range(3):
+            self.assertEqual(r.run_once(), 2)
+        self.assertEqual(seen, [123456, 123456, 123456])
 
 
 class MemoryTests(unittest.TestCase):

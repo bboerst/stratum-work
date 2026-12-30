@@ -2,7 +2,7 @@
 // Smoke test: use the site as a visitor would, against a running build (web/smoke/README.md).
 //
 //   node web/smoke/run.mjs --base-url http://127.0.0.1:3000 [--concurrency 2] [--time-limit 600] [--settle 3]
-//                          [--allow-external] [--out smoke.json]
+//                          [--allow-external] [--no-mobile-overflow] [--out smoke.json]
 //
 // Every page route (web/app/**/page.tsx) is opened in Chromium; dynamic segments are filled from the site's own API (a
 // height, a fork episode, a pool) or from in-app links found on other pages. Every route handler (web/app/**/route.ts:
@@ -11,7 +11,8 @@
 //
 // Fails on: a page or API status >= 500 (pages: >= 400, except a 404 for a sample the site had no data for), a JSON
 // response that doesn't parse, an uncaught page error, a console error (CONSOLE_ALLOW below, each with a reason), a
-// React hydration error, a same-origin request from a page that fails or returns >= 500, an in-app link (a[href^="/"])
+// React hydration error, a same-origin request from a page that fails or returns >= 500, mobile (360px) horizontal
+// overflow or clipped table headers (MOBILE_OVERFLOW_ALLOW in mobileOverflow.mjs), an in-app link (a[href^="/"])
 // that returns >= 400 or doesn't settle within 5 redirects, /api/stream sending nothing, and a dynamic route with no
 // sample value (add one to PAGE_SAMPLES / API_SAMPLES). Requests to other origins are blocked (deterministic, nothing
 // leaves the machine) unless --allow-external.
@@ -19,6 +20,23 @@ import { readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import {
+  MOBILE_OVERFLOW_ALLOW,
+  MOBILE_OVERFLOW_TOLERANCE_PX,
+  MOBILE_VIEWPORT,
+  collectMobileOverflow,
+  evaluateMobileOverflow,
+  isMobileOverflowAllowed,
+} from "./mobileOverflow.mjs";
+
+export {
+  MOBILE_OVERFLOW_ALLOW,
+  MOBILE_OVERFLOW_TOLERANCE_PX,
+  MOBILE_VIEWPORT,
+  collectMobileOverflow,
+  evaluateMobileOverflow,
+  isMobileOverflowAllowed,
+};
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -45,7 +63,7 @@ const RESPONSE_ALLOW = [
 // --- options -------------------------------------------------------------------------------------------------------
 function parseArgs(argv) {
   const o = { baseUrl: null, appDir: path.join(HERE, "..", "app"), concurrency: 2, timeLimit: 600, settle: 3,
-    allowExternal: false, out: null };
+    allowExternal: false, mobileOverflow: true, out: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], v = () => argv[++i];
     if (a === "--base-url") o.baseUrl = v();
@@ -54,6 +72,7 @@ function parseArgs(argv) {
     else if (a === "--time-limit") o.timeLimit = Number(v());
     else if (a === "--settle") o.settle = Number(v());
     else if (a === "--allow-external") o.allowExternal = true;
+    else if (a === "--no-mobile-overflow") o.mobileOverflow = false;
     else if (a === "--out") o.out = v();
     else if (a === "--help" || a === "-h") o.help = true;
     else throw new Error(`unknown option ${a}`);
@@ -195,11 +214,11 @@ async function main() {
   try {
     opts = parseArgs(process.argv.slice(2));
   } catch (err) {
-    console.error(`${err.message}\nusage: node web/smoke/run.mjs --base-url <url> [--concurrency 2] [--time-limit 600] [--settle 3] [--allow-external] [--out file]`);
+    console.error(`${err.message}\nusage: node web/smoke/run.mjs --base-url <url> [--concurrency 2] [--time-limit 600] [--settle 3] [--allow-external] [--no-mobile-overflow] [--out file]`);
     process.exit(2);
   }
   if (opts.help) {
-    console.log("usage: node web/smoke/run.mjs --base-url <url> [--concurrency 2] [--time-limit 600] [--settle 3] [--allow-external] [--out file]");
+    console.log("usage: node web/smoke/run.mjs --base-url <url> [--concurrency 2] [--time-limit 600] [--settle 3] [--allow-external] [--no-mobile-overflow] [--out file]");
     return;
   }
   const base = new URL(opts.baseUrl);
@@ -279,6 +298,12 @@ async function main() {
         const u = new URL(h, origin);
         const key = u.pathname + u.search;
         if (!links.has(key)) links.set(key, p);
+      }
+      if (opts.mobileOverflow && status === 200 && !isMobileOverflowAllowed(p)) {
+        await page.setViewportSize(MOBILE_VIEWPORT);
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const measurement = await page.evaluate(collectMobileOverflow, MOBILE_OVERFLOW_TOLERANCE_PX);
+        for (const e of evaluateMobileOverflow(measurement, MOBILE_OVERFLOW_TOLERANCE_PX)) errs.push(e);
       }
     } catch (err) {
       errs.push(`did not load: ${err.message.split("\n")[0]}`);

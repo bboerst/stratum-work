@@ -22,7 +22,7 @@ export function SettingsPanel<S extends SettingsSchema>({ schema, values, onChan
       {Object.entries(schema).map(([key, spec]) => {
         const id = `${idPrefix}-${key}`;
         return (
-          <div key={key} className="flex flex-col gap-1">
+          <div key={key} className="flex min-w-0 flex-col gap-1">
             <label htmlFor={id} className="font-medium text-foreground">
               {spec.label}
             </label>
@@ -45,7 +45,7 @@ export function SettingsPanel<S extends SettingsSchema>({ schema, values, onChan
                   step={spec.step ?? 1}
                   value={Number(v[key])}
                   onChange={(e) => set(key, Number(e.target.value))}
-                  className="flex-1"
+                  className="min-w-0 flex-1"
                 />
                 <span className="tabular-nums w-16 text-right">
                   {String(v[key])}
@@ -58,7 +58,7 @@ export function SettingsPanel<S extends SettingsSchema>({ schema, values, onChan
                 id={id}
                 value={String(v[key])}
                 onChange={(e) => set(key, e.target.value)}
-                className="rounded border bg-background px-2 py-1"
+                className="max-w-full min-w-0 rounded border bg-background px-2 py-1"
               >
                 {spec.options.map((o) => (
                   <option key={o.value} value={o.value}>

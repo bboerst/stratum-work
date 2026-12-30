@@ -41,9 +41,10 @@ const FOCUS_ROW_H = 28;
 const FOCUS_TOP = 24;
 const FOCUS_BOTTOM = 28;
 const FOCUS_LABEL_W = 136;
-const FOCUS_LABEL_W_NARROW = 92;
+const FOCUS_LABEL_W_NARROW = 84;
 const FOCUS_SUM_W = 184;
-const FOCUS_SUM_W_NARROW = 128;
+const FOCUS_SUM_W_OFF_MEMPOOL = 228;
+const FOCUS_SUM_W_NARROW = 104;
 const NARROW = 560;
 
 const HONESTY_TIP =
@@ -348,10 +349,11 @@ function FocusedPositionView({
   );
 
   const narrow = width < NARROW;
+  const hasOffMempool = pos === 1 && feeds.some((f) => f.pos1_not_in_mempool > 0);
   const labelW = narrow ? FOCUS_LABEL_W_NARROW : FOCUS_LABEL_W;
-  const sumW = narrow ? FOCUS_SUM_W_NARROW : FOCUS_SUM_W;
-  const maxLabel = narrow ? 12 : 18;
-  const innerW = Math.max(120, width - labelW - sumW);
+  const sumW = narrow ? FOCUS_SUM_W_NARROW : hasOffMempool ? FOCUS_SUM_W_OFF_MEMPOOL : FOCUS_SUM_W;
+  const maxLabel = narrow ? 10 : 18;
+  const innerW = Math.max(64, width - labelW - sumW);
   const plotH = feeds.length * FOCUS_ROW_H;
   const chartH = FOCUS_TOP + plotH + FOCUS_BOTTOM;
   const x = useMemo(() => d3.scaleLog().domain(domain).range([0, innerW]).clamp(true), [domain, innerW]);
@@ -447,11 +449,11 @@ function FocusedPositionView({
                   />
                 )}
                 <text
-                  x={-10}
+                  x={narrow ? -8 : -10}
                   y={cy}
                   dy="0.35em"
                   textAnchor="end"
-                  fontSize={12}
+                  fontSize={narrow ? 11 : 12}
                   fill="currentColor"
                   {...svgTipAttrs(tip)}
                 >
@@ -496,27 +498,35 @@ function FocusedPositionView({
                   </g>
                 )}
                 <text
-                  x={innerW + 8}
+                  x={innerW + (narrow ? 6 : 8)}
                   y={cy}
                   dy="0.35em"
-                  fontSize={11}
+                  fontSize={narrow ? 10.5 : 11}
                   fill="currentColor"
                   className="tabular-nums"
                   {...svgTipAttrs(tip)}
                 >
                   <tspan>{fmtRate(st.p50)}</tspan>
-                  <tspan dx={5} opacity={0.65}>
-                    {fmtPct(st.coverage)}
-                  </tspan>
-                  {!narrow && dipShare !== null && (
-                    <tspan dx={5} opacity={0.7}>
-                      {fmtPct(dipShare)} dip
+                  {narrow && pos === 1 && f.pos1_not_in_mempool > 0 ? (
+                    <tspan dx={4} opacity={0.7}>
+                      · {f.pos1_not_in_mempool} off
                     </tspan>
-                  )}
-                  {pos === 1 && f.pos1_not_in_mempool > 0 && (
-                    <tspan dx={5} opacity={0.7}>
-                      · {f.pos1_not_in_mempool} off-mempool
-                    </tspan>
+                  ) : (
+                    <>
+                      <tspan dx={narrow ? 4 : 5} opacity={0.65}>
+                        {fmtPct(st.coverage)}
+                      </tspan>
+                      {!narrow && dipShare !== null && (
+                        <tspan dx={5} opacity={0.7}>
+                          {fmtPct(dipShare)} dip
+                        </tspan>
+                      )}
+                      {!narrow && pos === 1 && f.pos1_not_in_mempool > 0 && (
+                        <tspan dx={5} opacity={0.7}>
+                          · {f.pos1_not_in_mempool} off-mempool
+                        </tspan>
+                      )}
+                    </>
                   )}
                 </text>
               </g>
@@ -709,6 +719,9 @@ export default function TemplateTop({ settings, instanceKey }: VisualProps<typeo
             <span className="mr-1 inline-block h-2 w-2 rounded-full bg-sky-500 align-middle" />
             feed median + IQR
           </span>
+          {focusedPos === 1 && Math.max(240, width) < NARROW && data.totals.pos1_not_in_mempool > 0 && (
+            <span>off = off-mempool</span>
+          )}
           <InfoTip text={HONESTY_TIP}>top 1–15 only · undecoded levels are neutral</InfoTip>
           {!data.complete && (
             <span className="text-amber-600 dark:text-amber-400">
@@ -753,7 +766,7 @@ export default function TemplateTop({ settings, instanceKey }: VisualProps<typeo
           data={data}
           feeds={feeds}
           pos={focusedPos}
-          width={Math.max(300, width)}
+          width={Math.max(240, width)}
           instanceKey={instanceKey}
         />
       )}

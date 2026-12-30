@@ -11,13 +11,19 @@ it on every pull request that touches `web/` or `db/` (`.github/workflows/smoke.
 - fails a page on: status >= 400 (a 404 is accepted only for a fallback sample when the site has no data), an uncaught
   page error, a console error, a React hydration error, a same-origin request that fails or returns >= 500 (or a 4xx
   not listed in `RESPONSE_ALLOW`);
+- checks **mobile layout overflow** on every 200 page (unless `--no-mobile-overflow` is passed or the route is listed
+  in `MOBILE_OVERFLOW_ALLOW` in `mobileOverflow.mjs`): after desktop link collection, resizes to `360×800` (inside the
+  `700px` phone breakpoint), waits for layout reflow, and fails on document horizontal overflow
+  (`scrollWidth > clientWidth + 1`) or visible table headers (`th`, `[role="columnheader"]`) not inside an
+  `overflow-x: auto|scroll` container that overflow their own box, a non-scrollable clipping ancestor, or the viewport;
 - checks every **in-app link** (`a[href^="/"]`) found on the pages: status < 400, at most 5 redirects, no loop;
 - calls **every route handler** (`web/app/**/route.ts`: the API, `/llms`, link-preview images) with GET and the sample
   parameters in `API_SAMPLES`: no 5xx, and a body that parses when the content type says JSON. `/api/stream` must open
   and send a first event or keepalive.
 
-Allowed console errors and 4xx responses are listed in `run.mjs` (`CONSOLE_ALLOW`, `RESPONSE_ALLOW`), each with its
-reason. Requests to other origins are blocked and listed, not failures (`--allow-external` lets them through).
+Allowed console errors and 4xx responses are listed in `run.mjs` (`CONSOLE_ALLOW`, `RESPONSE_ALLOW`), and any mobile
+overflow exemptions in `mobileOverflow.mjs` (`MOBILE_OVERFLOW_ALLOW`), each with its reason. Requests to other origins
+are blocked and listed, not failures (`--allow-external` lets them through).
 
 It only reads: GET requests, two at a time (`--concurrency`), within a time limit (`--time-limit`, default 600 s), so it
 can also run against a deployed site:

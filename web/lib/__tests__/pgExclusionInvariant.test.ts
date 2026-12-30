@@ -382,7 +382,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop', '__connections', '__feeRevenue', '__tipDisagreement', '__tipDisagreementHeights']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop', '__connections', '__feeRevenue', '__tipDisagreement']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',

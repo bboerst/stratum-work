@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CHUNK_HEIGHTS,
   chunkHeights,
+  chunkHeightsNewestFirst,
   classifyCandidate,
   DEFAULT_LAG_THRESHOLD_MS,
   deriveTipDisagreement,
@@ -29,6 +30,7 @@ const ev = (height: number, pool: string, o: Partial<CandidateDisagreementRow> =
   lag_ms: 4_500,
   reconnect: false,
   resend: false,
+  delayed_copy: false,
   clean_jobs: true,
   empty: false,
   ...o,
@@ -47,11 +49,14 @@ describe("classifyCandidate", () => {
     expect(classifyCandidate(ev(100, "Pool Alpha", { kind: "stale_parent", reverted: true, lag_ms: 120 }))).toBe("flagged");
   });
 
-  it("excludes stuck re-sends and extranonce1 reconnects before timing checks", () => {
+  it("excludes reconnects, stuck re-sends and delayed copies before timing checks", () => {
     expect(classifyCandidate(ev(100, "Pool Alpha", { reconnect: true, reverted: true, lag_ms: 20_000 }))).toBe("reconnect");
     expect(classifyCandidate(ev(100, "Pool Alpha", { resend: true, reverted: true, lag_ms: 20_000 }))).toBe("resend");
-    // Reconnect takes precedence if both flags are true
-    expect(classifyCandidate(ev(100, "Pool Alpha", { reconnect: true, resend: true }))).toBe("reconnect");
+    expect(classifyCandidate(ev(100, "Pool Alpha", { delayed_copy: true, lag_ms: 15_000 }))).toBe("delayed_copy");
+    expect(classifyCandidate(ev(100, "Pool Alpha", { kind: "stale_parent", delayed_copy: true, lag_ms: 12_000 }))).toBe("delayed_copy");
+    // Precedence: reconnect > resend > delayed_copy
+    expect(classifyCandidate(ev(100, "Pool Alpha", { reconnect: true, resend: true, delayed_copy: true }))).toBe("reconnect");
+    expect(classifyCandidate(ev(100, "Pool Alpha", { resend: true, delayed_copy: true }))).toBe("resend");
   });
 
   it("never uses VPN receive times for cross-connection lag, while keeping untimed intra-connection reversions", () => {
@@ -63,17 +68,22 @@ describe("classifyCandidate", () => {
   });
 });
 
-describe("chunkHeights", () => {
-  it("groups contiguous heights into chunks of at most CHUNK_HEIGHTS and breaks across gaps", () => {
+describe("chunkHeights / chunkHeightsNewestFirst", () => {
+  it("groups contiguous heights into chunks of at most CHUNK_HEIGHTS (23) so h-1 scans stay <= 24", () => {
+    expect(CHUNK_HEIGHTS).toBe(23);
     expect(chunkHeights([])).toEqual([]);
     expect(chunkHeights([10])).toEqual([{ from: 10, to: 10 }]);
     const seq50 = Array.from({ length: 50 }, (_, i) => 1000 + i);
     expect(chunkHeights(seq50)).toEqual([
-      { from: 1000, to: 1023 },
-      { from: 1024, to: 1047 },
-      { from: 1048, to: 1049 },
+      { from: 1000, to: 1022 },
+      { from: 1023, to: 1045 },
+      { from: 1046, to: 1049 },
     ]);
-    // Gaps and unsorted duplicates split cleanly
+    expect(chunkHeightsNewestFirst(seq50)).toEqual([
+      { from: 1027, to: 1049 },
+      { from: 1004, to: 1026 },
+      { from: 1000, to: 1003 },
+    ]);
     expect(chunkHeights([105, 100, 101, 101, 104, 106], CHUNK_HEIGHTS)).toEqual([
       { from: 100, to: 101 },
       { from: 104, to: 106 },
@@ -82,7 +92,7 @@ describe("chunkHeights", () => {
 });
 
 describe("deriveTipDisagreement", () => {
-  it("separates genuine reversions, persistent old-tip lag and stale-parent splits from filtered noise", () => {
+  it("separates genuine reversions, persistent old-tip lag and stale-parent splits from filtered noise including delayed copies", () => {
     const res = deriveTipDisagreement({
       from_height: 900_001,
       to_height: 900_004,
@@ -108,6 +118,7 @@ describe("deriveTipDisagreement", () => {
         ev(900_004, "Pool Alpha", { conn: 2, kind: "stale_parent", reverted: false, lag_ms: 4_000 }),
         // Noise events (counted in filtered, not flagged)
         ev(900_001, "Pool Beta", { conn: 1, lag_ms: 600 }), // brief_lag
+        ev(900_002, "Pool Beta", { conn: 1, delayed_copy: true, lag_ms: 14_000 }), // delayed_copy
         ev(900_002, "Pool Beta", { conn: 1, resend: true, lag_ms: 8_000 }), // resend
         ev(900_003, "Pool Beta", { conn: 1, reconnect: true, lag_ms: 12_000 }), // reconnect
         // Pool Gamma: VPN-only untimed intra-connection reversion at 900_001
@@ -118,8 +129,12 @@ describe("deriveTipDisagreement", () => {
     });
 
     expect(res.blocks).toBe(4);
+    expect(res.complete).toBe(true);
+    expect(res.loaded_heights).toBe(4);
+    expect(res.load_error).toBeNull();
     expect(res.filtered).toEqual({
       brief_lag_templates: 1,
+      delayed_copy_templates: 1,
       resend_templates: 1,
       reconnect_templates: 1,
     });
@@ -154,6 +169,7 @@ describe("deriveTipDisagreement", () => {
       kinds: ["reversion"],
       conns: ["b"],
       timed: true,
+      has_cross_conn: false,
       templates: 2,
       clean_jobs: 1,
       empty_only: false,
@@ -162,6 +178,8 @@ describe("deriveTipDisagreement", () => {
       span_ms: 2_600,
     });
     expect(alpha.events[1].empty_only).toBe(true);
+    expect(alpha.events[1].has_cross_conn).toBe(true);
+    expect(alpha.events[2].has_cross_conn).toBe(true);
 
     // VPN-only pool carries null lag metrics
     const gamma = res.pools[1];
@@ -173,6 +191,7 @@ describe("deriveTipDisagreement", () => {
       kind: "reversion",
       conns: ["a"],
       timed: false,
+      has_cross_conn: false,
       max_lag_ms: null,
       min_lag_ms: null,
       span_ms: null,
@@ -195,7 +214,12 @@ describe("deriveTipDisagreement", () => {
     expect(res.blocks).toBe(24);
     expect(res.pools).toEqual([]);
     expect(res.coverage.pools_observed).toBe(0);
-    expect(res.filtered).toEqual({ brief_lag_templates: 0, resend_templates: 0, reconnect_templates: 0 });
+    expect(res.filtered).toEqual({
+      brief_lag_templates: 0,
+      delayed_copy_templates: 0,
+      resend_templates: 0,
+      reconnect_templates: 0,
+    });
   });
 
   it("maps connection ranks > 26 using connectionLabel and prioritises reversion over old_tip at the same height", () => {
@@ -212,5 +236,6 @@ describe("deriveTipDisagreement", () => {
     expect(res.pools[0].events[0].kind).toBe("reversion");
     expect(res.pools[0].events[0].kinds).toEqual(["reversion", "old_tip"]);
     expect(res.pools[0].events[0].conns).toEqual(["b", "c27"]);
+    expect(res.pools[0].events[0].has_cross_conn).toBe(true);
   });
 });

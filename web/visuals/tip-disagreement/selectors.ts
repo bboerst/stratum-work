@@ -38,14 +38,25 @@ export const KIND_SHORT: Record<DisagreementKind, string> = {
   stale_parent: "Stale parent",
 };
 
-/** Format sub-block lag in ms (under 1 s) or seconds with ms-scale precision. */
+function trimFixed(n: number, decimals: number): string {
+  return n.toFixed(decimals).replace(/\.?0+$/, "");
+}
+
+/**
+ * Format sub-block lag in ms (under 1 s), clean seconds (without trailing `.00` or `60.0 s`), or minutes + seconds
+ * (never `1m 60s`).
+ */
 export function formatLag(ms: number | null): string {
   if (ms === null) return "–";
-  if (ms < 1_000) return `${Math.round(ms)} ms`;
-  if (ms < 10_000) return `${(ms / 1_000).toFixed(2)} s`;
-  if (ms < 60_000) return `${(ms / 1_000).toFixed(1)} s`;
-  const mins = Math.floor(ms / 60_000);
-  const secs = Math.round((ms % 60_000) / 1_000);
+  const clamped = Math.max(0, ms);
+  if (clamped < 1_000) return `${Math.round(clamped)} ms`;
+  if (clamped < 59_500) {
+    const secs = clamped / 1_000;
+    return `${trimFixed(secs, secs < 10 ? 2 : 1)} s`;
+  }
+  const totalSecs = Math.round(clamped / 1_000);
+  const mins = Math.floor(totalSecs / 60);
+  const secs = totalSecs % 60;
   return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
 }
 
@@ -54,6 +65,46 @@ export function formatLagExact(ms: number | null): string {
   if (ms === null) return "untimed (VPN)";
   if (ms < 1_000) return `${Math.round(ms).toLocaleString("en-US")} ms`;
   return `${formatLag(ms)} (${Math.round(ms).toLocaleString("en-US")} ms)`;
+}
+
+/**
+ * Choose non-overlapping integer block-height x-axis ticks spaced at least `minGapPx` apart so 6-digit labels never
+ * collide on 24-, 72- or 144-block windows or narrow mobile widths.
+ */
+export function computeHeightTicks(
+  fromHeight: number,
+  toHeight: number,
+  innerW: number,
+  xOf: (h: number) => number,
+  minGapPx = 68,
+): number[] {
+  if (fromHeight >= toHeight) return [fromHeight];
+  const maxTicks = Math.max(2, Math.floor(innerW / minGapPx) + 1);
+  const span = toHeight - fromHeight;
+  const rawStep = span / Math.max(1, maxTicks - 1);
+  const niceSteps = [1, 2, 5, 10, 12, 20, 24, 25, 36, 50, 72, 100];
+  const step = niceSteps.find((s) => s >= rawStep) ?? Math.ceil(rawStep);
+
+  const candidates: number[] = [fromHeight];
+  const firstInner = Math.ceil((fromHeight + 1) / step) * step;
+  for (let h = firstInner; h < toHeight; h += step) candidates.push(h);
+  candidates.push(toHeight);
+
+  // Greedy pixel-spacing filter keeping endpoints anchored and preventing adjacent ticks from colliding.
+  const kept: number[] = [candidates[0]];
+  for (let i = 1; i < candidates.length - 1; i++) {
+    const h = candidates[i];
+    const prevX = xOf(kept[kept.length - 1]);
+    const curX = xOf(h);
+    const endX = xOf(toHeight);
+    if (curX - prevX >= minGapPx && endX - curX >= minGapPx) {
+      kept.push(h);
+    }
+  }
+  if (xOf(toHeight) - xOf(kept[kept.length - 1]) >= minGapPx * 0.75) {
+    kept.push(toHeight);
+  }
+  return kept;
 }
 
 /**
@@ -126,7 +177,18 @@ export function eventTooltip(pool: string, ev: HeightDisagreement, lagThresholdM
       ev.min_lag_ms !== null && ev.min_lag_ms !== ev.max_lag_ms
         ? `${formatLagExact(ev.min_lag_ms)} to ${formatLagExact(ev.max_lag_ms)} (span ${formatLag(ev.span_ms)})`
         : formatLagExact(ev.max_lag_ms);
-    parts.push(`Lag: ${lagStr} (threshold ≥ ${formatLag(lagThresholdMs)} for cross-connection old-tip lag)`);
+    const usesThreshold = ev.has_cross_conn || ev.kinds.includes("old_tip");
+    if (usesThreshold) {
+      const scope =
+        ev.kinds.includes("stale_parent") && ev.kinds.includes("old_tip")
+          ? "cross-connection old-tip and stale-parent lag"
+          : ev.kinds.includes("stale_parent")
+            ? "cross-connection stale-parent lag"
+            : "cross-connection old-tip lag";
+      parts.push(`Lag: ${lagStr} (≥ ${formatLag(lagThresholdMs)} modelled threshold for ${scope})`);
+    } else {
+      parts.push(`Lag: ${lagStr} (observed same-connection reversion)`);
+    }
   } else {
     parts.push("Lag: untimed (observed on a VPN connection; receive times include a tunnel and are never compared)");
   }

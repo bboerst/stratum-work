@@ -4,13 +4,13 @@ import { join } from "node:path";
 
 // Templates are stored once per collector connection: a new read counts through templates_dedup() (what the site
 // shows: one stream per pool) or classifies with templates_copies(), bounded by height_window() values. These files
-// read the table directly and predate this check (or deduplicate directly by transaction set across all connections:
-// template-top.ts joins DISTINCT (height, feed, prev_hash, branches, branch_count) to template_decodes over
-// height_window() bounds, matching template_decodes's all-connections unit and avoiding templates_dedup()'s window-
-// function overhead); a new one doesn't join the list without a reason in review.
+// read the table directly and predate this check (or aggregate directly across all connections over height_window()
+// bounds to avoid templates_copies()'s full-chunk window-function overhead: template-top.ts joins DISTINCT sets to
+// template_decodes, and tip-disagreement.ts computes per-connection move timestamps before probing suspect rows); a new
+// one doesn't join the list without a reason in review.
 const DIRECT_READS = new Set([
   "block-providers.ts", "block-template-matches.ts", "connection-prefill.ts", "fork-lanes.ts", "height-digest.ts",
-  "postgres.ts", "template-top.ts", "unknown-parents.ts",
+  "postgres.ts", "template-top.ts", "tip-disagreement.ts", "unknown-parents.ts",
 ]);
 const dir = join(__dirname, "..", "db");
 

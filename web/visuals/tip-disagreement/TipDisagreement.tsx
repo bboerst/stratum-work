@@ -12,6 +12,7 @@ import { usePerfGate } from "@/lib/perfReady";
 import { svgTipAttrs, tipAttrs } from "@/lib/touchTooltip";
 import type { DisagreementKind, HeightDisagreement } from "@/lib/tipDisagreement";
 import {
+  computeHeightTicks,
   eventTooltip,
   formatLag,
   formatLagExact,
@@ -57,7 +58,8 @@ function EventGlyph({
 }) {
   const color = KIND_COLOR[kind];
   const r = selected ? 5.5 : 4.2;
-  const fill = timed ? color : "var(--card, transparent)";
+  // --card is a bare HSL triplet in globals.css, so wrap in hsl(...) so hollow VPN markers match card surface in both themes.
+  const fill = timed ? color : "hsl(var(--card))";
   const stroke = selected ? "currentColor" : color;
   const strokeWidth = selected ? 1.8 : timed ? 0.8 : 1.6;
 
@@ -84,7 +86,7 @@ function EventGlyph({
 
 export default function TipDisagreement({ settings, instanceKey }: VisualProps<typeof tipDisagreementSettings>) {
   const s = settings as Settings;
-  const { data, loading, error, retry } = useTipDisagreement(Number(s.window));
+  const { data, loading, warming, warmupTimedOut, error, retry } = useTipDisagreement(Number(s.window));
   const { ref, width } = useElementWidth<HTMLDivElement>();
   const [selected, setSelected] = useState<SelectedMark | null>(null);
 
@@ -128,19 +130,37 @@ export default function TipDisagreement({ settings, instanceKey }: VisualProps<t
     return (
       <div ref={ref} className="w-full min-w-0">
         <VisualMessage>
-          No Bitcoin templates recorded between heights {data.from_height.toLocaleString("en-US")} and{" "}
-          {data.to_height.toLocaleString("en-US")}.
+          <div className="flex flex-col items-center gap-2 text-center">
+            <span>
+              {data.load_error
+                ? data.load_error
+                : !data.complete && warming
+                  ? `Loading blocks (${data.loaded_heights} of ${data.blocks} loaded)…`
+                  : `No Bitcoin templates recorded between heights ${data.from_height.toLocaleString("en-US")} and ${data.to_height.toLocaleString("en-US")}.`}
+            </span>
+            {(data.load_error || warmupTimedOut) && (
+              <button
+                type="button"
+                onClick={retry}
+                className="rounded border border-border px-2.5 py-1 text-xs text-foreground hover:bg-muted"
+              >
+                Retry
+              </button>
+            )}
+          </div>
         </VisualMessage>
       </div>
     );
   }
 
   const narrow = width < NARROW_W;
-  const left = narrow ? 92 : 148;
-  const right = shaped.anyDisagreements ? (narrow ? 54 : 112) : narrow ? 36 : 56;
-  const maxLabel = narrow ? 11 : 19;
-  const svgW = Math.max(240, width);
-  const innerW = Math.max(96, svgW - left - right);
+  // At 360px viewports (~294px inner width), keep 10-char 11px labels strictly clear of the left pool dot.
+  const left = narrow ? 88 : 148;
+  const right = shaped.anyDisagreements ? (narrow ? 48 : 112) : narrow ? 34 : 56;
+  const maxLabel = narrow ? 10 : 19;
+  const labelFontSize = narrow ? 11 : 12;
+  const svgW = Math.max(200, width);
+  const innerW = Math.max(64, svgW - left - right);
 
   const { rows } = shaped;
   const plotH = Math.max(ROW_H, rows.length * ROW_H);
@@ -156,14 +176,7 @@ export default function TipDisagreement({ settings, instanceKey }: VisualProps<t
     .range([0, plotH])
     .padding(0.18);
 
-  const tickCount = narrow ? 3 : 6;
-  const heightTicks = x.ticks(tickCount).filter((t) => Number.isInteger(t) && t >= data.from_height && t <= data.to_height);
-  const finalTicks =
-    heightTicks.length >= 2
-      ? heightTicks
-      : data.from_height === data.to_height
-        ? [data.from_height]
-        : [data.from_height, data.to_height];
+  const finalTicks = computeHeightTicks(data.from_height, data.to_height, innerW, x, narrow ? 62 : 76);
 
   const activeSelected =
     selected &&
@@ -177,6 +190,11 @@ export default function TipDisagreement({ settings, instanceKey }: VisualProps<t
       `${data.filtered.brief_lag_templates.toLocaleString("en-US")} under ${formatLag(data.lag_threshold_ms)} transition spread`,
     );
   }
+  if (data.filtered.delayed_copy_templates > 0) {
+    filteredParts.push(
+      `${data.filtered.delayed_copy_templates.toLocaleString("en-US")} delayed copies`,
+    );
+  }
   if (data.filtered.resend_templates > 0) {
     filteredParts.push(`${data.filtered.resend_templates.toLocaleString("en-US")} re-sends`);
   }
@@ -186,6 +204,30 @@ export default function TipDisagreement({ settings, instanceKey }: VisualProps<t
 
   return (
     <div ref={ref} className="w-full min-w-0 space-y-2">
+      {!data.complete && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground"
+          role="status"
+        >
+          <span>
+            {data.load_error
+              ? `${data.load_error} (${data.loaded_heights} of ${data.blocks} blocks loaded)`
+              : warming
+                ? `Loading older blocks (${data.loaded_heights} of ${data.blocks} loaded)…`
+                : `Loaded ${data.loaded_heights} of ${data.blocks} blocks; older blocks are still warming.`}
+          </span>
+          {(data.load_error || warmupTimedOut) && (
+            <button
+              type="button"
+              onClick={retry}
+              className="rounded border border-border px-2 py-0.5 text-xs text-foreground hover:bg-muted"
+            >
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
       {!shaped.anyDisagreements && (
         <p className="text-xs text-muted-foreground">
           No fresh old-tip disagreements detected across heights {data.from_height.toLocaleString("en-US")}–
@@ -226,7 +268,7 @@ export default function TipDisagreement({ settings, instanceKey }: VisualProps<t
             <span className="inline-flex items-center gap-1.5">
               <svg width={10} height={10} role="img" className="shrink-0">
                 <desc>Untimed VPN marker</desc>
-                <polygon points="5,1 9,5 5,9 1,5" fill="none" stroke={KIND_COLOR.reversion} strokeWidth={1.6} />
+                <polygon points="5,1 9,5 5,9 1,5" fill="hsl(var(--card))" stroke={KIND_COLOR.reversion} strokeWidth={1.6} />
               </svg>
               Untimed (VPN)
             </span>
@@ -253,13 +295,13 @@ export default function TipDisagreement({ settings, instanceKey }: VisualProps<t
             marks flag blocks where a connection sent fresh old-tip work or reverted after another connection moved on.
           </desc>
           <g transform={`translate(${left},${MARGIN_TOP})`}>
-            <text x={-10} y={-8} textAnchor="end" fontSize={10} fill="currentColor" opacity={0.65}>
+            <text x={-8} y={-8} textAnchor="end" fontSize={10} fill="currentColor" opacity={0.65}>
               Pool
             </text>
             <text x={0} y={-8} fontSize={10} fill="currentColor" opacity={0.65}>
               Block heights
             </text>
-            <text x={innerW + 8} y={-8} fontSize={10} fill="currentColor" opacity={0.65}>
+            <text x={innerW + 6} y={-8} fontSize={10} fill="currentColor" opacity={0.65}>
               {shaped.anyDisagreements ? (narrow ? "Blocks" : "Blocks · max lag") : "Conns"}
             </text>
 
@@ -287,13 +329,13 @@ export default function TipDisagreement({ settings, instanceKey }: VisualProps<t
               const singleConn = r.timed_conns < 2;
               return (
                 <g key={r.pool}>
-                  <circle cx={-left + 8} cy={cy} r={3.5} fill={color} />
+                  <circle cx={-left + 6} cy={cy} r={3} fill={color} />
                   <text
-                    x={-10}
+                    x={-8}
                     y={cy}
                     dy="0.35em"
                     textAnchor="end"
-                    fontSize={12}
+                    fontSize={labelFontSize}
                     fill="currentColor"
                     opacity={r.affected_heights > 0 ? 1 : 0.72}
                     {...svgTipAttrs(poolTooltip(r, data.blocks))}
@@ -333,7 +375,7 @@ export default function TipDisagreement({ settings, instanceKey }: VisualProps<t
                   })}
 
                   <text
-                    x={innerW + 8}
+                    x={innerW + 6}
                     y={cy}
                     dy="0.35em"
                     fontSize={11}
@@ -389,7 +431,9 @@ export default function TipDisagreement({ settings, instanceKey }: VisualProps<t
 
       <p
         className="text-xs text-muted-foreground"
-        {...tipAttrs("Single-connection pools (dashed track) can only show same-connection reversions. VPN connections are excluded from timing comparisons and never report a lag duration.")}
+        {...tipAttrs(
+          "Single-connection pools (dashed track) can only show same-connection reversions. Delayed copies are exact non-empty templates another timeable connection of the same pool had already received before the pool moved to the new tip. VPN connections are excluded from timing comparisons and never report a lag duration.",
+        )}
       >
         Heights {data.from_height.toLocaleString("en-US")}–{data.to_height.toLocaleString("en-US")}:{" "}
         {data.coverage.pools_observed} pools observed ({data.coverage.multi_conn_pools} with 2+ timeable connections

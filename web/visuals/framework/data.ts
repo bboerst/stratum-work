@@ -1286,14 +1286,22 @@ export function useProvidersEvidence(epoch: number | "last" | "current" | null):
 export interface TipDisagreementView {
   data: TipDisagreement | null;
   loading: boolean;
+  /** True while background chunk warmup is still running and auto-rechecking. */
+  warming: boolean;
+  /** True when auto-rechecking stopped after hitting the retry cap before all heights loaded. */
+  warmupTimedOut: boolean;
   error: string | null;
   retry: () => void;
 }
 
-/** Re-read every 5 minutes, matching the API's cache window. */
+/** Re-read every 5 minutes once complete, matching the API's cache window. */
 const TIP_DISAGREEMENT_REFRESH_MS = 5 * 60_000;
-/** Cap a single fetch so cold multi-chunk reads never hang indefinitely on "Loading…". */
-const TIP_DISAGREEMENT_TIMEOUT_MS = 30_000;
+/** Re-check while the server is warming older chunks. */
+const TIP_DISAGREEMENT_RECHECK_MS = 3_000;
+/** Cap automatic warmup re-polls per window/attempt so a stalled backend never loops forever. */
+const TIP_DISAGREEMENT_MAX_WARMUP_RETRIES = 15;
+/** Cap a single fetch so a request never hangs indefinitely on "Loading…". */
+const TIP_DISAGREEMENT_TIMEOUT_MS = 20_000;
 
 /** Per-pool connection tip disagreements over the last `n` blocks (/api/tip-disagreement; lib/tipDisagreement.ts). */
 export function useTipDisagreement(n: number): TipDisagreementView {
@@ -1301,6 +1309,8 @@ export function useTipDisagreement(n: number): TipDisagreementView {
     n: number;
     attempt: number;
     data: TipDisagreement | null;
+    warming: boolean;
+    warmupTimedOut: boolean;
     error: string | null;
   } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -1308,8 +1318,15 @@ export function useTipDisagreement(n: number): TipDisagreementView {
   useEffect(() => {
     let live = true;
     let activeCtl: AbortController | null = null;
+    let recheckTimer: ReturnType<typeof setTimeout> | null = null;
+    let warmupRetries = 0;
+
     const read = () => {
       activeCtl?.abort();
+      if (recheckTimer) {
+        clearTimeout(recheckTimer);
+        recheckTimer = null;
+      }
       const ctl = new AbortController();
       activeCtl = ctl;
       const timer = setTimeout(() => ctl.abort(), TIP_DISAGREEMENT_TIMEOUT_MS);
@@ -1323,19 +1340,46 @@ export function useTipDisagreement(n: number): TipDisagreementView {
         })
         .then((b) => {
           if (!live) return;
+          if (!b || !Array.isArray(b.pools)) {
+            setState({
+              n,
+              attempt,
+              data: null,
+              warming: false,
+              warmupTimedOut: false,
+              error: "No tip disagreement data recorded yet",
+            });
+            return;
+          }
+          const needsMore = !b.complete;
+          const canRetry = needsMore && !b.load_error && warmupRetries < TIP_DISAGREEMENT_MAX_WARMUP_RETRIES;
+          const timedOut = needsMore && !b.load_error && warmupRetries >= TIP_DISAGREEMENT_MAX_WARMUP_RETRIES;
           setState({
             n,
             attempt,
-            data: b && Array.isArray(b.pools) ? b : null,
-            error: b ? null : "No tip disagreement data recorded yet",
+            data: b,
+            warming: canRetry,
+            warmupTimedOut: timedOut,
+            error: null,
           });
+          if (canRetry) {
+            warmupRetries++;
+            recheckTimer = setTimeout(read, TIP_DISAGREEMENT_RECHECK_MS);
+          }
         })
         .catch((e) => {
           if (!live) return;
           const msg = ctl.signal.aborted
             ? "Request timed out while loading tip disagreements"
             : `Couldn't load tip disagreements (${e instanceof Error ? e.message : String(e)})`;
-          setState((s) => ({ n, attempt, data: s?.n === n ? s.data : null, error: msg }));
+          setState((s) => ({
+            n,
+            attempt,
+            data: s?.n === n ? s.data : null,
+            warming: false,
+            warmupTimedOut: false,
+            error: msg,
+          }));
         })
         .finally(() => clearTimeout(timer));
     };
@@ -1345,8 +1389,16 @@ export function useTipDisagreement(n: number): TipDisagreementView {
       live = false;
       activeCtl?.abort();
       clearInterval(t);
+      if (recheckTimer) clearTimeout(recheckTimer);
     };
   }, [n, attempt]);
   const current = state?.n === n && state.attempt === attempt ? state : null;
-  return { data: current?.data ?? null, loading: current === null, error: current?.error ?? null, retry };
+  return {
+    data: current?.data ?? null,
+    loading: current === null,
+    warming: current?.warming ?? false,
+    warmupTimedOut: current?.warmupTimedOut ?? false,
+    error: current?.error ?? null,
+    retry,
+  };
 }

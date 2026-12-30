@@ -1424,10 +1424,11 @@ on?
 
 - **Read over every connection** (**observed**): unlike the single-stream views
   ([Several connections per pool](#several-connections-per-pool)), this read checks every collector connection to each
-  pool across the last 24, 72 or 144 blocks of our active chain (`blocks_best`, read in bounded chunks of at most 24
-  heights through `templates_copies()` within each height's [window](#which-templates-belong-to-a-height)). Only
-  templates whose `prev_hash` matches a known Bitcoin parent at `height − 1` (`bitcoin_parents`: active or recorded
-  stale blocks) enter, so other chains' templates never trigger Bitcoin tip disagreements.
+  pool across the last 24, 72 or 144 blocks of our active chain (`blocks_best`, read in bounded chunks of at most 23
+  evaluated heights — 24 scanned including `h − 1` — within each height's [window](#which-templates-belong-to-a-height)).
+  Only templates whose `prev_hash` matches a known Bitcoin parent at `height − 1` (`bitcoin_parents`: active or recorded
+  stale blocks) enter; templates on other chains or on unrecorded / never-appeared parents (shown on the [Forks](#forks)
+  page) do not trigger tip disagreements here.
 - **What is flagged**:
   - **Reversion** (**observed**): a connection receives a fresh template at height `h − 1` strictly after that same
     connection has already received a template at height `h` (strict `>` avoids flagging two templates delivered in one
@@ -1438,9 +1439,13 @@ on?
     block-transition propagation and delivery spread; templates arriving under 2 seconds are not flagged and are counted
     in the footer.
   - **Stale-parent split**: at height `h`, a connection receives a fresh template on a competing recorded stale Bitcoin
-    block at `h − 1` after that connection itself (or, at least 2 seconds earlier, another timeable connection of the
-    same pool) has already moved to the active chain's block at `h − 1`.
+    block at `h − 1` after that connection itself (observed reversion), or at least **2 seconds** (modelled threshold)
+    after another timeable connection of the same pool has already moved to the active chain's block at `h − 1`.
 - **False-positive guards** (counted in the footer, never dropped silently):
+  - **Delayed copies**: a non-empty template whose exact copy (`height`, `prev_hash`, `merkle_branches`, `version`,
+    `nbits`, `ntime`) had already been received by another timeable connection of the same pool strictly before the
+    pool moved to `h` (or to the active parent for stale-parent splits) is excluded as a delayed delivery rather than
+    fresh old-tip work.
   - **Stuck re-sends**: a template repeating an already-seen `(job_id, ntime)` on that connection, or with a
     non-advancing `ntime` without `clean_jobs = true`, is excluded from fresh old-tip counts.
   - **Reconnects**: a template immediately following a change of `extranonce1` on that connection (a new Stratum

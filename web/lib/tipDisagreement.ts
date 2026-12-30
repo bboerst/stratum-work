@@ -8,6 +8,8 @@
  * Separation of genuine old-tip work from noise:
  *  - Reconnects (extranonce1 changed from the previous template on that connection) are excluded and counted.
  *  - Stuck re-sends (same job_id + ntime, or non-advancing ntime without clean_jobs = true) are excluded and counted.
+ *  - Delayed deliveries (an exact non-empty copy already received by another timeable connection of the same pool
+ *    before the pool moved to height h / the active parent) are excluded and counted.
  *  - Brief block-transition spread (< lagThresholdMs, default 2,000 ms, when a connection has not yet moved to h) is
  *    excluded and counted.
  *  - VPN connections (timing_source() false) never enter cross-connection timing comparisons and never report a lag_ms;
@@ -19,10 +21,13 @@ import { connectionLabel } from "./parentKind";
 export const WINDOWS = [24, 72, 144] as const;
 export type TipDisagreementWindow = (typeof WINDOWS)[number];
 
-/** Maximum heights scanned in a single SQL statement (bounds TimescaleDB chunk work). */
-export const CHUNK_HEIGHTS = 24;
+/**
+ * Maximum evaluated heights scanned in a single SQL statement: 23 evaluated heights plus predecessor height h - 1
+ * keeps every templates scan within 24 heights total.
+ */
+export const CHUNK_HEIGHTS = 23;
 
-/** Default lag threshold separating normal block-transition propagation spread from persistent old-tip work. */
+/** Default modelled lag threshold separating normal block-transition propagation spread from persistent old-tip work. */
 export const DEFAULT_LAG_THRESHOLD_MS = 2_000;
 
 export type DisagreementKind = "reversion" | "old_tip" | "stale_parent";
@@ -63,6 +68,11 @@ export interface CandidateDisagreementRow {
   reconnect: boolean;
   /** True when this template repeats an already-seen job/ntime or does not advance ntime (stuck re-send). */
   resend: boolean;
+  /**
+   * True when this non-empty template is an exact copy (height, prev_hash, merkle_branches, version, nbits, ntime)
+   * already received by another timeable connection of the same pool before the pool moved to the new tip/active parent.
+   */
+  delayed_copy: boolean;
   clean_jobs: boolean;
   empty: boolean;
 }
@@ -74,6 +84,9 @@ export interface TipDisagreementInputs {
   coverage: HeightCoverageRow[];
   events: CandidateDisagreementRow[];
   lag_threshold_ms?: number;
+  complete?: boolean;
+  loaded_heights?: number;
+  load_error?: string | null;
 }
 
 export interface HeightDisagreement {
@@ -83,6 +96,8 @@ export interface HeightDisagreement {
   conns: string[];
   /** False when every flagged template at this height came only from untimed VPN connections. */
   timed: boolean;
+  /** True when at least one flagged template here was evaluated against the modelled cross-connection lag threshold. */
+  has_cross_conn: boolean;
   templates: number;
   clean_jobs: number;
   empty_only: boolean;
@@ -114,6 +129,9 @@ export interface TipDisagreement {
   tip_height: number;
   blocks: number;
   lag_threshold_ms: number;
+  complete: boolean;
+  loaded_heights: number;
+  load_error: string | null;
   pools: PoolTipDisagreement[];
   coverage: {
     pools_observed: number;
@@ -125,20 +143,28 @@ export interface TipDisagreement {
   };
   filtered: {
     brief_lag_templates: number;
+    delayed_copy_templates: number;
     resend_templates: number;
     reconnect_templates: number;
   };
 }
 
-export type CandidateClassification = "flagged" | "reconnect" | "resend" | "brief_lag" | "untimed_skip";
+export type CandidateClassification =
+  | "flagged"
+  | "reconnect"
+  | "resend"
+  | "delayed_copy"
+  | "brief_lag"
+  | "untimed_skip";
 
-/** Classify a single candidate row cleanly against the false-positive guards and VPN timing rule. */
+/** Classify a single candidate row cleanly against all false-positive guards and the VPN timing rule. */
 export function classifyCandidate(
   row: CandidateDisagreementRow,
   lagThresholdMs: number = DEFAULT_LAG_THRESHOLD_MS,
 ): CandidateClassification {
   if (row.reconnect) return "reconnect";
   if (row.resend) return "resend";
+  if (row.delayed_copy) return "delayed_copy";
   if (!row.timing) {
     // VPN receive times never enter cross-connection lag comparisons; only intra-connection TCP-order reversion counts.
     return row.reverted ? "flagged" : "untimed_skip";
@@ -156,7 +182,7 @@ function median(values: number[]): number | null {
 }
 
 /**
- * Split a sorted list of heights into contiguous chunks of at most `maxSpan` heights,
+ * Split a list of heights into contiguous chunks of at most `maxSpan` heights (ascending),
  * so each SQL query stays bounded by CHUNK_HEIGHTS.
  */
 export function chunkHeights(heights: readonly number[], maxSpan: number = CHUNK_HEIGHTS): { from: number; to: number }[] {
@@ -179,6 +205,33 @@ export function chunkHeights(heights: readonly number[], maxSpan: number = CHUNK
   return out;
 }
 
+/**
+ * Split heights into newest-first contiguous chunks of at most `maxSpan` heights so cold warmups
+ * fill the newest blocks first and return useful partial data immediately.
+ */
+export function chunkHeightsNewestFirst(
+  heights: readonly number[],
+  maxSpan: number = CHUNK_HEIGHTS,
+): { from: number; to: number }[] {
+  if (heights.length === 0) return [];
+  const sorted = [...new Set(heights)].sort((a, b) => b - a);
+  const out: { from: number; to: number }[] = [];
+  let to = sorted[0];
+  let from = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    const h = sorted[i];
+    if (to - h + 1 <= maxSpan && h === from - 1) {
+      from = h;
+    } else {
+      out.push({ from, to });
+      to = h;
+      from = h;
+    }
+  }
+  out.push({ from, to });
+  return out;
+}
+
 /** Aggregate per-height coverage and candidate rows into the API payload. */
 export function deriveTipDisagreement(inputs: TipDisagreementInputs): TipDisagreement {
   const from = inputs.from_height;
@@ -188,6 +241,7 @@ export function deriveTipDisagreement(inputs: TipDisagreementInputs): TipDisagre
 
   const filtered = {
     brief_lag_templates: 0,
+    delayed_copy_templates: 0,
     resend_templates: 0,
     reconnect_templates: 0,
   };
@@ -202,6 +256,7 @@ export function deriveTipDisagreement(inputs: TipDisagreementInputs): TipDisagre
         kinds: Set<DisagreementKind>;
         conns: Set<string>;
         timed: boolean;
+        hasCrossConn: boolean;
         templates: number;
         cleanJobs: number;
         allEmpty: boolean;
@@ -242,6 +297,10 @@ export function deriveTipDisagreement(inputs: TipDisagreementInputs): TipDisagre
       filtered.resend_templates++;
       continue;
     }
+    if (verdict === "delayed_copy") {
+      filtered.delayed_copy_templates++;
+      continue;
+    }
     if (verdict === "brief_lag") {
       filtered.brief_lag_templates++;
       continue;
@@ -257,6 +316,7 @@ export function deriveTipDisagreement(inputs: TipDisagreementInputs): TipDisagre
         kinds: new Set(),
         conns: new Set(),
         timed: false,
+        hasCrossConn: false,
         templates: 0,
         cleanJobs: 0,
         allEmpty: true,
@@ -270,6 +330,7 @@ export function deriveTipDisagreement(inputs: TipDisagreementInputs): TipDisagre
     hAcc.templates++;
     if (ev.clean_jobs) hAcc.cleanJobs++;
     if (!ev.empty) hAcc.allEmpty = false;
+    if (!ev.reverted && ev.timing) hAcc.hasCrossConn = true;
     if (ev.timing && ev.lag_ms !== null && Number.isFinite(ev.lag_ms)) {
       const lag = Math.max(0, Math.round(ev.lag_ms));
       hAcc.timed = true;
@@ -308,6 +369,7 @@ export function deriveTipDisagreement(inputs: TipDisagreementInputs): TipDisagre
           kinds,
           conns,
           timed: hAcc.timed,
+          has_cross_conn: hAcc.hasCrossConn,
           templates: hAcc.templates,
           clean_jobs: hAcc.cleanJobs,
           empty_only: hAcc.allEmpty,
@@ -353,6 +415,9 @@ export function deriveTipDisagreement(inputs: TipDisagreementInputs): TipDisagre
     tip_height: inputs.tip_height,
     blocks,
     lag_threshold_ms: lagThresholdMs,
+    complete: inputs.complete ?? true,
+    loaded_heights: inputs.loaded_heights ?? blocks,
+    load_error: inputs.load_error ?? null,
     pools,
     coverage: {
       pools_observed: pools.length,

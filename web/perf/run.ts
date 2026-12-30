@@ -436,6 +436,9 @@ async function measure(
             tip_height: tip,
             blocks: tip - from + 1,
             lag_threshold_ms: 2000,
+            complete: true,
+            loaded_heights: tip - from + 1,
+            load_error: null,
             generated_at: Date.now(),
             pools: fixture.pools.map((p, idx) => ({
               pool: p.name,
@@ -452,12 +455,12 @@ async function measure(
               max_lag_ms: idx === 0 ? 4200 : null,
               median_lag_ms: idx === 0 ? 3300 : null,
               events: idx === 0 ? [
-                { height: tip - 5, kind: "old_tip", kinds: ["old_tip"], conns: ["b"], timed: true, templates: 1, clean_jobs: 1, empty_only: false, max_lag_ms: 2400, min_lag_ms: 2400, span_ms: 0 },
-                { height: tip - 1, kind: "reversion", kinds: ["reversion"], conns: ["b"], timed: true, templates: 2, clean_jobs: 2, empty_only: false, max_lag_ms: 4200, min_lag_ms: 3100, span_ms: 1100 },
+                { height: tip - 5, kind: "old_tip", kinds: ["old_tip"], conns: ["b"], timed: true, has_cross_conn: true, templates: 1, clean_jobs: 1, empty_only: false, max_lag_ms: 2400, min_lag_ms: 2400, span_ms: 0 },
+                { height: tip - 1, kind: "reversion", kinds: ["reversion"], conns: ["b"], timed: true, has_cross_conn: false, templates: 2, clean_jobs: 2, empty_only: false, max_lag_ms: 4200, min_lag_ms: 3100, span_ms: 1100 },
               ] : [],
             })),
             coverage: { pools_observed: fixture.pools.length, multi_conn_pools: Math.ceil(fixture.pools.length / 3), single_conn_pools: Math.floor((fixture.pools.length * 2) / 3), vpn_only_pools: 0, pools_with_vpn: 0, heights_with_data: tip - from + 1 },
-            filtered: { brief_lag_templates: 4, resend_templates: 1, reconnect_templates: 0 },
+            filtered: { brief_lag_templates: 4, delayed_copy_templates: 2, resend_templates: 1, reconnect_templates: 0 },
           });
         }
         case "/api/pool-addresses":

@@ -1396,16 +1396,18 @@ receive its first new-block work (`clean_jobs = true`), and does one connection 
   Differences inside ±15 ms across machines are not meaningful, and rare transient clock steps can briefly exceed the
   steady-state band. A connection's "ahead >15 ms" count counts only heights where it beat the runner-up by more than
   15 ms.
-- **Same template vs. different templates** (**observed**): dots are filled when every participating connection of the
-  pool received the exact same template copy (matching `prev_hash`, `merkle_branches`, `version`, `nbits`, and `ntime`)
-  and hollow when connections received different templates as their first new-block job. A large spread on different
-  templates reflects connections being served different builds rather than network fan-out delay of one job.
+- **Same template vs. different templates** (**observed**): dots are filled when every participating connection in the
+  selected scope received the exact same template copy (matching `prev_hash`, `merkle_branches`, `version`, `nbits`,
+  and `ntime`) and hollow when connections received different templates as their first new-block job. A large spread on
+  different templates may reflect connections being served different builds rather than network fan-out delay of one
+  job (**inferred**: exact-copy matching also separates templates that differ only in `ntime`, while empty templates
+  carry no transaction set and match trivially across independent builds).
 - **Optional latency adjustment** (**modelled**): switching from **Observed (raw)** to **−RTT/2 (modelled)** subtracts
   each connection's recorded `latency_ms` (half round-trip time, [Latency adjustment](#latency-adjustment)). This
   assumes a symmetric network path (actual emission lies within `[received_at − RTT, received_at]`), is refreshed about
-  once a minute rather than per template, and can briefly lag after a reconnect while the kernel RTT estimate settles.
-  Heights where any participating connection lacked a latency estimate are omitted from adjusted aggregates and counted
-  explicitly rather than mixing adjusted and unadjusted times.
+  once a minute rather than per template, and can lag for ~15–20 minutes after connect/reconnect while the kernel RTT
+  estimate settles. Heights where any participating connection lacked a latency estimate are omitted from adjusted
+  aggregates and counted explicitly rather than mixing adjusted and unadjusted times.
 - **VPN exclusion & coverage:** connections routed through a VPN exit (`sources.kind = 'vpn'`) never enter timing
   comparisons (`timing_source(s.kind)`, [Several connections per pool](#several-connections-per-pool)); they are
   counted separately as excluded connections. Connections absent at height − 1 when another connection of the pool was

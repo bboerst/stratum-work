@@ -1,13 +1,13 @@
 /**
  * Unit and SSR tests for /v/delivery-spread: synthetic pool names only (public repo).
- * Verifies pure selector shaping (all/same_site/cross_site scopes, raw vs RTT/2 adjusted timing, sorting,
- * log domain/ticks, consistency badges, pairwise signed domains), empty/loading/error states, accessibility,
- * and 360px mobile containment inside VisualFrame.
+ * Verifies pure selector shaping (scoped all/same_site/cross_site leader, within-15ms share, same-template flag,
+ * raw vs RTT/2 adjusted timing, sorting, log domain/ticks, consistency badges, pairwise signed domains), hollow-dot
+ * theme token (`var(--sw-card)`), cold/empty/error-with-loaded-chart states, accessibility, and 360px containment.
  */
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DeliverySpreadResponse, PoolDeliverySpread } from "@/lib/deliverySpread";
+import type { DeliverySpreadResponse, PoolDeliverySpread, ScopeSpreadStats } from "@/lib/deliverySpread";
 import type { DeliverySpreadView } from "../../framework/data";
 import {
   MIN_AXIS_MS,
@@ -34,7 +34,32 @@ vi.mock("../../framework/useElementWidth", () => ({
 
 import DeliverySpread from "../DeliverySpread";
 
+const emptyScope = (): ScopeSpreadStats => ({
+  heights_compared: 0,
+  spread_median_ms: null,
+  spread_p25_ms: null,
+  spread_p75_ms: null,
+  spread_p90_ms: null,
+  within_clock_share: null,
+  top_conn: null,
+  top_conn_first_share: null,
+  top_conn_clear_share: null,
+  same_template_heights: 0,
+});
+
 function makePool(over: Partial<PoolDeliverySpread> & { pool: string }): PoolDeliverySpread {
+  const defaultScope: ScopeSpreadStats = {
+    heights_compared: 24,
+    spread_median_ms: 42,
+    spread_p25_ms: 35,
+    spread_p75_ms: 51,
+    spread_p90_ms: 58,
+    within_clock_share: 0.0417,
+    top_conn: "a",
+    top_conn_first_share: 0.9583,
+    top_conn_clear_share: 0.9167,
+    same_template_heights: 20,
+  };
   return {
     sites: ["site-1", "site-2"],
     connections: [
@@ -94,46 +119,26 @@ function makePool(over: Partial<PoolDeliverySpread> & { pool: string }): PoolDel
     raw: {
       heights_compared: 24,
       heights_missing_latency: 0,
-      spread_median_ms: 42,
-      spread_p25_ms: 35,
-      spread_p75_ms: 51,
-      spread_p90_ms: 58,
-      same_site_median_ms: 42,
-      same_site_p25_ms: 35,
-      same_site_p75_ms: 51,
-      same_site_n: 24,
-      cross_site_median_ms: null,
-      cross_site_p25_ms: null,
-      cross_site_p75_ms: null,
-      cross_site_n: 0,
-      within_clock_share: 0.0417,
-      top_conn: "a",
-      top_conn_first_share: 0.9583,
-      top_conn_clear_share: 0.9167,
+      all: defaultScope,
+      same_site: defaultScope,
+      cross_site: emptyScope(),
     },
     adj: {
       heights_compared: 24,
       heights_missing_latency: 0,
-      spread_median_ms: 41,
-      spread_p25_ms: 34,
-      spread_p75_ms: 50,
-      spread_p90_ms: 57,
-      same_site_median_ms: 41,
-      same_site_p25_ms: 34,
-      same_site_p75_ms: 50,
-      same_site_n: 24,
-      cross_site_median_ms: null,
-      cross_site_p25_ms: null,
-      cross_site_p75_ms: null,
-      cross_site_n: 0,
-      within_clock_share: 0.0833,
-      top_conn: "a",
-      top_conn_first_share: 0.9167,
-      top_conn_clear_share: 0.8333,
+      all: { ...defaultScope, spread_median_ms: 41, spread_p25_ms: 34, spread_p75_ms: 50, spread_p90_ms: 57 },
+      same_site: { ...defaultScope, spread_median_ms: 41, spread_p25_ms: 34, spread_p75_ms: 50, spread_p90_ms: 57 },
+      cross_site: emptyScope(),
     },
     points: [
-      { h: 900_001, r: 42, a: 41, sr: 42, sa: 41, cr: null, ca: null, eq: true, lr: "a", la: "a" },
-      { h: 900_002, r: 0.2, a: 0.2, sr: 0.2, sa: 0.2, cr: null, ca: null, eq: false, lr: "a", la: "a" },
+      {
+        h: 900_001, r: 42, a: 41, sr: 42, sa: 41, cr: null, ca: null,
+        eq: true, seq: true, ceq: null, lr: "a", la: "a", slr: "a", sla: "a", clr: null, cla: null,
+      },
+      {
+        h: 900_002, r: 0.2, a: 0.2, sr: 0.2, sa: 0.2, cr: null, ca: null,
+        eq: false, seq: false, ceq: null, lr: "a", la: "a", slr: "a", sla: "a", clr: null, cla: null,
+      },
     ],
     ...over,
   };
@@ -148,15 +153,18 @@ function makeResponse(pools: PoolDeliverySpread[], over: Partial<DeliverySpreadR
     from_height: 900_001,
     to_height: 900_072,
     complete: true,
+    load_error: null,
     clock_bound_ms: 15,
     heights_in_window: 72,
     heights_loaded: 72,
     vpn_connections_excluded: 2,
     pools,
     single_connection_feeds: [{ pool: "Pool Solo", site: "site-1", replica: "0", heights: 72, vpn_connections: 0 }],
+    uncomparable_multi_feeds: [],
     totals: {
       multi_conn_pools: pools.length,
       single_conn_pools: 1,
+      uncomparable_multi_pools: 0,
       skipped_non_clean: 3,
       skipped_unestablished: 2,
       missing_latency_rows: 1,
@@ -167,7 +175,7 @@ function makeResponse(pools: PoolDeliverySpread[], over: Partial<DeliverySpreadR
 }
 
 describe("formatting and domains", () => {
-  it("formats ms, signed ms, percentages, and consistency badges", () => {
+  it("formats ms, signed ms, percentages, and non-redundant consistency badges", () => {
     expect(fmtMs(null)).toBe("–");
     expect(fmtMs(0.01)).toBe("0 ms");
     expect(fmtMs(3.46)).toBe("3.5 ms");
@@ -183,6 +191,8 @@ describe("formatting and domains", () => {
 
     expect(consistencyLabel({ medianMs: 8, topConn: "a", topFirstShare: 0.7, topClearShare: 0.1 }, 15)).toBe("≤15 ms");
     expect(consistencyLabel({ medianMs: 42, topConn: "a", topFirstShare: 0.96, topClearShare: 0.92 }, 15)).toBe("a 96%");
+    // High raw first share but <75% clear (>15 ms) wins still renders as mixed
+    expect(consistencyLabel({ medianMs: 25, topConn: "a", topFirstShare: 0.8, topClearShare: 0.4 }, 15)).toBe("mixed (a 80%)");
     expect(consistencyLabel({ medianMs: 120, topConn: "b", topFirstShare: 0.55, topClearShare: 0.45 }, 15)).toBe("mixed (b 55%)");
   });
 
@@ -201,38 +211,63 @@ describe("formatting and domains", () => {
 });
 
 describe("shapeDeliverySpread", () => {
-  it("filters by scope, clips sub-floor dots, and sorts by spread, consistency, or name", () => {
-    const fast = makePool({
-      pool: "Pool Tight",
+  it("uses scope-specific leader, within-clock share, same-template flag, and sort keys", () => {
+    // Pool Split: in `all` scope c leads (60 ms, different templates), while in `same_site` scope a leads (3 ms, identical templates)
+    const split = makePool({
+      pool: "Pool Split",
       raw: {
-        ...makePool({ pool: "Pool Tight" }).raw,
-        spread_median_ms: 2.1,
-        same_site_median_ms: 2.1,
-        cross_site_median_ms: 65,
-        cross_site_n: 24,
-        top_conn: "a",
-        top_conn_first_share: 0.54,
-        top_conn_clear_share: 0.04,
+        heights_compared: 24,
+        heights_missing_latency: 0,
+        all: {
+          heights_compared: 24, spread_median_ms: 60, spread_p25_ms: 55, spread_p75_ms: 65, spread_p90_ms: 70,
+          within_clock_share: 0, top_conn: "c", top_conn_first_share: 1, top_conn_clear_share: 1, same_template_heights: 0,
+        },
+        same_site: {
+          heights_compared: 24, spread_median_ms: 3, spread_p25_ms: 2, spread_p75_ms: 4, spread_p90_ms: 5,
+          within_clock_share: 1, top_conn: "a", top_conn_first_share: 0.9, top_conn_clear_share: 0, same_template_heights: 24,
+        },
+        cross_site: {
+          heights_compared: 24, spread_median_ms: 60, spread_p25_ms: 55, spread_p75_ms: 65, spread_p90_ms: 70,
+          within_clock_share: 0, top_conn: "c", top_conn_first_share: 1, top_conn_clear_share: 1, same_template_heights: 0,
+        },
       },
-      points: [{ h: 900_001, r: 2.1, a: 2.0, sr: 2.1, sa: 2.0, cr: 65, ca: 5, eq: true, lr: "a", la: "a" }],
+      points: [
+        {
+          h: 900_001, r: 60, a: 60, sr: 3, sa: 3, cr: 60, ca: 60,
+          eq: false, seq: true, ceq: false, lr: "c", la: "c", slr: "a", sla: "a", clr: "c", cla: "c",
+        },
+      ],
     });
     const wide = makePool({ pool: "Pool Wide" });
-    const resp = makeResponse([fast, wide]);
+    const resp = makeResponse([split, wide]);
 
-    const bySpread = shapeDeliverySpread(resp, "all", "raw", "spread");
-    expect(bySpread.rows.map((r) => r.pool)).toEqual(["Pool Wide", "Pool Tight"]);
+    // In `all` scope, Pool Split leads consistency sort (c 100% clear) and its dot is hollow (`eq: false`)
+    const allCons = shapeDeliverySpread(resp, "all", "raw", "consistency");
+    expect(allCons.rows.map((r) => r.pool)).toEqual(["Pool Split", "Pool Wide"]);
+    expect(allCons.rows[0].topConn).toBe("c");
+    expect(allCons.rows[0].withinClockShare).toBe(0);
+    expect(allCons.rows[0].dots[0].sameTemplate).toBe(false);
+    expect(allCons.rows[0].dots[0].leader).toBe("c");
+
+    // In `same_site` scope, Pool Wide leads consistency sort (91.7% clear vs Pool Split's 0% clear),
+    // and Pool Split uses a as leader, withinClockShare = 1, and solid dot (`seq: true`)!
+    const sameCons = shapeDeliverySpread(resp, "same_site", "raw", "consistency");
+    expect(sameCons.rows.map((r) => r.pool)).toEqual(["Pool Wide", "Pool Split"]);
+    const ssSplit = sameCons.rows[1];
+    expect(ssSplit.topConn).toBe("a");
+    expect(ssSplit.withinClockShare).toBe(1);
+    expect(ssSplit.sameTemplateHeights).toBe(24);
+    expect(ssSplit.dots[0].sameTemplate).toBe(true);
+    expect(ssSplit.dots[0].leader).toBe("a");
+
     // Sub-floor dot (0.2 ms < 0.5 ms) is clipped to MIN_AXIS_MS with clipped = -1
-    const subDot = bySpread.rows[0].dots.find((d) => d.height === 900_002)!;
+    const subDot = sameCons.rows[0].dots.find((d) => d.height === 900_002)!;
     expect(subDot.plotted).toBe(MIN_AXIS_MS);
     expect(subDot.clipped).toBe(-1);
-    expect(subDot.sameTemplate).toBe(false);
 
-    expect(shapeDeliverySpread(resp, "all", "raw", "consistency").rows.map((r) => r.pool)).toEqual(["Pool Wide", "Pool Tight"]);
-    expect(shapeDeliverySpread(resp, "all", "raw", "name").rows.map((r) => r.pool)).toEqual(["Pool Tight", "Pool Wide"]);
-
-    // Cross-site scope drops Pool Wide (which has cross_site_n = 0) and reports unscopedCount = 1
+    // Cross-site scope drops Pool Wide (cross_site heights_compared = 0) and reports unscopedCount = 1
     const cross = shapeDeliverySpread(resp, "cross_site", "raw", "spread");
-    expect(cross.rows.map((r) => r.pool)).toEqual(["Pool Tight"]);
+    expect(cross.rows.map((r) => r.pool)).toEqual(["Pool Split"]);
     expect(cross.unscopedCount).toBe(1);
   });
 });
@@ -245,12 +280,25 @@ describe("DeliverySpread component SSR & 360px containment", () => {
     mockUseDeliverySpread.mockReset();
   });
 
-  it("renders loading, error with retry, and empty DB states cleanly", () => {
+  it("renders loading, cold incomplete warmup, error with retry, and empty DB states cleanly", () => {
     mockUseDeliverySpread.mockReturnValue({ data: null, loading: true, error: null, retry: vi.fn() });
     const loadingHtml = renderToStaticMarkup(
       React.createElement(DeliverySpread, { settings: defaultSettings, instanceKey: "ds-1", standalone: true }),
     );
     expect(loadingHtml).toContain("Loading per-connection delivery spread");
+
+    // Cold incomplete warmup (complete: false, heights_loaded: 0) must show loading, NOT empty-DB copy
+    mockUseDeliverySpread.mockReturnValue({
+      data: makeResponse([], { complete: false, heights_loaded: 0, single_connection_feeds: [] }),
+      loading: false,
+      error: null,
+      retry: vi.fn(),
+    });
+    const coldHtml = renderToStaticMarkup(
+      React.createElement(DeliverySpread, { settings: defaultSettings, instanceKey: "ds-cold", standalone: true }),
+    );
+    expect(coldHtml).toContain("Loading per-connection delivery spread");
+    expect(coldHtml).not.toContain("No multi-connection template timing recorded yet");
 
     mockUseDeliverySpread.mockReturnValue({ data: null, loading: false, error: "Request timed out", retry: vi.fn() });
     const errHtml = renderToStaticMarkup(
@@ -271,7 +319,25 @@ describe("DeliverySpread component SSR & 360px containment", () => {
     expect(emptyHtml).toContain("No multi-connection template timing recorded yet.");
   });
 
-  it("renders populated pools with accessible SVG, ±15 ms clock bound, VPN exclusion, and fits within 360px", () => {
+  it("keeps loaded chart visible alongside inline alert + Retry when background refresh or partial load fails", () => {
+    const resp = makeResponse([makePool({ pool: "Pool Alpha" })], { complete: false, heights_loaded: 24 });
+    mockUseDeliverySpread.mockReturnValue({
+      data: resp,
+      loading: false,
+      error: "Database temporarily busy while loading delivery spread; try again shortly.",
+      retry: vi.fn(),
+    });
+    const html = renderToStaticMarkup(
+      React.createElement(DeliverySpread, { settings: defaultSettings, instanceKey: "ds-partial-err", standalone: true }),
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("Database temporarily busy");
+    expect(html).toContain("Retry");
+    expect(html).toContain("Pool Alpha");
+    expect(html).toContain('role="img"');
+  });
+
+  it("renders hollow dots with valid --sw-card token (never bare --card) and fits within 360px", () => {
     mockWidth = 360;
     const resp = makeResponse([makePool({ pool: "Pool Alpha Long Name Example" })]);
     mockUseDeliverySpread.mockReturnValue({ data: resp, loading: false, error: null, retry: vi.fn() });
@@ -292,6 +358,9 @@ describe("DeliverySpread component SSR & 360px containment", () => {
     expect(html).toContain("2 VPN connections excluded from timing");
     expect(html).toContain("1 single-connection feed");
     expect(html).toContain("5 rows skipped");
+    // Hollow dot must use valid CSS color token --sw-card, never bare HSL triplet --card
+    expect(html).toContain("var(--sw-card, white)");
+    expect(html).not.toContain("var(--card");
     // Label truncated for 360px narrow mode
     expect(html).toContain("Pool Alpha …");
     // Never overflows 360px via a wider SVG width attribute

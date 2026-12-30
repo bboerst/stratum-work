@@ -106,32 +106,34 @@ export interface PairSpreadSummary {
   adj_within_clock: number;
 }
 
-export interface ModeSpreadSummary {
+/** Per-scope (`all` / `same_site` / `cross_site`) spread, clock-bound, leader, and template-copy summary. */
+export interface ScopeSpreadStats {
   heights_compared: number;
-  heights_missing_latency: number;
   spread_median_ms: number | null;
   spread_p25_ms: number | null;
   spread_p75_ms: number | null;
   spread_p90_ms: number | null;
-  same_site_median_ms: number | null;
-  same_site_p25_ms: number | null;
-  same_site_p75_ms: number | null;
-  same_site_n: number;
-  cross_site_median_ms: number | null;
-  cross_site_p25_ms: number | null;
-  cross_site_p75_ms: number | null;
-  cross_site_n: number;
-  /** Share of compared heights whose overall spread was <= CLOCK_BOUND_MS. */
+  /** Share of compared heights in this scope whose spread was <= CLOCK_BOUND_MS. */
   within_clock_share: number | null;
-  /** Connection label that arrived first most often, or null when none. */
+  /** Connection label that arrived first most often among this scope's participating connections, or null. */
   top_conn: string | null;
-  /** Share of compared heights where `top_conn` was earliest (0..1). */
+  /** Share of compared heights in this scope where `top_conn` was earliest (0..1). */
   top_conn_first_share: number | null;
-  /** Share of compared heights where `top_conn` beat the runner-up by > CLOCK_BOUND_MS (0..1). */
+  /** Share of compared heights in this scope where `top_conn` beat its scope peer(s) by > CLOCK_BOUND_MS (0..1). */
   top_conn_clear_share: number | null;
+  /** Compared heights in this scope where all participating pairs shared the exact same template copy key. */
+  same_template_heights: number;
 }
 
-/** Compact per-height point for one pool's strip plot and hover tooltip. */
+export interface ModeSpreadSummary {
+  heights_compared: number;
+  heights_missing_latency: number;
+  all: ScopeSpreadStats;
+  same_site: ScopeSpreadStats;
+  cross_site: ScopeSpreadStats;
+}
+
+/** Compact per-height point for one pool's strip plot and hover tooltip (scoped per all / same-site / cross-site). */
 export interface DeliverySpreadPoint {
   /** Block height. */
   h: number;
@@ -147,12 +149,24 @@ export interface DeliverySpreadPoint {
   cr: number | null;
   /** Latency-adjusted median |gap| across cross-site pairs at this height (ms), or null. */
   ca: number | null;
-  /** True when all participating connections received the exact same template (same copy key). */
+  /** True when all participating direct connections received the exact same template copy key. */
   eq: boolean;
-  /** Earliest connection label in observed mode (e.g. 'a', or 'a=b' on an exact tie). */
+  /** True when all same-site pairs received the exact same template copy key (null if no same-site pair). */
+  seq: boolean | null;
+  /** True when all cross-site pairs received the exact same template copy key (null if no cross-site pair). */
+  ceq: boolean | null;
+  /** Earliest connection label in observed all-direct mode (e.g. 'a', or 'a=b' on an exact tie). */
   lr: string;
-  /** Earliest connection label in adjusted mode, or null. */
+  /** Earliest connection label in adjusted all-direct mode, or null. */
   la: string | null;
+  /** Earliest connection label among same-site pairs in observed mode, or null. */
+  slr: string | null;
+  /** Earliest connection label among same-site pairs in adjusted mode, or null. */
+  sla: string | null;
+  /** Earliest connection label among cross-site pairs in observed mode, or null. */
+  clr: string | null;
+  /** Earliest connection label among cross-site pairs in adjusted mode, or null. */
+  cla: string | null;
 }
 
 export interface PoolDeliverySpread {
@@ -180,6 +194,15 @@ export interface SingleConnectionFeed {
   vpn_connections: number;
 }
 
+/** Feed with >= 2 direct connections in the window, but 0 heights where >= 2 were eligible simultaneously. */
+export interface UncomparableMultiFeed {
+  pool: string;
+  connections: number;
+  sites: string[];
+  heights: number;
+  vpn_connections: number;
+}
+
 export interface DeliverySpreadResponse {
   enabled: true;
   supported: true;
@@ -188,15 +211,19 @@ export interface DeliverySpreadResponse {
   from_height: number | null;
   to_height: number | null;
   complete: boolean;
+  /** Non-null when a DB chunk failed and the server is in failure cooldown (client stops polling). */
+  load_error?: string | null;
   clock_bound_ms: number;
   heights_in_window: number;
   heights_loaded: number;
   vpn_connections_excluded: number;
   pools: PoolDeliverySpread[];
   single_connection_feeds: SingleConnectionFeed[];
+  uncomparable_multi_feeds: UncomparableMultiFeed[];
   totals: {
     multi_conn_pools: number;
     single_conn_pools: number;
+    uncomparable_multi_pools: number;
     skipped_non_clean: number;
     skipped_unestablished: number;
     missing_latency_rows: number;
@@ -279,6 +306,24 @@ interface PairAccum {
   adjWithinClock: number;
 }
 
+interface ScopeAccum {
+  spreads: number[];
+  withinClock: number;
+  sameTemplate: number;
+  firstCount: Map<string, number>;
+  clearCount: Map<string, number>;
+}
+
+function createScopeAccum(): ScopeAccum {
+  return {
+    spreads: [],
+    withinClock: 0,
+    sameTemplate: 0,
+    firstCount: new Map(),
+    clearCount: new Map(),
+  };
+}
+
 interface PoolAccum {
   pool: string;
   conns: Map<string, ConnAccum>;
@@ -290,17 +335,15 @@ interface PoolAccum {
   emptyFirstHeights: number;
   skippedNonClean: number;
   skippedUnestablished: number;
-  rawSpreads: number[];
-  rawSameSite: number[];
-  rawCrossSite: number[];
-  rawWithinClock: number;
-  adjSpreads: number[];
-  adjSameSite: number[];
-  adjCrossSite: number[];
-  adjWithinClock: number;
+  rawAll: ScopeAccum;
+  rawSameSite: ScopeAccum;
+  rawCrossSite: ScopeAccum;
+  adjAll: ScopeAccum;
+  adjSameSite: ScopeAccum;
+  adjCrossSite: ScopeAccum;
   adjMissingHeights: number;
   points: DeliverySpreadPoint[];
-  /** Distinct direct connections observed across all heights (even non-comparable) for single-connection reporting. */
+  /** Distinct direct connections observed across all heights (even non-comparable) for coverage reporting. */
   seenDirect: Map<string, { site: string; replica: string; heights: Set<number> }>;
 }
 
@@ -318,14 +361,12 @@ function getOrCreatePool(map: Map<string, PoolAccum>, pool: string): PoolAccum {
       emptyFirstHeights: 0,
       skippedNonClean: 0,
       skippedUnestablished: 0,
-      rawSpreads: [],
-      rawSameSite: [],
-      rawCrossSite: [],
-      rawWithinClock: 0,
-      adjSpreads: [],
-      adjSameSite: [],
-      adjCrossSite: [],
-      adjWithinClock: 0,
+      rawAll: createScopeAccum(),
+      rawSameSite: createScopeAccum(),
+      rawCrossSite: createScopeAccum(),
+      adjAll: createScopeAccum(),
+      adjSameSite: createScopeAccum(),
+      adjCrossSite: createScopeAccum(),
       adjMissingHeights: 0,
       points: [],
       seenDirect: new Map(),
@@ -387,16 +428,38 @@ function labelOrder(a: string, b: string): number {
   return a.length !== b.length ? a.length - b.length : a.localeCompare(b);
 }
 
+function bump(map: Map<string, number>, key: string) {
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+interface ModeEvalResult {
+  spread: number;
+  sameSiteMed: number | null;
+  crossSiteMed: number | null;
+  leader: string;
+  sameSiteLeader: string | null;
+  crossSiteLeader: string | null;
+}
+
 /**
- * Evaluate one height's participating direct connections for a single timing mode.
- * Returns spread, same-site/cross-site medians, leader label, and updates per-connection/per-pair accumulators.
+ * Evaluate one height's participating direct connections for a single timing mode, updating all three scopes
+ * (`all`, `same_site`, `cross_site`) independently so no out-of-scope connection can influence leader,
+ * within-clock share, or same-template counts.
  */
 function evaluateMode(
   acc: PoolAccum,
   rows: DirectFirstRow[],
   times: number[],
   mode: "raw" | "adj",
-): { spread: number; sameSiteMed: number | null; crossSiteMed: number | null; leader: string } {
+  allSameTpl: boolean,
+  sameSiteSameTpl: boolean | null,
+  crossSiteSameTpl: boolean | null,
+): ModeEvalResult {
+  const allScope = mode === "raw" ? acc.rawAll : acc.adjAll;
+  const sameScope = mode === "raw" ? acc.rawSameSite : acc.adjSameSite;
+  const crossScope = mode === "raw" ? acc.rawCrossSite : acc.adjCrossSite;
+
+  // 1. All-direct scope
   const minT = Math.min(...times);
   const maxT = Math.max(...times);
   const spread = Math.max(0, maxT - minT);
@@ -405,13 +468,17 @@ function evaluateMode(
   const sortedOffsets = [...offsets].sort((a, b) => a - b);
   const secondOffset = sortedOffsets[1] ?? Infinity;
 
-  const winners: string[] = [];
+  const allLeaders: string[] = [];
   for (let i = 0; i < rows.length; i++) {
     const conn = getOrCreateConn(acc, rows[i]);
     const off = offsets[i];
     const isEarliest = off === 0;
     const isClear = isEarliest && secondOffset > CLOCK_BOUND_MS;
-    if (isEarliest) winners.push(rows[i].label);
+    if (isEarliest) {
+      allLeaders.push(rows[i].label);
+      bump(allScope.firstCount, rows[i].label);
+    }
+    if (isClear) bump(allScope.clearCount, rows[i].label);
     if (mode === "raw") {
       conn.rawOffsets.push(off);
       if (isEarliest) conn.rawFirst++;
@@ -422,16 +489,29 @@ function evaluateMode(
       if (isClear) conn.adjClearFirst++;
     }
   }
+  allScope.spreads.push(spread);
+  if (spread <= CLOCK_BOUND_MS) allScope.withinClock++;
+  if (allSameTpl) allScope.sameTemplate++;
 
+  // 2. Pairwise stats + participating indices per scope
   const sameAbs: number[] = [];
   const crossAbs: number[] = [];
+  const sameIndices = new Set<number>();
+  const crossIndices = new Set<number>();
   for (let i = 0; i < rows.length; i++) {
     for (let j = i + 1; j < rows.length; j++) {
       const pair = getOrCreatePair(acc, rows[i], rows[j]);
       const signed = times[j] - times[i];
       const abs = Math.abs(signed);
-      if (pair.same_site) sameAbs.push(abs);
-      else crossAbs.push(abs);
+      if (pair.same_site) {
+        sameAbs.push(abs);
+        sameIndices.add(i);
+        sameIndices.add(j);
+      } else {
+        crossAbs.push(abs);
+        crossIndices.add(i);
+        crossIndices.add(j);
+      }
       if (mode === "raw") {
         pair.rawSigned.push(signed);
         pair.rawAbs.push(abs);
@@ -448,68 +528,118 @@ function evaluateMode(
     }
   }
 
-  if (mode === "raw") {
-    acc.rawSpreads.push(spread);
-    if (spread <= CLOCK_BOUND_MS) acc.rawWithinClock++;
-    if (sameAbs.length > 0) acc.rawSameSite.push(...sameAbs);
-    if (crossAbs.length > 0) acc.rawCrossSite.push(...crossAbs);
-  } else {
-    acc.adjSpreads.push(spread);
-    if (spread <= CLOCK_BOUND_MS) acc.adjWithinClock++;
-    if (sameAbs.length > 0) acc.adjSameSite.push(...sameAbs);
-    if (crossAbs.length > 0) acc.adjCrossSite.push(...crossAbs);
+  // 3. Same-site scope: only connections belonging to a site with >= 2 eligible replicas at this height.
+  let sameSiteMed: number | null = null;
+  let sameSiteLeader: string | null = null;
+  if (sameAbs.length > 0) {
+    sameSiteMed = median(sameAbs)!;
+    sameScope.spreads.push(sameSiteMed);
+    if (sameSiteMed <= CLOCK_BOUND_MS) sameScope.withinClock++;
+    if (sameSiteSameTpl) sameScope.sameTemplate++;
+
+    // Per site with >= 2 replicas, find that site's earliest replica & runner-up gap (so cross-site peers never leak in).
+    const bySite = new Map<string, number[]>();
+    for (const idx of sameIndices) {
+      const site = rows[idx].site;
+      const list = bySite.get(site);
+      if (list) list.push(idx);
+      else bySite.set(site, [idx]);
+    }
+    const ssLeaders: string[] = [];
+    for (const idxs of bySite.values()) {
+      const siteTimes = idxs.map((idx) => times[idx]);
+      const siteMin = Math.min(...siteTimes);
+      const siteSorted = [...siteTimes].sort((a, b) => a - b);
+      const siteGap = (siteSorted[1] ?? Infinity) - siteMin;
+      for (const idx of idxs) {
+        if (times[idx] === siteMin) {
+          ssLeaders.push(rows[idx].label);
+          bump(sameScope.firstCount, rows[idx].label);
+          if (siteGap > CLOCK_BOUND_MS) bump(sameScope.clearCount, rows[idx].label);
+        }
+      }
+    }
+    ssLeaders.sort(labelOrder);
+    sameSiteLeader = ssLeaders.join("=");
+  }
+
+  // 4. Cross-site scope: only connections that participate in at least one cross-site pair at this height.
+  let crossSiteMed: number | null = null;
+  let crossSiteLeader: string | null = null;
+  if (crossAbs.length > 0) {
+    crossSiteMed = median(crossAbs)!;
+    crossScope.spreads.push(crossSiteMed);
+    if (crossSiteMed <= CLOCK_BOUND_MS) crossScope.withinClock++;
+    if (crossSiteSameTpl) crossScope.sameTemplate++;
+
+    const crossList = [...crossIndices].sort((a, b) => a - b);
+    const crossMin = Math.min(...crossList.map((idx) => times[idx]));
+    const csLeaders: string[] = [];
+    for (const idx of crossList) {
+      if (times[idx] === crossMin) {
+        const mySite = rows[idx].site;
+        // Clear cross-site lead: earliest connection beats every other-site connection by > CLOCK_BOUND_MS.
+        const minOtherSite = Math.min(
+          ...crossList.filter((j) => rows[j].site !== mySite).map((j) => times[j]),
+        );
+        csLeaders.push(rows[idx].label);
+        bump(crossScope.firstCount, rows[idx].label);
+        if (minOtherSite - crossMin > CLOCK_BOUND_MS) bump(crossScope.clearCount, rows[idx].label);
+      }
+    }
+    csLeaders.sort(labelOrder);
+    crossSiteLeader = csLeaders.join("=");
   }
 
   return {
     spread,
-    sameSiteMed: median(sameAbs),
-    crossSiteMed: median(crossAbs),
-    leader: winners.join("="),
+    sameSiteMed,
+    crossSiteMed,
+    leader: allLeaders.join("="),
+    sameSiteLeader,
+    crossSiteLeader,
   };
 }
 
-function summarizeMode(
-  acc: PoolAccum,
-  mode: "raw" | "adj",
-): ModeSpreadSummary {
-  const spreads = mode === "raw" ? acc.rawSpreads : acc.adjSpreads;
-  const sameSite = mode === "raw" ? acc.rawSameSite : acc.adjSameSite;
-  const crossSite = mode === "raw" ? acc.rawCrossSite : acc.adjCrossSite;
-  const withinClock = mode === "raw" ? acc.rawWithinClock : acc.adjWithinClock;
-  const n = spreads.length;
-
+function summarizeScope(scope: ScopeAccum): ScopeSpreadStats {
+  const n = scope.spreads.length;
   let topConn: string | null = null;
   let topFirst = -1;
   let topClear = 0;
-  for (const c of [...acc.conns.values()].sort((a, b) => labelOrder(a.label, b.label))) {
-    const fc = mode === "raw" ? c.rawFirst : c.adjFirst;
-    const cc = mode === "raw" ? c.rawClearFirst : c.adjClearFirst;
+
+  const labels = [...scope.firstCount.keys()].sort(labelOrder);
+  for (const label of labels) {
+    const fc = scope.firstCount.get(label) ?? 0;
+    const cc = scope.clearCount.get(label) ?? 0;
     if (fc > topFirst || (fc === topFirst && cc > topClear)) {
       topFirst = fc;
       topClear = cc;
-      topConn = c.label;
+      topConn = label;
     }
   }
 
   return {
     heights_compared: n,
-    heights_missing_latency: mode === "adj" ? acc.adjMissingHeights : 0,
-    spread_median_ms: round1(median(spreads)),
-    spread_p25_ms: round1(quantile(spreads, 0.25)),
-    spread_p75_ms: round1(quantile(spreads, 0.75)),
-    spread_p90_ms: round1(quantile(spreads, 0.9)),
-    same_site_median_ms: round1(median(sameSite)),
-    same_site_p25_ms: round1(quantile(sameSite, 0.25)),
-    same_site_p75_ms: round1(quantile(sameSite, 0.75)),
-    same_site_n: sameSite.length,
-    cross_site_median_ms: round1(median(crossSite)),
-    cross_site_p25_ms: round1(quantile(crossSite, 0.25)),
-    cross_site_p75_ms: round1(quantile(crossSite, 0.75)),
-    cross_site_n: crossSite.length,
-    within_clock_share: n > 0 ? round4(withinClock / n) : null,
+    spread_median_ms: round1(median(scope.spreads)),
+    spread_p25_ms: round1(quantile(scope.spreads, 0.25)),
+    spread_p75_ms: round1(quantile(scope.spreads, 0.75)),
+    spread_p90_ms: round1(quantile(scope.spreads, 0.9)),
+    within_clock_share: n > 0 ? round4(scope.withinClock / n) : null,
     top_conn: n > 0 && topFirst > 0 ? topConn : null,
     top_conn_first_share: n > 0 && topFirst > 0 ? round4(topFirst / n) : null,
     top_conn_clear_share: n > 0 && topFirst > 0 ? round4(topClear / n) : null,
+    same_template_heights: scope.sameTemplate,
+  };
+}
+
+function summarizeMode(acc: PoolAccum, mode: "raw" | "adj"): ModeSpreadSummary {
+  const all = summarizeScope(mode === "raw" ? acc.rawAll : acc.adjAll);
+  return {
+    heights_compared: all.heights_compared,
+    heights_missing_latency: mode === "adj" ? acc.adjMissingHeights : 0,
+    all,
+    same_site: summarizeScope(mode === "raw" ? acc.rawSameSite : acc.adjSameSite),
+    cross_site: summarizeScope(mode === "raw" ? acc.rawCrossSite : acc.adjCrossSite),
   };
 }
 
@@ -532,6 +662,7 @@ export function aggregateDeliverySpread(
   fromHeight: number | null,
   toHeight: number | null,
   complete: boolean,
+  loadError: string | null = null,
 ): DeliverySpreadResponse {
   const sortedHeights = [...heights].sort((a, b) => a.height - b.height);
   const poolsMap = new Map<string, PoolAccum>();
@@ -605,9 +736,29 @@ export function aggregateDeliverySpread(
       eligible.sort((a, b) => labelOrder(a.label, b.label));
 
       acc.comparableHeights++;
-      const sameTpl = eligible.every((r) => r.tpl_key === eligible[0].tpl_key);
-      if (sameTpl) acc.sameTemplateHeights++;
+      const allSameTpl = eligible.every((r) => r.tpl_key === eligible[0].tpl_key);
+      if (allSameTpl) acc.sameTemplateHeights++;
       if (eligible.some((r) => r.is_empty)) acc.emptyFirstHeights++;
+
+      // Scoped same-template flags: evaluated strictly on pairs inside each scope.
+      let hasSamePair = false;
+      let samePairAllEq = true;
+      let hasCrossPair = false;
+      let crossPairAllEq = true;
+      for (let i = 0; i < eligible.length; i++) {
+        for (let j = i + 1; j < eligible.length; j++) {
+          const eq = eligible[i].tpl_key === eligible[j].tpl_key;
+          if (eligible[i].site === eligible[j].site) {
+            hasSamePair = true;
+            if (!eq) samePairAllEq = false;
+          } else {
+            hasCrossPair = true;
+            if (!eq) crossPairAllEq = false;
+          }
+        }
+      }
+      const sameSiteSameTpl = hasSamePair ? samePairAllEq : null;
+      const crossSiteSameTpl = hasCrossPair ? crossPairAllEq : null;
 
       for (const r of eligible) {
         const c = getOrCreateConn(acc, r);
@@ -621,13 +772,13 @@ export function aggregateDeliverySpread(
       }
 
       const rawTimes = eligible.map((r) => r.received_us / 1000);
-      const rawEval = evaluateMode(acc, eligible, rawTimes, "raw");
+      const rawEval = evaluateMode(acc, eligible, rawTimes, "raw", allSameTpl, sameSiteSameTpl, crossSiteSameTpl);
 
       const allHaveLatency = eligible.every((r) => r.latency_ms !== null && Number.isFinite(r.latency_ms));
-      let adjEval: ReturnType<typeof evaluateMode> | null = null;
+      let adjEval: ModeEvalResult | null = null;
       if (allHaveLatency) {
         const adjTimes = eligible.map((r) => r.received_us / 1000 - (r.latency_ms as number));
-        adjEval = evaluateMode(acc, eligible, adjTimes, "adj");
+        adjEval = evaluateMode(acc, eligible, adjTimes, "adj", allSameTpl, sameSiteSameTpl, crossSiteSameTpl);
       } else {
         acc.adjMissingHeights++;
       }
@@ -640,15 +791,22 @@ export function aggregateDeliverySpread(
         sa: adjEval ? round1(adjEval.sameSiteMed) : null,
         cr: round1(rawEval.crossSiteMed),
         ca: adjEval ? round1(adjEval.crossSiteMed) : null,
-        eq: sameTpl,
+        eq: allSameTpl,
+        seq: sameSiteSameTpl,
+        ceq: crossSiteSameTpl,
         lr: rawEval.leader,
         la: adjEval ? adjEval.leader : null,
+        slr: rawEval.sameSiteLeader,
+        sla: adjEval ? adjEval.sameSiteLeader : null,
+        clr: rawEval.crossSiteLeader,
+        cla: adjEval ? adjEval.crossSiteLeader : null,
       });
     }
   }
 
   const pools: PoolDeliverySpread[] = [];
   const singleConnectionFeeds: SingleConnectionFeed[] = [];
+  const uncomparableMultiFeeds: UncomparableMultiFeed[] = [];
 
   for (const acc of poolsMap.values()) {
     if (acc.comparableHeights > 0) {
@@ -723,25 +881,37 @@ export function aggregateDeliverySpread(
         adj: summarizeMode(acc, "adj"),
         points: acc.points,
       });
-    } else if (acc.seenDirect.size > 0) {
-      // Single direct connection (or never overlapped >= 2 connections at one height): surface explicitly, never drop.
-      const primary = [...acc.seenDirect.values()].sort(
-        (a, b) => b.heights.size - a.heights.size || a.site.localeCompare(b.site) || a.replica.localeCompare(b.replica),
-      )[0];
-      const allHeights = new Set<number>();
-      for (const s of acc.seenDirect.values()) for (const h of s.heights) allHeights.add(h);
+    } else if (acc.seenDirect.size === 1) {
+      const only = [...acc.seenDirect.values()][0];
       singleConnectionFeeds.push({
         pool: acc.pool,
-        site: primary.site,
-        replica: primary.replica,
+        site: only.site,
+        replica: only.replica,
+        heights: only.heights.size,
+        vpn_connections: acc.vpnSources.size,
+      });
+    } else if (acc.seenDirect.size >= 2) {
+      // Multi-connection feed whose connections never overlapped as eligible clean_jobs rows at the same height:
+      // kept separate from single_connection_feeds so it is never mislabelled "single-connection".
+      const allHeights = new Set<number>();
+      const sites = new Set<string>();
+      for (const s of acc.seenDirect.values()) {
+        sites.add(s.site);
+        for (const h of s.heights) allHeights.add(h);
+      }
+      uncomparableMultiFeeds.push({
+        pool: acc.pool,
+        connections: acc.seenDirect.size,
+        sites: [...sites].sort(),
         heights: allHeights.size,
         vpn_connections: acc.vpnSources.size,
       });
     }
   }
 
-  pools.sort((a, b) => (b.raw.spread_median_ms ?? -1) - (a.raw.spread_median_ms ?? -1) || a.pool.localeCompare(b.pool));
+  pools.sort((a, b) => (b.raw.all.spread_median_ms ?? -1) - (a.raw.all.spread_median_ms ?? -1) || a.pool.localeCompare(b.pool));
   singleConnectionFeeds.sort((a, b) => a.pool.localeCompare(b.pool));
+  uncomparableMultiFeeds.sort((a, b) => a.pool.localeCompare(b.pool));
 
   const heightsInWindow =
     fromHeight !== null && toHeight !== null && toHeight >= fromHeight ? toHeight - fromHeight + 1 : 0;
@@ -754,15 +924,18 @@ export function aggregateDeliverySpread(
     from_height: fromHeight,
     to_height: toHeight,
     complete,
+    ...(loadError ? { load_error: loadError } : { load_error: null }),
     clock_bound_ms: CLOCK_BOUND_MS,
     heights_in_window: heightsInWindow,
     heights_loaded: sortedHeights.length,
     vpn_connections_excluded: globalVpnSources.size,
     pools,
     single_connection_feeds: singleConnectionFeeds,
+    uncomparable_multi_feeds: uncomparableMultiFeeds,
     totals: {
       multi_conn_pools: pools.length,
       single_conn_pools: singleConnectionFeeds.length,
+      uncomparable_multi_pools: uncomparableMultiFeeds.length,
       skipped_non_clean: totalSkippedNonClean,
       skipped_unestablished: totalSkippedUnestablished,
       missing_latency_rows: totalMissingLatencyRows,

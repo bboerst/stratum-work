@@ -41,7 +41,7 @@ const CLOCK_TIP =
   "Routine steady-state combined error bound across two collector machines is ~13–16 ms (chrony median 13.2–14.5 ms, p99 15.3–16.1 ms); rare transient clock steps can briefly exceed this band. Differences inside ±15 ms are not meaningful across separate machines.";
 
 const LATENCY_TIP =
-  "Modelled: subtracts each connection's half-RTT estimate (latency_ms = RTT/2). Assumes a symmetric network path (actual emission lies within [received − RTT, received]) and can lag briefly after a reconnect while the kernel RTT estimate settles. Heights where any connection lacked a latency estimate are omitted from adjusted stats and counted in the footer.";
+  "Modelled: subtracts each connection's half-RTT estimate (latency_ms = RTT/2). Assumes a symmetric network path (actual emission lies within [received − RTT, received]) and can lag for ~15–20 minutes after connect/reconnect while the kernel RTT estimate settles. Heights where any connection lacked a latency estimate are omitted from adjusted stats and counted in the footer.";
 
 const VPN_TIP =
   "Connections routed through a VPN exit add tunnel delay and jitter, so they never enter timing comparisons (timing_source filter) and are reported only as excluded counts.";
@@ -78,20 +78,22 @@ function dotTooltip(pool: string, dot: ShapedDot, scope: SpreadScope, timing: Sp
   return lines.join("\n");
 }
 
-function rowTooltip(r: ShapedPoolRow, timing: SpreadTiming, clockBoundMs: number): string {
+function rowTooltip(r: ShapedPoolRow, scope: SpreadScope, timing: SpreadTiming, clockBoundMs: number): string {
   const src = r.source;
+  const scopeDesc =
+    scope === "all" ? "all direct connections" : scope === "same_site" ? "same-site pairs" : "cross-site pairs";
   const lines = [
     `${r.pool} (${src.connections.length} direct connections across ${src.sites.length} ${src.sites.length === 1 ? "site" : "sites"})`,
-    `${timing === "raw" ? "Observed" : "Modelled (−RTT/2)"} median spread: ${fmtMs(r.medianMs)} (IQR ${fmtMs(r.p25Ms)}–${fmtMs(r.p75Ms)}) across ${r.samples} ${r.samples === 1 ? "comparison" : "comparisons"}`,
-    `Within ±${clockBoundMs} ms clock bound: ${fmtPct(r.withinClockShare)}`,
+    `${timing === "raw" ? "Observed" : "Modelled (−RTT/2)"} median spread (${scopeDesc}): ${fmtMs(r.medianMs)} (IQR ${fmtMs(r.p25Ms)}–${fmtMs(r.p75Ms)}) across ${r.samples} ${r.samples === 1 ? "height" : "heights"}`,
+    `Within ±${clockBoundMs} ms clock bound (${scopeDesc}): ${fmtPct(r.withinClockShare)}`,
   ];
   if (r.topConn) {
     lines.push(
-      `Most frequent first arrival: connection ${r.topConn} (${fmtPct(r.topFirstShare)} earliest; ${fmtPct(r.topClearShare)} ahead by >${clockBoundMs} ms)`,
+      `Most frequent first arrival (${scopeDesc}): connection ${r.topConn} (${fmtPct(r.topFirstShare)} earliest; ${fmtPct(r.topClearShare)} ahead by >${clockBoundMs} ms)`,
     );
   }
   lines.push(
-    `Same template on all direct connections: ${src.same_template_heights} of ${src.comparable_heights} heights (${fmtPct(src.same_template_heights / Math.max(1, src.comparable_heights))})`,
+    `Same template (${scopeDesc}): ${r.sameTemplateHeights} of ${r.samples} heights (${fmtPct(r.sameTemplateHeights / Math.max(1, r.samples))})`,
   );
   if (src.vpn_connections > 0) {
     lines.push(`${src.vpn_connections} VPN ${src.vpn_connections === 1 ? "connection" : "connections"} excluded from timing`);
@@ -346,14 +348,14 @@ export default function DeliverySpread({ settings, instanceKey }: VisualProps<ty
   );
 
   // Always render the measured wrapper so useElementWidth binds on first mount.
-  if (loading && !data) {
+  if ((loading && !data) || (data && !data.complete && data.heights_loaded === 0 && !error)) {
     return (
       <div ref={ref} className="w-full">
         <VisualMessage>Loading per-connection delivery spread…</VisualMessage>
       </div>
     );
   }
-  if (error) {
+  if (error && (!data || data.pools.length === 0)) {
     return (
       <div ref={ref} className="w-full">
         <VisualMessage>
@@ -372,11 +374,18 @@ export default function DeliverySpread({ settings, instanceKey }: VisualProps<ty
     );
   }
   if (!data || !shaped || (shaped.rows.length === 0 && data.pools.length === 0)) {
+    const singleN = data?.single_connection_feeds.length ?? 0;
+    const uncompN = data?.uncomparable_multi_feeds?.length ?? 0;
     return (
       <div ref={ref} className="w-full">
         <VisualMessage>
-          {data && data.single_connection_feeds.length > 0
-            ? `No pool had two or more direct connections in the last ${windowN} blocks (${data.single_connection_feeds.length} single-connection feeds recorded).`
+          {singleN > 0 || uncompN > 0
+            ? `No pool had two or more overlapping direct connections in the last ${windowN} blocks (${[
+                singleN > 0 ? `${singleN} single-connection` : null,
+                uncompN > 0 ? `${uncompN} multi-connection without overlapping eligible heights` : null,
+              ]
+                .filter(Boolean)
+                .join(", ")}).`
             : "No multi-connection template timing recorded yet."}
         </VisualMessage>
       </div>
@@ -397,6 +406,23 @@ export default function DeliverySpread({ settings, instanceKey }: VisualProps<ty
 
   return (
     <div ref={ref} className="w-full">
+      {/* Inline error banner when background refresh or partial load hit an error while keeping loaded chart visible */}
+      {error && (
+        <div
+          role="alert"
+          className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-foreground"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={retry}
+            className="border border-border bg-card px-2 py-0.5 text-xs text-foreground hover:bg-muted"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Compact inline controls + legend */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
@@ -541,7 +567,7 @@ export default function DeliverySpread({ settings, instanceKey }: VisualProps<ty
               const cy = i * ROW_H + ROW_H / 2;
               const color = poolColor(r.pool);
               const isSelected = selectedPool === r.pool;
-              const rTip = rowTooltip(r, timing, data.clock_bound_ms);
+              const rTip = rowTooltip(r, scope, timing, data.clock_bound_ms);
               const cLabel = consistencyLabel(r, data.clock_bound_ms);
 
               return (
@@ -607,7 +633,7 @@ export default function DeliverySpread({ settings, instanceKey }: VisualProps<ty
                       cx={x(d.plotted)}
                       cy={cy + ((di % 5) - 2) * 1.7}
                       r={d.clipped !== 0 ? 2.5 : 2.1}
-                      fill={d.sameTemplate ? color : "var(--card, white)"}
+                      fill={d.sameTemplate ? color : "var(--sw-card, white)"}
                       stroke={color}
                       strokeWidth={d.sameTemplate ? 0 : 1.25}
                       fillOpacity={d.sameTemplate ? 0.65 : 1}
@@ -682,6 +708,20 @@ export default function DeliverySpread({ settings, instanceKey }: VisualProps<ty
               >
                 {data.single_connection_feeds.length} single-connection{" "}
                 {data.single_connection_feeds.length === 1 ? "feed" : "feeds"}
+              </span>
+            </>
+          )}
+          {data.uncomparable_multi_feeds && data.uncomparable_multi_feeds.length > 0 && (
+            <>
+              {" · "}
+              <span
+                className="underline decoration-dotted underline-offset-2"
+                {...tipAttrs(
+                  `Multi-connection feeds with 0 comparable heights (no height had >= 2 overlapping eligible clean_jobs rows): ${data.uncomparable_multi_feeds.map((f) => `${f.pool} (${f.connections} conns)`).join(", ")}`,
+                )}
+              >
+                {data.uncomparable_multi_feeds.length} uncomparable multi-connection{" "}
+                {data.uncomparable_multi_feeds.length === 1 ? "feed" : "feeds"}
               </span>
             </>
           )}

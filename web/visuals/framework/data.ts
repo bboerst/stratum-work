@@ -1286,6 +1286,7 @@ export function useProvidersEvidence(epoch: number | "last" | "current" | null):
 const DELIVERY_SPREAD_REFRESH_MS = 5 * 60_000;
 const DELIVERY_SPREAD_RECHECK_MS = 3_000;
 const DELIVERY_SPREAD_TIMEOUT_MS = 20_000;
+const DELIVERY_SPREAD_MAX_POLLS = 15;
 
 export interface DeliverySpreadView {
   data: DeliverySpreadResponse | null;
@@ -1309,6 +1310,8 @@ export function useDeliverySpread(window: DeliverySpreadWindow): DeliverySpreadV
     let live = true;
     let activeCtl: AbortController | null = null;
     let recheckTimer: ReturnType<typeof setTimeout> | null = null;
+    let incompletePolls = 0;
+
     const read = () => {
       activeCtl?.abort();
       if (recheckTimer) { clearTimeout(recheckTimer); recheckTimer = null; }
@@ -1334,10 +1337,33 @@ export function useDeliverySpread(window: DeliverySpreadWindow): DeliverySpreadV
             return;
           }
           const resp = b as DeliverySpreadResponse;
-          setState({ window, attempt, data: resp, error: null });
-          if (!resp.complete) {
-            recheckTimer = setTimeout(read, DELIVERY_SPREAD_RECHECK_MS);
+          // Stop polling immediately on server-reported load_error; keep any loaded heights visible alongside the error.
+          if (resp.load_error) {
+            setState((s) => ({
+              window,
+              attempt,
+              data: resp.heights_loaded > 0 ? resp : (s?.window === window ? s.data : null),
+              error: resp.load_error ?? "Couldn't finish loading delivery spread.",
+            }));
+            return;
           }
+          if (resp.complete) {
+            incompletePolls = 0;
+            setState({ window, attempt, data: resp, error: null });
+            return;
+          }
+          if (incompletePolls >= DELIVERY_SPREAD_MAX_POLLS) {
+            setState({
+              window,
+              attempt,
+              data: resp.heights_loaded > 0 ? resp : null,
+              error: "Older heights did not finish warming up in time; click Retry to check again.",
+            });
+            return;
+          }
+          incompletePolls++;
+          setState({ window, attempt, data: resp, error: null });
+          recheckTimer = setTimeout(read, DELIVERY_SPREAD_RECHECK_MS);
         })
         .catch((e) => {
           if (!live) return;

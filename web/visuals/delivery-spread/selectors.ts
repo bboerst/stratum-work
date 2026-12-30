@@ -4,6 +4,7 @@ import type {
   ModeSpreadSummary,
   PairSpreadSummary,
   PoolDeliverySpread,
+  ScopeSpreadStats,
 } from "@/lib/deliverySpread";
 
 // Pure data shaping for Delivery spread: unit-tested in __tests__/, no React or DOM here.
@@ -29,10 +30,12 @@ export interface ShapedPoolRow {
   pool: string;
   source: PoolDeliverySpread;
   mode: ModeSpreadSummary;
+  scoped: ScopeSpreadStats;
   medianMs: number | null;
   p25Ms: number | null;
   p75Ms: number | null;
   samples: number;
+  sameTemplateHeights: number;
   topConn: string | null;
   topFirstShare: number | null;
   topClearShare: number | null;
@@ -81,34 +84,22 @@ export function pointValue(pt: DeliverySpreadPoint, scope: SpreadScope, timing: 
   return timing === "raw" ? pt.cr : pt.ca;
 }
 
-function scopeMetrics(mode: ModeSpreadSummary, scope: SpreadScope): {
-  median: number | null;
-  p25: number | null;
-  p75: number | null;
-  n: number;
-} {
-  if (scope === "all") {
-    return {
-      median: mode.spread_median_ms,
-      p25: mode.spread_p25_ms,
-      p75: mode.spread_p75_ms,
-      n: mode.heights_compared,
-    };
-  }
-  if (scope === "same_site") {
-    return {
-      median: mode.same_site_median_ms,
-      p25: mode.same_site_p25_ms,
-      p75: mode.same_site_p75_ms,
-      n: mode.same_site_n,
-    };
-  }
-  return {
-    median: mode.cross_site_median_ms,
-    p25: mode.cross_site_p25_ms,
-    p75: mode.cross_site_p75_ms,
-    n: mode.cross_site_n,
-  };
+export function pointSameTemplate(pt: DeliverySpreadPoint, scope: SpreadScope): boolean {
+  if (scope === "same_site") return pt.seq ?? pt.eq;
+  if (scope === "cross_site") return pt.ceq ?? pt.eq;
+  return pt.eq;
+}
+
+export function pointLeader(pt: DeliverySpreadPoint, scope: SpreadScope, timing: SpreadTiming): string | null {
+  if (scope === "same_site") return timing === "raw" ? pt.slr : pt.sla;
+  if (scope === "cross_site") return timing === "raw" ? pt.clr : pt.cla;
+  return timing === "raw" ? pt.lr : pt.la;
+}
+
+export function scopeStats(mode: ModeSpreadSummary, scope: SpreadScope): ScopeSpreadStats {
+  if (scope === "same_site") return mode.same_site;
+  if (scope === "cross_site") return mode.cross_site;
+  return mode.all;
 }
 
 /** Log-scale domain covering at least `[0.5, 200]` ms and expanding cleanly to include the 95th percentile + medians. */
@@ -130,14 +121,14 @@ export function spreadLogTicks(domain: [number, number], narrow: boolean): numbe
 }
 
 /** Concise right-column label describing whether one connection consistently leads beyond the clock bound. */
-export function consistencyLabel(row: Pick<ShapedPoolRow, "medianMs" | "topConn" | "topFirstShare" | "topClearShare">, clockBoundMs: number): string {
+export function consistencyLabel(
+  row: Pick<ShapedPoolRow, "medianMs" | "topConn" | "topFirstShare" | "topClearShare">,
+  clockBoundMs: number,
+): string {
   if (row.medianMs === null) return "–";
   if (row.medianMs <= clockBoundMs) return `≤${clockBoundMs} ms`;
   if (row.topConn && row.topFirstShare !== null) {
     if (row.topClearShare !== null && row.topClearShare >= 0.75) {
-      return `${row.topConn} ${Math.round(row.topFirstShare * 100)}%`;
-    }
-    if (row.topFirstShare >= 0.75) {
       return `${row.topConn} ${Math.round(row.topFirstShare * 100)}%`;
     }
     return `mixed (${row.topConn} ${Math.round(row.topFirstShare * 100)}%)`;
@@ -158,13 +149,13 @@ export function shapeDeliverySpread(
 
   for (const p of data.pools) {
     const mode = timing === "raw" ? p.raw : p.adj;
-    const m = scopeMetrics(mode, scope);
-    if (m.n === 0 || m.median === null) {
+    const sc = scopeStats(mode, scope);
+    if (sc.heights_compared === 0 || sc.spread_median_ms === null) {
       unscopedCount++;
       continue;
     }
-    rawValues.push(m.median);
-    if (m.p75 !== null) rawValues.push(m.p75);
+    rawValues.push(sc.spread_median_ms);
+    if (sc.spread_p75_ms !== null) rawValues.push(sc.spread_p75_ms);
     for (const pt of p.points) {
       const v = pointValue(pt, scope, timing);
       if (v !== null) rawValues.push(v);
@@ -173,14 +164,16 @@ export function shapeDeliverySpread(
       pool: p.pool,
       source: p,
       mode,
-      medianMs: m.median,
-      p25Ms: m.p25,
-      p75Ms: m.p75,
-      samples: m.n,
-      topConn: mode.top_conn,
-      topFirstShare: mode.top_conn_first_share,
-      topClearShare: mode.top_conn_clear_share,
-      withinClockShare: mode.within_clock_share,
+      scoped: sc,
+      medianMs: sc.spread_median_ms,
+      p25Ms: sc.spread_p25_ms,
+      p75Ms: sc.spread_p75_ms,
+      samples: sc.heights_compared,
+      sameTemplateHeights: sc.same_template_heights,
+      topConn: sc.top_conn,
+      topFirstShare: sc.top_conn_first_share,
+      topClearShare: sc.top_conn_clear_share,
+      withinClockShare: sc.within_clock_share,
     });
   }
 
@@ -206,8 +199,8 @@ export function shapeDeliverySpread(
         value: v,
         plotted,
         clipped,
-        sameTemplate: pt.eq,
-        leader: timing === "raw" ? pt.lr : pt.la,
+        sameTemplate: pointSameTemplate(pt, scope),
+        leader: pointLeader(pt, scope, timing),
         point: pt,
       });
     }

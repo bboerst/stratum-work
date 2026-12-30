@@ -1,8 +1,8 @@
 /**
  * Pure aggregation tests for Delivery spread (web/lib/deliverySpread.ts): synthetic pools and connections only.
- * Verifies spread/IQR/median math, same-site vs cross-site pair splits, win-rate & >15 ms clear-win consistency,
- * RTT/2 adjusted mode + missing latency tracking, VPN exclusion counts, single-connection feeds, and clean_jobs /
- * established-connection filtering.
+ * Verifies spread/IQR/median math, strictly scoped all/same_site/cross_site stats (leader, within-clock share,
+ * same-template flag), RTT/2 adjusted mode + missing latency tracking, VPN exclusion counts, single-connection vs
+ * uncomparable multi-connection feeds, and clean_jobs / established-connection filtering.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -58,7 +58,7 @@ describe("aggregateDeliverySpread", () => {
     // RTT/2: a=5 ms, b=5 ms, c=55 ms -> adjusted times: a=-5, b=+25 (+30 ms), c=+25 (+30 ms)!
     const heights: HeightDeliveryData[] = [100, 101, 102, 103].map((h, idx) => {
       const t0 = BASE_US + idx * 600_000_000;
-      const sameTpl = idx < 3; // height 103 has different templates
+      const sameTpl = idx < 3; // height 103 has different templates on b
       return {
         height: h,
         final: true,
@@ -84,22 +84,22 @@ describe("aggregateDeliverySpread", () => {
     expect(alpha.same_template_heights).toBe(3);
     expect(alpha.empty_first_heights).toBe(1);
 
-    // Raw stats
-    expect(alpha.raw.spread_median_ms).toBe(80);
-    expect(alpha.raw.same_site_median_ms).toBe(30);
-    expect(alpha.raw.cross_site_median_ms).toBe(65); // pairs (a,c)=80 and (b,c)=50 -> median 65
-    expect(alpha.raw.within_clock_share).toBe(0);
-    expect(alpha.raw.top_conn).toBe("a");
-    expect(alpha.raw.top_conn_first_share).toBe(1);
-    expect(alpha.raw.top_conn_clear_share).toBe(1); // beats b by 30 ms > 15 ms
+    // Raw stats per scope
+    expect(alpha.raw.all.spread_median_ms).toBe(80);
+    expect(alpha.raw.same_site.spread_median_ms).toBe(30);
+    expect(alpha.raw.cross_site.spread_median_ms).toBe(65); // median of per-height median([80, 50]) = 65
+    expect(alpha.raw.all.within_clock_share).toBe(0);
+    expect(alpha.raw.all.top_conn).toBe("a");
+    expect(alpha.raw.all.top_conn_first_share).toBe(1);
+    expect(alpha.raw.all.top_conn_clear_share).toBe(1); // beats b by 30 ms > 15 ms
 
     // Latency-adjusted (-RTT/2, modelled) stats: c's extra 50 ms RTT/2 cancels, leaving 30 ms spread
-    expect(alpha.adj.spread_median_ms).toBe(30);
-    expect(alpha.adj.same_site_median_ms).toBe(30);
-    expect(alpha.adj.cross_site_median_ms).toBe(15); // pairs (a,c)=30 and (b,c)=0 -> median 15
-    expect(alpha.adj.top_conn).toBe("a");
-    expect(alpha.adj.top_conn_first_share).toBe(1);
-    expect(alpha.adj.top_conn_clear_share).toBe(1);
+    expect(alpha.adj.all.spread_median_ms).toBe(30);
+    expect(alpha.adj.same_site.spread_median_ms).toBe(30);
+    expect(alpha.adj.cross_site.spread_median_ms).toBe(15); // per-height median([30, 0]) = 15
+    expect(alpha.adj.all.top_conn).toBe("a");
+    expect(alpha.adj.all.top_conn_first_share).toBe(1);
+    expect(alpha.adj.all.top_conn_clear_share).toBe(1);
 
     // Per-connection offsets & RTTs
     const connA = alpha.connections.find((c) => c.label === "a")!;
@@ -125,7 +125,54 @@ describe("aggregateDeliverySpread", () => {
     expect(alpha.points.map((p) => p.eq)).toEqual([true, true, true, false]);
   });
 
-  it("tracks within-clock ties, missing latency rows, skipped non-clean/unestablished rows, and single-connection feeds", () => {
+  it("computes same_site leader, within-15ms share, and same_template strictly from same-site connections", () => {
+    // Pool Split: a & b at site-1 arrive only 4 ms apart with IDENTICAL template k1 (a always ahead by 4 ms),
+    // while c at site-2 arrives 60 ms EARLIER than both with a DIFFERENT template k2!
+    // - `all` scope: leader = c (100% clear), within_clock_share = 0, eq = false
+    // - `same_site` scope: leader = a (NEVER c!), within_clock_share = 1 (4 ms <= 15 ms), seq = true, same_template_heights = 3!
+    // - `cross_site` scope: leader = c (100% clear), within_clock_share = 0, ceq = false, same_template_heights = 0!
+    const heights: HeightDeliveryData[] = [300, 301, 302].map((h, i) => {
+      const t0 = BASE_US + i * 600_000_000;
+      return {
+        height: h,
+        final: true,
+        vpn_sources_by_pool: {},
+        rows: [
+          mkRow({ height: h, source_id: 1, pool: "Pool Split", site: "site-1", replica: "0", label: "a", received_us: t0 + 60_000, latency_ms: 10, tpl_key: "k1" }),
+          mkRow({ height: h, source_id: 2, pool: "Pool Split", site: "site-1", replica: "1", label: "b", received_us: t0 + 64_000, latency_ms: 10, tpl_key: "k1" }),
+          mkRow({ height: h, source_id: 3, pool: "Pool Split", site: "site-2", replica: "0", label: "c", received_us: t0, latency_ms: 10, tpl_key: "k2" }),
+        ],
+      };
+    });
+
+    const res = aggregateDeliverySpread(heights, 24, 302, 300, 302, true);
+    const p = res.pools[0];
+
+    // All scope sees c leading by 60 ms with different templates
+    expect(p.raw.all.top_conn).toBe("c");
+    expect(p.raw.all.top_conn_clear_share).toBe(1);
+    expect(p.raw.all.within_clock_share).toBe(0);
+    expect(p.raw.all.same_template_heights).toBe(0);
+    expect(p.points.every((pt) => pt.eq === false && pt.lr === "c")).toBe(true);
+
+    // Same-site scope sees ONLY {a, b}: a leads (not c), 4 ms <= 15 ms -> within_clock_share = 1, identical templates -> seq = true
+    expect(p.raw.same_site.top_conn).toBe("a");
+    expect(p.raw.same_site.top_conn_first_share).toBe(1);
+    expect(p.raw.same_site.top_conn_clear_share).toBe(0); // 4 ms <= 15 ms
+    expect(p.raw.same_site.within_clock_share).toBe(1);
+    expect(p.raw.same_site.spread_median_ms).toBe(4);
+    expect(p.raw.same_site.same_template_heights).toBe(3);
+    expect(p.points.every((pt) => pt.seq === true && pt.slr === "a")).toBe(true);
+
+    // Cross-site scope sees c leading over site-1 by >= 60 ms with different templates
+    expect(p.raw.cross_site.top_conn).toBe("c");
+    expect(p.raw.cross_site.top_conn_clear_share).toBe(1);
+    expect(p.raw.cross_site.within_clock_share).toBe(0);
+    expect(p.raw.cross_site.same_template_heights).toBe(0);
+    expect(p.points.every((pt) => pt.ceq === false && pt.clr === "c")).toBe(true);
+  });
+
+  it("tracks within-clock ties, missing latency rows, skipped rows, single-connection vs uncomparable multi-connection feeds", () => {
     const heights: HeightDeliveryData[] = [
       {
         height: 200,
@@ -139,8 +186,10 @@ describe("aggregateDeliverySpread", () => {
           mkRow({ height: 200, source_id: 12, pool: "Pool Tight", site: "site-2", replica: "0", label: "c", received_us: BASE_US + 90_000, clean_jobs: false }),
           // Unestablished connection d (prev_active = false while a, b had prev_active = true): skipped explicitly
           mkRow({ height: 200, source_id: 13, pool: "Pool Tight", site: "site-2", replica: "1", label: "d", received_us: BASE_US + 120_000, prev_active: false }),
-          // Pool Solo: only 1 direct connection
+          // Pool Solo: genuine 1 direct connection
           mkRow({ height: 200, source_id: 20, pool: "Pool Solo", site: "site-1", replica: "0", label: "a", received_us: BASE_US + 1_000 }),
+          // Pool Disjoint: connection a seen only at height 200, connection b seen only at height 201 -> 2 connections, 0 comparable heights!
+          mkRow({ height: 200, source_id: 30, pool: "Pool Disjoint", site: "site-1", replica: "0", label: "a", received_us: BASE_US + 2_000 }),
         ],
       },
       {
@@ -151,6 +200,7 @@ describe("aggregateDeliverySpread", () => {
           // Both connections have latency_ms here, b arrives 6 ms earlier than a (still within ±15 ms)
           mkRow({ height: 201, source_id: 10, pool: "Pool Tight", site: "site-1", replica: "0", label: "a", received_us: BASE_US + 600_006_000, latency_ms: 8 }),
           mkRow({ height: 201, source_id: 11, pool: "Pool Tight", site: "site-1", replica: "1", label: "b", received_us: BASE_US + 600_000_000, latency_ms: 8 }),
+          mkRow({ height: 201, source_id: 31, pool: "Pool Disjoint", site: "site-2", replica: "0", label: "b", received_us: BASE_US + 600_002_000 }),
         ],
       },
     ];
@@ -160,25 +210,29 @@ describe("aggregateDeliverySpread", () => {
     expect(res.single_connection_feeds).toEqual([
       { pool: "Pool Solo", site: "site-1", replica: "0", heights: 1, vpn_connections: 1 },
     ]);
+    expect(res.uncomparable_multi_feeds).toEqual([
+      { pool: "Pool Disjoint", connections: 2, sites: ["site-1", "site-2"], heights: 2, vpn_connections: 0 },
+    ]);
     expect(res.vpn_connections_excluded).toBe(1);
     expect(res.totals).toEqual({
       multi_conn_pools: 1,
       single_conn_pools: 1,
+      uncomparable_multi_pools: 1,
       skipped_non_clean: 1,
       skipped_unestablished: 1,
       missing_latency_rows: 1,
     });
 
     const tight = res.pools[0];
-    expect(tight.raw.heights_compared).toBe(2);
-    expect(tight.raw.spread_median_ms).toBe(5); // median of [4, 6]
-    expect(tight.raw.within_clock_share).toBe(1);
-    expect(tight.raw.top_conn_clear_share).toBe(0); // neither beat the other by > 15 ms
+    expect(tight.raw.all.heights_compared).toBe(2);
+    expect(tight.raw.all.spread_median_ms).toBe(5); // median of [4, 6]
+    expect(tight.raw.all.within_clock_share).toBe(1);
+    expect(tight.raw.all.top_conn_clear_share).toBe(0); // neither beat the other by > 15 ms
 
     // Height 200 omitted from adjusted mode because connection a lacked latency_ms
-    expect(tight.adj.heights_compared).toBe(1);
+    expect(tight.adj.all.heights_compared).toBe(1);
     expect(tight.adj.heights_missing_latency).toBe(1);
-    expect(tight.adj.spread_median_ms).toBe(6);
+    expect(tight.adj.all.spread_median_ms).toBe(6);
     expect(tight.points[0].a).toBeNull();
     expect(tight.points[1].a).toBe(6);
   });
@@ -197,7 +251,7 @@ describe("aggregateDeliverySpread", () => {
     ];
     const res = aggregateDeliverySpread(heights, 24, 500, 500, 500, true);
     expect(res.pools).toHaveLength(1);
-    expect(res.pools[0].raw.spread_median_ms).toBe(25);
+    expect(res.pools[0].raw.all.spread_median_ms).toBe(25);
     expect(res.totals.skipped_unestablished).toBe(0);
   });
 });

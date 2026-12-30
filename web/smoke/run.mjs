@@ -151,6 +151,7 @@ const PAGE_SAMPLES = {
     { path: "/v/threshold", data: true },
     { path: "/v/version-bits", data: true },
     { path: "/v/coinbase-identity", data: true },
+    { path: "/v/delivery-spread", data: true },
   ],
 };
 
@@ -169,6 +170,7 @@ const API_SAMPLES = {
   "/api/connections": () => ["", "?n=144", "?n=1008"],
   "/api/coinbase-identity": () => ["", "?buckets=24"],
   "/api/coverage": () => ["", "?range=144", "?range=2016", "?range=all"],
+  "/api/delivery-spread": () => ["", "?n=24", "?n=72", "?n=144"],
   "/api/fee-revenue": () => ["", "?n=144", "?n=2016"],
   "/api/forks/timeline": (c) => [`?height=${c.fork?.height ?? c.tip ?? FALLBACK_HEIGHT}`],
   "/api/height-digest": (c) => [`?height=${c.tip ?? FALLBACK_HEIGHT}`],

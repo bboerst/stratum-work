@@ -33,6 +33,7 @@ details are in the other files in [`docs/`](./).
 - [Off-mempool transactions](#off-mempool-transactions)
 - [Fee revenue](#fee-revenue)
 - [Connections](#connections)
+- [Delivery spread](#delivery-spread)
 - [Collection coverage](#collection-coverage)
 - [Rolled version-bit classes](#rolled-version-bit-classes)
 - [Coinbase identity](#coinbase-identity)
@@ -1379,6 +1380,53 @@ which connections fail?
   Equal window scales or hosts are likenesses, not proof that two pools are run by the same operator. A round trip of a
   few milliseconds from two distant sites means the address is served from many places (anycast); the visual leaves
   that reading to the hover. Excluded pools count here: this is history, not live work.
+
+## Delivery spread
+
+[/v/delivery-spread](https://stratum.work/v/delivery-spread). How far apart do a pool's direct collector connections
+receive its first new-block work (`clean_jobs = true`), and does one connection consistently arrive first
+(`/api/delivery-spread`, `web/lib/deliverySpread.ts`)?
+
+- **What is measured** (**observed**): over the last 24, 72 (default), or 144 mined Bitcoin heights ending at our
+  active-chain tip (`blocks_best`), each direct collector connection's earliest Bitcoin-parent template (`bitcoin_parents`
+  at height − 1, inside `template_height_windows`) whose first row at that height has `clean_jobs = true`. Receive times
+  are kernel timestamps (`SO_TIMESTAMPNS`, [Arrival times](#arrival-times)). At each height with at least two eligible
+  direct connections for a pool, the visual computes the overall spread (`latest − earliest`), the median `|gap|` across
+  same-site and cross-site connection pairs, each connection's offset after the pool's earliest direct connection, and
+  which connection arrived first.
+- **Clock error band & leader consistency:** across two separate collector machines, routine steady-state chrony clock
+  uncertainty is ~13–16 ms (median 13.2–14.5 ms, 99th percentile 15.3–16.1 ms; [Clocks](#clocks)), marked as a shaded
+  ±15 ms band. Differences inside ±15 ms across machines are not meaningful, and rare transient clock steps can briefly
+  exceed the steady-state band. Each scope credits leadership strictly within that scope: **All direct** credits the
+  earliest direct connection, **Same-site** credits the earliest replica within a site, and **Cross-site** groups
+  arrivals by collection site (taking each site's fastest connection, labelled by that site's connection letters such as
+  `a+b`, so two replicas alternating at the same site do not split their site's share). A pool shows a consistent leader
+  badge (e.g. `a 96%` or `a+b 100%`) only when its median spread exceeds 15 ms and one connection or site beats its
+  scope peer by more than 15 ms on at least 75% of compared heights (a modelled display threshold); otherwise rows above
+  15 ms read `mixed`.
+- **Same template vs. different templates** (**observed**): dots are filled when every participating connection in the
+  selected scope received the exact same template copy (matching `prev_hash`, `merkle_branches`, `version`, `nbits`,
+  and `ntime`) and hollow when connections received different templates as their first new-block job. A large spread on
+  different templates may reflect connections being served different builds rather than network fan-out delay of one
+  job (**inferred**: exact-copy matching also separates templates that differ only in `ntime`, while empty templates
+  carry no transaction set and match trivially across independent builds).
+- **Optional latency adjustment** (**modelled**): switching from **Observed (raw)** to **−RTT/2 (modelled)** subtracts
+  each connection's recorded `latency_ms` (half round-trip time, [Latency adjustment](#latency-adjustment)). This
+  assumes a symmetric network path (actual emission lies within `[received_at − RTT, received_at]`), is refreshed about
+  once a minute rather than per template, and can lag for ~15–20 minutes after connect/reconnect while the kernel RTT
+  estimate settles. Heights where any participating connection lacked a latency estimate are omitted from adjusted
+  aggregates and counted explicitly rather than mixing adjusted and unadjusted times.
+- **VPN exclusion & coverage:** connections routed through a VPN exit (`sources.kind = 'vpn'`) never enter timing
+  comparisons (`timing_source(s.kind)`, [Several connections per pool](#several-connections-per-pool)); they are
+  counted separately as excluded connections. Connections absent at height − 1 when another connection of the pool was
+  already active there are skipped as newly connected (so mid-height reconnects do not read as slow delivery), and rows
+  whose first template had `clean_jobs = false` are skipped too; every skipped count and every single-connection feed is
+  reported in the visual's footer rather than dropped silently. Mid-height reconnects on a connection that was active at
+  height − 1 can still create single-height outliers, which is why the visual leads with medians and interquartile
+  ranges.
+- **Excluded pools:** only mined Bitcoin heights at or below our active-chain tip are read (and the route fails closed
+  when the tip is unknown), so this is history rather than live work and every feed counts like any other
+  ([Pools excluded from the live site](#pools-excluded-from-the-live-site)).
 
 ## Collection coverage
 

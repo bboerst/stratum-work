@@ -9,10 +9,11 @@ import cooperate from "./cooperate/meta";
 import threshold from "./threshold/meta";
 import versionBits from "./version-bits/meta";
 import coinbaseIdentity from "./coinbase-identity/meta";
+import deliverySpread from "./delivery-spread/meta";
 
 // Every visual, registered twice on purpose: its meta (title, icon, category: what the navigation lists on every
 // page) and a loader for its code, which only /v/<id> runs. `npm run new-visual` adds both lines.
-export const visuals: VisualMeta[] = [poolClocks, feeRevenue, connections, offMempool, coverage, templateTop, cooperate, threshold, versionBits, coinbaseIdentity];
+export const visuals: VisualMeta[] = [poolClocks, feeRevenue, connections, offMempool, coverage, templateTop, cooperate, threshold, versionBits, coinbaseIdentity, deliverySpread];
 
 // Typed loosely here on purpose: each definition is checked against its own settings schema where it's defined.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -28,6 +29,7 @@ export const visualLoaders: Record<string, Loader> = {
   "threshold": () => import("./threshold"),
   "version-bits": () => import("./version-bits"),
   "coinbase-identity": () => import("./coinbase-identity"),
+  "delivery-spread": () => import("./delivery-spread"),
 };
 
 export function findVisual(id: string): VisualMeta | undefined {

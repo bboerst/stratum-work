@@ -8,9 +8,13 @@ import { join } from "node:path";
 // template-top.ts joins DISTINCT (height, feed, prev_hash, branches, branch_count) to template_decodes over
 // height_window() bounds; coinbase-identity.ts reads raw per-connection rows across all chains on literal received_at
 // bounds via TimescaleDB first()/last() so single-connection identity switches and non-Bitcoin chains aren't hidden by
-// templates_dedup(), #227); a new one doesn't join the list without a reason in review.
+// templates_dedup(), #227; delivery-spread.ts reads DISTINCT ON (height, source_id) first-seen timing per direct
+// connection filtered by timing_source(s.kind) and bitcoin_parents over height_window() bounds without
+// templates_dedup()'s stream collapse or templates_copies()'s heavy window functions, #233); a new one doesn't join
+// the list without a reason in review.
 const DIRECT_READS = new Set([
-  "block-providers.ts", "block-template-matches.ts", "coinbase-identity.ts", "connection-prefill.ts", "fork-lanes.ts",
+  "block-providers.ts", "block-template-matches.ts", "coinbase-identity.ts", "connection-prefill.ts",
+  "delivery-spread.ts", "fork-lanes.ts",
   "height-digest.ts", "postgres.ts", "template-top.ts", "unknown-parents.ts",
 ]);
 const dir = join(__dirname, "..", "db");

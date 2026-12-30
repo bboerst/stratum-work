@@ -150,7 +150,7 @@ describe.skipIf(!enabled)("lib/db/tip-disagreement (real database)", () => {
 
     // rev_a moves to H at -590.0 (sets pool_first_h = -590.0)
     await insertTpl("rev_a", -590.0, H, B_H1, "ra-h", 1010, { merkle: MB_A });
-    // Equal-timestamp burst on rev_a at exact -590.0 on H-1 -> MUST NOT flag (T2 same-read burst)
+    // Equal-timestamp burst on rev_a at exact -590.0 on H-1 -> MUST NOT flag (same-read burst)
     await insertTpl("rev_a", -590.0, H - 1, B_H2, "ra-burst", 1011, { merkle: MB_C });
 
     // rev_b receives brief < 2s lag (+0.8s after pool_first_h, ntime 1004) -> brief_lag
@@ -211,7 +211,7 @@ describe.skipIf(!enabled)("lib/db/tip-disagreement (real database)", () => {
     await expect(db.readTipDisagreementChunk(H - 23, H, H)).rejects.toThrow(RangeError);
   });
 
-  it("enforces every SQL guard: reversion, old-tip lag, delayed copy, stale parent, VPN untimed, resend, reconnect, T2 equal-ts, and other-chain exclusion", async () => {
+  it("enforces every SQL guard: reversion, old-tip lag, delayed copy, stale parent, VPN untimed, resend, reconnect, equal-timestamp burst, and other-chain exclusion", async () => {
     const chunk = await db.readTipDisagreementChunk(H, H, H);
     const derived = deriveTipDisagreement({
       from_height: H,

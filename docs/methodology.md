@@ -1446,8 +1446,9 @@ on?
     `nbits`, `ntime`) had already been received by another timeable connection of the same pool strictly before the
     pool moved to `h` (or to the active parent for stale-parent splits) is excluded as a delayed delivery rather than
     fresh old-tip work.
-  - **Stuck re-sends**: a template repeating an already-seen `(job_id, ntime)` on that connection, or with a
-    non-advancing `ntime` without `clean_jobs = true`, is excluded from fresh old-tip counts.
+  - **Stuck re-sends**: a template repeating an already-seen `(job_id, ntime)` on that connection, carrying a backward
+    `ntime` (lower than an earlier template on that connection and parent, regardless of `clean_jobs`), or repeating
+    the same `ntime` without `clean_jobs = true`, is excluded from fresh old-tip counts.
   - **Reconnects**: a template immediately following a change of `extranonce1` on that connection (a new Stratum
     session) is excluded as a reconnect catch-up job.
 - **VPN connections** (`timing_source()` false): a VPN connection's receive times include a tunnel and never set a

@@ -172,7 +172,7 @@ describe("GET /api/tip-disagreement", () => {
       const b1 = await res1.json();
       expect(b1.complete).toBe(false);
       expect(b1.loaded_heights).toBe(23);
-      expect(b1.load_error).toBe("Database read failed while loading older blocks; retrying shortly.");
+      expect(b1.load_error).toBe("Database read failed while loading older blocks; click Retry to try again.");
       expect(b1.load_error).not.toContain("internal_host_123");
 
       // Immediate retry during 15 s cooldown must NOT hit the DB again

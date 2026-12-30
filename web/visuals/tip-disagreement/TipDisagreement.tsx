@@ -156,7 +156,7 @@ export default function TipDisagreement({ settings, instanceKey }: VisualProps<t
   const narrow = width < NARROW_W;
   // At 360px viewports (~294px inner width), keep 10-char 11px labels strictly clear of the left pool dot.
   const left = narrow ? 88 : 148;
-  const right = shaped.anyDisagreements ? (narrow ? 48 : 112) : narrow ? 34 : 56;
+  const right = shaped.anyDisagreements ? (narrow ? 48 : 124) : narrow ? 34 : 56;
   const maxLabel = narrow ? 10 : 19;
   const labelFontSize = narrow ? 11 : 12;
   const svgW = Math.max(200, width);

@@ -41,7 +41,7 @@ const COLD_WAIT_MS = 4_500;
 const OPEN_HEIGHT_TTL_MS = 60_000;
 const ERROR_COOLDOWN_MS = 15_000;
 const MAX_CACHED_HEIGHTS = 256;
-const LOAD_ERROR_MESSAGE = "Database read failed while loading older blocks; retrying shortly.";
+const LOAD_ERROR_MESSAGE = "Database read failed while loading older blocks; click Retry to try again.";
 
 type Body = TipDisagreement & { generated_at: number };
 

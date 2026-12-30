@@ -128,6 +128,7 @@ const PAGE_SAMPLES = {
   "/v/[id]": () => [
     { path: "/v/cooperate", data: true },
     { path: "/v/threshold", data: true },
+    { path: "/v/coinbase-identity", data: true },
   ],
 };
 
@@ -144,6 +145,7 @@ const API_SAMPLES = {
   "/api/forks": (c) => ["", "?range=6e", "?range=26e", "?range=all", "?range=6e&providers=0", "?view=strip", "?view=providers",
     ...(c.fork ? [`?parent=${c.fork.parent}`] : [])],
   "/api/connections": () => ["", "?n=144", "?n=1008"],
+  "/api/coinbase-identity": () => ["", "?buckets=24"],
   "/api/coverage": () => ["", "?range=144", "?range=2016", "?range=all"],
   "/api/fee-revenue": () => ["", "?n=144", "?n=2016"],
   "/api/forks/timeline": (c) => [`?height=${c.fork?.height ?? c.tip ?? FALLBACK_HEIGHT}`],

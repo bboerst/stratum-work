@@ -133,6 +133,8 @@ const COVERAGE_HISTORY = 'collection coverage is counted per closed height at or
   + 'work, so every feed is measured like any other (the Collection coverage visual; docs/methodology.md, "Collection coverage")';
 const TEMPLATE_TOP_HISTORY = 'decoded template positions 1–15 are read only for closed heights at or below our tip: '
   + 'history, not live work (the Template top visual; docs/methodology.md, "Template positions 1-15")';
+const COINBASE_IDENTITY_HISTORY = 'coinbase identity over time keeps an excluded feed\'s history at or below our tip '
+  + '(height <= tip and received_at <= tip_time) and leaves out its live/above-tip work (docs/methodology.md, "Coinbase identity")';
 const FORKS_SUMMARY: Allowed[] = [
   { path: '$.episodes[*].pools[*].pool', why: FORKS_HISTORY },
   { path: '$.episodes[*].invalid_coinbase.pools[*].pool', why: FORKS_HISTORY },
@@ -237,6 +239,20 @@ function cases(): Record<string, Case[]> {
     ],
     // share of blocks per feed (#446): the live table's feeds only, so an excluded feed is left out of `feeds`; the pools
     // a feed's templates pay are named, like the blocks they mined
+    'coinbase-identity': [{
+      qs: `from=${(Math.floor(Date.now() / 1000) - 3600) * 1000}&to=${(Math.floor(Date.now() / 1000) + 60) * 1000}&buckets=12`,
+      allow: [
+        { path: '$.feeds[*].feed', why: COINBASE_IDENTITY_HISTORY },
+        { path: '$.feeds[*].identities[*]', why: COINBASE_IDENTITY_HISTORY },
+        { path: '$.feeds[*].connections[*].segments[*].identity', why: COINBASE_IDENTITY_HISTORY },
+      ],
+      // replica 'b' of EXCLUDED only has a template at H + 1 (above our tip): present without blacklist, absent with it
+      aboveTip: (b: { feeds?: { feed: string; connections: { replica: string }[] }[] }) =>
+        (b.feeds ?? [])
+          .filter(f => f.feed === EXCLUDED)
+          .flatMap(f => f.connections)
+          .filter(c => c.replica === 'b'),
+    }],
     'connections': [{ allow: [{ path: '$.feeds[*].pool', why: CONNECTIONS_HISTORY }, { path: '$.feeds[*].shared_with[*]', why: CONNECTIONS_HISTORY }] }],
     // collection coverage per feed (#147): counted per closed height at or below our tip, history like template providers
     'coverage': [{ qs: 'range=all', allow: [{ path: '$.feeds[*].feed', why: COVERAGE_HISTORY }] }],
@@ -378,7 +394,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop', '__coinbaseIdentity']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',
@@ -469,7 +485,7 @@ function elementText(node: unknown): string {
 async function callNonApi(route: string, c: NonApiCase, blacklist: string): Promise<{ status: number; text: string }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop', '__coinbaseIdentity']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',

@@ -32,6 +32,7 @@ import type { Connections } from "@/lib/connections";
 import type { CoverageRange, CoverageResponse } from "@/lib/coverage";
 import type { OffMempoolRange, OffRow } from "@/lib/offMempool";
 import type { TemplateTopRange, TemplateTopResponse } from "@/lib/templateTop";
+import type { DeliverySpreadResponse, DeliverySpreadWindow } from "@/lib/deliverySpread";
 import type { ProvidersEvidence } from "@/lib/providersEvidence";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
@@ -1275,6 +1276,87 @@ export function useProvidersEvidence(epoch: number | "last" | "current" | null):
     data: current?.data ?? null,
     loading: current === null,
     missing: current?.missing ?? false,
+    error: current?.error ?? null,
+    retry,
+  };
+}
+
+// --- per-connection delivery spread (/api/delivery-spread; lib/deliverySpread.ts) -----------------------------------
+
+const DELIVERY_SPREAD_REFRESH_MS = 5 * 60_000;
+const DELIVERY_SPREAD_RECHECK_MS = 3_000;
+const DELIVERY_SPREAD_TIMEOUT_MS = 20_000;
+
+export interface DeliverySpreadView {
+  data: DeliverySpreadResponse | null;
+  loading: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+/** Per-pool delivery spread between direct collector connections on each height's first new-block template. */
+export function useDeliverySpread(window: DeliverySpreadWindow): DeliverySpreadView {
+  const [state, setState] = useState<{
+    window: DeliverySpreadWindow;
+    attempt: number;
+    data: DeliverySpreadResponse | null;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+
+  useEffect(() => {
+    let live = true;
+    let activeCtl: AbortController | null = null;
+    let recheckTimer: ReturnType<typeof setTimeout> | null = null;
+    const read = () => {
+      activeCtl?.abort();
+      if (recheckTimer) { clearTimeout(recheckTimer); recheckTimer = null; }
+      const ctl = new AbortController();
+      activeCtl = ctl;
+      const timer = setTimeout(() => ctl.abort(), DELIVERY_SPREAD_TIMEOUT_MS);
+      fetchWithRetry(`/api/delivery-spread?n=${window}`, { signal: ctl.signal })
+        .then(async (r) => {
+          const limited = rateLimitedMessage(r);
+          if (limited) throw new Error(limited);
+          const b = (await r.json()) as Partial<Omit<DeliverySpreadResponse, "enabled">> & { enabled?: boolean; error?: string };
+          if (!r.ok) throw new Error(b.error ?? `HTTP ${r.status}`);
+          return b;
+        })
+        .then((b) => {
+          if (!live) return;
+          if (b.enabled === false) {
+            setState({ window, attempt, data: null, error: "Historical data is disabled on this deployment." });
+            return;
+          }
+          if (!Array.isArray(b.pools)) {
+            setState({ window, attempt, data: null, error: "No delivery spread data recorded yet." });
+            return;
+          }
+          const resp = b as DeliverySpreadResponse;
+          setState({ window, attempt, data: resp, error: null });
+          if (!resp.complete) {
+            recheckTimer = setTimeout(read, DELIVERY_SPREAD_RECHECK_MS);
+          }
+        })
+        .catch((e) => {
+          if (!live) return;
+          const msg = ctl.signal.aborted
+            ? "Request timed out while loading delivery spread."
+            : `Couldn't load delivery spread (${e instanceof Error ? e.message : String(e)})`;
+          setState((s) => ({ window, attempt, data: s?.window === window ? s.data : null, error: msg }));
+        })
+        .finally(() => clearTimeout(timer));
+    };
+    read();
+    const t = setInterval(read, DELIVERY_SPREAD_REFRESH_MS);
+    return () => { live = false; activeCtl?.abort(); clearInterval(t); if (recheckTimer) clearTimeout(recheckTimer); };
+  }, [window, attempt]);
+
+  const current = state?.window === window && state.attempt === attempt ? state : null;
+  return {
+    data: current?.data ?? null,
+    loading: current === null,
     error: current?.error ?? null,
     retry,
   };

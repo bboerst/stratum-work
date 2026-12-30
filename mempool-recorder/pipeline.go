@@ -125,8 +125,9 @@ type Pipeline struct {
 	done  chan struct{}
 }
 
-var pipeStatKeys = []string{"submitted", "inserts_written", "removals_written", "blocks_written", "enrich_dropped",
-	"write_dropped", "db_errors", "fees_enriched", "fees_missing", "raw_enriched", "raw_missing", "enrich_errors"}
+var pipeStatKeys = []string{"submitted", "inserts_written", "removals_written", "blocks_written", "syncs_written",
+	"enrich_dropped", "write_dropped", "db_errors", "fees_enriched", "fees_missing", "raw_enriched", "raw_missing",
+	"enrich_errors"}
 
 func NewPipeline(cfg PipelineConfig, node Enricher, db Writer, log *slog.Logger) *Pipeline {
 	p := &Pipeline{cfg: cfg, node: node, db: db, log: log, enrich: newQueue(cfg.EnrichQueue), write: newQueue(cfg.WriteQueue),
@@ -279,7 +280,7 @@ func (p *Pipeline) runWrite() {
 		cancel()
 		if err == nil {
 			backoff = time.Second
-			var ins, rm, blk int
+			var ins, rm, blk, syncs int
 			for _, op := range ops {
 				switch {
 				case op.Insert != nil:
@@ -288,11 +289,14 @@ func (p *Pipeline) runWrite() {
 					rm++
 				case op.Block != nil:
 					blk++
+				case op.Sync != nil:
+					syncs++
 				}
 			}
 			p.count("inserts_written", ins)
 			p.count("removals_written", rm)
 			p.count("blocks_written", blk)
+			p.count("syncs_written", syncs)
 			continue
 		}
 		p.count("db_errors", 1)

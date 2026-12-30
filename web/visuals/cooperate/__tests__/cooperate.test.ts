@@ -3,6 +3,8 @@
  * Verifies whitepaper 99.9% confirmation math (including large-z log-space accuracy and cap), operator grouping
  * parity with web/lib/cooperate.ts, epoch selection rules, tipping-chip detection, coverage counts, and SSR render.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -466,5 +468,18 @@ describe("Cooperate component render", () => {
     // One-third and half reference labels
     expect(html).toContain("one third");
     expect(html).toContain("half");
+  });
+
+  it("constrains the epoch picker in Cooperate.module.css so narrow mobile viewports do not overflow VisualFrame", () => {
+    const css = readFileSync(join(__dirname, "../Cooperate.module.css"), "utf8");
+    const rule = (selector: string) => {
+      const m = css.match(new RegExp(`\\.${selector}\\s*\\{([^}]*)\\}`));
+      return m?.[1] ?? "";
+    };
+    for (const sel of ["epochGroup", "epochControls", "epochSelect"]) {
+      expect(rule(sel), `.${sel} min-width`).toMatch(/min-width:\s*0\b/);
+      expect(rule(sel), `.${sel} max-width`).toMatch(/max-width:\s*100%/);
+    }
+    expect(rule("stepBtn")).toMatch(/flex-shrink:\s*0\b/);
   });
 });

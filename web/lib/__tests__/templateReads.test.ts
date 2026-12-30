@@ -4,13 +4,19 @@ import { join } from "node:path";
 
 // Templates are stored once per collector connection: a new read counts through templates_dedup() (what the site
 // shows: one stream per pool) or classifies with templates_copies(), bounded by height_window() values. These files
-// read the table directly and predate this check (or aggregate directly across all connections over height_window()
-// bounds to avoid templates_copies()'s full-chunk window-function overhead: template-top.ts joins DISTINCT sets to
-// template_decodes, and tip-disagreement.ts computes per-connection move timestamps before probing suspect rows); a new
-// one doesn't join the list without a reason in review.
+// read the table directly and predate this check (or intentionally read per-connection / all-connections rows:
+// template-top.ts joins DISTINCT (height, feed, prev_hash, branches, branch_count) to template_decodes over
+// height_window() bounds; coinbase-identity.ts reads raw per-connection rows across all chains on literal received_at
+// bounds via TimescaleDB first()/last() so single-connection identity switches and non-Bitcoin chains aren't hidden by
+// templates_dedup(), #227; delivery-spread.ts reads DISTINCT ON (height, source_id) first-seen timing per direct
+// connection filtered by timing_source(s.kind) and bitcoin_parents over height_window() bounds without
+// templates_dedup()'s stream collapse or templates_copies()'s heavy window functions, #233; tip-disagreement.ts
+// computes per-connection move timestamps before probing suspect rows over height_window() bounds without
+// templates_copies()'s full-chunk window overhead, #317); a new one doesn't join the list without a reason in review.
 const DIRECT_READS = new Set([
-  "block-providers.ts", "block-template-matches.ts", "connection-prefill.ts", "fork-lanes.ts", "height-digest.ts",
-  "postgres.ts", "template-top.ts", "tip-disagreement.ts", "unknown-parents.ts",
+  "block-providers.ts", "block-template-matches.ts", "coinbase-identity.ts", "connection-prefill.ts",
+  "delivery-spread.ts", "fork-lanes.ts", "height-digest.ts", "postgres.ts", "template-top.ts", "tip-disagreement.ts",
+  "unknown-parents.ts",
 ]);
 const dir = join(__dirname, "..", "db");
 

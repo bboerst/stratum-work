@@ -133,6 +133,10 @@ const COVERAGE_HISTORY = 'collection coverage is counted per closed height at or
   + 'work, so every feed is measured like any other (the Collection coverage visual; docs/methodology.md, "Collection coverage")';
 const TEMPLATE_TOP_HISTORY = 'decoded template positions 1–15 are read only for closed heights at or below our tip: '
   + 'history, not live work (the Template top visual; docs/methodology.md, "Template positions 1-15")';
+const COINBASE_IDENTITY_HISTORY = 'coinbase identity over time keeps an excluded feed\'s history at or below our tip '
+  + '(height <= tip and received_at <= tip_time) and leaves out its live/above-tip work (docs/methodology.md, "Coinbase identity")';
+const DELIVERY_SPREAD_HISTORY = 'per-connection delivery spread reads only mined Bitcoin heights at or below our tip '
+  + '(and fails closed when the tip is unknown): history, not live work (the Delivery spread visual; docs/methodology.md, "Delivery spread")';
 const TIP_DISAGREEMENT_HISTORY = 'per-connection tip disagreement is measured at mined heights at or below our tip: '
   + 'history, not live work, so excluded feeds count like any other (the Tip disagreement visual; docs/methodology.md, "Tip disagreement")';
 const FORKS_SUMMARY: Allowed[] = [
@@ -239,9 +243,26 @@ function cases(): Record<string, Case[]> {
     ],
     // share of blocks per feed (#446): the live table's feeds only, so an excluded feed is left out of `feeds`; the pools
     // a feed's templates pay are named, like the blocks they mined
+    'coinbase-identity': [{
+      qs: `from=${(Math.floor(Date.now() / 1000) - 3600) * 1000}&to=${(Math.floor(Date.now() / 1000) + 60) * 1000}&buckets=12`,
+      allow: [
+        { path: '$.feeds[*].feed', why: COINBASE_IDENTITY_HISTORY },
+        { path: '$.feeds[*].identities[*]', why: COINBASE_IDENTITY_HISTORY },
+        { path: '$.feeds[*].connections[*].segments[*].identity', why: COINBASE_IDENTITY_HISTORY },
+      ],
+      // replica 'b' of EXCLUDED only has a template at H + 1 (above our tip): present without blacklist, absent with it
+      aboveTip: (b: { feeds?: { feed: string; connections: { replica: string }[] }[] }) =>
+        (b.feeds ?? [])
+          .filter(f => f.feed === EXCLUDED)
+          .flatMap(f => f.connections)
+          .filter(c => c.replica === 'b'),
+    }],
     'connections': [{ allow: [{ path: '$.feeds[*].pool', why: CONNECTIONS_HISTORY }, { path: '$.feeds[*].shared_with[*]', why: CONNECTIONS_HISTORY }] }],
     // collection coverage per feed (#147): counted per closed height at or below our tip, history like template providers
     'coverage': [{ qs: 'range=all', allow: [{ path: '$.feeds[*].feed', why: COVERAGE_HISTORY }] }],
+    // per-connection delivery spread (#233): mined Bitcoin heights <= tip only (seed has 1 direct conn <= tip and 2nd
+    // conn only at H + 1, so EXCLUDED appears only in single_connection_feeds and never from above-tip work)
+    'delivery-spread': [{ qs: 'n=24', allow: [{ path: '$.single_connection_feeds[*].pool', why: DELIVERY_SPREAD_HISTORY }] }],
     'feed-shares': [{}],
     // fee revenue per template provider: counted per finished height, history like the template providers page
     'fee-revenue': [{ allow: [
@@ -301,6 +322,8 @@ function cases(): Record<string, Case[]> {
     'tx': [{ qs: `txids=${TXID}`, noPoolData: 'mempool transactions: no pool fields' }],
     'tx/[txid]': [{ params: { txid: TXID }, noPoolData: 'mempool transactions: no pool fields' }],
     'unknown-parents': [{ qs: 'range=all', allow: [STALE_MINER, ...FORKS_SUMMARY], aboveTip: excludedOn(UA) }],
+    // rolled version-bit classes per pool per epoch (#323): public on-chain mined blocks from blocks_best, history only
+    'version-bits': [{ qs: 'range=all', allow: [{ path: '$.epochs[*].pools[*].pool', why: BLOCK_MINER.why }] }],
   };
 }
 
@@ -382,7 +405,7 @@ async function callStream(qs?: string): Promise<{ status: number; text: string; 
 async function call(route: string, c: Case, blacklist: string): Promise<{ status: number; text: string; body: unknown }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop', '__connections', '__feeRevenue', '__tipDisagreement']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop', '__versionBits', '__versionBitsEpochs', '__coinbaseIdentity', '__deliverySpread', '__connections', '__feeRevenue', '__tipDisagreement']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',
@@ -473,7 +496,7 @@ function elementText(node: unknown): string {
 async function callNonApi(route: string, c: NonApiCase, blacklist: string): Promise<{ status: number; text: string }> {
   vi.resetModules();
   const g = globalThis as Record<string, unknown>;
-  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop']) delete g[k];
+  for (const k of ['__templateSetEpochs', '__templateProvidersSummary', '__forksSummaries', '__forksCardBlocks', '__forkLanes', '__heightDigest', '__providersEvidence', '__blockProviders', '__feedShares', '__offMempool', '__coverage', '__coverageFeedBounds', '__templateTop', '__versionBits', '__versionBitsEpochs', '__coinbaseIdentity', '__deliverySpread']) delete g[k];
   Object.assign(process.env, {
     PG_HOST: env.PG_TEST_HOST, PG_PORT: env.PG_TEST_PORT ?? '5432', PG_DATABASE: env.PG_TEST_DATABASE ?? 'stratum',
     PG_USER: env.PG_TEST_USER, PG_PASSWORD: env.PG_TEST_PASSWORD, PG_SSLMODE: 'disable',
@@ -614,6 +637,8 @@ describe.skipIf(!enabled)('POOL_BLACKLIST exclusion invariant (every API route, 
     await tpl(EXCLUDED, H, NOW - 1150, B1);
     await tpl(CONTROL, H, NOW - 1140, B1, { cb1: cb1(tagHex) });            // the control feed pays the excluded pool
     await tpl(CONTROL, H, NOW - 1100, B1, { cb1: cb1(tagHex), branch: '22'.repeat(32) });
+    // Earliest template on sidB[CONTROL] carries tagHex so hourly first() deterministically observes the identity
+    await tpl(CONTROL, H, NOW - 1140, B1, { cb1: cb1(tagHex), source: sidB[CONTROL] });
     for (const feed of [EXCLUDED, CONTROL]) {
       await tpl(feed, H, NOW - 1180, S);
       await tpl(feed, H, NOW - 1000, U);

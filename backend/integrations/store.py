@@ -110,6 +110,16 @@ class PostgresStore:
         import psycopg
         return psycopg.connect(**kwargs)
 
+    def close(self) -> None:
+        """Close any open Postgres connection (for short-lived CLI/subprocess runs)."""
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                except Exception:
+                    pass
+                self._conn = None
+
     def _run(self, fn):
         """Run fn(conn) in a transaction; reconnect and retry once if the connection was lost."""
         with self._lock:

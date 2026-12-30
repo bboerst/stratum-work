@@ -73,6 +73,8 @@ func (r *rxConn) read(p []byte) (int, int64, error) {
 	return n, ts, nil
 }
 
+const tcpInfoSupported = true
+
 // sampleTCPRTTUs reads the kernel's smoothed RTT (tcpi_rtt, µs) of a connected TCP socket.
 func sampleTCPRTTUs(c net.Conn) (int64, bool) {
 	tc, ok := c.(*net.TCPConn)

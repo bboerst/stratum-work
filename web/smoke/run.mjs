@@ -38,6 +38,8 @@ const RESPONSE_ALLOW = [
     reason: "no connection is recorded yet; the Connections visual shows its empty state" },
   { match: /^\/api\/coverage(\?|$)/, status: 404, noData: true,
     reason: "no transaction sets are counted yet; the Collection coverage visual shows its empty state" },
+  { match: /^\/api\/version-bits(\?|$)/, status: 404, noData: true,
+    reason: "no active-chain blocks are stored yet; the Version-bit classes visual shows its empty state" },
 ];
 
 // --- options -------------------------------------------------------------------------------------------------------
@@ -128,6 +130,7 @@ const PAGE_SAMPLES = {
   "/v/[id]": () => [
     { path: "/v/cooperate", data: true },
     { path: "/v/threshold", data: true },
+    { path: "/v/version-bits", data: true },
   ],
 };
 
@@ -157,6 +160,7 @@ const API_SAMPLES = {
   "/api/template-top": () => ["", "?range=36", "?range=144", "?range=504"],
   "/api/tx": () => [`?txids=${ZERO_TXID}`],
   "/api/tx/[txid]": () => [`/api/tx/${ZERO_TXID}`],
+  "/api/version-bits": () => ["", "?range=6e", "?range=26e", "?range=all"],
   "/llms/forks/[...path]": (c) => [`/llms/forks/${c.fork ? `${c.fork.height}/${c.fork.kind}` : FALLBACK_HEIGHT}`],
   "/llms/guide/[section]": () => ["/llms/guide/all"],
   "/llms/height/[height]": (c) => [`/llms/height/${c.tip ?? FALLBACK_HEIGHT}`],

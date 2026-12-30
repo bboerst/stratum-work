@@ -33,6 +33,7 @@ import type { CoverageRange, CoverageResponse } from "@/lib/coverage";
 import type { OffMempoolRange, OffRow } from "@/lib/offMempool";
 import type { TemplateTopRange, TemplateTopResponse } from "@/lib/templateTop";
 import type { ProvidersEvidence } from "@/lib/providersEvidence";
+import type { VersionBitsRange, VersionBitsResponse } from "@/lib/versionBits";
 
 // The data layer visuals use (#157). It wraps the shared template buffer (live stream + history prefill, flood
 // protection and the pool blacklist already applied server side) and the viewer's pool filter, so no visual talks
@@ -1271,6 +1272,94 @@ export function useProvidersEvidence(epoch: number | "last" | "current" | null):
     return { data: reused, loading: false, missing: false, error: null, retry };
   }
   const current = state?.key === key && state.attempt === attempt ? state : null;
+  return {
+    data: current?.data ?? null,
+    loading: current === null,
+    missing: current?.missing ?? false,
+    error: current?.error ?? null,
+    retry,
+  };
+}
+
+// --- rolled BIP320 version-bit classes per pool per epoch (/api/version-bits; lib/versionBits.ts) --------------------
+
+const VERSION_BITS_REFRESH_MS = 5 * 60_000;
+const VERSION_BITS_TIMEOUT_MS = 20_000;
+
+export interface VersionBitsView {
+  data: VersionBitsResponse | null;
+  loading: boolean;
+  /** True when the server returned 404 (no blocks stored yet, or historical data disabled). */
+  missing: boolean;
+  error: string | null;
+  retry: () => void;
+}
+
+/** Rolled BIP320 version-bit class counts per pool per 2,016-block epoch from active-chain block headers. */
+export function useVersionBits(range: VersionBitsRange = "all"): VersionBitsView {
+  const [state, setState] = useState<{
+    range: VersionBitsRange;
+    attempt: number;
+    data: VersionBitsResponse | null;
+    missing: boolean;
+    error: string | null;
+  } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((a) => a + 1), []);
+
+  useEffect(() => {
+    let live = true;
+    let activeCtl: AbortController | null = null;
+    const read = () => {
+      activeCtl?.abort();
+      const ctl = new AbortController();
+      activeCtl = ctl;
+      const timer = setTimeout(() => ctl.abort(), VERSION_BITS_TIMEOUT_MS);
+      fetchWithRetry(`/api/version-bits?range=${encodeURIComponent(range)}`, { signal: ctl.signal })
+        .then(async (r) => {
+          const limited = rateLimitedMessage(r);
+          if (limited) throw new Error(limited);
+          if (r.status === 404) return null;
+          const body = (await r.json()) as Partial<VersionBitsResponse> & { error?: string };
+          if (!r.ok) throw new Error(body.error ?? `HTTP ${r.status}`);
+          if (!Array.isArray(body.epochs)) throw new Error("Unexpected version-bits response");
+          return body as VersionBitsResponse;
+        })
+        .then((body) => {
+          if (!live) return;
+          setState({
+            range,
+            attempt,
+            data: body,
+            missing: body === null,
+            error: null,
+          });
+        })
+        .catch((e) => {
+          if (!live) return;
+          const msg = ctl.signal.aborted
+            ? "Request timed out while loading version-bit classes."
+            : `Couldn't load version-bit classes (${e instanceof Error ? e.message : String(e)})`;
+          setState((s) => ({
+            range,
+            attempt,
+            data: s?.range === range ? s.data : null,
+            missing: false,
+            error: msg,
+          }));
+        })
+        .finally(() => clearTimeout(timer));
+    };
+    read();
+    const t = setInterval(read, VERSION_BITS_REFRESH_MS);
+    return () => {
+      live = false;
+      activeCtl?.abort();
+      clearInterval(t);
+    };
+  }, [range, attempt]);
+
+  const current = state?.range === range && state.attempt === attempt ? state : null;
   return {
     data: current?.data ?? null,
     loading: current === null,

@@ -1415,6 +1415,35 @@ which connections fail?
   collector disconnect. Rows are feeds (our collector label for each pool endpoint), not template providers or
   operators. Excluded pools count here like any other feed: every height served is closed history at or below our tip.
 
+## Rolled version-bit classes
+
+[/v/version-bits](https://stratum.work/v/version-bits). What share of each pool's active-chain blocks falls into exact
+BIP320 rolled version-bit classes in each 2,016-block difficulty epoch (`/api/version-bits`, `web/lib/versionBits.ts`)?
+
+- **What is read** (**observed**): active-chain blocks from `blocks_best` (`height`, `version`, `block_time`, and
+  `mining_pool`). No template data is read; no database migration is required.
+- **Rolled bits** (**observed**): BIP320 general-purpose version rolling uses bits 13–28 of the 32-bit block header
+  `nVersion`, extracted as an unsigned 16-bit integer `r = (version >>> 13) & 0xffff` (65,536 possible values). Every
+  versioned block falls into exactly one of four mutually exclusive classes:
+  - **Boundary masks** (`boundary`): `r ∈ {0x0000, 0x0007, 0xfff8, 0xffff}` — 4 values (0.0061% uniform chance).
+  - **Top 4 bits only** (`top4`): `r = k · 4096` for `k = 1..15`, i.e. `(r & 0x0fff) === 0` and `r !== 0` — 15 values
+    (0.0229% uniform chance).
+  - **Single low bit** (`single_low`): `r = 2^i` for `i = 0..11`, i.e. `r > 0 && r < 0x1000 && (r & (r - 1)) === 0` —
+    12 values (0.0183% uniform chance).
+  - **Other** (`other`): all remaining 65,505 values (99.9527% uniform chance), always shown explicitly so the four
+    classes sum to 100% of versioned blocks.
+- **Grouping & coverage:** blocks are grouped by 2,016-block difficulty epoch (`floor(height / 2016)`) and by the
+  block's identified mining pool (**inferred** from the coinbase against the pool list at identification time,
+  [Blocks](#blocks)). Blocks whose pool was not identified count explicitly under `Unknown`; blocks without a stored
+  header `version` are counted separately (`missing_version`) rather than dropped or treated as 0%. Pools below the
+  selected minimum-block threshold for an epoch are combined into an explicit "Smaller pools" row rather than omitted.
+  In the per-epoch trend strip, filtering to a single pool marks epochs where that pool mined zero blocks as gaps
+  rather than 0%.
+- **What it does not claim:** what produces each version-bit class (ASIC hardware, firmware, mining proxy, or stratum
+  server configuration) is untested. The visual shows observed header version-bit patterns only — never hardware,
+  firmware, or operator attribution. Excluded pools count here like any other pool: `blocks_best` holds public mined
+  on-chain blocks, which are history rather than live work ([the rule](#pools-excluded-from-the-live-site)).
+
 ## Reported hashrate
 
 `reported_hashrate` holds each pool's hashrate **as the pool reports it**, collected once a day from a third-party

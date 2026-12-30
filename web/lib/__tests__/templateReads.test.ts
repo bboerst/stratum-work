@@ -10,12 +10,13 @@ import { join } from "node:path";
 // bounds via TimescaleDB first()/last() so single-connection identity switches and non-Bitcoin chains aren't hidden by
 // templates_dedup(), #227; delivery-spread.ts reads DISTINCT ON (height, source_id) first-seen timing per direct
 // connection filtered by timing_source(s.kind) and bitcoin_parents over height_window() bounds without
-// templates_dedup()'s stream collapse or templates_copies()'s heavy window functions, #233); a new one doesn't join
-// the list without a reason in review.
+// templates_dedup()'s stream collapse or templates_copies()'s heavy window functions, #233; tip-disagreement.ts
+// computes per-connection move timestamps before probing suspect rows over height_window() bounds without
+// templates_copies()'s full-chunk window overhead, #317); a new one doesn't join the list without a reason in review.
 const DIRECT_READS = new Set([
   "block-providers.ts", "block-template-matches.ts", "coinbase-identity.ts", "connection-prefill.ts",
-  "delivery-spread.ts", "fork-lanes.ts",
-  "height-digest.ts", "postgres.ts", "template-top.ts", "unknown-parents.ts",
+  "delivery-spread.ts", "fork-lanes.ts", "height-digest.ts", "postgres.ts", "template-top.ts", "tip-disagreement.ts",
+  "unknown-parents.ts",
 ]);
 const dir = join(__dirname, "..", "db");
 

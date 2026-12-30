@@ -58,6 +58,8 @@ const RESPONSE_ALLOW = [
     reason: "no transaction sets are counted yet; the Collection coverage visual shows its empty state" },
   { match: /^\/api\/version-bits(\?|$)/, status: 404, noData: true,
     reason: "no active-chain blocks are stored yet; the Version-bit classes visual shows its empty state" },
+  { match: /^\/api\/tip-disagreement(\?|$)/, status: 404, noData: true,
+    reason: "no blocks are recorded yet; the Tip disagreement visual shows its empty state" },
 ];
 
 // --- options -------------------------------------------------------------------------------------------------------
@@ -152,6 +154,7 @@ const PAGE_SAMPLES = {
     { path: "/v/version-bits", data: true },
     { path: "/v/coinbase-identity", data: true },
     { path: "/v/delivery-spread", data: true },
+    { path: "/v/tip-disagreement", data: true },
   ],
 };
 
@@ -181,6 +184,7 @@ const API_SAMPLES = {
   "/api/template-providers": () => ["", "?range=6e", "?range=26e", "?range=all"],
   "/api/template-providers/evidence": () => ["", "?epoch=current", "?epoch=last"],
   "/api/template-top": () => ["", "?range=36", "?range=144", "?range=504"],
+  "/api/tip-disagreement": () => ["", "?n=24", "?n=72", "?n=144"],
   "/api/tx": () => [`?txids=${ZERO_TXID}`],
   "/api/tx/[txid]": () => [`/api/tx/${ZERO_TXID}`],
   "/api/version-bits": () => ["", "?range=6e", "?range=26e", "?range=all"],

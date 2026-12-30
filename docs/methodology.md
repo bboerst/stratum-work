@@ -37,6 +37,7 @@ details are in the other files in [`docs/`](./).
 - [Collection coverage](#collection-coverage)
 - [Rolled version-bit classes](#rolled-version-bit-classes)
 - [Coinbase identity](#coinbase-identity)
+- [Tip disagreement](#tip-disagreement)
 - [Reported hashrate](#reported-hashrate)
 - [Height digest](#height-digest)
 - [Older history](#older-history)
@@ -1528,6 +1529,51 @@ claim over time, and when do feeds switch?
   prove who chose the transactions (template provider) or who owns or operates the pool. Excluded pools' historical
   templates at or below our active chain's tip are included like any other feed; templates above our tip, received
   after the tip block, or while the tip is unknown are excluded (`POOL_BLACKLIST`).
+
+## Tip disagreement
+
+[/v/tip-disagreement](https://stratum.work/v/tip-disagreement). When do a pool's collector connections disagree about
+the current chain tip, sending fresh old-tip work after another connection — or the same connection — has already moved
+on?
+
+- **Read over every connection** (**observed**): unlike the single-stream views
+  ([Several connections per pool](#several-connections-per-pool)), this read checks every collector connection to each
+  pool across the last 24, 72 or 144 blocks of our active chain (`blocks_best`, read in bounded chunks of at most 23
+  evaluated heights — 24 scanned including `h − 1` — within each height's [window](#which-templates-belong-to-a-height)).
+  Only templates whose `prev_hash` matches a known Bitcoin parent at `height − 1` (`bitcoin_parents`: active or recorded
+  stale blocks) enter; templates on other chains or on unrecorded / never-appeared parents (shown on the [Forks](#forks)
+  page) do not trigger tip disagreements here.
+- **What is flagged**:
+  - **Reversion** (**observed**): a connection receives a fresh template at height `h − 1` strictly after that same
+    connection has already received a template at height `h` (strict `>` avoids flagging two templates delivered in one
+    kernel read).
+  - **Old-tip lag** (**modelled threshold**): a timeable connection that has not yet moved to height `h` receives a
+    fresh template at height `h − 1` at least **2 seconds** after another timeable connection of the same pool has
+    already received a template at height `h`. The 2-second threshold separates persistent old-tip work from ordinary
+    block-transition propagation and delivery spread; templates arriving under 2 seconds are not flagged and are counted
+    in the footer.
+  - **Stale-parent split**: at height `h`, a connection receives a fresh template on a competing recorded stale Bitcoin
+    block at `h − 1` after that connection itself (observed reversion), or at least **2 seconds** (modelled threshold)
+    after another timeable connection of the same pool has already moved to the active chain's block at `h − 1`.
+- **False-positive guards** (counted in the footer, never dropped silently):
+  - **Delayed copies**: a non-empty template whose exact copy (`height`, `prev_hash`, `merkle_branches`, `version`,
+    `nbits`, `ntime`) had already been received by another timeable connection of the same pool strictly before the
+    pool moved to `h` (or to the active parent for stale-parent splits) is excluded as a delayed delivery rather than
+    fresh old-tip work.
+  - **Stuck re-sends**: a template repeating an already-seen `(job_id, ntime)` on that connection, carrying a backward
+    `ntime` (lower than an earlier template on that connection and parent, regardless of `clean_jobs`), or repeating
+    the same `ntime` without `clean_jobs = true`, is excluded from fresh old-tip counts.
+  - **Reconnects**: a template immediately following a change of `extranonce1` on that connection (a new Stratum
+    session) is excluded as a reconnect catch-up job.
+- **VPN connections** (`timing_source()` false): a VPN connection's receive times include a tunnel and never set a
+  pool's move time, never trigger cross-connection old-tip lag, and never report a lag duration. Only an
+  intra-connection reversion on the same TCP stream is counted, drawn hollow and marked untimed.
+- **Coverage and limits**: connections are named only by their per-pool letters (`a`, `b`, …), never by site, host or
+  replica; `job_id`, `extranonce1` and coinbase bytes never leave the database. A pool with only one timeable
+  connection in the window can show same-connection reversions but cannot show cross-connection lag, and is drawn with
+  a dashed track; unobserved heights appear as gaps. Why connections disagreed (for example, separate pool servers or
+  delayed block propagation) is an inference and is not measured here. Excluded pools count at mined heights at or
+  below our tip (history, not live work); when our tip is unknown, reads fail closed.
 
 ## Reported hashrate
 
